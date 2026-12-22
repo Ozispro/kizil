@@ -1,5 +1,38 @@
+<p align="center"><img src="masaustu/assets/logo.svg" width="120" alt="Kızıl logosu"></p>
+
 # Kızıl
 
 Rust ile yazılmış hafif bir tarayıcı.
 
-Bu sürümün kaynak kodu saklanmadı. Kaynak kodu ve GPL-3.0 lisansı V.0.2.1 ile başlar.
+**[İndir: bütün sürümler](../../releases)** · [Değişiklikler](CHANGELOG.md)
+
+| Sürüm | Kimin için | Motor |
+|---|---|---|
+| **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Günlük kullanım, YouTube, uygulama siteleri | Windows'ta Chromium (WebView2), macOS'ta WebKit |
+| **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
+
+
+## Hangi dosyayı indireyim?
+
+- **Windows:** `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
+- **macOS:** `-Mac.zip`. Uygulama Apple'a onaylatılmadı; ilk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver.
+- **iPhone / iPad:** `-iOS.ipa` imzasızdır. Windows'ta [Sideloadly](https://sideloadly.io) ile kendi Apple hesabınla kurulur. Ücretsiz hesapta 7 günde bir yenilemek gerekir.
+
+Programlar imzasız olduğu için Windows SmartScreen uyarı gösterebilir.
+
+## Derleme
+
+Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bütün sürümleri derler ve Releases sayfasını günceller.
+
+## Yapımcılar
+
+- **[Ozispro](https://github.com/Ozispro)**: fikir, tasarım kararları, deneme ve yayın
+- **Claude** (Anthropic'in yapay zekâsı): kodun yazımı
+
+## Lisans
+
+Copyright (C) 2026 Ozispro. Kızıl, [GNU Genel Kamu Lisansı sürüm 3](LICENSE) (GPL-3.0) ile lisanslanmış özgür yazılımdır. Kullanabilir, değiştirebilir ve dağıtabilirsin; değiştirdiğin sürümü dağıtırsan kaynak kodunu da aynı lisansla vermen gerekir. Hiçbir garanti verilmez.
+
+Kullanılan kütüphaneler, reklam listeleri ve lisansları: [`masaustu/`](masaustu/UCUNCU-TARAF-LISANSLARI.txt) ve [`ios/`](ios/UCUNCU-TARAF-LISANSLARI.txt) klasörlerinde.
+
+Kızıl bağımsız bir projedir. Google, Microsoft, Apple ya da adı geçen başka bir şirketle bağlantısı yoktur; bu adlar sahiplerinin markalarıdır. "Kızıl" adı ve logosu, değiştirilmiş sürümleri resmi sürüm gibi göstermek için kullanılamaz.
