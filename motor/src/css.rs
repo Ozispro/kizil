@@ -552,12 +552,25 @@ fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
 fn field(d: &Dom, n: Id) -> bool {
     matches!(d.tag(n), "input" | "select" | "textarea")
 }
+fn control(d: &Dom, n: Id) -> bool {
+    field(d, n) || d.tag(n) == "button"
+}
+/// Kendisi ya da içinde bulunduğu `<fieldset disabled>` kapalı; ilk `<legend>` içindekiler açık kalır
+fn disabled(d: &Dom, n: Id) -> bool {
+    if d.attr(n, "disabled").is_some() {
+        return true;
+    }
+    let up = |f: &dyn Fn(&Dom, Id) -> bool| d.nodes[n].parent.and_then(|p| d.up(p, |d, x| f(d, x)));
+    let Some(set) = up(&|d, x| d.tag(x) == "fieldset" && d.attr(x, "disabled").is_some()).filter(|_| control(d, n)) else { return false };
+    let legend = d.elem_kids(set).find(|k| d.tag(*k) == "legend");
+    legend.is_none() || up(&|_, x| Some(x) == legend).is_none()
+}
 /// İçine yazı yazılabilen alan
 fn editable(d: &Dom, n: Id) -> bool {
     let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
     (d.tag(n) == "textarea" || d.tag(n) == "input" && !matches!(kind.as_str(), "checkbox" | "radio" | "file" | "hidden" | "range" | "color" | "submit" | "button" | "reset" | "image"))
         && d.attr(n, "readonly").is_none()
-        && d.attr(n, "disabled").is_none()
+        && !disabled(d, n)
 }
 
 impl Compound {
@@ -602,8 +615,8 @@ impl Compound {
                 Pseudo::Link => matches!(d.tag(n), "a" | "area") && d.attr(n, "href").is_some(),
                 Pseudo::Empty => d.nodes[n].kids.is_empty(),
                 Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
-                Pseudo::Disabled => d.attr(n, "disabled").is_some(),
-                Pseudo::Enabled => matches!(d.tag(n), "input" | "button" | "select" | "textarea") && d.attr(n, "disabled").is_none(),
+                Pseudo::Disabled => disabled(d, n),
+                Pseudo::Enabled => control(d, n) && !disabled(d, n),
                 Pseudo::Required => field(d, n) && d.attr(n, "required").is_some(),
                 Pseudo::Optional => field(d, n) && d.attr(n, "required").is_none(),
                 Pseudo::Editable => editable(d, n),
@@ -753,6 +766,8 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
         return ok;
     }
     let (k, v) = f.split_once(':').map_or((f, ""), |(a, b)| (a.trim(), b.trim()));
+    let ratio = || { let (a, b) = v.split_once('/').unwrap_or((v, "1")); Some(a.trim().parse::<f32>().ok()? / b.trim().parse::<f32>().ok()?) };
+    let dots = || [("dppx", 1.0), ("dpi", 1.0 / 96.0), ("dpcm", 2.54 / 96.0), ("x", 1.0), ("", 1.0)].into_iter().find_map(|(u, k)| Some(v.strip_suffix(u)?.trim().parse::<f32>().ok()? * k));
     let num = |f: fn(f32, f32) -> bool, x: f32| px(v).is_some_and(|p| f(x, p));
     match k {
         "min-width" | "min-device-width" => num(|a, b| a >= b, m.w),
@@ -760,13 +775,21 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
         "min-height" => num(|a, b| a >= b, m.h),
         "max-height" => num(|a, b| a <= b, m.h),
         "width" => v.is_empty() || num(|a, b| a == b, m.w),
+        "height" => v.is_empty() || num(|a, b| a == b, m.h),
+        "min-aspect-ratio" => ratio().is_some_and(|x| m.w / m.h >= x),
+        "max-aspect-ratio" => ratio().is_some_and(|x| m.w / m.h <= x),
+        "aspect-ratio" => ratio().is_some_and(|x| (m.w / m.h - x).abs() < 0.001),
+        "prefers-contrast" | "prefers-reduced-transparency" | "prefers-reduced-data" => v == "no-preference",
+        "forced-colors" | "inverted-colors" => v == "none",
+        "display-mode" => v == "browser",
         "orientation" => (v == "landscape") == (m.w >= m.h),
         "prefers-color-scheme" => (v == "dark") == m.dark,
         "prefers-reduced-motion" => v != "no-preference",
         "hover" | "any-hover" => v != "none",
         "pointer" | "any-pointer" => v == "fine",
         "color" | "min-color" | "grid" => k != "grid",
-        "-webkit-min-device-pixel-ratio" | "min-resolution" => v.trim_end_matches("dppx").parse::<f32>().is_ok_and(|x| x <= 1.0),
+        "-webkit-min-device-pixel-ratio" | "min-resolution" => dots().is_some_and(|x| x <= 1.0),
+        "-webkit-max-device-pixel-ratio" | "max-resolution" => dots().is_some_and(|x| x >= 1.0),
         "scripting" => v == "none",
         _ => false,
     }
@@ -1017,6 +1040,14 @@ mod tests {
         }
     }
     #[test]
+    fn select_disabled() {
+        let d = crate::html::parse("<fieldset disabled><legend><input></legend><input><p><button>a</button></p></fieldset><input><input disabled>", false);
+        for (s, n) in [("input:disabled", 2), ("button:disabled", 1), ("input:enabled", 2), ("legend input:enabled", 1), ("fieldset:disabled", 1), ("p:disabled", 0), ("input:read-write", 2)] {
+            let l = selectors(s, 0).unwrap();
+            assert_eq!((0..d.nodes.len()).filter(|n| d.is_elem(*n) && l.iter().any(|x| x.matches(&d, *n))).count(), n, "{s}");
+        }
+    }
+    #[test]
     fn sheets() {
         let mut s = Sheet::default();
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
@@ -1024,7 +1055,7 @@ mod tests {
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
         assert_eq!(&*s.rules[0].decls[1].1, "url('x;y}')");
         assert!(s.rules[6].decls[0].2 && &*s.rules[6].decls[0].0 == "--A");
-        for (q, r) in [("screen", true), ("print", false), ("not print", true), ("(prefers-color-scheme: dark)", false), ("(400px <= width <= 1000px)", true), ("print, (min-width:1px)", true), ("only screen and (max-width:999px)", false)] {
+        for (q, r) in [("screen", true), ("print", false), ("not print", true), ("(prefers-color-scheme: dark)", false), ("(400px <= width <= 1000px)", true), ("print, (min-width:1px)", true), ("(min-aspect-ratio: 4/3)", true), ("(max-aspect-ratio: 1/1)", false), ("(min-resolution: 2dppx)", false), ("(min-resolution: 192dpi)", false), ("(min-resolution: 96dpi)", true), ("(max-resolution: 1.5x)", true), ("(forced-colors: active)", false), ("(prefers-contrast: no-preference)", true), ("(display-mode: standalone)", false), ("only screen and (max-width:999px)", false)] {
             assert_eq!(media(q, M), r, "{q}");
         }
         let v: HashMap<Arc<str>, Arc<str>> = [("--a", "1px"), ("--b", "var(--a) var(--yok, 2px)"), ("--d", "var(--d)")].map(|(a, b)| (a.into(), b.into())).into();
