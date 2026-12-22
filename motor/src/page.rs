@@ -935,6 +935,8 @@ mod tests {
             ("arka plan tekrarı", "<div style='width:5000px;height:5000px;background:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)'></div>x".into()),
             ("bozuk yazı", "<p>\u{0}\u{ffff}\u{202e}\u{10ffff}👨‍👩‍👧‍👦 e\u{301}\u{301}\u{301} مرحبا שלום 你好".into()),
             ("details", n("<details open><summary>", 200)),
+            ("çok gölge", format!("<div style='text-shadow:{}0 0 60px red'>{}</div>", n("0 0 60px red,", 7), n("<p>merhaba dünya merhaba dünya merhaba dünya merhaba dünya</p>", 500))),
+            ("çok çizgi", format!("<style>p{{border:1px dotted;border-radius:9px;margin:0;line-height:3px}}</style>{}", n("<p>a</p>", 500))),
             ("negatif", "<div style='display:flex;gap:-50px;width:-5px'><p style='flex:-1 -1 -50px;margin:-9999px'>x</div><div style='display:grid;gap:-9px;grid-template-columns:-5px minmax(-1px,-9fr)'><p>y</div>".into()),
         ];
         for (name, html) in cases {
@@ -985,6 +987,19 @@ mod tests {
         assert!((47.0..50.0).contains(&d), "{d}");
     }
 
+    #[test]
+    fn text_shadow() {
+        let red = |css: &str| {
+            let s = open(&format!("<p style='font:40px Arial;color:transparent;{css}'>Kızıl</p>"), 400.0).0.unwrap();
+            assert_eq!(s.list.items.iter().filter(|i| matches!(i, It::Text { .. })).count(), 1);
+            let mut c = paint::Canvas::new(400, 200);
+            c.draw(&s.list.items, &mut Shaper::new(ctx().0.fonts.clone()), &s.pics, 1.0, 0.0, 0.0);
+            c.px.iter().filter(|p| **p >> 16 == 255 && **p & 255 < 250).count()
+        };
+        let (none, sharp, soft) = (red(""), red("text-shadow:2px 2px red"), red("text-shadow:0 0 8px red"));
+        assert!(none == 0 && sharp > 300 && soft > sharp * 2, "{none} {sharp} {soft}");
+        assert_eq!(red("text-shadow:1px 1px red;text-shadow:none"), 0);
+    }
     #[test]
     fn crash_is_contained() {
         let (tx, rx) = channel();
