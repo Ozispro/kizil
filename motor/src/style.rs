@@ -52,6 +52,7 @@ pub struct Style {
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
+    pub glow: Option<Arc<Vec<Shadow>>>,
     pub breaks: bool,
     pub vars: Arc<HashMap<Arc<str>, Arc<str>>>,
     // alınmayanlar
@@ -116,7 +117,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, indent: 0.0, collapse: false, bspace: 0.0, breaks: false, vars: Arc::default(),
+            visible: true, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), shadow: None, inner: None, opacity: 1.0, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
@@ -129,7 +130,7 @@ impl Style {
         let r = Style::root();
         Style {
             color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, white: self.white, spacing: self.spacing, upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, indent: self.indent, collapse: self.collapse, bspace: self.bspace, breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft,
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft,
             ..r
         }
     }
@@ -505,7 +506,7 @@ impl Cascade {
         let px = |x: &str| len(x).and_then(|l| l.px(em, None, e));
         if matches!(v, "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
             let r = Style::root();
-            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "font" | "text-indent" | "border-collapse");
+            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "font" | "text-indent" | "border-collapse" | "text-shadow");
             if v.starts_with("revert") {
                 return;
             }
@@ -516,7 +517,7 @@ impl Cascade {
                 "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "font" => size, family, weight, italic, lh;
                 "background" => bg, bg_img, grad; "background-color" => bg; "background-image" => bg_img, grad; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
-                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift;
+                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift;
             }
             if k == "all" {
                 let (d, vars) = (s.display, s.vars.clone());
@@ -578,6 +579,15 @@ impl Cascade {
             },
             "visibility" => s.visible = v == "visible",
             "border-collapse" => s.collapse = v == "collapse",
+            "text-shadow" => {
+                let l: Vec<Shadow> = commas(v).into_iter().filter_map(|x| {
+                    let w = words(x);
+                    let n: Vec<f32> = w.iter().filter_map(|x| px(x)).collect();
+                    let c = w.iter().find_map(|x| color(x)).unwrap_or(s.color);
+                    (n.len() >= 2).then(|| Shadow { x: n[0], y: n[1], blur: n.get(2).copied().unwrap_or(0.0).clamp(0.0, 60.0), spread: 0.0, color: c, inset: false })
+                }).take(8).collect();
+                s.glow = (!l.is_empty()).then(|| Arc::new(l));
+            }
             "border-spacing" => s.bspace = words(v).first().and_then(|x| px(x)).unwrap_or(0.0),
             "display" => s.display = match v {
                 "none" => Display::None, "block" | "flow" | "-webkit-box" => Display::Block, "inline" => Display::Inline, "inline-block" => Display::InlineBlock, "flex" | "-webkit-flex" | "block flex" => Display::Flex,

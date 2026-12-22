@@ -33,6 +33,8 @@ pub enum It {
     /// (yer, anahtar, görünür alan, köşe, opaklık)
     Img(R, Arc<str>, R, Rad, f32),
     Text { x: f32, base: f32, w: f32, text: Arc<str>, face: u16, size: f32, spacing: f32, c: Rgba, node: Id },
+    /// Yazının gölgesi; seçme, arama ve kopyalama bunu görmez
+    Glow { x: f32, base: f32, text: Arc<str>, face: u16, size: f32, spacing: f32, c: Rgba, blur: f32 },
     Clip(R, Rad),
     Unclip,
 }
@@ -431,6 +433,10 @@ impl<'a> Builder<'a> {
                     let (tx, ty) = (x + fx, y + base);
                     let dc = fade(s.deco_color.unwrap_or(s.color), s.opacity);
                     let t = (s.size / 14.0).max(1.0).round();
+                    // İlk yazılan gölge en üsttedir
+                    for g in s.glow.iter().flat_map(|g| g.iter().rev()) {
+                        out.push(It::Glow { x: tx + g.x, base: ty + g.y, text: text.as_str().into(), face: f, size: s.size, spacing: s.spacing, c: fade(g.color, s.opacity), blur: g.blur });
+                    }
                     if s.deco & 1 != 0 {
                         out.push(It::Rect(R::new(tx, ty + (s.size * 0.12).max(1.5), *w, t), dc, [0.0; 4]));
                     }
@@ -500,6 +506,26 @@ fn core(r: &R, m: f32, b: &[f32; 4], y: usize) -> (usize, usize) {
     let (a, z) = if y > r.y + m && y < r.y + r.h - m { (r.x + b[3] + 1.0, r.x + r.w - b[1] - 1.0) } else if y > r.y + b[0] + 1.0 && y < r.y + r.h - b[2] - 1.0 { (r.x + m, r.x + r.w - m) } else { return (0, 0) };
     let (a, z) = (a.max(0.0).ceil() as usize, z.max(0.0).floor() as usize);
     if a < z { (a, z) } else { (0, 0) }
+}
+
+/// Üç kez kutu ortalaması, Gauss bulanıklığına yakındır; süresi yarıçapa bağlı değildir
+fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut line = vec![0u32; w.max(h)];
+    let mut pass = |start: usize, step: usize, n: usize| {
+        for _ in 0..3 {
+            for i in 0..n {
+                line[i] = a[start + i * step] as u32;
+            }
+            let mut sum: u32 = line[..r.min(n)].iter().sum();
+            for i in 0..n {
+                sum += if i + r < n { line[i + r] } else { 0 };
+                a[start + i * step] = ((sum + r as u32) / (2 * r as u32 + 1)) as u8;
+                sum -= if i >= r { line[i - r] } else { 0 };
+            }
+        }
+    };
+    (0..h).for_each(|y| pass(y * w, 1, w));
+    (0..w).for_each(|x| pass(x, w, h));
 }
 
 impl Canvas {
@@ -865,6 +891,45 @@ impl Canvas {
         }
     }
 
+    /// Bulanık yazı: harfler ayrı bir maskeye çizilir, maske yumuşatılıp renkle basılır
+    #[allow(clippy::too_many_arguments)]
+    fn glow(&mut self, sh: &mut Shaper, x: f32, base: f32, t: &str, face: u16, px: f32, spacing: f32, c: Rgba, blur: f32) {
+        if px < 1.0 || c.3 == 0 {
+            return;
+        }
+        if blur < 0.5 {
+            return self.text(sh, x, base, t, face, px, spacing, c);
+        }
+        let r = ((blur * 0.47).round() as usize).clamp(1, 200);
+        let pad = (3 * r + 1) as f32;
+        let clip = self.clip.last().map_or(R::new(0.0, 0.0, self.w as f32, self.h as f32), |c| c.0);
+        if base + px + pad < clip.y || base - px * 1.5 - pad > clip.y + clip.h {
+            return;
+        }
+        let wide = sh.width(face, px, spacing, t);
+        let area = R::new(x - pad, base - px * 1.5 - pad, wide + px + 2.0 * pad, px * 2.5 + 2.0 * pad).and(&R::new(clip.x - pad, clip.y - pad, clip.w + 2.0 * pad, clip.h + 2.0 * pad));
+        if area.w.is_nan() || area.h.is_nan() || area.w < 1.0 || area.h < 1.0 {
+            return;
+        }
+        let Some((x0, y0, x1, y1)) = self.bounds(&area) else { return };
+        let (ax, ay) = (area.x.floor(), area.y.floor());
+        let (w, h) = (area.w.ceil() as usize + 1, area.h.ceil() as usize + 1);
+        let mut m = Canvas::new(w, h);
+        m.text(sh, x - ax, base - ay, t, face, px, spacing, Rgba(0, 0, 0, 255));
+        let mut a: Vec<u8> = m.px.iter().map(|p| (255 - (p & 255)) as u8).collect();
+        soften(&mut a, w, h, r);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (u, v) = ((x as i64 - ax as i64) as usize, (y as i64 - ay as i64) as usize);
+                if u >= w || v >= h || a[v * w + u] == 0 {
+                    continue;
+                }
+                let k = a[v * w + u] as u32 * self.cover(x, y) / 255;
+                mix(&mut self.px[y * self.w + x], c, k);
+            }
+        }
+    }
+
     /// `k`: ekran ölçeği, (dx, dy): sayfanın ekrandaki konumu (piksel)
     pub fn draw(&mut self, items: &[It], sh: &mut Shaper, pics: &Pics, k: f32, dx: f32, dy: f32) {
         let m = |r: &R| R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
@@ -880,6 +945,7 @@ impl Canvas {
                 It::Shadow(r, rad, s) => self.shadow(m(r), rad.map(|v| v * k), s, k),
                 It::Img(r, key, vis, rad, op) => { let r = m(r); if seen(&r) { self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) } }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
+                It::Glow { x, base, text, face, size, spacing, c, blur } => self.glow(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c, blur * k),
                 It::Clip(r, rad) => self.push(m(r), rad.map(|v| v * k)),
                 It::Unclip => if self.clip.len() > depth { self.pop() },
             }
@@ -896,6 +962,18 @@ mod tests {
     /// Satırda renk kaç kez değişiyor
     fn turns(c: &Canvas, y: usize) -> usize { (1..c.w).filter(|x| dark(c, *x, y) != dark(c, x - 1, y)).count() }
 
+    #[test]
+    fn blur() {
+        let mut a = vec![0u8; 41 * 41];
+        for y in 15..26 { for x in 15..26 { a[y * 41 + x] = 255 } }
+        let sum = |a: &[u8]| a.iter().map(|v| *v as f32).sum::<f32>();
+        let before = sum(&a);
+        soften(&mut a, 41, 41, 3);
+        assert!((sum(&a) / before - 1.0).abs() < 0.05, "{} {before}", sum(&a));
+        assert!(a[20 * 41 + 20] > 180 && (1..250).contains(&a[20 * 41 + 12]) && a[0] == 0);
+        assert_eq!(a[20 * 41 + 12], a[20 * 41 + 28]);
+        soften(&mut [9], 1, 1, 50);
+    }
     #[test]
     fn gradients() {
         let (a, b) = (INK, Rgba(255, 255, 255, 255));
