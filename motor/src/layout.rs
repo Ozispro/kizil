@@ -199,7 +199,7 @@ impl Layouter<'_> {
         if let Some(b) = before {
             pseudo(self, b, &mut out);
         }
-        let mut count = self.dom.attr(n, "start").and_then(|s| s.parse().ok()).unwrap_or(1i32);
+        let (mut count, step) = numbering(self.dom, n);
         for i in 0..self.dom.nodes[n].kids.len() {
             let k = self.dom.nodes[n].kids[i];
             if self.budget == 0 {
@@ -268,7 +268,7 @@ impl Layouter<'_> {
                                 }
                             }
                         }
-                        count += 1;
+                        count = count.saturating_add(step);
                     }
                 }
                 Data::Doc => {}
@@ -2117,6 +2117,12 @@ pub fn case(t: &str, k: u8, tr: bool) -> String {
         _ => t.into(),
     }
 }
+/// Listenin ilk numarası ve adımı (`<ol reversed>` geriye sayar)
+fn numbering(d: &Dom, n: Id) -> (i32, i32) {
+    let back = d.tag(n) == "ol" && d.attr(n, "reversed").is_some();
+    let first = d.attr(n, "start").and_then(|s| s.trim().parse().ok());
+    (first.unwrap_or_else(|| if back { d.elem_kids(n).filter(|k| d.tag(*k) == "li").count() as i32 } else { 1 }), if back { -1 } else { 1 })
+}
 /// Sayfanın en alt noktası (taşan içerik dahil)
 fn extent(b: &Bx, y: f32) -> f32 {
     let y = y + b.y;
@@ -2135,6 +2141,17 @@ fn extent(b: &Bx, y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn list_numbers() {
+        let of = |s: &str| {
+            let d = crate::html::parse(s, false);
+            numbering(&d, d.find("ol").unwrap())
+        };
+        assert_eq!(of("<ol><li>a<li>b</ol>"), (1, 1));
+        assert_eq!(of("<ol start=5><li>a</ol>"), (5, 1));
+        assert_eq!(of("<ol reversed><li>a<li>b<li>c<ol><li>x</ol></ol>"), (3, -1));
+        assert_eq!(of("<ol reversed start=10><li>a</ol>"), (10, -1));
+    }
     #[test]
     fn turkish_case() {
         assert_eq!(case("ışık istanbul", 1, true), "IŞIK İSTANBUL");
