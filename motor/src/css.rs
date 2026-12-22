@@ -321,7 +321,8 @@ pub fn color(s: &str) -> Option<Rgba> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pseudo {
-    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always,
+    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always, Required, Optional, Editable, ReadOnly,
+    Lang(Vec<String>),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
     Not(Vec<Selector>), Is(Vec<Selector>), Has(Vec<Selector>),
 }
@@ -499,7 +500,12 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "checked" => Pseudo::Checked,
                     "disabled" => Pseudo::Disabled,
                     "enabled" => Pseudo::Enabled,
-                    "defined" | "read-write" => Pseudo::Always,
+                    "defined" => Pseudo::Always,
+                    "required" => Pseudo::Required,
+                    "optional" => Pseudo::Optional,
+                    "read-write" => Pseudo::Editable,
+                    "read-only" => Pseudo::ReadOnly,
+                    "lang" if !arg.is_empty() => Pseudo::Lang(commas(arg).into_iter().map(|x| x.trim_matches(['"', '\'']).to_ascii_lowercase()).collect()),
                     "nth-child" => { let (a, b) = nth(arg)?; Pseudo::Nth(a, b) }
                     "nth-last-child" => { let (a, b) = nth(arg)?; Pseudo::NthLast(a, b) }
                     "nth-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthT(a, b) }
@@ -508,7 +514,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "is" | "matches" | "-webkit-any" => Pseudo::Is(sub(&mut spec)?),
                     "where" => Pseudo::Is(sub(&mut 0)?),
                     "has" => Pseudo::Has(sub(&mut spec)?),
-                    "hover" | "host" | "host-context" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "required" | "optional" | "indeterminate" | "fullscreen" | "popover-open" | "modal" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "read-only" | "in-range" | "out-of-range" | "lang" | "dir" | "current" => Pseudo::Never,
+                    "hover" | "host" | "host-context" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "fullscreen" | "popover-open" | "modal" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -541,6 +547,17 @@ fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
     let c = if last { d.elem_kids(p).rev().filter(ok).position(|k| k == n) } else { d.elem_kids(p).filter(ok).position(|k| k == n) };
     c.map_or(1, |x| x as i32 + 1)
+}
+
+fn field(d: &Dom, n: Id) -> bool {
+    matches!(d.tag(n), "input" | "select" | "textarea")
+}
+/// İçine yazı yazılabilen alan
+fn editable(d: &Dom, n: Id) -> bool {
+    let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
+    (d.tag(n) == "textarea" || d.tag(n) == "input" && !matches!(kind.as_str(), "checkbox" | "radio" | "file" | "hidden" | "range" | "color" | "submit" | "button" | "reset" | "image"))
+        && d.attr(n, "readonly").is_none()
+        && d.attr(n, "disabled").is_none()
 }
 
 impl Compound {
@@ -587,6 +604,15 @@ impl Compound {
                 Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
                 Pseudo::Disabled => d.attr(n, "disabled").is_some(),
                 Pseudo::Enabled => matches!(d.tag(n), "input" | "button" | "select" | "textarea") && d.attr(n, "disabled").is_none(),
+                Pseudo::Required => field(d, n) && d.attr(n, "required").is_some(),
+                Pseudo::Optional => field(d, n) && d.attr(n, "required").is_none(),
+                Pseudo::Editable => editable(d, n),
+                Pseudo::ReadOnly => !editable(d, n),
+                // En yakın `lang`; `tr`, `tr-TR` ile de eşleşir
+                Pseudo::Lang(l) => d.up(n, |d, x| d.attr(x, "lang").is_some()).and_then(|x| d.attr(x, "lang")).is_some_and(|v| {
+                    let v = v.trim().to_ascii_lowercase();
+                    l.iter().any(|w| !w.is_empty() && v.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('-')))
+                }),
                 Pseudo::Never => false,
                 Pseudo::Always => true,
                 Pseudo::Not(l) => !l.iter().any(|s| s.matches(d, n)),
@@ -981,6 +1007,14 @@ mod tests {
         assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0], "2xl:a");
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
         assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
+    }
+    #[test]
+    fn select_forms_and_language() {
+        let d = crate::html::parse("<html lang=tr-TR><body><p>a</p><p lang=en>b <i>c</i></p><p lang=trx>d</p><input required><input readonly><input type=checkbox><textarea></textarea><select required></select>", false);
+        for (s, n) in [("p:lang(tr)", 1), ("p:lang('EN')", 1), ("i:lang(en)", 1), ("p:lang(tr, en)", 2), ("p:lang(de)", 0), (":required", 2), ("input:optional", 2), ("input:read-only", 2), (":read-write", 2), ("p:read-only", 3)] {
+            let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
+            assert_eq!((0..d.nodes.len()).filter(|n| d.is_elem(*n) && l.iter().any(|x| x.matches(&d, *n))).count(), n, "{s}");
+        }
     }
     #[test]
     fn sheets() {
