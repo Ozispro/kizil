@@ -593,3 +593,36 @@ pub fn install_blocker(v: &WebView, dir: &Path, name: &str, on: bool, px: &Proxy
         }
     }
 }
+
+/// Bu profilin dosyalarını açık tutan, sahipsiz kalmış WebView2 süreçlerini kapatır.
+/// Tek kopya kilidi bizde olduğundan bunlar çalışan başka bir Kızıl'a ait olamaz.
+pub fn end_stale(profile: &Path) {
+    use windows::Win32::System::{RestartManager::*, Threading::*};
+    let files: Vec<HSTRING> = ["lockfile", "Default\\History", "Default\\Network\\Cookies"].iter().map(|f| profile.join(f)).filter(|p| p.exists()).map(|p| HSTRING::from(p.as_os_str())).collect();
+    if files.is_empty() {
+        return;
+    }
+    unsafe {
+        let mut session = 0u32;
+        let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())).is_err() {
+            return;
+        }
+        let names: Vec<PCWSTR> = files.iter().map(|f| PCWSTR(f.as_ptr())).collect();
+        let mut list = vec![RM_PROCESS_INFO::default(); 64];
+        let (mut need, mut n, mut why) = (0u32, list.len() as u32, 0u32);
+        if RmRegisterResources(session, Some(&names), None, None).is_ok() && RmGetList(session, &mut need, &mut n, Some(list.as_mut_ptr()), &mut why).is_ok() {
+            for p in &list[..n as usize] {
+                let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, p.Process.dwProcessId) else { continue };
+                let (mut name, mut len) = ([0u16; 1024], 1024u32);
+                let ours = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len).is_ok()
+                    && String::from_utf16_lossy(&name[..len as usize]).to_lowercase().ends_with("msedgewebview2.exe");
+                if ours && TerminateProcess(h, 0).is_ok() {
+                    WaitForSingleObject(h, 3000);
+                }
+                let _ = CloseHandle(h);
+            }
+        }
+        let _ = RmEndSession(session);
+    }
+}
