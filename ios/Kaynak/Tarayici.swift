@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 import UIKit
 import WebKit
 
@@ -425,7 +427,8 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: Date(timeIntervalSince1970: 0)) { self.say("Silindi") }
         }))
         let state: String = s.block ? Engelleyici.shared.durum : "Kapalı"
-        sheet("Ayarlar", "Reklam engelleyici: " + state, l)
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        sheet("Ayarlar", "Kizil V." + v + "\nYapımcılar: Ozispro ve Claude\nReklam engelleyici: " + state, l)
     }
 
     private func pickEngine() {

@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M10 6h14v22L42 6h16L36 32l22 26H42L24 37v21H10z" fill="#ff3355"/><path d="M24 28 42 6h16L36 32z" fill="#ff8a5c"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="z" x1="0" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="#ff9148"/><stop offset=".42" stop-color="#ff2348"/><stop offset="1" stop-color="#7a0036"/></linearGradient><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc894"/><stop offset=".45" stop-color="#ff4a5a"/><stop offset="1" stop-color="#ea0f43"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff4a48"/><stop offset="1" stop-color="#93002f"/></linearGradient></defs>
+<path d="M167.5 22.4A116 116 0 1 0 174.9 234.3L155.8 208.8A85 85 0 1 1 150.3 49.2Z" fill="url(#z)"/>
+<path d="M72 78L92 62V198L72 182Z" fill="url(#a)"/><path d="M92 62L112 78V182L92 198Z" fill="url(#b)"/>
+<path d="M118 126L212 8L218 40L140 134Z" fill="url(#a)"/><path d="M218 40L212 8L252 26L160 138L140 134Z" fill="url(#b)"/>
+<path d="M118 134L140 134L210 210L190 226Z" fill="url(#a)"/><path d="M140 134L160 130L238 196L210 210Z" fill="url(#b)"/>
+</svg>

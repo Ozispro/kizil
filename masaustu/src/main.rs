@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! Kızıl: Rust ile yazılmış, hafif, Chromium (WebView2) tabanlı tarayıcı.
 //!
@@ -227,6 +229,7 @@ fn page_title(u: &str) -> &'static str {
         "kizil:history" => "Geçmiş",
         "kizil:bookmarks" => "Yer imleri",
         "kizil:downloads" => "İndirilenler",
+        "kizil:licenses" => "Lisanslar",
         "kizil:passwords" => "Şifreler",
         "kizil:import" => "Opera'dan aktar",
         _ => "Hızlı erişim",
@@ -300,6 +303,9 @@ fn open_path(p: &Path, reveal: bool) {
     }
 }
 
+/// Görünen sürüm adı
+const NAME: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
+
 fn data_dir() -> PathBuf {
     if let Some(d) = env::var_os("KIZIL_DATA") {
         return d.into();
@@ -365,7 +371,7 @@ impl App {
             .with_custom_protocol("kizil".into(), move |_, r| {
                 let p = r.uri().path();
                 let body: Vec<u8> = match p {
-                    "/" | "/index.html" => include_bytes!("../ui/index.html").to_vec(),
+                    "/" | "/index.html" => include_str!("../ui/index.html").replace("__SURUM__", NAME).into_bytes(),
                     "/app.js" => include_bytes!("../ui/app.js").to_vec(),
                     "/style.css" => include_bytes!("../ui/style.css").to_vec(),
                     "/logo.svg" => include_bytes!("../assets/logo.svg").to_vec(),
@@ -1482,6 +1488,11 @@ impl App {
                 let (px, q, id) = (self.px.clone(), m["q"].clone(), str("v"));
                 std::thread::spawn(move || drop(px.send_event(Ev::DnsTest(q, net::test(&id)))));
             }
+            "licenses" => {
+                let mut t = String::new();
+                let _ = std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&include_bytes!("../assets/lisanslar.gz")[..]), &mut t);
+                reply(self, json!(t));
+            }
             "exts" => {
                 let v: Vec<_> = self
                     .ext_dirs()
@@ -2143,7 +2154,7 @@ fn main() {
     let (w, h) = ses.size.unwrap_or((1280.0, 800.0));
     let icon = tao::window::Icon::from_rgba(include_bytes!("../assets/icon.rgba").to_vec(), 64, 64).ok();
     let window = WindowBuilder::new()
-        .with_title("Kızıl")
+        .with_title(NAME)
         .with_decorations(false)
         .with_visible(cfg!(not(windows)))
         .with_window_icon(icon)

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Opera / Opera GX profilinden aktarma. Opera'nın dosyaları yalnızca OKUNUR.
 //! Şifreler ve çerezler bilerek aktarılmaz: Opera onları Windows hesabına bağlı şifreler.
 use crate::store::{walk, Library, Node, Settings, Store};

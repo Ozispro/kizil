@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! macOS: reklam engelleme WebKit'in kendi içerik engelleyicisiyle (Safari'dekiyle aynı) yapılır.
 use crate::{Ev, Proxy};
 use block2::RcBlock;
