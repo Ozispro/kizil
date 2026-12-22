@@ -2,6 +2,14 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.2.0
+
+- Sekme çubuğundaki görüntü hatası giderildi, bütün geçişler yumuşatıldı.
+- Başka tarayıcıdan şifre aktarımı (CSV ile), şifreler Windows hesabına bağlı şifrelenir.
+- Yeni reklam engelleyici: uBlock Origin, EasyList ve AdGuard listeleri tarayıcının kendi kural motorunda çalışır.
+- DNS geliştirildi: en hızlı sunucuyu seçme, DNS-over-TLS yedeği, yerel ağa yönlendirme koruması.
+- Bu sürümün program dosyası yayınlanmadı: kaynak kodu saklanmadı, içindeki GPL-3.0 lisanslı reklam listeleri ise kaynağın da verilmesini istiyor. Aynı özellikler V.0.2.1'de var.
+
 ## Kizil V.0.1.1
 
 - Yerleşik şifreli DNS, yan yana iki sayfa, okuma modu, notlar.
