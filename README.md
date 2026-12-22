@@ -29,7 +29,7 @@ Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bü
 ## Yapımcılar
 
 - **[Ozispro](https://github.com/Ozispro)**: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma.
-- **Claude** (Anthropic'in yapay zekâsı): kodun yazımı.
+- **Claude**: Motorun Mimarisi, kodun yazımı.
 
 ## Lisans
 
