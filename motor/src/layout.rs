@@ -2106,10 +2106,13 @@ pub fn case(t: &str, k: u8, tr: bool) -> String {
         // Türkçe sayfada i → İ
         1 if tr => t.replace('i', "İ").to_uppercase(),
         1 => t.to_uppercase(),
+        // I → ı, İ → i
+        2 if tr => t.replace('I', "ı").replace('İ', "i").to_lowercase(),
         2 => t.to_lowercase(),
         3 => {
+            let up = |c: char| if tr && c == 'i' { 'İ' } else { c.to_uppercase().next().unwrap_or(c) };
             let mut p = ' ';
-            t.chars().map(|c| { let r = if !p.is_alphanumeric() && p != '\'' { c.to_uppercase().next().unwrap_or(c) } else { c }; p = c; r }).collect()
+            t.chars().map(|c| { let r = if !p.is_alphanumeric() && !matches!(p, '\'' | '’') { up(c) } else { c }; p = c; r }).collect()
         }
         _ => t.into(),
     }
@@ -2127,4 +2130,16 @@ fn extent(b: &Bx, y: f32) -> f32 {
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn turkish_case() {
+        assert_eq!(case("ışık istanbul", 1, true), "IŞIK İSTANBUL");
+        assert_eq!(case("IŞIK İSTANBUL", 2, true), "ışık istanbul");
+        assert_eq!(case("istanbul ılık iğde'nin izmir’in", 3, true), "İstanbul Ilık İğde'nin İzmir’in");
+        assert_eq!((case("title", 1, false), case("TITLE", 2, false), case("in it", 3, false)), ("TITLE".into(), "title".into(), "In It".into()));
+    }
 }
