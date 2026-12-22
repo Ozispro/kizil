@@ -739,7 +739,7 @@ impl Canvas {
         let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
         let a = g.angle.to_radians();
         let (dx, dy) = (a.sin(), -a.cos());
-        let len = if g.radial { r.w.hypot(r.h) / 2.0 } else { (r.w * dx.abs() + r.h * dy.abs()).max(1.0) };
+        let len = if g.conic { 1.0 } else if g.radial { r.w.hypot(r.h) / 2.0 } else { (r.w * dx.abs() + r.h * dy.abs()).max(1.0) };
         let n = g.stops.len();
         let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| s.1.as_ref().and_then(|l| l.px(16.0, Some(len / k), Env { rem: 16.0, vw: 0.0, vh: 0.0 })).map(|v| v * k / len)).collect();
         at[0] = at[0].or(Some(0.0));
@@ -768,22 +768,27 @@ impl Canvas {
             let m = |p: u8, q: u8| (p as f32 + (q as f32 - p as f32) * f) as u8;
             Rgba(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2), m(a.3, b.3))
         };
+        // Yinelenen geçişte tablo tek bir döneme yayılır
+        let (from, span) = (pos[0], pos[n - 1] - pos[0]);
+        let rep = g.repeat && span > 1e-6;
+        let fold = |t: f32| if rep { ((t - from) / span).rem_euclid(1.0) } else { t };
+        let at = |t: f32| at(if rep { from + t * span } else { t });
         let lut: Vec<Rgba> = (0..=N).map(|i| at(i as f32 / N as f32)).collect();
         let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
         for y in y0..y1 {
             let fy = y as f32 + 0.5 - r.y - r.h / 2.0;
             let row = fy * dy / len + 0.5;
-            if !g.radial && dx.abs() < 1e-4 && plain {
+            if !g.radial && !g.conic && dx.abs() < 1e-4 && plain {
                 // Dikey geçişte satır tek renktir
-                let c = at(row);
+                let c = at(fold(row));
                 let px = &mut self.px[y * self.w + x0..y * self.w + x1];
                 if c.3 == 255 { px.fill((c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32) } else { px.iter_mut().for_each(|d| mix(d, c, 255)) }
                 continue;
             }
             for x in x0..x1 {
                 let fx = x as f32 + 0.5 - r.x - r.w / 2.0;
-                let t = if g.radial { fx.hypot(fy) / len } else { fx * dx / len + row };
-                let c = lut[(t.clamp(0.0, 1.0) * N as f32) as usize];
+                let t = if g.conic { ((fx.atan2(-fy).to_degrees() - g.angle) / 360.0).rem_euclid(1.0) } else if g.radial { fx.hypot(fy) / len } else { fx * dx / len + row };
+                let c = lut[(fold(t).clamp(0.0, 1.0) * N as f32) as usize];
                 let k = if plain { 255 } else {
                     let e = if rad == [0.0; 4] { 1.0 } else { (0.5 - sdf(&r, &rad, x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) };
                     (e * self.cover(x, y) as f32) as u32
@@ -891,6 +896,24 @@ mod tests {
     /// Satırda renk kaç kez değişiyor
     fn turns(c: &Canvas, y: usize) -> usize { (1..c.w).filter(|x| dark(c, *x, y) != dark(c, x - 1, y)).count() }
 
+    #[test]
+    fn gradients() {
+        let (a, b) = (INK, Rgba(255, 255, 255, 255));
+        let p = |x: f32| Some(Len::Pct(x));
+        let mut c = Canvas::new(80, 80);
+        let all = R::new(0.0, 0.0, 80.0, 80.0);
+        // Dörtte biri dolu pasta: yalnızca sağ üst
+        let g = Grad { angle: 0.0, stops: vec![(a, p(0.0)), (a, p(25.0)), (b, p(25.0)), (b, p(100.0))], radial: false, conic: true, repeat: false };
+        c.grad(all, &g, [0.0; 4], 1.0);
+        assert_eq!([(60, 20), (60, 60), (20, 60), (20, 20)].map(|(x, y)| dark(&c, x, y)), [true, false, false, false]);
+        // 10 piksel dolu, 10 piksel boş; her iki yönde
+        let stops = vec![(a, Some(Len::Px(0.0))), (a, Some(Len::Px(10.0))), (b, Some(Len::Px(10.0))), (b, Some(Len::Px(20.0)))];
+        for angle in [90.0, 180.0] {
+            c.grad(all, &Grad { angle, stops: stops.clone(), radial: false, conic: false, repeat: true }, [0.0; 4], 1.0);
+            let at = |i: usize| if angle == 90.0 { dark(&c, i, 40) } else { dark(&c, 40, i) };
+            assert_eq!([5, 15, 25, 35, 65, 75].map(at), [true, false, true, false, true, false], "{angle}");
+        }
+    }
     #[test]
     fn border_lines() {
         let draw = |w: f32, kind: u8, rad: f32| {
