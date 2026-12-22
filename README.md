@@ -2,7 +2,7 @@
 
 # Kızıl
 
-Rust ile yazılmış, Opera sevenler için hafif bir tarayıcı.
+Rust ile yazılmış, Yavaş, Eski Bilgisayarlar için ideal, yeni bilgisayarlar için ram performansı sağlayan tarayıcı. [v0.3.0 ve üstü sürümler için geçerli (v0.3.0 altı chromium tabanlı)]
 
 **[İndir: bütün sürümler](../../releases)** · [Değişiklikler](CHANGELOG.md)
 
