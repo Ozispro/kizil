@@ -26,4 +26,5 @@ input[type=color]{width:44px;height:24px}
 fieldset{border:2px groove #c0c0c0;margin:0 2px;padding:.35em .75em .625em}legend{padding:0 2px}
 details:not([open])>:not(summary){display:none}
 ruby,rt{display:inline}rt{font-size:.6em}
+q::before{content:open-quote}q::after{content:close-quote}
 nobr{white-space:nowrap}

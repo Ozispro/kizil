@@ -233,6 +233,10 @@ fn line(s: &str) -> Line {
     }
     l
 }
+/// Açı, derece olarak
+fn angle(s: &str) -> Option<f32> {
+    [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].into_iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k))
+}
 fn gradient(s: &str) -> Option<Grad> {
     let (f, a) = func(s)?;
     let radial = f.contains("radial");
@@ -244,7 +248,7 @@ fn gradient(s: &str) -> Option<Grad> {
     for (i, x) in p.iter().enumerate() {
         let w = words(x);
         if i == 0 {
-            if let Some(d) = x.strip_suffix("deg").and_then(|d| d.parse().ok()) {
+            if let Some(d) = w.first().and_then(|x| angle(x)) {
                 g.angle = d;
                 continue;
             }
@@ -874,6 +878,20 @@ mod tests {
             d.nodes[n].kids.iter().find_map(|k| go(c, d, *k, &s, id))
         }
         go(&c, &d, 0, &Style::root(), id).unwrap()
+    }
+    #[test]
+    fn gradient_angles() {
+        for (s, a) in [("45deg", 45.0), ("0.25turn", 90.0), ("200grad", 180.0), ("3.14159265rad", 180.0), ("90deg in oklab", 90.0), ("to left", 270.0)] {
+            let g = gradient(&format!("linear-gradient({s}, red, blue)")).unwrap();
+            assert!((g.angle - a).abs() < 0.01 && g.stops.len() == 2, "{s}: {}", g.angle);
+        }
+    }
+    #[test]
+    fn quotes() {
+        let d = crate::html::parse("<q>a</q>", false);
+        let c = Cascade::new(&[(0, &ua())], Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
+        assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }
     #[test]
     fn cascade() {
