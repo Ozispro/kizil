@@ -65,6 +65,8 @@ pub struct Style {
     pub p: [Len; 4],
     pub bw: [f32; 4],
     pub bs: [bool; 4],
+    /// 0 düz, 1 kesikli, 2 noktalı, 3 çift
+    pub bk: [u8; 4],
     pub bc: [Option<Rgba>; 4],
     pub radius: [Len; 4],
     pub inset: [Len; 4],
@@ -116,7 +118,7 @@ impl Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
             visible: true, indent: 0.0, collapse: false, bspace: 0.0, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
-            m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
+            m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), shadow: None, inner: None, opacity: 1.0, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
             shift: None, ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
@@ -182,6 +184,9 @@ fn four<T: Clone>(v: Vec<T>) -> Option<[T; 4]> {
 }
 fn is_style(w: &str) -> bool {
     matches!(w, "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset")
+}
+fn line_kind(w: &str) -> u8 {
+    match w { "dashed" => 1, "dotted" => 2, "double" => 3, _ => 0 }
 }
 fn track(s: &str) -> Option<Track> {
     if let Some(("minmax", a)) = func(s) {
@@ -500,7 +505,7 @@ impl Cascade {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align; "white-space" => white;
                 "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "font" => size, family, weight, italic, lh;
                 "background" => bg, bg_img, grad; "background-color" => bg; "background-image" => bg_img, grad; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
-                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
+                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
                 "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift;
             }
             if k == "all" {
@@ -598,23 +603,23 @@ impl Cascade {
             "top" => l!(s.inset[0]), "right" => l!(s.inset[1]), "bottom" => l!(s.inset[2]), "left" => l!(s.inset[3]),
             "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block" | "border-inline" | "border-inline-start" | "border-inline-end" | "border-block-start" | "border-block-end" => {
                 let which: &[usize] = match k { "border" => &[0, 1, 2, 3], "border-top" | "border-block-start" => &[0], "border-right" | "border-inline-end" => &[1], "border-bottom" | "border-block-end" => &[2], "border-left" | "border-inline-start" => &[3], "border-block" => &[0, 2], _ => &[1, 3] };
-                let (mut w, mut st, mut c) = (3.0, false, None);
+                let (mut w, mut st, mut kd, mut c) = (3.0, false, 0, None);
                 for x in words(v) {
-                    if is_style(x) { st = true } else if matches!(x, "none" | "hidden") { st = false } else if let Some(y) = color(x) { c = Some(y) } else if let Some(y) = px(x) { w = y }
+                    if is_style(x) { (st, kd) = (true, line_kind(x)) } else if matches!(x, "none" | "hidden") { st = false } else if let Some(y) = color(x) { c = Some(y) } else if let Some(y) = px(x) { w = y }
                 }
                 for i in which {
-                    (s.bw[*i], s.bs[*i], s.bc[*i]) = (w.max(0.0), st, c);
+                    (s.bw[*i], s.bs[*i], s.bk[*i], s.bc[*i]) = (w.max(0.0), st, kd, c);
                 }
             }
             "border-width" => if let Some(x) = words(v).into_iter().map(px).collect::<Option<Vec<_>>>().and_then(four) { s.bw = x },
-            "border-style" => if let Some(x) = four(words(v).into_iter().map(is_style).collect()) { s.bs = x },
+            "border-style" => if let Some(x) = four(words(v).into_iter().map(is_style).collect()) { s.bs = x; s.bk = four(words(v).into_iter().map(line_kind).collect()).unwrap_or_default() },
             "border-color" => if let Some(x) = four(words(v).into_iter().map(color).collect()) { s.bc = x },
             "border-radius" => if let Some(x) = words(v.split('/').next().unwrap_or("")).into_iter().map(len).collect::<Option<Vec<_>>>().and_then(four) { s.radius = x },
             "border-top-left-radius" => l!(s.radius[0]), "border-top-right-radius" => l!(s.radius[1]), "border-bottom-right-radius" => l!(s.radius[2]), "border-bottom-left-radius" => l!(s.radius[3]),
             _ if k.starts_with("border-") && k.matches('-').count() == 2 => {
                 let mut p = k.split('-').skip(1);
                 if let (Some(i), Some(w)) = (p.next().and_then(side), p.next()) {
-                    match w { "width" => if let Some(x) = px(v) { s.bw[i] = x.max(0.0) }, "style" => s.bs[i] = is_style(v), "color" => s.bc[i] = color(v), _ => {} }
+                    match w { "width" => if let Some(x) = px(v) { s.bw[i] = x.max(0.0) }, "style" => (s.bs[i], s.bk[i]) = (is_style(v), line_kind(v)), "color" => s.bc[i] = color(v), _ => {} }
                 }
             }
             _ if k.starts_with("margin-") => if let Some(i) = side(&k[7..]) { l!(s.m[i]) },
@@ -892,6 +897,13 @@ mod tests {
         let c = Cascade::new(&[(0, &ua())], Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
+    }
+    #[test]
+    fn border_kinds() {
+        let s = of("<div id=x>", "div{border:2px dashed red;border-left:4px double;border-bottom-style:dotted}", "x");
+        assert_eq!((s.bk, s.bs), ([1, 1, 2, 3], [true; 4]));
+        assert_eq!(of("<div id=x>", "div{border-style:dotted solid}", "x").bk, [2, 0, 2, 0]);
+        assert_eq!(of("<div id=x>", "div{border:1px dashed;border:1px solid}", "x").bk, [0; 4]);
     }
     #[test]
     fn cascade() {
