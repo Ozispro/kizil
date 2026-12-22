@@ -8,13 +8,15 @@ Rust ile yazılmış hafif bir tarayıcı.
 
 | Sürüm | Kimin için | Motor |
 |---|---|---|
+| **Kizil V.0.3.x** ([kaynak: `motor/`](motor)) | Okuma, arama, haber, belge | Kendi motorumuz, sıfırdan Rust |
 | **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Günlük kullanım, YouTube, uygulama siteleri | Windows'ta Chromium (WebView2), macOS'ta WebKit |
 | **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
 
+0.3 deneysel bir motordur; JavaScript çalıştırmaz. İki sürümü yan yana kullanabilirsin, verileri ayrı durur.
 
 ## Hangi dosyayı indireyim?
 
-- **Windows:** `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
+- **Windows:** `Kizil-V.0.3.0-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
 - **macOS:** `-Mac.zip`. Uygulama Apple'a onaylatılmadı; ilk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver.
 - **iPhone / iPad:** `-iOS.ipa` imzasızdır. Windows'ta [Sideloadly](https://sideloadly.io) ile kendi Apple hesabınla kurulur. Ücretsiz hesapta 7 günde bir yenilemek gerekir.
 
@@ -33,6 +35,6 @@ Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bü
 
 Copyright (C) 2026 Ozispro. Kızıl, [GNU Genel Kamu Lisansı sürüm 3](LICENSE) (GPL-3.0) ile lisanslanmış özgür yazılımdır. Kullanabilir, değiştirebilir ve dağıtabilirsin; değiştirdiğin sürümü dağıtırsan kaynak kodunu da aynı lisansla vermen gerekir. Hiçbir garanti verilmez.
 
-Kullanılan kütüphaneler, reklam listeleri ve lisansları: [`masaustu/`](masaustu/UCUNCU-TARAF-LISANSLARI.txt) ve [`ios/`](ios/UCUNCU-TARAF-LISANSLARI.txt) klasörlerinde.
+Kullanılan kütüphaneler, reklam listeleri ve lisansları: [`masaustu/`](masaustu/UCUNCU-TARAF-LISANSLARI.txt), [`motor/`](motor/UCUNCU-TARAF-LISANSLARI.txt) ve [`ios/`](ios/UCUNCU-TARAF-LISANSLARI.txt) klasörlerinde.
 
 Kızıl bağımsız bir projedir. Google, Microsoft, Apple ya da adı geçen başka bir şirketle bağlantısı yoktur; bu adlar sahiplerinin markalarıdır. "Kızıl" adı ve logosu, değiştirilmiş sürümleri resmi sürüm gibi göstermek için kullanılamaz.

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
+//! Programın kendi sayfaları (başlangıç, yer imleri, geçmiş, ayarlar…). Hepsi kendi motorumuzla çizilir.
+use crate::{page::html_escape as e, store::Store, VERSION};
+
+pub const LOGO: &str = include_str!("../assets/logo.svg");
+
+const CSS: &str = "*{box-sizing:border-box}html{background:#0d0d12;color:#ececf2;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5}body{margin:0;min-height:100vh}
+a{color:#ff6b84;text-decoration:none}h1{font-size:26px;font-weight:600;margin:0 0 6px}h2{font-size:16px;margin:26px 0 8px;font-weight:600}.wrap{max-width:860px;margin:0 auto;padding:34px 24px 60px}p{margin:6px 0;color:#a9a9b8}
+.row{display:flex;gap:12px;align-items:center;padding:9px 14px;border-radius:9px;background:#17171f;margin:6px 0;border:1px solid #22222d}.row a.t{flex:1;color:#ececf2;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.row small{color:#77778a;max-width:260px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.x{color:#77778a}input[type=text],select{background:#1b1b25;color:#ececf2;border:1px solid #32323f;border-radius:9px;padding:9px 12px;font-size:15px;font-family:'Segoe UI',system-ui,sans-serif}
+button,.btn{background:#ff3355;color:white;border:0;border-radius:9px;padding:9px 18px;font-size:15px;font-family:'Segoe UI',system-ui,sans-serif;display:inline-block}.btn.g{background:#262632;color:#ececf2}
+label{color:#ececf2}.set{display:flex;align-items:center;gap:14px;padding:12px 16px;background:#17171f;border:1px solid #22222d;border-radius:11px;margin:8px 0}.set div{flex:1}.set p{margin:0;font-size:13px}.set select{width:250px}.set input[type=checkbox]{width:18px;height:18px;background:#1b1b25;border:1px solid #55556a}
+.tag{display:inline-block;background:#2a1119;color:#ff6b84;border-radius:20px;padding:2px 11px;font-size:13px}";
+
+fn shell(title: &str, body: &str) -> String {
+    format!("<!doctype html><html lang=\"tr\"><title>{}</title><style>{CSS}</style><body>{body}", e(title))
+}
+fn host(u: &str) -> String {
+    url::Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
+}
+
+pub fn start(s: &Store) -> String {
+    const C: [&str; 8] = ["#ff3355", "#ff7a2f", "#8b5cf6", "#2f9bff", "#17b890", "#e0457b", "#d9a514", "#5b6bff"];
+    let tiles: String = s.list("marks").iter().take(18).map(|(u, n)| {
+        let h = host(u);
+        let n = if n.is_empty() { &h } else { n };
+        let k = h.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % 8;
+        format!("<a class=\"d\" href=\"{}\"><b style=\"background:{}\">{}</b><span>{}</span></a>", e(u), C[k], e(&h.chars().next().unwrap_or('?').to_uppercase().to_string()), e(n))
+    }).collect();
+    shell("Hızlı erişim", &format!("<style>html{{background:#0d0d12 linear-gradient(180deg,#26101a 0,#0d0d12 420px) no-repeat}}
+.top{{text-align:center;padding:60px 20px 0}}.top svg{{width:92px;height:92px}}.top h1{{font-size:30px;letter-spacing:.5px;margin:10px 0 2px}}
+form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;border:1px solid #34343f;border-radius:26px;padding:5px 5px 5px 8px}}form input{{flex:1;min-width:0;background:none!important;border:0!important}}form button{{border-radius:22px}}
+.g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
+.d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
+.f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
+<div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION} · kendi motoru</span></div><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form><div class=\"g\">{tiles}</div>
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
+}
+
+pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> String {
+    let l = s.list(key);
+    let rows: String = l.iter().take(600).map(|(u, n)| format!("<div class=\"row\"><a class=\"t\" href=\"{0}\">{1}</a><small>{2}</small><a class=\"x\" href=\"kizil:{drop}?u={3}\">Sil</a></div>", e(u), e(if n.is_empty() { u } else { n }), e(&host(u)), url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>())).collect();
+    let clear = if key == "visits" && !l.is_empty() { "<p><a class=\"btn g\" href=\"kizil:gecmisi-sil\">Geçmişi temizle</a></p>" } else { "" };
+    shell(title, &format!("<div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
+}
+
+pub fn downloads(l: &[(String, String, bool)]) -> String {
+    let rows: String = l.iter().enumerate().rev().map(|(i, (n, t, ok))| format!("<div class=\"row\"><a class=\"t\">{}</a><small>{}</small>{}</div>", e(n), e(t), if *ok { format!("<a href=\"kizil:goster?i={i}\">Klasörde göster</a>") } else { String::new() })).collect();
+    shell("İndirilenler", &format!("<div class=\"wrap\"><h1>İndirilenler</h1>{}</div>", if rows.is_empty() { "<p>Bu oturumda dosya indirilmedi.</p>".into() } else { rows }))
+}
+
+pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
+    let opt = |cur: &str, l: &[(&str, &str)]| l.iter().map(|(v, n)| format!("<option value=\"{v}\"{}>{n}</option>", if *v == cur { " selected" } else { "" })).collect::<String>();
+    let chk = |k: &str, d: bool, t: &str, p: &str| format!("<label class=\"set\"><div>{t}<p>{p}</p></div><input type=\"checkbox\" name=\"{k}\"{}></label>", if s.on(k, d) { " checked" } else { "" });
+    shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
+<h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Betiksiz çalışan arama sayfaları</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
+<p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
+<h2>Bu oturum</h2><p>{blocked} reklam ya da izleyici engellendi. {cookies} çerez bellekte; program kapanınca silinir. <a href=\"kizil:cerez-sil\">Şimdi sil</a></p></div>",
+        opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
+        chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
+        chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
+        e(dns),
+        opt(&s.str("dns", "cloudflare"), &[("cloudflare", "Cloudflare"), ("guard", "Cloudflare (zararlı site engelli)"), ("quad9", "Quad9"), ("adguard", "AdGuard (reklam engelli)"), ("google", "Google"), ("system", "Sistem DNS'i (şifresiz)")]),
+        chk("adblock", true, "Reklam ve izleyici engelleyici", "103 bin sunucu ve 13 bin kalıp"),
+        chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
+        chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler kaydedilmez")))
+}
+
+pub fn about() -> String {
+    shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span>
+<p>Bu sürümde Chromium, WebView ya da başka bir tarayıcı motoru yoktur. HTML ve CSS okuyucusu, yerleşim, çizim ve ağ katmanı Rust ile sıfırdan yazıldı.</p>
+<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, motorun kendi kodunda yasaktır.</li><li>JavaScript çalıştırılmaz; tarayıcı saldırılarının büyük bölümü betikle başlar.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez, çerezler diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li><li>İndirmeler sorulmadan başlamaz.</li></ul>
+<h2>Bilmen gerekenler</h2><ul><li>JavaScript olmadığı için YouTube, WhatsApp Web, Instagram, internet bankacılığı gibi uygulama siteleri açılmaz. Onlar için araç çubuğundaki <b>Tam sürümde aç</b> düğmesini kullan.</li><li>Motor çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. İşletim sistemi düzeyinde ayrı bir korumalı alanı (sandbox) yok.</li></ul>
+<h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, tasarım kararları, deneme ve yayın</li><li><b>Claude</b> (Anthropic'in yapay zekâsı): kodun yazımı</li></ul>
+<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>"))
+}
+
+/// GPL-3.0 metni ve kullanılan parçaların lisansları
+pub fn licenses() -> String {
+    let mut t = String::new();
+    let _ = std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&include_bytes!("../assets/lisanslar.gz")[..]), &mut t);
+    shell("Lisanslar", &format!("<div class=\"wrap\"><h1>Lisanslar</h1><pre style=\"white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;color:#c4c4d0\">{}</pre></div>", e(&t)))
+}
+
+pub fn error(url: &str, msg: &str) -> String {
+    let u: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
+    shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:tam?u={u}\">Tam sürümde aç</a></p></div>", e(msg), e(url)))
+}

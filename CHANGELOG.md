@@ -2,6 +2,19 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.3.0
+
+İlk kez kendi motorumuzla. Chromium, WebView2 ve WebKit kullanılmaz.
+
+- HTML ve CSS okuyucusu, yerleşim (blok, flex, grid, tablo, float), çizim ve ağ katmanı Rust ile sıfırdan yazıldı.
+- Tek dosya, 10 MB. Linux testinde başlangıç sayfası 34 MB, uzun bir belge sayfası 45 MB bellek kullandı.
+- Güvenlik: motor kodunda `unsafe` yasak, JavaScript yok, geçersiz sertifika kabul edilmez, üçüncü taraf çerez yok, sayfalar yerel dosyalara ve ev ağına kendiliğinden ulaşamaz, indirme önce sorulur.
+- Sekmeler, yer imleri, geçmiş, sayfada bulma, yakınlaştırma, form, metin seçme ve kopyalama, yumuşak kaydırma.
+- Şifreli DNS ve 103 bin sunuculu reklam engelleyici.
+- "Tam sürümde aç": JavaScript isteyen siteyi Kizil V.0.2.x ya da varsayılan tarayıcıda açar.
+- Eksikler: JavaScript, video, web yazı tipleri, dosya yükleme, uzantılar.
+- Lisans: GPL-3.0. Kullanılan parçaların lisansları Hakkında > Lisans metinleri sayfasında.
+
 ## Kizil V.0.2.3
 
 - Yeni logo.
