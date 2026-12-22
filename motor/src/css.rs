@@ -593,11 +593,18 @@ impl Compound {
                 Pseudo::Is(l) => l.iter().any(|s| s.matches(d, n)),
                 Pseudo::Has(l) => {
                     let (mut found, mut left) = (false, 400);
-                    d.walk(n, &mut |d, x| {
+                    let mut look = |at: Id| d.walk(at, &mut |d, x| {
                         left -= 1;
-                        found |= x != n && d.is_elem(x) && l.iter().any(|s| s.matches(d, x));
+                        found |= x != n && d.is_elem(x) && l.iter().any(|s| s.matches_from(d, x, n));
                         !found && left > 0
                     });
+                    look(n);
+                    // `:has(+ p)` ve `:has(~ p)` sonraki kardeşlere bakar
+                    if l.iter().any(|s| matches!(s.parts.last(), Some((_, '+' | '~')))) {
+                        if let Some(p) = d.nodes[n].parent {
+                            d.elem_kids(p).skip_while(|k| *k != n).skip(1).for_each(look);
+                        }
+                    }
                     found
                 }
             })
@@ -606,10 +613,13 @@ impl Compound {
 
 impl Selector {
     pub fn matches(&self, d: &Dom, n: Id) -> bool {
-        self.parts[0].0.matches(d, n) && self.rest(d, n, 0)
+        self.parts[0].0.matches(d, n) && self.rest(d, n, 0, None)
     }
-    fn rest(&self, d: &Dom, n: Id, i: usize) -> bool {
-        let Some((next, _)) = self.parts.get(i + 1) else { return true };
+    /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
+    fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {
+        self.parts[0].0.matches(d, n) && self.rest(d, n, 0, Some(from))
+    }
+    fn rest(&self, d: &Dom, n: Id, i: usize, from: Option<Id>) -> bool {
         let prev = |n: Id| -> Option<Id> {
             let p = d.nodes[n].parent?;
             let mut last = None;
@@ -621,13 +631,22 @@ impl Selector {
             }
             None
         };
+        let Some((next, _)) = self.parts.get(i + 1) else {
+            let Some(from) = from else { return true };
+            return match self.parts[i].1 {
+                '>' => d.nodes[n].parent == Some(from),
+                '+' => prev(n) == Some(from),
+                '~' => n != from && d.nodes[n].parent.is_some_and(|p| d.elem_kids(p).skip_while(|k| *k != from).any(|k| k == n)),
+                _ => d.nodes[n].parent.and_then(|p| d.up(p, |_, x| x == from)).is_some(),
+            };
+        };
         match self.parts[i].1 {
-            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && next.matches(d, p) && self.rest(d, p, i + 1)),
-            '+' => prev(n).is_some_and(|p| next.matches(d, p) && self.rest(d, p, i + 1)),
+            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && next.matches(d, p) && self.rest(d, p, i + 1, from)),
+            '+' => prev(n).is_some_and(|p| next.matches(d, p) && self.rest(d, p, i + 1, from)),
             '~' => {
                 let mut p = prev(n);
                 while let Some(x) = p {
-                    if next.matches(d, x) && self.rest(d, x, i + 1) {
+                    if next.matches(d, x) && self.rest(d, x, i + 1, from) {
                         return true;
                     }
                     p = prev(x);
@@ -637,7 +656,7 @@ impl Selector {
             _ => {
                 let mut p = d.nodes[n].parent;
                 while let Some(x) = p.filter(|x| d.is_elem(*x)) {
-                    if next.matches(d, x) && self.rest(d, x, i + 1) {
+                    if next.matches(d, x) && self.rest(d, x, i + 1, from) {
                         return true;
                     }
                     p = d.nodes[x].parent;
@@ -954,7 +973,7 @@ mod tests {
             let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
             (0..d.nodes.len()).filter(|n| d.is_elem(*n) && l.iter().any(|x| x.matches(&d, *n))).count()
         };
-        for (s, n) in [("p", 3), ("div p", 2), ("div > p.k", 1), ("#a.x.y li:nth-child(odd)", 2), ("p + p", 1), ("p ~ ul", 1), ("li:not(:first-child)", 2), ("[title*='Dünya']", 1), ("[title^=mer i]", 1), (":is(.k, li:last-child)", 2), ("p, li", 6), ("div:has(li)", 1), ("li:hover", 0), ("*:root", 1), ("li:nth-last-child(-n+2)", 2)] {
+        for (s, n) in [("p", 3), ("div p", 2), ("div > p.k", 1), ("#a.x.y li:nth-child(odd)", 2), ("p + p", 1), ("p ~ ul", 1), ("li:not(:first-child)", 2), ("[title*='Dünya']", 1), ("[title^=mer i]", 1), (":is(.k, li:last-child)", 2), ("p, li", 6), ("div:has(li)", 1), ("li:hover", 0), ("div:has(> li)", 0), ("ul:has(> li)", 1), ("p:has(+ p)", 1), ("p:has(+ ul)", 1), ("p:has(~ ul)", 2), ("ul:has(+ p)", 0), ("ul:has(div li)", 0), ("div:has(ul > li)", 1), ("*:root", 1), ("li:nth-last-child(-n+2)", 2)] {
             assert_eq!(count(s), n, "{s}");
         }
         assert!(selectors("a:bilinmeyen", 0).is_none() && selectors("> a", 0).is_none() && selectors("a >", 0).is_none());
