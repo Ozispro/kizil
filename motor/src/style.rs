@@ -20,7 +20,7 @@ pub enum VAlign { Base, Top, Middle, Bottom, Sub, Super, Shift(Len) }
 #[derive(Debug, Clone, PartialEq)]
 pub enum LineH { Normal, Num(f32), Px(f32) }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Grad { pub angle: f32, pub stops: Vec<(Rgba, Option<Len>)>, pub radial: bool }
+pub struct Grad { pub angle: f32, pub stops: Vec<(Rgba, Option<Len>)>, pub radial: bool, pub conic: bool, pub repeat: bool }
 #[derive(Debug, Clone, PartialEq)]
 pub enum BgSize { Auto, Cover, Contain, Fixed(Len, Len) }
 #[derive(Debug, Clone, PartialEq)]
@@ -245,13 +245,18 @@ fn angle(s: &str) -> Option<f32> {
 fn gradient(s: &str) -> Option<Grad> {
     let (f, a) = func(s)?;
     let radial = f.contains("radial");
-    if !(radial || f.contains("linear")) {
+    let conic = f.contains("conic");
+    if !(radial || conic || f.contains("linear")) {
         return None;
     }
     let p = commas(a);
-    let mut g = Grad { angle: 180.0, stops: vec![], radial };
+    let mut g = Grad { angle: if conic { 0.0 } else { 180.0 }, stops: vec![], radial, conic, repeat: f.contains("repeating") };
     for (i, x) in p.iter().enumerate() {
         let w = words(x);
+        if i == 0 && conic && matches!(w.first(), Some(&("from" | "at"))) {
+            g.angle = w.iter().position(|x| *x == "from").and_then(|i| angle(w.get(i + 1)?)).unwrap_or(0.0);
+            continue;
+        }
         if i == 0 {
             if let Some(d) = w.first().and_then(|x| angle(x)) {
                 g.angle = d;
@@ -273,7 +278,12 @@ fn gradient(s: &str) -> Option<Grad> {
             }
         }
         if let Some(c) = w.first().and_then(|c| color(c)) {
-            g.stops.push((c, w.get(1).and_then(|l| len(l))));
+            // Bir renk iki konum alabilir: `red 0 25%`
+            let at: Vec<Len> = w.iter().skip(1).filter_map(|l| if conic { angle(l).map(|a| Len::Pct(a / 3.6)).or_else(|| len(l)) } else { len(l) }).take(2).collect();
+            if at.is_empty() {
+                g.stops.push((c, None));
+            }
+            g.stops.extend(at.into_iter().map(|l| (c, Some(l))));
         }
     }
     (g.stops.len() > 1).then_some(g)
@@ -890,6 +900,14 @@ mod tests {
             let g = gradient(&format!("linear-gradient({s}, red, blue)")).unwrap();
             assert!((g.angle - a).abs() < 0.01 && g.stops.len() == 2, "{s}: {}", g.angle);
         }
+    }
+    #[test]
+    fn gradient_stops() {
+        let g = gradient("repeating-linear-gradient(45deg, red 0 10px, blue 10px 20px)").unwrap();
+        assert_eq!((g.repeat, g.stops.len(), g.stops[1].1.clone()), (true, 4, Some(Len::Px(10.0))));
+        let g = gradient("conic-gradient(from 90deg at 50% 50%, red 0 90deg, blue 50%)").unwrap();
+        assert_eq!((g.conic, g.angle, g.stops.len(), g.stops[1].1.clone()), (true, 90.0, 3, Some(Len::Pct(25.0))));
+        assert_eq!(gradient("linear-gradient(red, blue)").unwrap().stops[0].1, None);
     }
     #[test]
     fn quotes() {
