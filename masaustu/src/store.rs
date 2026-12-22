@@ -50,6 +50,7 @@ pub struct Settings {
     /// KB/sn (0 = kapalı)
     pub net_limit: u32,
     pub proxy: String,
+    pub relay_port: u16,
     /// "system", hazır sunucu kimliği ya da https:// ile başlayan DoH adresi
     pub dns: String,
     /// Bağlantılardaki utm_*, fbclid gibi takip parametrelerini temizle
@@ -100,6 +101,7 @@ impl Default for Settings {
             cpu_limit: 0,
             net_limit: 0,
             proxy: String::new(),
+            relay_port: 0,
             dns: "auto".into(),
             clean_links: true,
             notes: String::new(),

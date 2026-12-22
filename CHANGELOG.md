@@ -2,6 +2,10 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.2.2
+
+- "0x8007139F: Grup veya kaynak istenen işlemi gerçekleştirmek için doğru durumda değil" hatasıyla açılmama sorunu giderildi. Önceki açılıştan kalan süreçler temizleniyor.
+
 ## Kizil V.0.2.1
 
 - Yeni sekmede eski sayfanın adresi görünmüyor.

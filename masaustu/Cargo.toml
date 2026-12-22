@@ -1,6 +1,6 @@
 [package]
 name = "kizil"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.92"
 description = "Rust ile yazılmış, hafif, Chromium (WebView2) tabanlı tarayıcı"
@@ -19,7 +19,7 @@ muda = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_JobObjects", "Win32_Security", "Win32_System_RestartManager", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 opt-level = "s"

@@ -506,8 +506,10 @@ async fn relay(mut c: TcpStream, ips: R<Vec<IpAddr>>, port: u16) -> R<()> {
 }
 
 /// Tek iş parçacıklı aktarıcıyı başlatır, dinlediği portu döndürür.
-pub fn start(dns: Arc<Dns>, auto: bool) -> io::Result<u16> {
-    let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+/// `prefer`: önceki açılışta kullanılan kapı. Numara değişirse WebView2 arkada kalan süreciyle uyuşmaz.
+pub fn start(dns: Arc<Dns>, auto: bool, prefer: u16) -> io::Result<u16> {
+    let bind = |p| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, p));
+    let l = bind(prefer).or_else(|_| bind(0))?;
     l.set_nonblocking(true)?;
     let port = l.local_addr()?.port();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -628,7 +630,7 @@ mod tests {
 
         let dns = Dns::with_roots("system", roots);
         *dns.server.write().unwrap() = Some(Server { host: "dns.test".into(), path: "/dns-query".into(), ips: vec![ip] });
-        let port = start(dns.clone(), false).unwrap();
+        let port = start(dns.clone(), false, 0).unwrap();
         let get = |name: &str| {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             s.write_all(&[5, 1, 0]).unwrap();

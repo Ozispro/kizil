@@ -193,7 +193,7 @@ struct App {
     #[cfg(windows)]
     job: Option<win::Job>,
     dns: std::sync::Arc<net::Dns>,
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     relay: Option<u16>,
     /// Yan yana gösterilen iki sekme
     split: Option<(u32, u32)>,
@@ -340,7 +340,23 @@ impl App {
 
     // ---- webview oluşturma ----
 
+    /// Yerleşik DNS aktarıcısını bir kez başlatır; kapı numarası açılışlar arasında aynı kalır.
+    #[cfg(not(target_os = "macos"))]
+    fn relay_port(&mut self) -> u16 {
+        if self.relay.is_none() {
+            let p = net::start(self.dns.clone(), self.set.dns == "auto", self.set.relay_port).unwrap_or(0);
+            self.relay = Some(p);
+            if p != 0 && p != self.set.relay_port {
+                self.set.relay_port = p;
+                self.store.save("settings.json", &self.set);
+            }
+        }
+        self.relay.unwrap_or(0)
+    }
+
     fn build_ui(&mut self) -> wry::Result<()> {
+        #[cfg(windows)]
+        let port = if self.set.dns != "system" && self.set.proxy.trim().is_empty() { self.relay_port() } else { 0 };
         let (px, dir) = (self.px.clone(), self.ctx_app.clone());
         let icons = rusqlite::Connection::open_with_flags(dir.join("history.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok().map(std::sync::Mutex::new);
         let b = WebViewBuilder::new_with_web_context(&mut self.ctx)
@@ -383,7 +399,7 @@ impl App {
                 args += &format!(" --proxy-server={p}");
             } else if self.set.dns != "system" {
                 // Kullanıcının kendi vekili yoksa bağlantılar yerleşik DNS'ten geçer
-                if let Ok(port) = net::start(self.dns.clone(), self.set.dns == "auto") {
+                if port != 0 {
                     args += &format!(" --proxy-server=socks5://127.0.0.1:{port}");
                 }
             }
@@ -402,7 +418,7 @@ impl App {
         #[cfg(windows)]
         let env = self.ui.as_ref().map(|u| wry::WebViewExtWindows::environment(u));
         #[cfg(target_os = "linux")]
-        let port = *self.relay.get_or_insert_with(|| net::start(self.dns.clone(), self.set.dns == "auto").unwrap_or(0));
+        let port = self.relay_port();
         let b = WebViewBuilder::new_with_web_context(&mut self.ctx)
             .with_incognito(private)
             .with_visible(false)
@@ -2209,12 +2225,26 @@ fn main() {
         #[cfg(windows)]
         job,
         dns: net::Dns::new(&dns_id),
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         relay: None,
         split: None,
         quit: false,
     };
-    if let Err(e) = app.build_ui() {
+    let mut opened = app.build_ui();
+    // Önceki açılıştan kalan WebView2 süreçleri profili başka ayarlarla tutuyor olabilir (0x8007139F):
+    // önce kendiliğinden kapanmasını bekle, olmazsa yalnızca bu profilin süreçlerini kapat.
+    #[cfg(windows)]
+    for n in 0..12 {
+        if opened.is_ok() {
+            break;
+        }
+        if n == 3 || n == 7 {
+            win::end_stale(&app.store.dir.join("profile").join("EBWebView"));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        opened = app.build_ui();
+    }
+    if let Err(e) = opened.as_mut() {
         fatal(&format!("Chromium motoru (WebView2) başlatılamadı: {e}\n\nMicrosoft Edge WebView2 Runtime kurulu olmalı."));
     }
     #[cfg(windows)]
@@ -2285,6 +2315,7 @@ fn main() {
             app.store.save("settings.json", &app.set);
             app.tabs.clear();
             app.panels.clear();
+            app.ui = None;
             *flow = ControlFlow::Exit;
         }
     });
