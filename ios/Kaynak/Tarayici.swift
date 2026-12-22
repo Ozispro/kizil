@@ -1,0 +1,675 @@
+import UIKit
+import WebKit
+
+final class Tab {
+    var title: String
+    var url: URL?
+    let isPrivate: Bool
+    var web: WKWebView?
+    var seen = Date()
+    var watch: [NSKeyValueObservation] = []
+    /// https denemesi başarısız olursa dönülecek http adresi
+    var plain: URL?
+
+    init(_ title: String, _ url: URL?, _ isPrivate: Bool) {
+        self.title = title
+        self.url = url
+        self.isPrivate = isPrivate
+    }
+}
+
+typealias Secim = (String, UIAlertAction.Style, () -> Void)
+
+final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
+    private let store = Store.shared
+    private var tabs: [Tab] = []
+    private var current = 0
+    private var httpOK = Set<String>()
+    private let privateStore = WKWebsiteDataStore.nonPersistent()
+
+    private let top = UIView(), field = UITextField(), box = UIView(), bottom = UIView(), progress = UIView()
+    private let count = UILabel(), toast = UILabel()
+    private var progressWidth: NSLayoutConstraint!
+    private var back: Dugme!, forward: Dugme!, reload: Dugme!, shield: Dugme!
+    private var start: UICollectionView!
+    private let hints = UITableView()
+    private var found: [Site] = []
+
+    private var aktif: Tab { return tabs[current] }
+    override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
+
+    // MARK: Kurulum
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Renk.bar
+        tabs = store.s.tabs.map { Tab($0.title, URL(string: $0.url), false) }
+        if tabs.isEmpty { tabs = [Tab("Hızlı erişim", nil, false)] }
+        current = min(max(0, store.s.active), tabs.count - 1)
+        build()
+        Engelleyici.shared.ready = { [weak self] in self?.applyBlocker() }
+        show(current, animated: false)
+    }
+
+    private func pin(_ v: UIView, _ c: [NSLayoutConstraint]) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate(c)
+    }
+
+    private func build() {
+        let g = view.safeAreaLayoutGuide
+        [box, top, bottom, progress, hints, toast].forEach { view.addSubview($0) }
+        box.backgroundColor = Renk.arka
+        box.clipsToBounds = true
+        top.backgroundColor = Renk.bar
+        bottom.backgroundColor = Renk.bar
+        progress.backgroundColor = Renk.kizil
+        pin(top, [top.topAnchor.constraint(equalTo: g.topAnchor), top.leadingAnchor.constraint(equalTo: g.leadingAnchor), top.trailingAnchor.constraint(equalTo: g.trailingAnchor), top.heightAnchor.constraint(equalToConstant: 50)])
+        pin(bottom, [bottom.bottomAnchor.constraint(equalTo: g.bottomAnchor), bottom.leadingAnchor.constraint(equalTo: g.leadingAnchor), bottom.trailingAnchor.constraint(equalTo: g.trailingAnchor), bottom.heightAnchor.constraint(equalToConstant: 48)])
+        pin(box, [box.topAnchor.constraint(equalTo: top.bottomAnchor), box.bottomAnchor.constraint(equalTo: bottom.topAnchor), box.leadingAnchor.constraint(equalTo: view.leadingAnchor), box.trailingAnchor.constraint(equalTo: view.trailingAnchor)])
+        progressWidth = progress.widthAnchor.constraint(equalToConstant: 0)
+        pin(progress, [progress.bottomAnchor.constraint(equalTo: top.bottomAnchor), progress.leadingAnchor.constraint(equalTo: view.leadingAnchor), progress.heightAnchor.constraint(equalToConstant: 2), progressWidth])
+
+        // Adres çubuğu
+        field.delegate = self
+        field.backgroundColor = Renk.arka
+        field.textColor = Renk.yazi
+        field.attributedPlaceholder = NSAttributedString(string: "Ara veya adres yaz", attributes: [.foregroundColor: Renk.soluk])
+        field.font = .systemFont(ofSize: 16)
+        field.layer.cornerRadius = 12
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        field.leftViewMode = .always
+        field.clearButtonMode = .whileEditing
+        field.keyboardType = .webSearch
+        field.keyboardAppearance = .dark
+        field.returnKeyType = .go
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.addTarget(self, action: #selector(typed), for: .editingChanged)
+        shield = Dugme(.kalkan, "Reklam engelleyici") { [weak self] in self?.toggleSite() }
+        reload = Dugme(.yenile, "Yenile") { [weak self] in
+            guard let w = self?.aktif.web else { return }
+            if w.isLoading { w.stopLoading() } else { w.reload() }
+        }
+        [field, shield, reload].forEach { top.addSubview($0) }
+        pin(field, [field.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 10), field.centerYAnchor.constraint(equalTo: top.centerYAnchor), field.heightAnchor.constraint(equalToConstant: 38), field.trailingAnchor.constraint(equalTo: shield.leadingAnchor, constant: -4)])
+        pin(shield, [shield.trailingAnchor.constraint(equalTo: reload.leadingAnchor), shield.centerYAnchor.constraint(equalTo: top.centerYAnchor), shield.widthAnchor.constraint(equalToConstant: 40), shield.heightAnchor.constraint(equalToConstant: 44)])
+        pin(reload, [reload.trailingAnchor.constraint(equalTo: top.trailingAnchor, constant: -4), reload.centerYAnchor.constraint(equalTo: top.centerYAnchor), reload.widthAnchor.constraint(equalToConstant: 40), reload.heightAnchor.constraint(equalToConstant: 44)])
+
+        // Alt çubuk
+        back = Dugme(.geri, "Geri") { [weak self] in _ = self?.aktif.web?.goBack() }
+        forward = Dugme(.ileri, "İleri") { [weak self] in _ = self?.aktif.web?.goForward() }
+        let plus = Dugme(.arti, "Yeni sekme") { [weak self] in
+            self?.newTab(nil)
+            self?.field.becomeFirstResponder()
+        }
+        let all = Dugme(.sekmeler, "Sekmeler") { [weak self] in self?.showTabs() }
+        let menu = Dugme(.menu, "Menü") { [weak self] in self?.showMenu() }
+        count.font = .systemFont(ofSize: 10, weight: .bold)
+        count.textColor = Renk.yazi
+        count.textAlignment = .center
+        all.addSubview(count)
+        pin(count, [count.centerXAnchor.constraint(equalTo: all.centerXAnchor), count.centerYAnchor.constraint(equalTo: all.centerYAnchor)])
+        let row = UIStackView(arrangedSubviews: [back, forward, plus, all, menu])
+        row.distribution = .fillEqually
+        bottom.addSubview(row)
+        pin(row, [row.leadingAnchor.constraint(equalTo: bottom.leadingAnchor), row.trailingAnchor.constraint(equalTo: bottom.trailingAnchor), row.topAnchor.constraint(equalTo: bottom.topAnchor), row.bottomAnchor.constraint(equalTo: bottom.bottomAnchor)])
+
+        // Hızlı erişim
+        let flow = UICollectionViewFlowLayout()
+        flow.itemSize = CGSize(width: 78, height: 88)
+        flow.minimumLineSpacing = 18
+        flow.sectionInset = UIEdgeInsets(top: 36, left: 18, bottom: 20, right: 18)
+        start = UICollectionView(frame: box.bounds, collectionViewLayout: flow)
+        start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        start.backgroundColor = Renk.arka
+        start.alwaysBounceVertical = true
+        start.keyboardDismissMode = .onDrag
+        start.dataSource = self
+        start.delegate = self
+        start.register(Kutucuk.self, forCellWithReuseIdentifier: "k")
+        start.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(holdTile(_:))))
+        box.addSubview(start)
+
+        // Öneriler
+        hints.isHidden = true
+        hints.backgroundColor = Renk.bar
+        hints.separatorColor = Renk.cizgi
+        hints.dataSource = self
+        hints.delegate = self
+        hints.tableFooterView = UIView()
+        hints.keyboardDismissMode = .onDrag
+        pin(hints, [hints.topAnchor.constraint(equalTo: top.bottomAnchor), hints.leadingAnchor.constraint(equalTo: view.leadingAnchor), hints.trailingAnchor.constraint(equalTo: view.trailingAnchor), hints.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
+
+        toast.alpha = 0
+        toast.backgroundColor = Renk.kizil
+        toast.textColor = .white
+        toast.font = .systemFont(ofSize: 14, weight: .medium)
+        toast.textAlignment = .center
+        toast.numberOfLines = 0
+        toast.layer.cornerRadius = 12
+        toast.clipsToBounds = true
+        pin(toast, [toast.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -12), toast.centerXAnchor.constraint(equalTo: view.centerXAnchor), toast.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -40), toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
+    }
+
+    private func say(_ t: String) {
+        toast.text = t
+        toast.transform = CGAffineTransform(translationX: 0, y: 16)
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [], animations: {
+            self.toast.alpha = 1
+            self.toast.transform = .identity
+        })
+        UIView.animate(withDuration: 0.3, delay: 2.8, options: [], animations: { self.toast.alpha = 0 })
+    }
+
+    // MARK: Sekmeler
+
+    private func makeWeb(_ t: Tab) -> WKWebView {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = t.isPrivate ? privateStore : .default()
+        c.allowsInlineMediaPlayback = true
+        c.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if store.s.block {
+            c.userContentController.addUserScript(WKUserScript(source: Engelleyici.youtube, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        let w = WKWebView(frame: box.bounds, configuration: c)
+        w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        w.backgroundColor = Renk.arka
+        w.allowsBackForwardNavigationGestures = true
+        w.allowsLinkPreview = true
+        if store.s.desktop {
+            w.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        }
+        // Temsilciler KVC ile bağlanır: yöntem imzaları Xcode sürümleri arasında değiştiği için
+        // Swift protokolü yerine Objective-C adları kullanılır (dosyanın sonundaki bölüm).
+        w.setValue(self, forKey: "navigationDelegate")
+        w.setValue(self, forKey: "UIDelegate")
+        let r = UIRefreshControl()
+        r.tintColor = Renk.kizil
+        r.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
+        w.scrollView.refreshControl = r
+        t.watch = [
+            w.observe(\.estimatedProgress) { [weak self] _, _ in self?.sync() },
+            w.observe(\.canGoBack) { [weak self] _, _ in self?.sync() },
+            w.observe(\.canGoForward) { [weak self] _, _ in self?.sync() },
+            w.observe(\.title) { [weak self, weak t] v, _ in
+                if let s = v.title, !s.isEmpty { t?.title = s }
+                self?.sync()
+            },
+            w.observe(\.url) { [weak self, weak t] v, _ in
+                if let u = v.url, u.scheme == "http" || u.scheme == "https" { t?.url = u }
+                self?.applyBlocker()
+                self?.sync()
+            },
+        ]
+        return w
+    }
+
+    private func show(_ i: Int, animated: Bool = true) {
+        tabs[current].seen = Date()
+        current = min(max(0, i), tabs.count - 1)
+        let t = aktif
+        t.seen = Date()
+        var target: UIView = start
+        if let u = t.url {
+            if t.web == nil {
+                let w = makeWeb(t)
+                t.web = w
+                applyBlocker()
+                w.load(URLRequest(url: u))
+            }
+            target = t.web!
+        } else {
+            start.reloadData()
+        }
+        target.frame = box.bounds
+        for v in box.subviews where v !== target && v !== start { v.removeFromSuperview() }
+        start.isHidden = target !== start
+        if target !== start { box.addSubview(target) }
+        if animated {
+            target.alpha = 0
+            target.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                target.alpha = 1
+                target.transform = .identity
+            })
+        }
+        trim(keep: 2)
+        sync()
+        saveTabs()
+    }
+
+    /// Arka planda en çok `keep` sekme bellekte kalır; ötekiler tıklanınca yeniden yüklenir.
+    func trim(keep: Int) {
+        if tabs.isEmpty { return }
+        let live = tabs.enumerated().filter { $0.offset != current && $0.element.web != nil }.map { $0.element }.sorted { $0.seen > $1.seen }
+        for t in live.dropFirst(keep) {
+            t.watch = []
+            t.web?.stopLoading()
+            t.web?.removeFromSuperview()
+            t.web = nil
+        }
+    }
+
+    func newTab(_ url: URL?, isPrivate: Bool = false) {
+        loadViewIfNeeded()
+        let i = min(current + 1, tabs.count)
+        tabs.insert(Tab(url?.host ?? (isPrivate ? "Gizli sekme" : "Hızlı erişim"), url, isPrivate), at: i)
+        show(i)
+    }
+
+    private func close(_ i: Int) {
+        guard tabs.indices.contains(i) else { return }
+        tabs[i].watch = []
+        tabs[i].web?.removeFromSuperview()
+        tabs.remove(at: i)
+        if tabs.isEmpty { tabs = [Tab("Hızlı erişim", nil, false)] }
+        if i < current || current >= tabs.count { current = max(0, current - 1) }
+        show(current)
+    }
+
+    private func saveTabs() {
+        let keep = tabs.filter { !$0.isPrivate }
+        store.s.tabs = keep.map { SavedTab(title: $0.title, url: $0.url?.absoluteString ?? "") }
+        store.s.active = keep.firstIndex { $0 === aktif } ?? 0
+        store.save()
+    }
+
+    private func go(_ url: URL) {
+        let t = aktif
+        t.url = url
+        if let w = t.web { w.load(URLRequest(url: url)) }
+        show(current, animated: t.web == nil)
+    }
+
+    /// Arayüzü etkin sekmeyle eşitler
+    private func sync() {
+        let t = aktif, w = t.web, p = CGFloat(w?.estimatedProgress ?? 0)
+        back.isEnabled = w?.canGoBack ?? false
+        forward.isEnabled = w?.canGoForward ?? false
+        reload.isEnabled = w != nil
+        reload.setImage((w?.isLoading ?? false ? Simge.kapat : Simge.yenile).image, for: .normal)
+        count.text = String(tabs.count)
+        shield.isHidden = t.url == nil || !store.s.block
+        shield.tintColor = store.s.off.contains(Address.host(t.url)) ? Renk.soluk : Renk.kizil
+        top.backgroundColor = t.isPrivate ? Renk.hex(0x2A2145) : Renk.bar
+        if !field.isFirstResponder { field.text = t.url.map { Address.host($0) } }
+        let busy = w?.isLoading ?? false
+        progressWidth.constant = busy ? max(0.08, p) * view.bounds.width : view.bounds.width
+        UIView.animate(withDuration: 0.25, animations: {
+            self.view.layoutIfNeeded()
+            self.progress.alpha = busy ? 1 : 0
+        }, completion: { _ in
+            if !(self.aktif.web?.isLoading ?? false) { self.progressWidth.constant = 0 }
+        })
+    }
+
+    // MARK: Reklam engelleyici
+
+    private func applyBlocker() {
+        for t in tabs {
+            guard let c = t.web?.configuration.userContentController else { continue }
+            c.removeAllContentRuleLists()
+            if store.s.block, !store.s.off.contains(Address.host(t.url)), let l = Engelleyici.shared.list { c.add(l) }
+        }
+    }
+
+    private func toggleSite() {
+        let h = Address.host(aktif.url)
+        if h.isEmpty { return }
+        if let i = store.s.off.firstIndex(of: h) {
+            store.s.off.remove(at: i)
+            say("Reklam engelleme bu sitede açıldı")
+        } else {
+            store.s.off.append(h)
+            say("Reklam engelleme bu sitede kapatıldı")
+        }
+        store.save()
+        applyBlocker()
+        aktif.web?.reload()
+        sync()
+    }
+
+    // MARK: Menüler
+
+    private func sheet(_ title: String?, _ message: String?, _ items: [Secim]) {
+        let a = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
+        for (t, s, f) in items { a.addAction(UIAlertAction(title: t, style: s) { _ in f() }) }
+        a.addAction(UIAlertAction(title: "Vazgeç", style: .cancel))
+        // iPad'de açılır menünün bir dayanağı olmalı
+        a.popoverPresentationController?.sourceView = bottom
+        a.popoverPresentationController?.sourceRect = CGRect(x: bottom.bounds.width - 60, y: 0, width: 50, height: 10)
+        present(a, animated: true)
+    }
+
+    private func list(_ title: String, _ make: (Liste) -> Void) {
+        let l = Liste()
+        l.title = title
+        make(l)
+        present(UINavigationController(rootViewController: l), animated: true)
+    }
+
+    private func showTabs() {
+        list("Sekmeler") { l in
+            l.rows = { self.tabs.enumerated().map { Liste.Satir(title: ($0.element.isPrivate ? "Gizli: " : "") + $0.element.title, detail: Address.host($0.element.url), on: $0.offset == self.current) } }
+            l.pick = { self.show($0) }
+            l.remove = { self.close($0) }
+        }
+    }
+
+    private func showMenu() {
+        let page = aktif.url
+        var items: [Secim] = [("Yeni gizli sekme", .default, { self.newTab(nil, isPrivate: true) })]
+        if let u = page {
+            items.append(("Hızlı erişime ekle", .default, {
+                self.store.s.marks.append(Site(title: self.aktif.title, url: u.absoluteString))
+                self.store.save()
+                self.say("Eklendi")
+            }))
+            items.append(("Paylaş", .default, { self.share([u]) }))
+            items.append(("Türkçeye çevir (Google)", .default, {
+                var c = URLComponents(string: "https://translate.google.com/translate")!
+                c.queryItems = [URLQueryItem(name: "sl", value: "auto"), URLQueryItem(name: "tl", value: "tr"), URLQueryItem(name: "u", value: u.absoluteString)]
+                if let t = c.url { self.newTab(t) }
+            }))
+            items.append((store.s.desktop ? "Mobil siteye dön" : "Masaüstü sitesini iste", .default, {
+                self.store.s.desktop = !self.store.s.desktop
+                self.store.save()
+                self.aktif.watch = []
+                self.aktif.web?.removeFromSuperview()
+                self.aktif.web = nil
+                self.show(self.current)
+            }))
+            items.append(("Hızlı erişime dön", .default, { self.newTab(nil) }))
+        }
+        items.append(("Geçmiş", .default, { self.showHistory() }))
+        items.append(("Ayarlar", .default, { self.showSettings() }))
+        sheet(nil, nil, items)
+    }
+
+    private func showHistory() {
+        list("Geçmiş") { l in
+            l.bos = "Geçmiş boş."
+            l.rows = { self.store.s.history.map { Liste.Satir(title: $0.title, detail: $0.url) } }
+            l.pick = { i in if let u = URL(string: self.store.s.history[i].url) { self.newTab(u) } }
+            l.remove = { i in
+                self.store.s.history.remove(at: i)
+                self.store.save()
+            }
+        }
+    }
+
+    private func showSettings() {
+        let s = store.s
+        var l: [Secim] = []
+        l.append(("Arama motoru: " + s.engine, .default, { self.pickEngine() }))
+        l.append((s.block ? "Reklam engelleyiciyi kapat" : "Reklam engelleyiciyi aç", .default, {
+            self.store.s.block = !s.block
+            self.store.save()
+            self.applyBlocker()
+            self.aktif.web?.reload()
+            self.sync()
+        }))
+        l.append((s.httpsFirst ? "Önce şifreli bağlantı: açık" : "Önce şifreli bağlantı: kapalı", .default, {
+            self.store.s.httpsFirst = !s.httpsFirst
+            self.store.save()
+        }))
+        l.append(("Bilgisayardaki Kızıl'dan yer imi al", .default, {
+            let p = UIDocumentPickerViewController(documentTypes: ["public.json", "public.data"], in: .import)
+            p.delegate = self
+            self.present(p, animated: true)
+        }))
+        l.append(("Geçmişi ve site verilerini sil", .destructive, {
+            self.store.s.history = []
+            self.store.save()
+            WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: Date(timeIntervalSince1970: 0)) { self.say("Silindi") }
+        }))
+        let state: String = s.block ? Engelleyici.shared.durum : "Kapalı"
+        sheet("Ayarlar", "Reklam engelleyici: " + state, l)
+    }
+
+    private func pickEngine() {
+        var l: [Secim] = []
+        for e in Address.engines {
+            l.append((e.0, .default, {
+                self.store.s.engine = e.0
+                self.store.save()
+            }))
+        }
+        sheet("Arama motoru", nil, l)
+    }
+
+    private func share(_ what: [Any]) {
+        let a = UIActivityViewController(activityItems: what, applicationActivities: nil)
+        a.popoverPresentationController?.sourceView = bottom
+        a.popoverPresentationController?.sourceRect = bottom.bounds
+        present(a, animated: true)
+    }
+
+    /// Masaüstündeki bookmarks.json: hızlı erişim ve yer imleri
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let u = urls.first, let d = try? Data(contentsOf: u), let root = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return say("Dosya okunamadı") }
+        var n = 0
+        func walk(_ v: Any?) {
+            for x in v as? [[String: Any]] ?? [] {
+                if let a = x["url"] as? String, a.hasPrefix("http"), !store.s.marks.contains(where: { $0.url == a }) {
+                    store.s.marks.append(Site(title: x["name"] as? String ?? a, url: a))
+                    n += 1
+                }
+                walk(x["children"])
+            }
+        }
+        walk(root["dial"])
+        walk(root["marks"])
+        store.save()
+        start.reloadData()
+        say("\(n) yer imi eklendi")
+    }
+
+    // MARK: Hızlı erişim
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { return store.s.marks.count }
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let c = collectionView.dequeueReusableCell(withReuseIdentifier: "k", for: indexPath)
+        if let k = c as? Kutucuk {
+            let m = store.s.marks[indexPath.item], h = Address.host(URL(string: m.url))
+            k.letter.text = String(h.first ?? "•").uppercased()
+            k.letter.backgroundColor = Renk.site(h)
+            k.name.text = m.title
+        }
+        return c
+    }
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if let u = URL(string: store.s.marks[indexPath.item].url) { go(u) }
+    }
+    @objc private func holdTile(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, let i = start.indexPathForItem(at: g.location(in: start)) else { return }
+        sheet(store.s.marks[i.item].title, nil, [("Kaldır", .destructive, {
+            self.store.s.marks.remove(at: i.item)
+            self.store.save()
+            self.start.deleteItems(at: [i])
+        })])
+    }
+
+    // MARK: Adres çubuğu
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        textField.text = aktif.url?.absoluteString
+        DispatchQueue.main.async { textField.selectAll(nil) }
+    }
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        hints.isHidden = true
+        sync()
+    }
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        let u = Address.resolve(textField.text ?? "")
+        textField.resignFirstResponder()
+        if let u = u { go(u) }
+        return true
+    }
+    @objc private func typed() {
+        let q = (field.text ?? "").lowercased()
+        var seen = Set<String>()
+        found = []
+        if !q.isEmpty {
+            for x in store.s.marks + store.s.history where found.count < 12 {
+                if (x.title.lowercased().contains(q) || x.url.lowercased().contains(q)) && seen.insert(x.url).inserted { found.append(x) }
+            }
+        }
+        hints.isHidden = found.isEmpty
+        hints.reloadData()
+    }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { return found.count }
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let c = tableView.dequeueReusableCell(withIdentifier: "o") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "o")
+        c.backgroundColor = Renk.bar
+        c.textLabel?.textColor = Renk.yazi
+        c.detailTextLabel?.textColor = Renk.soluk
+        c.textLabel?.text = found[indexPath.row].title
+        c.detailTextLabel?.text = found[indexPath.row].url
+        return c
+    }
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let u = URL(string: found[indexPath.row].url)
+        field.resignFirstResponder()
+        if let u = u { go(u) }
+    }
+    @objc private func pulled(_ r: UIRefreshControl) {
+        aktif.web?.reload()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { r.endRefreshing() }
+    }
+
+    // MARK: WebKit temsilcisi (Objective-C adlarıyla)
+
+    private func owner(_ w: WKWebView) -> Tab? { return tabs.first { $0.web === w } }
+
+    @objc(webView:decidePolicyForNavigationAction:decisionHandler:)
+    func policy(_ w: WKWebView, _ a: WKNavigationAction, _ answer: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = a.request.url, let scheme = u.scheme?.lowercased() else { return answer(.cancel) }
+        let main = a.targetFrame?.isMainFrame ?? false
+        if !["http", "https", "about", "data", "blob"].contains(scheme) {
+            answer(.cancel)
+            // tel:, mailto:, itms-apps: gibi adresler yalnızca kullanıcı dokunduysa ve onaylarsa açılır
+            if a.navigationType == .linkActivated, UIApplication.shared.canOpenURL(u) || ["tel", "mailto", "sms"].contains(scheme) {
+                sheet("Başka bir uygulama açılsın mı?", u.absoluteString, [("Aç", .default, { UIApplication.shared.open(u) })])
+            }
+            return
+        }
+        if main, a.request.httpMethod == nil || a.request.httpMethod == "GET" {
+            if store.s.httpsFirst, scheme == "http", !Address.isLocal(u), !httpOK.contains(Address.host(u)), var c = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+                c.scheme = "https"
+                if let p = owner(w)?.plain, Address.host(p) == Address.host(u) {
+                    // Site https'ten http'ye geri yönlendiriyor: döngüye girme
+                    httpOK.insert(Address.host(u))
+                } else if let s = c.url {
+                    owner(w)?.plain = u
+                    answer(.cancel)
+                    w.load(URLRequest(url: s))
+                    return
+                }
+            }
+            if let c = Address.clean(u) {
+                answer(.cancel)
+                w.load(URLRequest(url: c))
+                return
+            }
+        }
+        answer(.allow)
+    }
+
+    @objc(webView:decidePolicyForNavigationResponse:decisionHandler:)
+    func response(_ w: WKWebView, _ r: WKNavigationResponse, _ answer: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let file = (r.response as? HTTPURLResponse)?.allHeaderFields["Content-Disposition"] as? String ?? ""
+        if r.canShowMIMEType && !file.lowercased().hasPrefix("attachment") { return answer(.allow) }
+        answer(.cancel)
+        if let u = r.response.url { download(u, r.response.suggestedFilename ?? "indirilen", w) }
+    }
+
+    /// Dosyayı sitenin çerezleriyle indirir, bitince paylaşım menüsünü açar (Dosyalar'a kaydet dahil)
+    private func download(_ u: URL, _ name: String, _ w: WKWebView) {
+        say("İndiriliyor: " + name)
+        w.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+            let c = URLSessionConfiguration.ephemeral
+            cookies.forEach { c.httpCookieStorage?.setCookie($0) }
+            let s = URLSession(configuration: c)
+            s.downloadTask(with: u) { tmp, _, error in
+                var done: URL?
+                if let tmp = tmp {
+                    let to = FileManager.default.temporaryDirectory.appendingPathComponent((name as NSString).lastPathComponent)
+                    try? FileManager.default.removeItem(at: to)
+                    if (try? FileManager.default.moveItem(at: tmp, to: to)) != nil { done = to }
+                }
+                DispatchQueue.main.async {
+                    if let d = done { self.share([d]) } else { self.say("İndirilemedi: " + (error?.localizedDescription ?? name)) }
+                }
+            }.resume()
+            s.finishTasksAndInvalidate()
+        }
+    }
+
+    @objc(webView:didFinishNavigation:)
+    func finished(_ w: WKWebView, _ n: WKNavigation?) {
+        guard let t = owner(w) else { return }
+        t.plain = nil
+        if !t.isPrivate, let u = w.url, u.scheme == "http" || u.scheme == "https" { store.visit(w.title ?? "", u.absoluteString) }
+        saveTabs()
+        sync()
+    }
+
+    @objc(webView:didFailProvisionalNavigation:withError:)
+    func failed(_ w: WKWebView, _ n: WKNavigation?, _ error: Error) {
+        let e = error as NSError
+        // İptal edilen ya da indirmeye dönüşen gezinmeler hata değildir
+        if e.code == NSURLErrorCancelled || e.code == 102 { return }
+        if let t = owner(w), let p = t.plain {
+            t.plain = nil
+            httpOK.insert(Address.host(p))
+            w.load(URLRequest(url: p))
+            return say("Bu site şifreli bağlantı sunmuyor. Şifre veya kart bilgisi yazma")
+        }
+        say(e.localizedDescription)
+        sync()
+    }
+
+    @objc(webViewWebContentProcessDidTerminate:)
+    func crashed(_ w: WKWebView) {
+        if w === aktif.web { w.reload() }
+    }
+
+    @objc(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)
+    func open(_ w: WKWebView, _ c: WKWebViewConfiguration, _ a: WKNavigationAction, _ f: WKWindowFeatures) -> WKWebView? {
+        if let u = a.request.url, u.scheme == "http" || u.scheme == "https" { newTab(u, isPrivate: owner(w)?.isPrivate ?? false) }
+        return nil
+    }
+
+    private func dialog(_ w: WKWebView, _ text: String, _ make: (UIAlertController) -> Void) {
+        let a = UIAlertController(title: Address.host(w.url), message: text, preferredStyle: .alert)
+        make(a)
+        present(a, animated: true)
+    }
+
+    @objc(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:)
+    func alert(_ w: WKWebView, _ text: String, _ f: WKFrameInfo, _ done: @escaping () -> Void) {
+        if presentedViewController != nil || w !== aktif.web { return done() }
+        dialog(w, text) { $0.addAction(UIAlertAction(title: "Tamam", style: .default) { _ in done() }) }
+    }
+
+    @objc(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
+    func confirm(_ w: WKWebView, _ text: String, _ f: WKFrameInfo, _ done: @escaping (Bool) -> Void) {
+        if presentedViewController != nil || w !== aktif.web { return done(false) }
+        dialog(w, text) {
+            $0.addAction(UIAlertAction(title: "Vazgeç", style: .cancel) { _ in done(false) })
+            $0.addAction(UIAlertAction(title: "Tamam", style: .default) { _ in done(true) })
+        }
+    }
+
+    @objc(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:)
+    func prompt(_ w: WKWebView, _ text: String, _ value: String?, _ f: WKFrameInfo, _ done: @escaping (String?) -> Void) {
+        if presentedViewController != nil || w !== aktif.web { return done(nil) }
+        dialog(w, text) { a in
+            a.addTextField { $0.text = value }
+            a.addAction(UIAlertAction(title: "Vazgeç", style: .cancel) { _ in done(nil) })
+            a.addAction(UIAlertAction(title: "Tamam", style: .default) { [weak a] _ in done(a?.textFields?.first?.text) })
+        }
+    }
+}

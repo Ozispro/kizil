@@ -2,6 +2,12 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.2.1
+
+- Yeni sekmede eski sayfanın adresi görünmüyor.
+- Eksik site logoları Opera'nın simge arşivinden ve sayfanın kendisinden alınıyor.
+- Bellek: "Tasarruf" modunda en çok 2 arka plan sekmesi canlı kalır.
+
 ## Kizil V.0.2.0
 
 - Sekme çubuğundaki görüntü hatası giderildi, bütün geçişler yumuşatıldı.
