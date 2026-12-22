@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Windows'a (WebView2) özgü kısımlar: uyutma, bellek ölçümü, sınırlayıcılar, reklam engelleme.
 use crate::{Ev, Proxy, Shared, TabMsg, Usage};
 use std::{cell::Cell, collections::HashMap, path::Path, rc::Rc};

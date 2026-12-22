@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Yerleşik şifreli DNS. Chromium'un bağlantıları 127.0.0.1'deki küçük bir SOCKS5 aktarıcıdan geçer;
 //! site adlarını burada DNS-over-HTTPS (olmazsa DNS-over-TLS) ile kendimiz çözeriz.
 //! Aktarıcı içeriği görmez: HTTPS trafiği şifreli hâliyle geçer.

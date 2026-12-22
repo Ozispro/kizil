@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Kayıtlı girişler. Tarayıcının kendi "dışa aktar" düğmesinin verdiği CSV'den okunur, diskte
 //! Windows hesabına bağlı şifrelemeyle (DPAPI) durur ve yalnızca kullanıcı düğmeye basınca doldurulur.
 use crate::store::host;

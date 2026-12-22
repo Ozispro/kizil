@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Başka bir Chromium tabanlı tarayıcının profilinden aktarma. O tarayıcının dosyaları yalnızca OKUNUR.
 //! Şifreler ve çerezler bilerek aktarılmaz: tarayıcılar onları Windows hesabına bağlı şifreler.
 use crate::store::{walk, Library, Node, Settings, Store};

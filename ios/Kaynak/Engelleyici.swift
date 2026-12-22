@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 import WebKit
 
 /// Reklam engelleyici: masaüstü sürümüyle aynı listelerden üretilmiş kurallar, WebKit'in içinde çalışır.

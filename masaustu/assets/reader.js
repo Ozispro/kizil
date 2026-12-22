@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
 (() => {
   const old = document.getElementById('kizil-reader');
   if (old) { old.remove(); document.documentElement.style.overflow = ''; return; }

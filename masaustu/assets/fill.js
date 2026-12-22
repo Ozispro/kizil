@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
 (() => {
   const [user, pass] = __LOGIN__;
   const seen = (e) => e.getClientRects().length && !e.disabled && !e.readOnly;

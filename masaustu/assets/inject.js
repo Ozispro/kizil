@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
 (() => {
   if (window.top !== window || window.__kizil) return;
   Object.defineProperty(window, '__kizil', { value: 1 });

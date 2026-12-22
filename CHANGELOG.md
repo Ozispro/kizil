@@ -2,6 +2,13 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.2.3
+
+- Yeni logo.
+- Sürüm adı pencere başlığında, Ayarlar'da ve dosya özelliklerinde "Kizil V.x.x.x" olarak yazar.
+- iPhone ve iPad (iOS 12.2 ve üstü) ile macOS sürümleri.
+- Lisans: GPL-3.0. Kullanılan parçaların lisansları Ayarlar > Lisans bölümünde.
+
 ## Kizil V.0.2.2
 
 - "0x8007139F: Grup veya kaynak istenen işlemi gerçekleştirmek için doğru durumda değil" hatasıyla açılmama sorunu giderildi. Önceki açılıştan kalan süreçler temizleniyor.

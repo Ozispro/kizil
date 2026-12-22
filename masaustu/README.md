@@ -75,6 +75,8 @@ Eski tarayıcının dışa aktardığı CSV dosyası Ayarlar > Şifreler'den al�
 
 Linux dalı yalnızca arayüz testi içindir.
 
-## Lisanslar
+## Lisans
 
-`assets/filters.gz` içindeki listeler sahiplerinindir: uBlock Origin uAssets (GPL-3.0), EasyList ve EasyPrivacy (GPL-3.0 / CC BY-SA 3.0), AdGuard Filters (GPL-3.0), URLhaus (CC0).
+Kızıl **GPL-3.0** ile lisanslıdır (`LICENSE`). Copyright (C) 2026 Ozispro.
+
+Kullanılan parçalar, reklam listeleri ve lisans metinleri `UCUNCU-TARAF-LISANSLARI.txt` dosyasında. Aynı metinler programın içinde de var.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
 //! Reklam engelleyici: uBlock Origin / EasyList / AdGuard listelerini Chromium'un kendi engelleme
 //! motorunun (declarativeNetRequest) kurallarına çevirir. İstekler Rust'a hiç uğramadan, tarayıcı
 //! sürecinde elenir; çalışan bir uzantı süreci de olmaz. Öğe gizleme kuralları SQLite'ta durur ve
