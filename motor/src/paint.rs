@@ -27,6 +27,8 @@ pub enum It {
     Rect(R, Rgba, Rad),
     Grad(R, Arc<Grad>, Rad),
     Border(R, [f32; 4], [Rgba; 4], Rad),
+    /// Kesikli, noktalı ya da çift çizgili kenarlık
+    Dash(R, [f32; 4], [Rgba; 4], [u8; 4], Rad),
     Shadow(R, Rad, Arc<Shadow>),
     /// (yer, anahtar, görünür alan, köşe, opaklık)
     Img(R, Arc<str>, R, Rad, f32),
@@ -126,6 +128,11 @@ fn fade(c: Rgba, o: f32) -> Rgba {
     Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8)
 }
 
+fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
+    let c = std::array::from_fn(|i| fade(s.bc[i].unwrap_or(s.color), s.opacity));
+    if s.bk == [0; 4] { It::Border(r, bw, c, rad) } else { It::Dash(r, bw, c, s.bk, rad) }
+}
+
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
         Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), clips: vec![] }
@@ -210,7 +217,7 @@ impl<'a> Builder<'a> {
         }
         let bw: [f32; 4] = std::array::from_fn(|i| s.border(i));
         if bw.iter().any(|w| *w > 0.0) {
-            out.push(It::Border(r, bw, std::array::from_fn(|i| fade(s.bc[i].unwrap_or(s.color), s.opacity)), rad));
+            out.push(frame(s, r, bw, rad));
         }
         let e: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0) + bw[i]);
         let inn = R::new(x + e[3], y + e[0], (b.w - e[1] - e[3]).max(0.0), (b.h - e[0] - e[2]).max(0.0));
@@ -412,7 +419,7 @@ impl<'a> Builder<'a> {
                     self.ground(s, r, rad, out, false);
                     let bw = [s.border(0), if *last { s.border(1) } else { 0.0 }, s.border(2), if *first { s.border(3) } else { 0.0 }];
                     if bw.iter().any(|w| *w > 0.0) {
-                        out.push(It::Border(r, bw, std::array::from_fn(|i| fade(s.bc[i].unwrap_or(s.color), s.opacity)), rad));
+                        out.push(frame(s, r, bw, rad));
                     }
                     if let Some(t) = target(self.dom, *node) {
                         self.list.hits.push((r, t, fixed));
@@ -624,6 +631,68 @@ impl Canvas {
             }
         }
     }
+    fn dashed(&mut self, r: R, w: [f32; 4], c: [Rgba; 4], kd: [u8; 4], rad: Rad) {
+        let two = |i: usize| kd[i] == 3 && w[i] >= 3.0;
+        if (0..4).any(two) {
+            let t: [f32; 4] = std::array::from_fn(|i| if two(i) { (w[i] / 3.0).round().max(1.0) } else { 0.0 });
+            let g: [f32; 4] = std::array::from_fn(|i| if two(i) { w[i] - t[i] } else { 0.0 });
+            self.border(r, t, c, rad);
+            let q = R::new(r.x + g[3], r.y + g[0], (r.w - g[1] - g[3]).max(0.0), (r.h - g[0] - g[2]).max(0.0));
+            self.border(q, t, c, std::array::from_fn(|i| (rad[i] - g[i].max(g[(i + 3) % 4])).max(0.0)));
+        }
+        let one: [f32; 4] = std::array::from_fn(|i| if two(i) { 0.0 } else { w[i] });
+        let th = one.map(|v| if v > 0.0 { v.max(1.0).round() } else { 0.0 });
+        if th == [0.0; 4] {
+            return;
+        }
+        let (x0, y0, x1, y1) = (r.x.round(), r.y.round(), (r.x + r.w).round(), (r.y + r.h).round());
+        let flat = rad == [0.0; 4];
+        // Yuvarlak köşeler düz çizilir, kesikler köşelerin arasında başlar
+        for (i, d) in rad.map(f32::ceil).into_iter().enumerate().filter(|x| x.1 > 0.0) {
+            let q = match i { 0 => R::new(x0, y0, d, d), 1 => R::new(x1 - d, y0, d, d), 2 => R::new(x1 - d, y1 - d, d, d), _ => R::new(x0, y1 - d, d, d) };
+            self.push(q, [0.0; 4]);
+            self.border(r, one, c, rad);
+            self.pop();
+        }
+        let area = self.clip.last().map_or(R::new(0.0, 0.0, self.w as f32, self.h as f32), |c| c.0);
+        for i in 0..4 {
+            let (t, across) = (th[i], i % 2 == 0);
+            let (a, b) = match i { 0 => (x0 + rad[0].ceil(), x1 - rad[1].ceil()), 1 => (y0 + rad[1].ceil(), y1 - rad[2].ceil()), 2 => (x0 + rad[3].ceil(), x1 - rad[2].ceil()), _ => (y0 + rad[0].ceil(), y1 - rad[3].ceil()) };
+            let len = b - a;
+            if t <= 0.0 || len.is_nan() || len <= 0.0 {
+                continue;
+            }
+            let (d, gap) = match kd[i] { 1 if t < 3.0 => (3.0 * t, 2.0 * t), 1 => (2.0 * t, t), 2 => (t, t), _ => (len, 0.0) };
+            let n = ((len + gap) / (d + gap)).floor().max(1.0);
+            // Aralık, çizginin iki ucu da dolu bitecek kadar açılır
+            let step = if n < 2.0 { len } else { (len - d) / (n - 1.0) };
+            let (lo, hi) = if across { (area.x, area.x + area.w) } else { (area.y, area.y + area.h) };
+            let first = ((lo - a - d) / step).floor().max(0.0);
+            let last = ((hi - a) / step).ceil().min(n - 1.0);
+            for j in (0..20_000).map(|j| first + j as f32).take_while(|j| *j <= last) {
+                let (mut p, mut q) = ((a + j * step).round(), (a + j * step + d).round().min(b));
+                let dot = kd[i] == 2 && t >= 2.0;
+                if !across && flat {
+                    // Köşeyi yatay kenar çizdi
+                    if dot && (j == 0.0 && th[0] > 0.0 || j == n - 1.0 && th[2] > 0.0) {
+                        continue;
+                    }
+                    (p, q) = (p.max(y0 + th[0]), q.min(y1 - th[2]));
+                }
+                if q <= p {
+                    continue;
+                }
+                let s = match i { 0 => R::new(p, y0, q - p, t), 1 => R::new(x1 - t, p, t, q - p), 2 => R::new(p, y1 - t, q - p, t), _ => R::new(x0, p, t, q - p) };
+                if dot || flat {
+                    self.rect(s, c[i], if dot { [t / 2.0; 4] } else { [0.0; 4] });
+                } else {
+                    self.push(s, [0.0; 4]);
+                    self.border(r, one, c, rad);
+                    self.pop();
+                }
+            }
+        }
+    }
     fn edge(&mut self, r: R, c: Rgba) {
         if r.w > 0.0 && r.h > 0.0 {
             self.rect(r, c, [0.0; 4]);
@@ -802,6 +871,7 @@ impl Canvas {
                 It::Rect(r, c, rad) => { let r = m(r); if seen(&r) { self.rect(r, *c, rad.map(|v| v * k)) } }
                 It::Grad(r, g, rad) => { let r = m(r); if seen(&r) { self.grad(r, g, rad.map(|v| v * k), k) } }
                 It::Border(r, w, c, rad) => { let r = m(r); if seen(&r) { self.border(r, w.map(|v| v * k), *c, rad.map(|v| v * k)) } }
+                It::Dash(r, w, c, kd, rad) => { let r = m(r); if seen(&r) { self.dashed(r, w.map(|v| v * k), *c, *kd, rad.map(|v| v * k)) } }
                 It::Shadow(r, rad, s) => self.shadow(m(r), rad.map(|v| v * k), s, k),
                 It::Img(r, key, vis, rad, op) => { let r = m(r); if seen(&r) { self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) } }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
@@ -810,5 +880,43 @@ impl Canvas {
             }
         }
         self.clip.truncate(depth);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const INK: Rgba = Rgba(0, 0, 0, 255);
+    fn dark(c: &Canvas, x: usize, y: usize) -> bool { c.px[y * c.w + x] & 255 < 128 }
+    /// Satırda renk kaç kez değişiyor
+    fn turns(c: &Canvas, y: usize) -> usize { (1..c.w).filter(|x| dark(c, *x, y) != dark(c, x - 1, y)).count() }
+
+    #[test]
+    fn border_lines() {
+        let draw = |w: f32, kind: u8, rad: f32| {
+            let mut c = Canvas::new(120, 60);
+            c.dashed(R::new(0.0, 0.0, 120.0, 60.0), [w; 4], [INK; 4], [kind; 4], [rad; 4]);
+            c
+        };
+        for kind in [1, 2] {
+            for rad in [0.0, 12.0] {
+                let c = draw(4.0, kind, rad);
+                assert!(turns(&c, 2) >= 14, "çeşit {kind} köşe {rad}: {}", turns(&c, 2));
+                assert!((8..52).any(|y| dark(&c, 2, y)) && (8..52).any(|y| !dark(&c, 2, y)));
+                assert!(!dark(&c, 60, 30));
+            }
+        }
+        let c = draw(4.0, 1, 0.0);
+        assert!([(1, 1), (118, 1), (1, 58), (118, 58)].into_iter().all(|(x, y)| dark(&c, x, y)));
+        for rad in [0.0, 12.0] {
+            let c = draw(6.0, 3, rad);
+            assert_eq!([0, 1, 2, 3, 4, 5, 6].map(|y| dark(&c, 60, y)), [true, true, false, false, true, true, false]);
+        }
+        // Uçuk boylar da sınırlı sürede biter
+        let t = std::time::Instant::now();
+        for w in [0.1, 1.0, 1e30, f32::INFINITY] {
+            Canvas::new(300, 300).dashed(R::new(-1e30, -5.0, 1e38, 1e38), [w; 4], [INK; 4], [1, 2, 3, 1], [0.0, 5.0, 1e30, 0.0]);
+        }
+        assert!(t.elapsed().as_secs() < 2);
     }
 }
