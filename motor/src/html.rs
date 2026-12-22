@@ -13,6 +13,11 @@ const BLOCK: [&str; 36] = [
 /// Kapanış etiketi bu sınırların dışına taşamaz
 const SCOPE: [&str; 9] = ["table", "td", "th", "caption", "template", "html", "button", "svg", "object"];
 const MAX_DEPTH: usize = 220;
+/// Windows-1252 kalıntıları: `&#128;` ile `&#159;` arası bu harfler demektir (0: olduğu gibi kalır)
+const CP1252: [u32; 32] = [
+    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+    0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+];
 
 fn entities() -> &'static HashMap<&'static str, (String, bool)> {
     static T: OnceLock<HashMap<&'static str, (String, bool)>> = OnceLock::new();
@@ -41,10 +46,10 @@ pub fn unescape(s: &str, attr: bool) -> String {
             let (hex, d) = n.strip_prefix(['x', 'X']).map_or((false, n), |d| (true, d));
             let len = d.bytes().take_while(|b| if hex { b.is_ascii_hexdigit() } else { b.is_ascii_digit() }).count();
             if len > 0 {
-                let v = u32::from_str_radix(&d[..len.min(9)], if hex { 16 } else { 10 }).unwrap_or(0xFFFD);
-                // Windows-1252 kalıntıları
+                // Sığmayan sayı da, yalnızca sıfırlardan oluşan da geçersizdir
+                let v = u32::from_str_radix(d[..len].trim_start_matches('0'), if hex { 16 } else { 10 }).unwrap_or(0xFFFD);
                 let v = match v {
-                    0x80 => 0x20AC, 0x85 => 0x2026, 0x91 => 0x2018, 0x92 => 0x2019, 0x93 => 0x201C, 0x94 => 0x201D, 0x95 => 0x2022, 0x96 => 0x2013, 0x97 => 0x2014, 0x99 => 0x2122,
+                    0x80..=0x9F if CP1252[v as usize - 0x80] != 0 => CP1252[v as usize - 0x80],
                     v => v,
                 };
                 out.push(char::from_u32(v).filter(|c| *c != '\0').unwrap_or('\u{FFFD}'));
@@ -309,7 +314,10 @@ fn run(b: &mut Builder, src: &str) {
         b.text(&unescape(&src[i..lt], false));
         i = lt;
         if src[i..].starts_with("<!--") {
-            i = src[i + 4..].find("-->").map_or(by.len(), |x| i + 4 + x + 3);
+            // `<!-->` ve `<!--->` boş yorumdur, sonraki `-->` aranmaz
+            let r = &src[i + 4..];
+            let n = if r.starts_with('>') { Some(1) } else if r.starts_with("->") { Some(2) } else { r.find("-->").map(|x| x + 3) };
+            i = n.map_or(by.len(), |n| i + 4 + n);
             continue;
         }
         if next == b'!' || next == b'?' {
@@ -345,7 +353,8 @@ fn run(b: &mut Builder, src: &str) {
             let stop = loop {
                 match src[j..].find("</").map(|x| x + j) {
                     None => break by.len(),
-                    Some(x) if by.len() >= x + low.len() && by[x..x + low.len()].eq_ignore_ascii_case(low.as_bytes()) => break x,
+                    // `</titles>` başlığı kapatmaz
+                    Some(x) if by.len() >= x + low.len() && by[x..x + low.len()].eq_ignore_ascii_case(low.as_bytes()) && by.get(x + low.len()).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b'/' | b'>')) => break x,
                     Some(x) => j = x + 2,
                 }
             };
@@ -441,6 +450,21 @@ mod tests {
         let i = d.find("input").unwrap();
         assert_eq!((d.attr(i, "disabled"), d.attr(i, "value")), (Some(""), Some("a\"b")));
         assert!(body("<svg viewBox='0 0 1 1'><path d=x /><g/></svg>y").contains("<path></path><g></g></svg>y"));
+    }
+    #[test]
+    fn numeric_entities() {
+        assert_eq!(body("&#132;x&#148; &#138;&#154;&#156;&#159;&#x8c;"), "„x” ŠšœŸŒ");
+        assert_eq!(body("&#0000000065;&#x000000000041;&#0;&#99999999999;"), "AA\u{FFFD}\u{FFFD}");
+    }
+    #[test]
+    fn empty_comments() {
+        assert_eq!(body("a<!-->b<!-- x -->c"), "abc");
+        assert_eq!(body("a<!--->b<!---->c<!-- -- > -->d"), "abcd");
+    }
+    #[test]
+    fn raw_text_end() {
+        assert_eq!(body("<textarea>a</textareas>b</textarea>c"), "<textarea>a</textareas>b</textarea>c");
+        assert_eq!(body("w<script>'</scripts>'</SCRIPT >x<textarea>y</textarea/>z"), "w<script>'</scripts>'</script>x<textarea>y</textarea>z");
     }
     #[test]
     fn hostile() {
