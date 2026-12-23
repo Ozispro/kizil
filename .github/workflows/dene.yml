@@ -21,3 +21,15 @@ jobs:
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
+  # Yalnızca derlenir: uygulama paketi yayında hazırlanır
+  mac:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    defaults:
+      run:
+        working-directory: motor
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo build --release
