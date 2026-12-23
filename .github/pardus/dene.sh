@@ -22,7 +22,7 @@ fi
 if apt-get install -y -q "$DEB" >>"$O/apt.txt" 2>&1; then say "kurulum: tamam"; else say "kurulum: HATA"; tail -30 "$O/apt.txt"; exit 1; fi
 dpkg -l | awk '/webkit2gtk|gstreamer|bubblewrap|libc6:|gtk-3-0/{print $2,$3}' | tee "$O/paketler.txt"
 ldd /usr/bin/kizil | grep "not found" && say "eksik kütüphane var"
-apt-get install -y -q --no-install-recommends xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-evdev x11-xserver-utils openbox xdotool x11-utils imagemagick pulseaudio pulseaudio-utils ffmpeg dbus gcc libc6-dev curl procps sudo desktop-file-utils xinput python3 >>"$O/apt.txt" 2>&1 || { say "deneme araçları kurulamadı"; tail -20 "$O/apt.txt"; exit 1; }
+apt-get install -y -q --no-install-recommends xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-evdev x11-xserver-utils openbox xdotool x11-utils imagemagick pulseaudio pulseaudio-utils ffmpeg dbus gcc libc6-dev curl openssl procps sudo desktop-file-utils xinput python3 >>"$O/apt.txt" 2>&1 || { say "deneme araçları kurulamadı"; tail -20 "$O/apt.txt"; exit 1; }
 desktop-file-validate /usr/share/applications/kizil.desktop && say "masaüstü dosyası: tamam"
 
 # Sanal dokunmatik ekran, sanal ekran, sanal hoparlör
@@ -123,6 +123,30 @@ for f in mp4 webm; do
   say "$f çözme: $(as timeout 20 gst-launch-1.0 -q uridecodebin uri=file:///tmp/s/v.$f name=d d. ! queue ! videoconvert ! fakesink d. ! queue ! audioconvert ! fakesink >/tmp/gst 2>&1 && echo tamam || tail -2 /tmp/gst)"
 done
 
+# Aynı videolar sistem motorunda: adres çubuğundaki motor düğmesiyle geçilir. Üçüncüsü YouTube gibi parça parça yükler (MSE)
+ffmpeg -v error -i /tmp/s/v.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof -y /tmp/s/f.mp4
+P="const v=document.querySelector('video');onclick=()=>v.play();setInterval(()=>document.title=navigator.vendor.slice(0,5)+(v.error?' HATA '+v.error.code:' t='+v.currentTime.toFixed(1)),300);"
+V="<!doctype html><title>V</title><body style='background:#113;height:900px'><video style='width:1200px;display:block'"
+for f in mp4 webm; do echo "$V src=v.$f></video><script>$P</script>"; done | { read -r a; read -r b; echo "$a" >/tmp/s/1.html; echo "$b" >/tmp/s/2.html; }
+echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=async()=>{const d=await(await fetch('f.mp4')).arrayBuffer();m.addSourceBuffer('video/mp4; codecs=\"avc1.64001e,mp4a.40.2\"').appendBuffer(d)}</script>" >/tmp/s/3.html
+for n in 1 2 3; do
+  W=3 run http://127.0.0.1:8099/$n.html
+  if ! name | grep -q Apple; then xdotool mousemove 1779 81 click 1; sleep 5; fi
+  xdotool mousemove 1600 600 click 1; sleep 3; shot 08-video$n-a; L=$(loud); shot 09-video$n-b
+  say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça): '$(name)', görüntü farkı $(diffpx 08-video$n-a 09-video$n-b), ses ${L:-yok}"
+  stop
+done
+
+# Okul ağı gibi: kendi sertifikası sisteme kurulu bir https sunucusu (KızılFire'da açılmalı)
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Okul Deneme" -addext "basicConstraints=critical,CA:TRUE" -keyout /tmp/ca.key -out /usr/local/share/ca-certificates/okul.crt 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout /tmp/s.key -out /tmp/s.csr 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' >/tmp/ext
+openssl x509 -req -in /tmp/s.csr -CA /usr/local/share/ca-certificates/okul.crt -CAkey /tmp/ca.key -CAcreateserial -days 30 -extfile /tmp/ext -out /tmp/s.crt 2>/dev/null
+update-ca-certificates >/dev/null 2>&1
+python3 -c "import http.server,ssl,os;os.chdir('/tmp/s');s=http.server.ThreadingHTTPServer(('127.0.0.1',8443),http.server.SimpleHTTPRequestHandler);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain('/tmp/s.crt','/tmp/s.key');s.socket=c.wrap_socket(s.socket,server_side=True);s.serve_forever()" >/dev/null 2>&1 &
+sleep 1; W=4 run https://127.0.0.1:8443/b.html; shot 06-okul-sertifikasi
+say "okul sertifikası: '$(name)', renk $(convert "$O/06-okul-sertifikasi.png" -crop 1x1+900+600 +repage -format '%[pixel:p{0,0}]' info:) (yeşil olmalı)"; stop
+
 # Gerçek siteler
 for u in https://www.youtube.com https://phet.colorado.edu https://api.github.com; do say "$u: $(curl -s -o /dev/null -m 15 -w '%{http_code}' $u)"; done
 W=25 run "https://www.youtube.com/watch?v=aqz-KE-bpKQ"; shot 10-youtube
@@ -136,7 +160,7 @@ sleep 5; shot 15-phet
 say "PhET: '$(name)', renk $(colors 14-phet), dokunma farkı $(diffpx 14-phet 15-phet), bellek $(mem)"
 stop
 W=20 run "https://phet.colorado.edu/tr/simulations/browse"; shot 16-phet-liste; say "PhET listesi: '$(name)', renk $(colors 16-phet-liste)"; stop
-echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -20 {} +
+echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 # Ekran görüntüleri günlükten de okunabilsin
 for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 960x -quality 50 jpg:- | base64 -w0)"; done
