@@ -855,6 +855,15 @@ impl App {
         if to { self.to_web(c, &u) } else { self.worker(c); self.load_own(c, u.as_str()) }
         self.tell(format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { web::OWN }));
     }
+    /// PhET'in tanıtım sayfasından açılan simülasyon aynı sekmede KızılFire'a geçer; Geri düğmesi tanıtım sayfasına döner.
+    /// Sekmede bilerek sistem motoruyla açılan simülasyona dokunulmaz.
+    fn home(&mut self, i: usize, u: &str) -> bool {
+        if self.tabs[i].url == u { return false }
+        let Some(x) = Url::parse(u).ok().filter(|x| web::sim(x).is_some() && !self.pick(x, self.tabs[i].quiet)) else { return false };
+        self.tabs[i].nav = Nav::New;
+        self.load(i, x.as_str());
+        true
+    }
     fn web_event(&mut self, id: u64, e: WebEv) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id && t.eng) else { return };
         let here = i == self.cur;
@@ -869,12 +878,13 @@ impl App {
                 if here { self.name() }
             }
             WebEv::Load(done, u) => {
+                if !done && self.home(i, &u) { return }
                 let t = &mut self.tabs[i];
                 if !done && t.load >= 1.0 { t.shown = 0.0 }
                 t.load = if done { 1.0 } else { 0.7 };
                 if u.starts_with("http") && t.url != u { self.at(i, &u, -1) }
             }
-            WebEv::At(u, n) => self.at(i, &u, n),
+            WebEv::At(u, n) => if !self.home(i, &u) { self.at(i, &u, n) },
             WebEv::Icon(u) => self.icon_of(i, &u),
             WebEv::Key(k, shift) if self.seen(i) => { self.aim(i); self.web_key(k, shift) }
             WebEv::Key(..) => {}

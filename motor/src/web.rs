@@ -374,14 +374,17 @@ pub fn heavy(u: &url::Url) -> bool {
     // Betiksiz de çalışan özel sürümler bizim motorda kalır
     if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
     // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları ve 3B simülasyonlar sistem motorunda
-    if h == PHET { return sim(u).is_none_or(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "density" | "buoyancy" | "buoyancy-basics")) }
+    if phet(h) { return sim(u).is_none_or(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "density" | "buoyancy" | "buoyancy-basics")) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
 const PHET: &str = "phet.colorado.edu";
+fn phet(h: &str) -> bool {
+    h == PHET || cfg!(feature = "cek") && std::env::var("PHET").is_ok_and(|x| x == h)
+}
 /// Adres bir PhET simülasyonuysa adı
 pub fn sim(u: &url::Url) -> Option<&str> {
-    let mut p = u.path_segments().filter(|_| u.host_str() == Some(PHET))?;
+    let mut p = u.path_segments().filter(|_| u.host_str().is_some_and(phet))?;
     if (p.next(), p.next()) != (Some("sims"), Some("html")) { return None }
     p.next().filter(|s| !s.is_empty())
 }
