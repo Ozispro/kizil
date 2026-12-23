@@ -4,6 +4,7 @@
 use crate::{
     css::Rgba,
     dom::Id,
+    guide::{self, Place},
     intro::Intro,
     net::{self, Kind, Net, Req},
     import, own,
@@ -46,6 +47,8 @@ const RED: Rgba = Rgba(255, 51, 85, 255);
 const PILL: f32 = 112.0;
 /// Araç çubuğunun sağındaki düğmelerin payı
 const SIDE: f32 = 84.0;
+/// Geniş pencerede yan yana düğmesinin yazısı da görünür
+const NAMED: f32 = 78.0;
 /// Gizli sekmenin rengi
 const VIOLET: Rgba = Rgba(150, 105, 255, 255);
 /// Yan yana sayfalar: aradaki tutamaç ve etkin sayfayı gösteren üst çizgi
@@ -298,15 +301,23 @@ struct App {
     typing: Option<R>,
     /// Pencerenin bütünü yeniden çizilmeli
     whole: std::cell::Cell<bool>,
+    /// Kılavuzdaki "Yerini göster": aydınlatılan yer
+    lamp: Option<(&'static guide::Topic, Instant)>,
 }
 
-fn svg_icon(n: &str) -> &'static str {
+pub fn svg_icon(n: &str) -> &'static str {
     match n {
         "geri" => "M15 5l-7 7 7 7",
         "ileri" => "M9 5l7 7-7 7",
         "yenile" => "M19 12a7 7 0 1 1-2.1-5M19 4v4.5h-4.5",
         "dur" | "kapat" => "M6.5 6.5l11 11M17.5 6.5l-11 11",
         "arti" => "M12 5.5v13M5.5 12h13",
+        "ara" | "bul" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500",
+        "buyut" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500M10.500 8v5M8 10.500h5",
+        "saat" => "M12 4.500a7.500 7.500 0 1 0 .01 0M12 8v4.500l3 2",
+        "indir" => "M12 4.500v10M8 11l4 4 4-4M5.500 19h13",
+        "aktar" => "M4.500 9h14M15 5.500L18.500 9 15 12.500M19.500 16h-14M9 12.500L5.500 16 9 19.500",
+        "klavye" => "M3.500 7h17v10.500h-17zM7 10.500h.1M10.300 10.500h.1M13.600 10.500h.1M17 10.500h.1M8 14.200h8",
         "ev" => "M4.5 11.5L12 5l7.5 6.5M6.5 10v9h11v-9",
         "yan" => "M4.5 5.500h15v13h-15zM12 5.500v13",
         "anahtar" => "M8 11.500a3.500 3.500 0 1 0 0 .1M11.500 11.500H20M17 11.500v3.500",
@@ -422,7 +433,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(),
+        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     let _ = ev.run_app(&mut a);
     a.keep();
@@ -1066,7 +1077,12 @@ impl App {
                 let l: Vec<_> = self.downs.iter().map(|d| (d.name.clone(), match &d.end { None => format!("{} / {}", mb(d.got), if d.size > 0 { mb(d.size) } else { "?".into() }), Some(Ok(n)) => mb(*n), Some(Err(e)) => format!("Hata: {e}") }, matches!(d.end, Some(Ok(_))))).collect();
                 ("indirilenler", own::downloads(&l))
             }
-            "kilavuz" => ("kilavuz", own::guide()),
+            "kilavuz" => {
+                // Konunun kendi adresi var; geri düğmesi listeye döner
+                let html = guide::page(q.get("k").map_or("", |k| k), q.get("q").map_or("", |q| q));
+                return self.send(i, Cmd::Own(u.clone(), html));
+            }
+            "yer" => return self.point(q.get("k").and_then(|k| guide::find(k))),
             "hakkinda" => ("hakkinda", own::about()),
             "lisanslar" => ("lisanslar", own::licenses()),
             "sifre-ekle" | "sifre-sil" | "sifre-kopyala" | "sifre-csv" | "sifre-csv-sil" | "sifreler-sil" | "sifreler" => {
@@ -1412,7 +1428,7 @@ impl App {
         self.cv.resize(s.width as usize, s.height as usize);
         // Harf belirirken yalnızca yazı alanı çizilir; sayfa her karede baştan çizilmez
         let whole = self.whole.replace(false);
-        let part = self.typing.take().filter(|_| !whole && same && !live && self.intro.is_none());
+        let part = self.typing.take().filter(|_| !whole && same && !live && self.intro.is_none() && self.lamp.is_none());
         if self.addr.is_none() && self.find.is_none() { self.glide = None }
         if let Some(r) = part { self.cv.push(r, [0.0; 4]) }
         self.hot.clear();
@@ -1438,6 +1454,7 @@ impl App {
         self.draw_bars(w);
         self.draw_card(w);
         self.draw_over(w, h);
+        self.draw_lamp(w, h);
         if part.is_some() { self.cv.pop() }
         self.float_show();
         // Sistem motorunun sayfası tuvalin üstünde durur, animasyon orada görünmez
@@ -1526,7 +1543,7 @@ impl App {
         if !p.on { p.on = true; p.win.set_visible(true) }
     }
     fn sugg_at(&self, w: f32) -> R {
-        R::new(150.0, TOP - 2.0, (w - 150.0 - SIDE - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
+        R::new(150.0, TOP - 2.0, (w - 150.0 - room_right(w) - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
     }
     /// Açık menü, öneri listesi, arama kutusu ve sorular için gereken boy
     fn room(&self, w: f32, h: f32) -> f32 {
@@ -1572,6 +1589,81 @@ impl App {
         let last = r.x + r.w - 16.0;
         self.pill(R::new(last - 92.0, y, 92.0, 34.0), if yes.is_some() { "Sonra" } else { "Gizle" }, LINE, Act::Later);
         if let Some(t) = yes { self.pill(R::new(last - 102.0 - 138.0, y, 138.0, 34.0), t, RED, Act::Update) }
+    }
+    /// Kılavuzdaki konunun düğmesini gerçek pencerede gösterir; menüdeyse menüyü açar
+    fn point(&mut self, t: Option<&'static guide::Topic>) {
+        let Some((t, p)) = t.and_then(|t| Some((t, t.place?))) else { return };
+        (self.addr, self.find, self.menu) = (None, None, None);
+        if let Place::Row(n) = p {
+            self.act(Act::Menu);
+            let h = self.size().1;
+            if let Some(m) = &mut self.menu {
+                if let Some(i) = m.items.iter().position(|x| x.0 == n) { m.top = (i + 1).saturating_sub(rows(h)) }
+            }
+        }
+        self.lamp = Some((t, Instant::now()));
+        self.paint();
+    }
+    /// Gösterilen yer. Yıldız ve motor düğmesi yalnızca site açıkken çizilir; o zaman çıkacakları yer verilir (true)
+    fn lamp_at(&self, p: Place, w: f32) -> Option<(R, bool)> {
+        let hot = |a: Act| self.hot.iter().rev().find(|h| h.1 == a).map(|h| (h.0, false));
+        match p {
+            Place::Addr => hot(Act::Addr),
+            Place::New => hot(Act::New),
+            Place::Split => hot(Act::Split),
+            Place::Star => hot(Act::Star).or(Some((R::new(w - room_right(w) - if w > 620.0 { PILL } else { 0.0 } - 36.0, TABS + 9.0, 28.0, 28.0), true))),
+            Place::Engine => hot(Act::Engine).or(Some((pill_at(w), true))),
+            Place::Row(n) => self.menu.as_ref()?.items.iter().position(|x| x.0 == n).and_then(|i| hot(Act::Pick(i))),
+        }
+    }
+    /// Pencereyi karartır, gösterilen yeri açık bırakır ve yanına ok koyar
+    fn draw_lamp(&mut self, w: f32, h: f32) {
+        let Some((t, at)) = self.lamp else { return };
+        let Some((r, ghost)) = t.place.and_then(|p| self.lamp_at(p, w)) else { self.lamp = None; return };
+        let q = R::new(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0);
+        let dark = Rgba(0, 0, 0, 165);
+        for d in [R::new(0.0, 0.0, w, q.y), R::new(0.0, q.y + q.h, w, h - q.y - q.h), R::new(0.0, q.y, q.x, q.h), R::new(q.x + q.w, q.y, w - q.x - q.w, q.h)] {
+            if d.w > 0.0 && d.h > 0.0 { self.rect(d, dark, 0.0) }
+        }
+        if ghost {
+            self.rect(q, PANEL, 0.0);
+            self.rect(r, FIELD, r.h / 2.0);
+            if t.place == Some(Place::Star) { self.icon("yildiz", r.x + 14.0, r.y + 14.0, 18.0, INK, false) } else {
+                self.rect(R::new(r.x + 12.0, r.y + 10.5, 7.0, 7.0), RED, 3.5);
+                self.label(R::new(r.x + 25.0, r.y, r.w - 32.0, r.h), web::OWN, 12.5, 600, INK, false);
+            }
+        }
+        // Menünün hangi düğmeden açıldığı da görünsün
+        if matches!(t.place, Some(Place::Row(_))) {
+            let m = R::new(w - 40.0, TABS + 7.0, 32.0, 32.0);
+            self.rect(m, RED, 8.0);
+            self.icon("menu", m.x + 16.0, m.y + 16.0, 20.0, INK, false);
+        }
+        // Çerçeve birkaç saniye nefes alır, sonra durur; işlemci boşa çalışmaz
+        let s = at.elapsed().as_secs_f32();
+        let a = if s < 4.0 { self.live = true; 0.65 + 0.35 * (s * 6.0).cos() } else { 1.0 };
+        let k = self.k;
+        let (pw, ph) = ((q.w * k).round() as u32, (q.h * k).round() as u32);
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {0} {1}\"><rect x=\"1.5\" y=\"1.5\" width=\"{2}\" height=\"{3}\" rx=\"9\" fill=\"none\" stroke=\"#ff3355\" stroke-opacity=\"{a:.2}\" stroke-width=\"3\"/></svg>", q.w, q.h, q.w - 3.0, q.h - 3.0);
+        if let Some(p) = paint::decode(svg.as_bytes(), pw, ph, &self.ctx.fonts.db) { self.stamp(&p, pw, q.x * k, q.y * k) }
+        // Yazı balonu: menü satırında solda, düğmelerde altta
+        let f = self.sh.pick(&"system-ui".into(), 600, false);
+        let tw = (self.sh.width(f, 15.0, 0.0, t.say) + 36.0).min(w - 16.0);
+        let (b, tip) = if matches!(t.place, Some(Place::Row(_))) {
+            (R::new((q.x - tw - 18.0).max(8.0), q.y + q.h / 2.0 - 22.0, tw, 44.0), (q.x - 4.0, q.y + q.h / 2.0, true))
+        } else {
+            let c = q.x + q.w / 2.0;
+            (R::new((c - tw / 2.0).clamp(8.0, (w - tw - 8.0).max(8.0)), q.y + q.h + 18.0, tw, 44.0), (c, q.y + q.h + 4.0, false))
+        };
+        // Ok: ince şeritlerden üçgen
+        for i in 0..15 {
+            let i = i as f32;
+            self.rect(if tip.2 { R::new(tip.0 - i - 1.0, tip.1 - i * 0.7, 1.5, i * 1.4 + 1.0) } else { R::new(tip.0 - i * 0.7, tip.1 + i, i * 1.4 + 1.0, 1.5) }, RED, 0.0);
+        }
+        self.rect(b, RED, 12.0);
+        self.label(b, t.say, 15.0, 600, INK, true);
+        let hint = R::new(b.x, b.y + b.h + 8.0, b.w.max(210.0), 20.0);
+        self.label(R::new(hint.x.min(w - hint.w - 8.0), hint.y, hint.w, hint.h), "Kapatmak için boş yere tıkla", 13.0, 400, INK, false);
     }
     fn draw_page(&mut self, c: usize) {
         let k = self.k;
@@ -1696,22 +1788,32 @@ impl App {
         self.button(R::new(110.0, y, 32.0, 32.0), "ev", Act::Home, true);
         let web = url.starts_with("http");
         self.button(R::new(w - 40.0, y, 32.0, 32.0), "menu", Act::Menu, true);
-        self.button(R::new(w - 74.0, y, 32.0, 32.0), "yan", Act::Split, true);
-        if self.mate().is_some() { self.rect(R::new(w - 66.0, y + 30.0, 16.0, 2.0), RED, 1.0) }
+        // Yan yana düğmesi: yazısı ve zemini kolay bulunsun diye var
+        let (q, two) = (split_at(w), self.mate().is_some());
+        if named(w) > 0.0 {
+            let over = q.has(mx, my) && self.menu.is_none();
+            self.rect(q, if two { Rgba(92, 28, 44, 255) } else if over { LINE } else { FIELD }, 9.0);
+            self.icon("yan", q.x + 18.0, q.y + 16.0, 20.0, INK, false);
+            self.label(R::new(q.x + 34.0, q.y, q.w - 38.0, q.h), if two { "Tek sayfa" } else { "Yan yana" }, 12.5, 600, INK, false);
+            self.hot.push((q, Act::Split));
+        } else {
+            self.button(q, "yan", Act::Split, true);
+            if two { self.rect(R::new(q.x + 8.0, y + 30.0, 16.0, 2.0), RED, 1.0) }
+        }
         // Güncelleme bekliyor
         if self.news.is_some() { self.rect(R::new(w - 16.0, y + 3.0, 7.0, 7.0), RED, 3.5) }
         // Sayfayı hangi motorun gösterdiği; basınca değişir
         let eng = self.tabs[self.cur].eng;
         let side = if web && w > 620.0 { PILL } else { 0.0 };
         if side > 0.0 {
-            let q = R::new(w - SIDE - PILL + 10.0, y + 2.0, PILL - 12.0, 28.0);
+            let q = pill_at(w);
             let over = q.has(mx, my) && self.menu.is_none();
             self.rect(q, if over { LINE } else { FIELD }, 14.0);
             self.rect(R::new(q.x + 12.0, q.y + 10.5, 7.0, 7.0), if eng { Rgba(90, 150, 255, 255) } else { RED }, 3.5);
             self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { web::OWN }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
             self.hot.push((q, Act::Engine));
         }
-        let bar = R::new(150.0, y - 1.0, (w - 150.0 - SIDE - side).max(80.0), 34.0);
+        let bar = R::new(150.0, y - 1.0, (w - 150.0 - room_right(w) - side).max(80.0), 34.0);
         let edit = self.addr.clone();
         let quiet = self.tabs[self.cur].quiet;
         let keys = edit.is_none() && !self.logins().is_empty();
@@ -1916,7 +2018,7 @@ impl App {
                 let v = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8);
                 if eng {
                     // Sayfanın üstüne çizilemediği için ileti araç çubuğunda gösterilir
-                    let r = R::new(150.0, TABS + 6.0, (w - 150.0 - SIDE - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
+                    let r = R::new(150.0, TABS + 6.0, (w - 150.0 - room_right(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
                     self.rect(r, v(Rgba(58, 26, 38, 255)), 10.5);
                     self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(INK), false);
                     if o < 1.0 { self.live = true }
@@ -2049,6 +2151,11 @@ impl App {
         // Araç çubuğuna tıklanınca klavye sayfadan pencereye geçer
         let eng = self.tabs[self.cur].web.is_some();
         if eng { self.keys() }
+        // "Yerini göster" açıkken yalnızca gösterilen yer çalışır, başka yere tıklamak kapatır
+        if let Some((t, _)) = self.lamp.take() {
+            let w = self.size().0;
+            if !t.place.and_then(|p| self.lamp_at(p, w)).is_some_and(|l| !l.1 && l.0.has(x, y)) { self.menu = None; return self.paint() }
+        }
         let hot = self.hot.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1.clone());
         if self.menu.is_some() {
             match hot { Some(a @ Act::Pick(_)) if b == MouseButton::Left => self.act(a), _ => self.menu = None }
@@ -2349,6 +2456,7 @@ impl App {
     // ---- klavye ----
 
     fn key(&mut self, k: &WKey, text: Option<&str>) {
+        if self.lamp.take().is_some() { self.menu = None; return self.paint() }
         let ctrl = self.mods.control_key() && !self.mods.alt_key() || self.mods.super_key();
         let shift = self.mods.shift_key();
         let h = self.pane(self.cur).h;
@@ -2487,6 +2595,19 @@ fn clamp_split(at: f32) -> f32 {
     if (at - 0.5).abs() < 0.012 { 0.5 } else { at.clamp(0.2, 0.8) }
 }
 /// Menünün pencereye sığan satırı
+fn named(w: f32) -> f32 {
+    if w > 860.0 { NAMED } else { 0.0 }
+}
+fn room_right(w: f32) -> f32 {
+    SIDE + named(w)
+}
+fn split_at(w: f32) -> R {
+    R::new(w - 74.0 - named(w), TABS + 7.0, 32.0 + named(w), 32.0)
+}
+fn pill_at(w: f32) -> R {
+    R::new(w - room_right(w) - PILL + 10.0, TABS + 9.0, PILL - 12.0, 28.0)
+}
+/// Pencere boyuna sığan menü satırı
 fn rows(h: f32) -> usize {
     (((h - 18.0) / 32.0) as usize).clamp(3, ROWS)
 }
