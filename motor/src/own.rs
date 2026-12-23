@@ -58,6 +58,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte basit sayfalar KızılFire ile, ağır siteler {} ile aynı sekmede açılır</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {VERSION}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
 <h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p>
@@ -68,6 +69,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("google", "Google"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
+        chk("update", true, "Güncellemeleri denetle", if cfg!(windows) { "Yeni sürüm çıkınca üstte sorar; istersen iner, doğrulanır ve kurulur" } else { "Yeni sürüm çıkınca üstte haber verir" }),
         e(dns),
         opt(&s.str("dns", "cloudflare"), &[("cloudflare", "Cloudflare"), ("guard", "Cloudflare (zararlı site engelli)"), ("quad9", "Quad9"), ("adguard", "AdGuard (reklam engelli)"), ("google", "Google"), ("system", "Sistem DNS'i (şifresiz)")]),
         chk("adblock", true, "Reklam ve izleyici engelleyici", if cfg!(target_os = "macos") { "KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir" } else if cfg!(target_os = "linux") { "KızılFire'da ve WebKit ile açılan sitelerde çalışır" } else { "İki motorda da çalışır. Değişiklik, programı yeniden açınca tam geçerli olur" }),

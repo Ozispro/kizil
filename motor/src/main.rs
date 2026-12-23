@@ -8,6 +8,7 @@ mod canvas;
 mod css;
 mod dom;
 mod html;
+mod intro;
 mod layout;
 mod net;
 mod own;
@@ -17,6 +18,7 @@ mod store;
 mod style;
 mod text;
 mod ui;
+mod update;
 mod web;
 
 /// Toplam bellek sayacı: betiklerin bilgisayarı doldurmasını önler. Üst sınıra gelinirse program kapanır, sekmeler sonraki açılışta geri gelir.
@@ -24,6 +26,8 @@ mod web;
 pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 });
 
 pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
+/// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
+pub const ENGINE: &str = "2.3.3";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
