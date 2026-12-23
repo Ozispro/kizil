@@ -52,6 +52,8 @@ pub enum Cmd {
     Key(Key),
     Text(String),
     Choose(Id, String),
+    /// Kayıtlı girişi sayfadaki kutulara yazar
+    Fill(Box<crate::vault::Login>),
     Dark(bool),
     Show(bool),
     Stop,
@@ -461,6 +463,7 @@ impl Page {
             },
             Cmd::Pop(u) => { self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
             Cmd::Settle => self.judged = true,
+            Cmd::Fill(l) => self.fill(&l),
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.gesture = Instant::now(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
             Cmd::Text(t) => if self.scripting { self.gesture = Instant::now(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
@@ -995,6 +998,20 @@ impl Page {
             self.jobs.push_back(Job::Input(n, "input"));
             self.jobs.push_back(Job::Input(n, "change"));
         }
+    }
+    fn fill(&mut self, l: &crate::vault::Login) {
+        // Sayfa bu arada değişmiş olabilir
+        if self.own || crate::vault::host(self.addr.as_str()).as_ref() != Some(&l.host) || l.https && self.addr.scheme() != "https" { return }
+        let mut all = vec![];
+        self.d().walk(0, &mut |d, n| { if d.tag(n) == "input" && d.attr(n, "disabled").is_none() && d.attr(n, "readonly").is_none() { all.push(n) } true });
+        let pass = all.iter().copied().find(|n| self.kind(*n) == "password" && self.attr(*n, "autocomplete").as_deref() != Some("new-password"));
+        let texts: Vec<Id> = all.iter().copied().take_while(|n| Some(*n) != pass).filter(|n| matches!(self.kind(*n).as_str(), "" | "text" | "email" | "tel") && pass.is_none_or(|p| self.form(*n) == self.form(p))).collect();
+        let named = |n: &&Id| { let t = ["autocomplete", "name", "id", "placeholder"].map(|a| self.attr(**n, a).unwrap_or_default().to_lowercase()).join(" "); ["user", "mail", "login", "kullan", "posta", "telefon", "phone"].iter().any(|w| t.contains(w)) };
+        let user = texts.iter().find(named).or(texts.last().filter(|_| pass.is_some())).copied();
+        for (n, v) in [(user, &l.user), (pass, &l.pass)] {
+            if let Some(n) = n { self.values.insert(n, v.clone()); self.changed(n) }
+        }
+        self.soon(0);
     }
     /// Yazma işlemi değeri değiştirdiyse sayfaya bildirir
     fn edited(&mut self, f: impl FnOnce(&mut Self)) {
@@ -1825,6 +1842,30 @@ mod tests {
         // Form: submit olayı ve betiğin değiştirdiği değer
         let (_, o) = play("https://deneme.test/", &[], "<form action=/ara><input name=q value=a><button>Gönder</button></form><script>document.forms[0].addEventListener('submit',e=>{e.target.elements.q.value='ç'})</script>", &["Gönder"], "aç", 10);
         assert!(o.iter().any(|x| x == "aç https://deneme.test/ara?q=%C3%A7 false"), "{o:?}");
+    }
+
+    #[test]
+    fn logins_are_filled() {
+        let run = |addr: &str, host: &str| {
+            let (tx, rx) = channel();
+            let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+            p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+            let u = Url::parse(addr).unwrap();
+            let html = "<form><input name=ara></form><form><input name=eposta><input type=password name=p></form><p id=o></p><script>document.querySelector('[type=password]').addEventListener('input',e=>{o.textContent='olay '+e.target.value.length})</script>";
+            let head = [("content-type".to_string(), "text/html".to_string())].into();
+            p.send(Cmd::Net(0, What::Page(Ok(Resp { url: u.clone(), status: 200, head, body: html.into(), file: None }), u))).unwrap();
+            // Betikler dinlemeye başlasın
+            std::thread::sleep(Duration::from_millis(1500));
+            p.send(Cmd::Fill(Box::new(crate::vault::Login { host: host.into(), https: true, user: "ali".into(), pass: "dört".into() }))).unwrap();
+            let (mut t, end) = (String::new(), Instant::now() + Duration::from_secs(4));
+            while let Ok(e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                if let Ev::Scene(s) = e { t = s.list.items.iter().filter_map(|i| if let It::Text { text, .. } = i { Some(text.to_string()) } else { None }).collect::<Vec<_>>().join(" ") }
+                if t.contains("olay") { break }
+            }
+            t
+        };
+        assert_eq!(run("https://www.deneme.test/giris", "deneme.test").trim(), "ali •••• olay 4");
+        for (a, h) in [("https://kotu.test/", "deneme.test"), ("http://deneme.test/", "deneme.test")] { assert_eq!(run(a, h).trim(), "", "{a}") }
     }
 
     #[test]

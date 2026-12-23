@@ -5,11 +5,12 @@ use crate::{
     css::Rgba,
     dom::Id,
     net::{self, Kind, Net, Req},
-    own,
+    import, own,
     page::{self, Cmd, Ev, Key, Scene},
     paint::{self, Canvas, It, R},
     store::{self, Store},
     text::{Fonts, Shaper},
+    vault::{self, Vault},
     web::{self, Setup, Shared, View, WebEv},
     VERSION,
 };
@@ -41,6 +42,15 @@ const INK: Rgba = Rgba(236, 236, 242, 255);
 const DIM: Rgba = Rgba(143, 143, 160, 255);
 const RED: Rgba = Rgba(255, 51, 85, 255);
 const PILL: f32 = 112.0;
+/// Araç çubuğunun sağındaki düğmelerin payı
+const SIDE: f32 = 84.0;
+/// Gizli sekmenin rengi
+const VIOLET: Rgba = Rgba(150, 105, 255, 255);
+/// Yan yana sayfalar: aradaki tutamaç ve etkin sayfayı gösteren üst çizgi
+const GAP: f32 = 8.0;
+const MARK: f32 = 3.0;
+/// Menüde aynı anda görünen en çok satır
+const ROWS: usize = 17;
 const HOME: &str = "kizil:baslat";
 
 pub enum Msg {
@@ -53,6 +63,11 @@ pub enum Msg {
     Ready,
     /// Program yeniden açılmak istendi (boş ya da adres)
     Again(String),
+    /// Kayıtlı şifrelerin adları okundu
+    Vault(Box<Vault>),
+    /// Aktarılabilecek tarayıcılar bulundu
+    Found(Vec<import::Profile>),
+    Took(Box<import::Taken>),
 }
 
 #[derive(Clone, Default)]
@@ -155,30 +170,53 @@ struct Tab {
     used: Instant,
     /// Sayfa form gönderimiyle açıldı; başka motorda yeniden açmak formu tekrarlayamaz
     posted: bool,
+    /// Gizli sekme: geçmişe, oturuma ve diske yazılmaz
+    quiet: bool,
 }
 impl Tab {
     fn new(id: u64, url: &str, title: &str) -> Self {
-        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false }
+        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false, quiet: false }
     }
 }
 
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
-    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut,
+    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, None }
+enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, Fill(String), Beside(u64), None }
 struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize }
 /// Sistem motorunun üstünde duran küçük pencere: menü, öneriler ve arama kutusu burada görünür.
 /// Kendi çizimi yoktur; ana tuvalin `at` bölümünü gösterir, fare de ana pencereye taşınır.
 struct Pop { win: Rc<Window>, surf: softbuffer::Surface<Rc<Window>, Rc<Window>>, at: R, on: bool, key: bool, over: bool }
 /// Kapatılan sekmenin küçülen görüntüsü
 struct Ghost { at: usize, w: f32, full: f32, on: bool, title: String, icon: Vec<[u8; 4]> }
-struct Ask { name: String, size: u64, req: Req }
+struct Ask { name: String, size: u64, req: Req, quiet: bool }
 struct Down { name: String, path: PathBuf, got: u64, size: u64, end: Option<Result<u64, String>> }
+
+/// Yan yana duran iki sekme (kimlikleri) ve soldakinin payı
+#[derive(Clone, Copy, PartialEq)]
+struct Pair { a: u64, b: u64, at: f32 }
 
 struct App {
     ctx: Arc<page::Ctx>,
+    /// Gizli sekmelerin ayrı ağı, sistem motoru ve motor seçimleri; son gizli sekme kapanınca boşaltılır
+    qctx: Arc<page::Ctx>,
+    qweb: Option<Shared>,
+    qsites: HashMap<String, bool>,
+    pair: Option<Pair>,
+    /// Aradaki tutamaç sürükleniyor (son yerleşim zamanı)
+    grip: Option<Instant>,
+    /// Klavye araç çubuğundan ayrılınca öne geçecek sekme
+    want: Option<u64>,
+    vault: Vault,
+    /// Aktarılan şifre dosyası; kullanıcı isterse silinir
+    csv: Option<PathBuf>,
+    /// Aktarılacaklar: yer imleri, geçmiş, açık sekmeler
+    take: [bool; 3],
+    /// Gizli aktarıcının kapısı
+    qport: u16,
+    found: Option<Vec<import::Profile>>,
     _rt: tokio::runtime::Runtime,
     proxy: EventLoopProxy<Msg>,
     win: Option<Rc<Window>>,
@@ -234,6 +272,9 @@ fn svg_icon(n: &str) -> &'static str {
         "dur" | "kapat" => "M6.5 6.5l11 11M17.5 6.5l-11 11",
         "arti" => "M12 5.5v13M5.5 12h13",
         "ev" => "M4.5 11.5L12 5l7.5 6.5M6.5 10v9h11v-9",
+        "yan" => "M4.5 5.500h15v13h-15zM12 5.500v13",
+        "anahtar" => "M8 11.500a3.500 3.500 0 1 0 0 .1M11.500 11.500H20M17 11.500v3.500",
+        "gizli" => "M3.500 11h17M7 11l1.500-5h7l1.500 5M7.500 14a2.300 2.300 0 1 0 .01 0M16.500 14a2.300 2.300 0 1 0 .01 0M9.800 16h4.400",
         "yildiz" => "M12 4.5l2.3 4.8 5.2.7-3.8 3.6.9 5.2-4.6-2.5-4.6 2.5.9-5.2L4.5 10l5.2-.7z",
         "kilit" => "M7 11h10v8H7zM9 11V8.5a3 3 0 0 1 6 0V11",
         "uyari" => "M12 4.5l8.5 15h-17zM12 10v4.5M12 16.8v.4",
@@ -305,6 +346,7 @@ fn reveal(p: &std::path::Path) {
 }
 
 pub fn run(first: Option<String>) {
+    web::sweep();
     let mut ev = EventLoop::<Msg>::with_user_event();
     #[cfg(target_os = "linux")]
     {
@@ -321,7 +363,14 @@ pub fn run(first: Option<String>) {
     net.https_only.store(s.on("https", false), Relaxed);
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default() });
+    let qnet = net.quiet(&s.str("dns", "cloudflare"));
+    qnet.adblock.store(s.on("adblock", true), Relaxed);
+    qnet.https_only.store(s.on("https", false), Relaxed);
+    let qctx = Arc::new(page::Ctx { net: qnet, fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default() });
     let proxy = ev.create_proxy();
+    // Sistemin şifre kasası bekletebilir; pencere onu beklemez
+    let p4 = proxy.clone();
+    std::thread::spawn(move || { let mut v = Vault::new(vault_file()); v.load(); let _ = p4.send_event(Msg::Vault(Box::new(v))); });
     let p2 = proxy.clone();
     std::thread::spawn(move || {
         *net.block.write().unwrap() = net::Block::load();
@@ -331,7 +380,7 @@ pub fn run(first: Option<String>) {
     store::listen(rt.handle(), move |u| drop(p3.send_event(Msg::Again(u))));
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
-        ctx, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
+        ctx, qctx, qweb: None, qsites: HashMap::new(), pair: None, grip: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
         downs: vec![], say: None, press: None, bar: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None,
     };
     let _ = ev.run_app(&mut a);
@@ -339,7 +388,11 @@ pub fn run(first: Option<String>) {
     store::closed();
     // Görünümler pencereden önce kapanmalı
     a.tabs.clear();
-    (a.web, a.pop) = (None, None);
+    (a.web, a.qweb, a.pop) = (None, None, None);
+    web::sweep();
+}
+fn vault_file() -> PathBuf {
+    store::data().join("sifreler.bin")
 }
 
 impl App {
@@ -357,9 +410,140 @@ impl App {
         if let Some(t) = self.tabs.get(i).and_then(|t| t.tx.as_ref()) { let _ = t.send(c); }
     }
     fn measure(&self, i: usize) {
-        let (w, h) = self.size();
+        let r = self.pane(i);
         let z = self.tabs[i].zoom;
-        self.send(i, Cmd::Size(w.max(200.0) / z, (h - TOP).max(100.0) / z, self.k * z));
+        self.send(i, Cmd::Size(r.w.max(200.0) / z, r.h.max(100.0) / z, self.k * z));
+    }
+    /// Görünen sekmelerin yerini ve boyunu yeniler
+    fn fit(&self) {
+        for i in 0..self.tabs.len() { if self.seen(i) { self.measure(i) } }
+        self.place();
+    }
+
+    // ---- yan yana iki sayfa ----
+
+    fn index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+    /// Seçili sekmenin yanında duran sekme
+    fn mate(&self) -> Option<usize> {
+        let (p, id) = (self.pair?, self.tabs.get(self.cur)?.id);
+        if id == p.a { self.index(p.b) } else if id == p.b { self.index(p.a) } else { None }
+    }
+    /// Ekranda görünüyor mu?
+    fn seen(&self, i: usize) -> bool {
+        i == self.cur || self.mate() == Some(i)
+    }
+    /// Ekranda sistem motoruyla açık sayfa var mı?
+    fn webby(&self) -> bool {
+        self.tabs.iter().enumerate().any(|(i, t)| t.web.is_some() && self.seen(i))
+    }
+    /// Sekmenin sayfasının penceredeki yeri
+    fn pane(&self, i: usize) -> R {
+        let (w, h) = self.size();
+        let id = self.tabs.get(i).map_or(0, |t| t.id);
+        match self.pair { Some(p) if id == p.a || id == p.b => half(p.at, w, h, id == p.b), _ => R::new(0.0, TOP, w, h - TOP) }
+    }
+    fn pane_at(&self, x: f32, y: f32) -> Option<usize> {
+        [Some(self.cur), self.mate()].into_iter().flatten().find(|i| self.pane(*i).has(x, y))
+    }
+    /// Fare iki sayfanın arasındaki tutamaçta mı?
+    fn on_grip(&self, x: f32, y: f32) -> bool {
+        let Some(p) = self.pair.filter(|_| self.mate().is_some()) else { return false };
+        y > TOP && (x - (self.size().0 * p.at).round()).abs() <= GAP / 2.0 + 1.0
+    }
+    /// Yan yana duranlardan ötekine geçer; ikisi de ekranda kalır
+    fn aim(&mut self, i: usize) {
+        if i == self.cur || i >= self.tabs.len() { return }
+        self.keys();
+        self.cur = i;
+        (self.addr, self.menu, self.find, self.want) = (None, None, None, None);
+        self.sugg.clear();
+        self.name();
+        if let Some(v) = &self.tabs[i].web { v.focus() }
+        self.paint();
+    }
+    /// Seçili sekmeyi `other` ile yan yana gösterir; verilmezse yanına yeni sekme açar
+    fn split(&mut self, other: Option<u64>) {
+        let c = self.cur;
+        let (a, quiet) = (self.tabs[c].id, self.tabs[c].quiet);
+        self.pair = None;
+        let b = match other.filter(|o| *o != a && self.index(*o).is_some()) {
+            Some(b) => b,
+            None => {
+                self.open_as(HOME, true, None, quiet);
+                // Yeni sekme çubukta da eşinin yanında dursun
+                let t = self.tabs.remove(self.cur);
+                let b = t.id;
+                self.tabs.insert(c + 1, t);
+                self.cur = c + 1;
+                b
+            }
+        };
+        self.pair = Some(Pair { a, b, at: 0.5 });
+        let typing = self.addr.take();
+        self.show(self.cur);
+        if other.is_none() { self.addr = typing }
+        self.fit();
+        self.later();
+    }
+    /// Yan yana görünümü bitirir; seçili sekme bütün pencereyi kaplar
+    fn join(&mut self) {
+        let m = self.mate();
+        self.pair = None;
+        if let Some(m) = m { self.hide(m) }
+        self.fit();
+        self.trim();
+        self.later();
+        self.paint();
+    }
+    fn hide(&mut self, i: usize) {
+        self.tabs[i].scene = None;
+        self.tabs[i].used = Instant::now();
+        self.send(i, Cmd::Show(false));
+    }
+
+    // ---- gizli sekmeler ----
+
+    /// Sekmenin ağı ve betik deposu
+    fn ctx(&self, quiet: bool) -> &Arc<page::Ctx> {
+        if quiet { &self.qctx } else { &self.ctx }
+    }
+    /// Son gizli sekme de kapandıysa ondan kalan her şeyi siler
+    fn hush(&mut self) {
+        if self.tabs.iter().any(|t| t.quiet) { return }
+        self.asks.retain(|a| !a.quiet);
+        self.qweb = None;
+        self.qsites.clear();
+        self.qctx.net.forget();
+        if let Ok(mut m) = self.qctx.shelf.lock() { m.clear() }
+    }
+    /// Sitenin motorunu hatırlar; gizli sekmede yalnızca oturum boyunca
+    fn learn(&mut self, i: usize, site: &str, web: bool) {
+        if self.tabs[i].quiet { self.qsites.insert(site.into(), web); } else { self.s.set_engine(site, Some(if web { "web" } else { "own" })); self.later() }
+    }
+    fn chosen(&self, site: &str, quiet: bool) -> Option<bool> {
+        self.qsites.get(site).copied().filter(|_| quiet).or_else(|| self.s.engine(site).map(|e| e == "web"))
+    }
+
+    // ---- kayıtlı şifreler ----
+
+    /// Seçili sekmedeki sitenin kayıtlı kullanıcı adları
+    fn logins(&self) -> Vec<String> {
+        let Some(t) = self.tabs.get(self.cur).filter(|t| !t.own) else { return vec![] };
+        vault::host(&t.url).and_then(|h| self.vault.names.get(&h).cloned()).unwrap_or_default()
+    }
+    fn fill(&mut self, user: &str) {
+        let c = self.cur;
+        let u = self.tabs[c].web.as_ref().map_or_else(|| self.tabs[c].url.clone(), |v| v.url());
+        match self.vault.get(&u, user) {
+            Ok(Some(l)) => {
+                if let Some(v) = &self.tabs[c].web { v.run(&vault::script(&l)); v.focus() } else { self.send(c, Cmd::Fill(Box::new(l))) }
+                self.tell("Giriş bilgileri dolduruldu; göndermeden önce bak");
+            }
+            Ok(None) => self.tell("Bu giriş güvenli (https) sayfa için kaydedilmiş, burada doldurulmadı"),
+            Err(e) => self.tell(e),
+        }
     }
     fn tell(&mut self, t: impl Into<String>) {
         self.say = Some((t.into(), Instant::now()));
@@ -369,8 +553,10 @@ impl App {
         self.dirty.get_or_insert(Instant::now() + Duration::from_secs(20));
     }
     fn keep(&mut self) {
-        let l: Vec<_> = self.tabs.iter().filter(|t| t.url != HOME).map(|t| json!([t.url, t.title])).collect();
-        self.s.v["tabs"] = json!(l);
+        let l: Vec<&Tab> = self.tabs.iter().filter(|t| t.url != HOME && !t.quiet).collect();
+        let at = |id: u64| l.iter().position(|t| t.id == id);
+        self.s.v["split"] = self.pair.and_then(|p| Some(json!([at(p.a)?, at(p.b)?, p.at]))).unwrap_or_default();
+        self.s.v["tabs"] = json!(l.iter().map(|t| json!([t.url, t.title])).collect::<Vec<_>>());
         self.s.save();
         self.dirty = None;
     }
@@ -378,11 +564,14 @@ impl App {
     // ---- sekmeler ----
 
     fn open(&mut self, url: &str, show: bool, req: Option<Req>) {
+        self.open_as(url, show, req, false)
+    }
+    fn open_as(&mut self, url: &str, show: bool, req: Option<Req>, quiet: bool) {
         let id = self.next;
         self.next += 1;
         let at = if self.tabs.is_empty() { 0 } else if show && url == HOME { self.tabs.len() } else { self.cur + 1 };
-        let mut t = Tab::new(id, url, "Yeni sekme");
-        (t.asked, t.shown, t.own) = (req, 0.0, true);
+        let mut t = Tab::new(id, url, if quiet { "Gizli sekme" } else { "Yeni sekme" });
+        (t.asked, t.shown, t.own, t.quiet) = (req, 0.0, true, quiet);
         self.tabs.insert(at, t);
         for g in &mut self.ghosts { if g.at > at || g.at == at && at < self.tabs.len() - 1 { g.at += 1 } }
         if show { self.show(at) } else { self.wake(at); self.send(at, Cmd::Show(false)) }
@@ -397,9 +586,9 @@ impl App {
         let u = t.url.clone();
         if !t.hist.is_empty() { t.nav = Nav::Same }
         // Geçmişi olan sekme kaldığı motorda uyanır
-        let eng = t.eng;
+        let (eng, quiet) = (t.eng, t.quiet);
         let url = Url::parse(&u).ok();
-        if let Some(url) = url.as_ref().filter(|x| r.as_ref().is_none_or(|r| r.body.is_none()) && (eng || self.pick(x))) {
+        if let Some(url) = url.as_ref().filter(|x| r.as_ref().is_none_or(|r| r.body.is_none()) && (eng || self.pick(x, quiet))) {
             let url = url.clone();
             return self.to_web(i, &url);
         }
@@ -415,26 +604,24 @@ impl App {
         let t = &mut self.tabs[i];
         (t.web, t.eng) = (None, false);
         if t.tx.is_some() { return }
-        self.tabs[i].tx = Some(page::start(self.ctx.clone(), self.s.on("dark", true), move |e| drop(p.send_event(Msg::Page(id, e)))));
+        self.tabs[i].tx = Some(page::start(self.ctx(self.tabs[i].quiet).clone(), self.s.on("dark", true), move |e| drop(p.send_event(Msg::Page(id, e)))));
         self.measure(i);
-        if i != self.cur { self.send(i, Cmd::Show(false)) }
+        if !self.seen(i) { self.send(i, Cmd::Show(false)) }
     }
     fn show(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
         }
-        if self.cur != i && self.cur < self.tabs.len() {
-            let c = self.cur;
-            // Gizlenen sayfada kalan klavye geri alınır, yoksa yeni sekmeye yazı yazılamaz
-            self.keys();
-            self.tabs[c].scene = None;
-            self.tabs[c].used = Instant::now();
-            self.send(c, Cmd::Show(false));
-        }
+        let was = [Some(self.cur).filter(|c| *c < self.tabs.len()), self.mate()];
+        // Gizlenen sayfada kalan klavye geri alınır, yoksa yeni sekmeye yazı yazılamaz
+        if self.cur != i && self.cur < self.tabs.len() { self.keys() }
         self.cur = i;
-        (self.addr, self.menu, self.find) = (None, None, None);
+        for c in was.into_iter().flatten() { if !self.seen(c) { self.hide(c) } }
+        (self.addr, self.menu, self.find, self.want) = (None, None, None, None);
         self.sugg.clear();
-        if self.tabs[i].tx.is_none() && self.tabs[i].web.is_none() { self.wake(i) } else if !self.tabs[i].eng { self.measure(i); self.send(i, Cmd::Show(true)) }
+        for i in [Some(i), self.mate()].into_iter().flatten() {
+            if self.tabs[i].tx.is_none() && self.tabs[i].web.is_none() { self.wake(i) } else if !self.tabs[i].eng { self.measure(i); self.send(i, Cmd::Show(true)) }
+        }
         if self.tabs[i].url == HOME && self.tabs[i].hist.is_empty() {
             self.addr = Some(Edit::new(""));
         }
@@ -448,13 +635,13 @@ impl App {
     // ---- motor seçimi ----
 
     /// Bu adres sistem motorunda mı açılsın?
-    fn pick(&self, u: &Url) -> bool {
+    fn pick(&self, u: &Url, quiet: bool) -> bool {
         if !u.scheme().starts_with("http") { return false }
-        let site = self.s.engine(&net::site(u.host_str().unwrap_or("")));
+        let site = self.chosen(&net::site(u.host_str().unwrap_or("")), quiet);
         match self.s.str("engine", "auto").as_str() {
-            "own" => site == Some("web"),
-            "web" => site != Some("own"),
-            _ => site.map_or_else(|| web::heavy(u), |s| s == "web"),
+            "own" => site == Some(true),
+            "web" => site != Some(false),
+            _ => site.unwrap_or_else(|| web::heavy(u)),
         }
     }
     /// Aynı sekmede sistem motoruyla açar
@@ -478,21 +665,27 @@ impl App {
         if matches!(nav, Nav::New) { t.hist.truncate(at) }
         (t.base, t.off, t.tx, t.scene, t.eng, t.own, t.sel) = (at, None, None, None, true, false, None);
         t.url = u.to_string();
-        if self.web.is_none() {
+        let quiet = self.tabs[i].quiet;
+        if quiet && self.qweb.is_none() {
+            // Eklenti gizli oturumda çalışmaz; reklam sunucularını bu aktarıcı keser
+            let port = if cfg!(target_os = "macos") { 0 } else { self.qctx.net.relay(&self.qctx.rt, self.qport).unwrap_or(0) };
+            self.qport = port;
+            self.qweb = Some(Shared::new(port, true));
+        }
+        if !quiet && self.web.is_none() {
             // Bağlantılar şifreli DNS aktarıcısından geçer
             let port = if self.s.str("dns", "cloudflare") == "system" && !cfg!(target_os = "linux") || cfg!(target_os = "macos") { 0 } else { self.ctx.net.relay(&self.ctx.rt, self.s.v["port"].as_u64().unwrap_or(0) as u16).unwrap_or(0) };
             if port != 0 && self.s.v["port"] != json!(port) { self.s.v["port"] = json!(port); self.s.save() }
-            let mut sh = Shared::new(port);
+            let mut sh = Shared::new(port, false);
             sh.wipe = self.s.on("wipe", false);
             self.s.v["wipe"] = json!(false);
             self.web = Some(sh);
         }
-        let (w, h) = self.size();
-        let k = self.k;
+        let (r, k) = (self.pane(i), self.k);
         let id = self.tabs[i].id;
         let p = self.proxy.clone();
-        let set = Setup { url: u.as_str(), at: R::new(0.0, TOP * k, w * k, (h - TOP) * k), adblock: self.s.on("adblock", true), https: self.s.on("https", false), dark: self.s.on("dark", true), downloads: store::downloads() };
-        let Some(sh) = self.web.as_mut() else { return };
+        let set = Setup { url: u.as_str(), at: R::new(r.x * k, r.y * k, r.w * k, r.h * k), adblock: self.s.on("adblock", true), https: self.s.on("https", false), dark: self.s.on("dark", true), downloads: store::downloads() };
+        let Some(sh) = (if quiet { self.qweb.as_mut() } else { self.web.as_mut() }) else { return };
         match sh.open(&*win, set, move |e| drop(p.send_event(Msg::Web(id, e)))) {
             Ok(v) => {
                 if self.tabs[i].zoom != 1.0 { v.zoom(self.tabs[i].zoom) }
@@ -514,16 +707,20 @@ impl App {
     /// Görünümleri pencereye yerleştirir: yalnızca seçili sekmeninki görünür
     fn place(&self) {
         let (w, h) = self.size();
+        let film = |i: usize| self.tabs[i].web.as_ref().is_some_and(|v| v.fullscreen);
+        // Tam ekran video öteki sayfanın da üstünü kaplar
+        let one = [Some(self.cur).filter(|c| *c < self.tabs.len()), self.mate()].into_iter().flatten().find(|i| film(*i));
         for (i, t) in self.tabs.iter().enumerate() {
             if let Some(v) = &t.web {
-                let r = if v.fullscreen { R::new(0.0, 0.0, w, h) } else { R::new(0.0, TOP + self.push, w, (h - TOP).max(1.0)) };
-                v.place(R::new(r.x * self.k, r.y * self.k, r.w * self.k, r.h * self.k), i == self.cur);
+                let p = self.pane(i);
+                let r = if v.fullscreen { R::new(0.0, 0.0, w, h) } else { R::new(p.x, p.y + self.push, p.w, p.h.max(1.0)) };
+                v.place(R::new(r.x * self.k, r.y * self.k, r.w * self.k, r.h * self.k), one.map_or_else(|| self.seen(i), |o| o == i));
             }
         }
     }
     /// Arka planda en çok üç ağır sekme açık kalır; ötekiler uyur, tıklanınca yeniden yüklenir
     fn trim(&mut self) {
-        let mut l: Vec<(Instant, usize)> = self.tabs.iter().enumerate().filter(|(i, t)| *i != self.cur && t.web.as_ref().is_some_and(|v| !v.sound)).map(|(i, t)| (t.used, i)).collect();
+        let mut l: Vec<(Instant, usize)> = self.tabs.iter().enumerate().filter(|(i, t)| !self.seen(*i) && t.web.as_ref().is_some_and(|v| !v.sound)).map(|(i, t)| (t.used, i)).collect();
         l.sort();
         for (_, i) in l.iter().take(l.len().saturating_sub(3)) { self.tabs[*i].web = None }
     }
@@ -534,8 +731,7 @@ impl App {
         if !u.scheme().starts_with("http") { return }
         let to = !self.tabs[c].eng;
         let site = net::site(u.host_str().unwrap_or(""));
-        self.s.set_engine(&site, Some(if to { "web" } else { "own" }));
-        self.later();
+        self.learn(c, &site, to);
         self.tabs[c].nav = Nav::Same;
         if to { self.to_web(c, &u) } else { self.worker(c); self.load_own(c, u.as_str()) }
         self.tell(format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { web::OWN }));
@@ -550,8 +746,7 @@ impl App {
                 if n.is_empty() || t.web.is_none() { return }
                 t.title = n.clone();
                 let u = t.url.clone();
-                self.s.visit(&u, &n);
-                self.later();
+                if !t.quiet { self.s.visit(&u, &n); self.later() }
                 if here { self.name() }
             }
             WebEv::Load(done, u) => {
@@ -562,7 +757,7 @@ impl App {
             }
             WebEv::At(u, n) => self.at(i, &u, n),
             WebEv::Icon(u) => self.icon_of(i, &u),
-            WebEv::Key(k, shift) if here => self.web_key(k, shift),
+            WebEv::Key(k, shift) if self.seen(i) => { self.aim(i); self.web_key(k, shift) }
             WebEv::Key(..) => {}
             WebEv::New(u) => {
                 // Reklam pencereleri ve art arda açılanlar engellenir
@@ -571,14 +766,22 @@ impl App {
                 let ad = self.s.on("adblock", true) && top.is_some_and(|t| self.ctx.net.block.read().is_ok_and(|b| b.hit(&x, &t)));
                 if !x.scheme().starts_with("http") || ad || self.popup.elapsed() < Duration::from_millis(500) || self.tabs.len() > 150 { return }
                 self.popup = Instant::now();
-                self.open(&u, here, None);
+                let (show, quiet) = (self.seen(i), self.tabs[i].quiet);
+                self.open_as(&u, show, None, quiet);
             }
             WebEv::Up(u) => if let Some(v) = &self.tabs[i].web { v.load(&u.replacen("http://", "https://", 1)) },
             WebEv::Full(on) => {
+                let here = self.seen(i);
+                if here && on { self.aim(i) }
                 if let Some(v) = &mut self.tabs[i].web { v.fullscreen = on && here }
                 if here { if let Some(w) = &self.win { w.set_fullscreen(on.then_some(Fullscreen::Borderless(None))) } }
                 self.place();
             }
+            // Adres yazılırken gelen odak iletisi ancak pencere klavyeyi gerçekten bıraktıysa geçerlidir
+            WebEv::Focus if !here => if self.seen(i) { if cfg!(windows) && self.addr.is_some() { self.want = Some(id) } else { self.aim(i) } },
+            #[cfg(not(target_os = "linux"))]
+            WebEv::Focus => {}
+            #[cfg(target_os = "linux")]
             WebEv::Focus => if here { if let Some(v) = &self.tabs[i].web { v.focus() } (self.addr, self.menu, self.lost) = (None, None, None) },
             WebEv::Sound(on) => if let Some(v) = &mut self.tabs[i].web { v.sound = on },
             WebEv::Down(p) => {
@@ -617,7 +820,7 @@ impl App {
         self.later();
     }
     fn icon_of(&self, i: usize, u: &str) {
-        let (n, db, p, id) = (self.ctx.net.clone(), self.ctx.fonts.db.clone(), self.proxy.clone(), self.tabs[i].id);
+        let (n, db, p, id) = (self.ctx(self.tabs[i].quiet).net.clone(), self.ctx.fonts.db.clone(), self.proxy.clone(), self.tabs[i].id);
         let (data, url, from) = (page::data_url(u), Url::parse(u).ok().filter(|u| u.scheme().starts_with("http")), Url::parse(&self.tabs[i].url).ok());
         self.ctx.rt.spawn(async move {
             let b = match (data, url) { (Some(d), _) => d, (_, Some(u)) => match n.get(Req::new(u, Kind::Image, from)).await { Ok(r) if r.status == 200 => r.body, _ => return }, _ => return };
@@ -637,6 +840,8 @@ impl App {
         match k {
             'T' if shift => self.run_do(Do::Reopen),
             'T' => self.open(HOME, true, None),
+            'N' => self.act(Act::Quiet),
+            'Y' => self.act(Act::Split),
             'W' => self.shut(self.cur),
             'L' => { self.keys(); let u = self.tabs[self.cur].url.clone(); self.addr = Some(Edit::new(&u)); self.sugg.clear() }
             'H' => self.run_do(Do::Own("kizil:gecmis")),
@@ -658,23 +863,30 @@ impl App {
 
     fn shut(&mut self, i: usize) {
         let Some(t) = self.tabs.get(i) else { return };
-        if t.url != HOME { self.closed.push(t.url.clone()) }
+        let quiet = t.quiet;
+        if t.url != HOME && !quiet { self.closed.push(t.url.clone()) }
+        // Yan yana duranlardan biri kapanınca öteki bütün pencereyi kaplar
+        let mate = self.pair.filter(|p| p.a == t.id || p.b == t.id).map(|p| if p.a == t.id { p.b } else { p.a });
+        let Some(t) = self.tabs.get(i) else { return };
         // Kapanan sekme yerinde küçülerek kaybolur
         if t.w > 12.0 { self.ghosts.push(Ghost { at: i, w: t.w, full: t.w, on: i == self.cur, title: t.title.clone(), icon: if t.icon.is_empty() && t.own { self.logo.clone() } else { t.icon.clone() } }) }
         for g in &mut self.ghosts { if g.at > i { g.at -= 1 } }
         if i == self.cur { self.keys() }
         // Kanal kapanınca işçi de sonlanır
         self.tabs.remove(i);
+        if mate.is_some() { self.pair = None }
+        if quiet { self.hush() }
         if self.tabs.is_empty() {
             self.cur = 0;
             self.open(HOME, true, None);
             return;
         }
         if i < self.cur { self.cur -= 1 } else if i == self.cur {
-            let n = i.min(self.tabs.len() - 1);
+            let n = mate.and_then(|m| self.index(m)).unwrap_or(i.min(self.tabs.len() - 1));
             self.cur = usize::MAX;
             self.show(n);
         }
+        if mate.is_some() { self.fit() }
         self.paint();
     }
     fn name(&self) {
@@ -691,7 +903,7 @@ impl App {
         }
         let mut url = url;
         net::clean(&mut url);
-        if self.pick(&url) { return self.to_web(i, &url) }
+        if self.pick(&url, self.tabs[i].quiet) { return self.to_web(i, &url) }
         self.worker(i);
         self.load_own(i, url.as_str());
     }
@@ -772,21 +984,23 @@ impl App {
             }
             "cerez-sil" | "kaydet" | "ayarlar" => {
                 if u.path() == "cerez-sil" {
-                    self.ctx.net.jar.lock().unwrap().clear();
-                    if let Ok(mut m) = self.ctx.shelf.lock() { m.clear() }
+                    for c in [&self.ctx, &self.qctx] { c.net.jar.lock().unwrap().clear(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
+                    if let Some(v) = self.tabs.iter().filter(|t| t.quiet).find_map(|t| t.web.as_ref()) { v.wipe() }
                     // Sistem motorunun profili ortaktır: açık bir görünüm yoksa ilk açılışta silinir
-                    match self.tabs.iter().find_map(|t| t.web.as_ref()) { Some(v) => v.wipe(), None => { self.s.v["wipe"] = json!(true); self.s.save() } }
+                    match self.tabs.iter().filter(|t| !t.quiet).find_map(|t| t.web.as_ref()) { Some(v) => v.wipe(), None => { self.s.v["wipe"] = json!(true); self.s.save() } }
                     self.tell("Çerezler ve site verileri silindi; açık oturumlar kapandı.")
                 }
                 if u.path() == "kaydet" {
                     for k in ["search", "dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "js"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
-                    let n = &self.ctx.net;
-                    n.set_dns(&self.s.str("dns", "cloudflare"));
-                    n.adblock.store(self.s.on("adblock", true), Relaxed);
-                    n.https_only.store(self.s.on("https", false), Relaxed);
-                    self.ctx.js.store(self.s.on("js", true), Relaxed);
+                    for c in [&self.ctx, &self.qctx] {
+                        let n = &c.net;
+                        n.set_dns(&self.s.str("dns", "cloudflare"));
+                        n.adblock.store(self.s.on("adblock", true), Relaxed);
+                        n.https_only.store(self.s.on("https", false), Relaxed);
+                        c.js.store(self.s.on("js", true), Relaxed);
+                    }
                     for t in 0..self.tabs.len() { self.send(t, Cmd::Dark(self.s.on("dark", true))) }
                     self.tell("Ayarlar kaydedildi.");
                 }
@@ -802,6 +1016,53 @@ impl App {
             }
             "hakkinda" => ("hakkinda", own::about()),
             "lisanslar" => ("lisanslar", own::licenses()),
+            "sifre-ekle" | "sifre-sil" | "sifre-kopyala" | "sifre-csv" | "sifre-csv-sil" | "sifreler-sil" | "sifreler" => {
+                if u.path() != "sifreler" { self.tabs[i].nav = Nav::Same }
+                let val = |k: &str| q.get(k).cloned().unwrap_or_default();
+                let (h, n) = (val("h"), val("n"));
+                let r: Result<Option<String>, String> = match u.path() {
+                    "sifre-ekle" => {
+                        let site = val("site").trim().to_string();
+                        let site = if site.contains("://") { site } else { format!("https://{site}") };
+                        match vault::host(&site).filter(|h| h.contains('.') || h == "localhost") {
+                            None => Err("Site adresi anlaşılamadı. Örnek: ornek.com".into()),
+                            Some(_) if val("p").is_empty() => Err("Şifre boş".into()),
+                            Some(h) => self.vault.add(vec![vault::Login { host: h.clone(), https: site.starts_with("https://"), user: n.trim().into(), pass: val("p") }]).map(|_| Some(format!("{h} girişi kaydedildi"))),
+                        }
+                    }
+                    "sifre-sil" => self.vault.remove(&h, &n).map(|_| Some("Kayıtlı giriş silindi".into())),
+                    "sifre-kopyala" => self.vault.find(&h, &n).map(|l| l.map(|l| { self.copy(l.pass); "Şifre kopyalandı".into() })),
+                    "sifre-csv" => {
+                        let p = PathBuf::from(val("p").trim().trim_matches('"'));
+                        vault::read_csv(&p).and_then(|l| self.vault.add(l)).map(|(a, c)| { self.csv = Some(p); Some(format!("{a} yeni giriş kaydedildi, {c} giriş güncellendi")) })
+                    }
+                    // Yalnızca az önce aktarılan dosya silinebilir
+                    "sifre-csv-sil" => self.csv.take().map_or(Ok(None), |p| std::fs::remove_file(p).map(|_| Some("Şifre dosyası silindi".into())).map_err(|e| e.to_string())),
+                    "sifreler-sil" if q.contains_key("evet") => self.vault.clear().map(|_| Some("Bütün kayıtlı girişler silindi".into())),
+                    _ => Ok(None),
+                };
+                match r { Ok(Some(t)) | Err(t) => self.tell(t), _ => {} }
+                let home = store::home();
+                let mut dirs = vec![store::downloads()];
+                dirs.extend(["Downloads", "Documents", "Belgeler", "Desktop", "Masaüstü"].map(|d| home.join(d)));
+                ("sifreler", own::logins(&self.vault.names, self.vault.fault.as_deref(), &vault::csv_files(&dirs), self.csv.as_deref(), u.path() == "sifreler-sil" && !q.contains_key("evet")))
+            }
+            "aktar" => {
+                if self.found.is_none() {
+                    let p = self.proxy.clone();
+                    std::thread::spawn(move || drop(p.send_event(Msg::Found(import::scan()))));
+                }
+                ("aktar", own::import(self.found.as_deref()))
+            }
+            "aktar-yenile" => { self.found = None; self.tabs[i].nav = Nav::Same; return self.load(i, "kizil:aktar") }
+            "aktar-al" => {
+                let Some(f) = q.get("i").and_then(|n| n.parse::<usize>().ok()).and_then(|n| self.found.as_ref()?.get(n)).cloned() else { return };
+                self.take = ["marks", "visits", "tabs"].map(|k| q.contains_key(k));
+                let p = self.proxy.clone();
+                std::thread::spawn(move || drop(p.send_event(Msg::Took(Box::new(import::take(&f))))));
+                return self.tell("Aktarılıyor…");
+            }
+            _ if self.tabs[i].quiet => ("baslat", own::quiet()),
             _ => ("baslat", own::start(&self.s)),
         };
         if let Ok(u) = Url::parse(&format!("kizil:{at}")) {
@@ -860,11 +1121,10 @@ impl App {
             Ev::Need(why) => {
                 let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
                 let site = net::site(u.host_str().unwrap_or(""));
-                let auto = self.s.str("engine", "auto") != "own" && self.s.engine(&site) != Some("own") && !self.tabs[i].posted && web::available();
+                let auto = self.s.str("engine", "auto") != "own" && self.chosen(&site, self.tabs[i].quiet) != Some(false) && !self.tabs[i].posted && web::available();
                 if auto {
                     // Site öğrenilir: bir dahaki sefere doğrudan doğru motorda açılır
-                    self.s.set_engine(&site, Some("web"));
-                    self.later();
+                    self.learn(i, &site, true);
                     self.tabs[i].nav = Nav::Same;
                     self.to_web(i, &u);
                     if here { self.tell(format!("{why}; {} ile açıldı", web::NAME)) }
@@ -874,15 +1134,15 @@ impl App {
             }
             Ev::Title(n) => {
                 let u = self.tabs[i].url.clone();
-                if !self.tabs[i].own { self.s.visit(&u, &n) }
+                if !self.tabs[i].own && !self.tabs[i].quiet { self.s.visit(&u, &n) }
                 self.tabs[i].title = n;
                 if here { self.name() }
             }
             Ev::Icon(p) => self.tabs[i].icon = p,
             Ev::Progress(p) => { let t = &mut self.tabs[i]; if p < t.load && t.load >= 1.0 { t.shown = 0.0 } t.load = p }
             Ev::Scene(s) => {
-                if !here { return }
-                let h = (self.size().1 - TOP) / self.tabs[i].zoom;
+                if !self.seen(i) { return }
+                let h = self.pane(i).h / self.tabs[i].zoom;
                 let t = &mut self.tabs[i];
                 let max = (s.h - h).max(0.0);
                 if let Some(y) = t.back_to.filter(|y| *y <= max || t.load >= 1.0) {
@@ -900,17 +1160,18 @@ impl App {
                 self.send(i, Cmd::Own(u.clone(), own::error(u.as_str(), &m)));
             }
             Ev::File { view: true, ref req, ref name, .. } if !self.tabs[i].posted && self.s.str("engine", "auto") != "own" && web::available() => { let u = req.url.clone(); self.tabs[i].title = name.clone(); self.to_web(i, &u) }
-            Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { self.asks.push(Ask { name, size, req }) } }
+            Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet }) } }
             Ev::Menu { node, at, opts } => {
-                let z = self.tabs[i].zoom;
-                let y = TOP + (at.y + at.h - self.tabs[i].y) * z;
-                self.menu = Some(Menu { at: ((at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, Do::Choose(node, v))).collect(), top: 0 });
+                if !here { return }
+                let (z, r) = (self.tabs[i].zoom, self.pane(i));
+                let y = r.y + (at.y + at.h - self.tabs[i].y) * z;
+                self.menu = Some(Menu { at: (r.x + (at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, Do::Choose(node, v))).collect(), top: 0 });
             }
-            Ev::Open(r, true) => { let u = r.url.to_string(); self.open(&u, false, Some(r)) }
+            Ev::Open(r, true) => { let (u, quiet) = (r.url.to_string(), self.tabs[i].quiet); self.open_as(&u, false, Some(r), quiet) }
             Ev::Open(r, false) => {
                 let t = &mut self.tabs[i];
                 (t.load, t.shown, t.nav, t.posted) = (0.05, 0.0, Nav::New, r.body.is_some());
-                if r.body.is_none() && self.pick(&r.url) { self.to_web(i, &r.url) } else { self.send(i, Cmd::Go(r)) }
+                if r.body.is_none() && self.pick(&r.url, self.tabs[i].quiet) { self.to_web(i, &r.url) } else { self.send(i, Cmd::Go(r)) }
             }
             Ev::Own(u, new) => if new { let u = u.to_string(); self.open(&u, false, None) } else { self.tabs[i].nav = Nav::New; self.own(i, &u) },
             Ev::Say(t) => self.tell(t),
@@ -925,6 +1186,34 @@ impl App {
         self.paint();
     }
 
+    // ---- aktarma ----
+
+    /// Kendi sayfalarımızdan birini açık olduğu sekmelerde yeniler
+    fn refresh(&mut self, u: &str) {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].url == u && self.tabs[i].tx.is_some() { self.tabs[i].nav = Nav::Same; self.load(i, u) }
+        }
+    }
+    fn took(&mut self, t: import::Taken) {
+        let [marks, visits, tabs] = self.take;
+        let mut done = vec![];
+        if marks { done.push(format!("{} yer imi", self.s.merge("marks", t.marks, 3000))) }
+        if visits { done.push(format!("{} geçmiş kaydı", self.s.merge("visits", t.visits, 1500))) }
+        if tabs {
+            let mut n = 0;
+            for (u, name) in t.tabs {
+                if self.tabs.len() >= 60 || self.tabs.iter().any(|t| t.url == u) { continue }
+                // Uyur hâlde gelir; tıklanınca yüklenir
+                self.tabs.push(Tab::new(self.next, &u, &name));
+                self.next += 1;
+                n += 1;
+            }
+            done.push(format!("{n} sekme"));
+        }
+        self.keep();
+        self.tell(if done.is_empty() { "Aktarılacak bir şey seçilmedi".into() } else { format!("{}: {} aktarıldı", t.name, done.join(", ")) });
+    }
+
     // ---- indirme ----
 
     fn fetch(&mut self) {
@@ -935,7 +1224,7 @@ impl App {
         let path = store::unused(&dir, &a.name);
         let i = self.downs.len();
         self.downs.push(Down { name: path.file_name().unwrap_or_default().to_string_lossy().into(), path: path.clone(), got: 0, size: a.size, end: None });
-        let (net, p) = (self.ctx.net.clone(), self.proxy.clone());
+        let (net, p, quiet) = (self.ctx(a.quiet).net.clone(), self.proxy.clone(), a.quiet);
         self.ctx.rt.spawn(async move {
             let part = path.with_file_name(format!("{}.yarim", path.file_name().unwrap_or_default().to_string_lossy()));
             let from = a.req.url.to_string();
@@ -951,7 +1240,7 @@ impl App {
                     if cfg!(windows) {
                         let mut z = part.clone().into_os_string();
                         z.push(":Zone.Identifier");
-                        let _ = std::fs::write(z, format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={from}\r\n"));
+                        let _ = std::fs::write(z, if quiet { "[ZoneTransfer]\r\nZoneId=3\r\n".into() } else { format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={from}\r\n") });
                     }
                     std::fs::rename(&part, &path).map(|_| n).map_err(|e| e.to_string())
                 }
@@ -1032,24 +1321,25 @@ impl App {
         for t in &mut self.tabs { ease(&mut t.w, each, 20.0, &mut live, 0.4) }
         for g in &mut self.ghosts { ease(&mut g.w, 0.0, 13.0, &mut live, 1.5) }
         self.ghosts.retain(|g| g.w > 0.0);
-        {
+        let both = [Some(c), self.mate()];
+        for c in both.into_iter().flatten() {
+            let r = self.pane(c);
             let z = self.tabs[c].zoom;
             let t = &mut self.tabs[c];
             if let Some(sc) = &t.scene {
-                t.to = t.to.clamp(0.0, (sc.h - (h - TOP) / z).max(0.0));
-                t.x = t.x.clamp(0.0, (sc.w - w / z).max(0.0));
+                t.to = t.to.clamp(0.0, (sc.h - r.h / z).max(0.0));
+                t.x = t.x.clamp(0.0, (sc.w - r.w / z).max(0.0));
             }
             ease(&mut t.y, t.to, 16.0, &mut live, 0.3);
             let l = t.load;
             ease(&mut t.shown, l, if l >= 1.0 { 14.0 } else { 5.0 }, &mut live, 0.004);
             let live = t.scene.as_ref().is_some_and(|s| s.live & 8 != 0);
-            if (t.y - t.seen).abs() > if live { 6.0 } else { (h - TOP) / z * 0.4 } { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
+            if (t.y - t.seen).abs() > if live { 6.0 } else { r.h / z * 0.4 } { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
         }
         self.live = live;
         self.cv.resize(s.width as usize, s.height as usize);
         self.hot.clear();
-        let web = self.tabs[c].web.is_some();
-        if web {
+        if self.webby() {
             // Menü ve öneriler sayfanın üstüne çizilemez; açıkken sayfa aşağı kayar, boyu değişmez
             let float = self.float(ev, w, h);
             let push = if float { if self.asks.is_empty() { 0.0 } else { 62.0 } } else { self.room(w, h) };
@@ -1057,8 +1347,16 @@ impl App {
             if push != self.push { self.push = push; self.place() }
         } else {
             self.push = 0.0;
-            if let Some(p) = self.pop.as_mut().filter(|p| p.on) { p.on = false; p.win.set_visible(false) }
-            self.draw_page(w, h);
+            self.float_hide();
+        }
+        for i in both.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } }
+        if let (Some(m), Some(p)) = (both[1], self.pair) {
+            self.rect(R::new((w * p.at).round() - GAP / 2.0, TOP, GAP, h - TOP), if self.grip.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { DIM } else { LINE }, 0.0);
+            // Araç çubuğunun hangi sayfayı yönettiği üstteki çizgiden anlaşılır
+            for i in [c, m] {
+                let (r, col) = (self.pane(i), if i != c { LINE } else { self.tint(i) });
+                self.rect(R::new(r.x, r.y - MARK, r.w, MARK), col, 0.0);
+            }
         }
         self.draw_bars(w);
         self.draw_over(w, h);
@@ -1078,7 +1376,7 @@ impl App {
     fn float(&mut self, ev: &ActiveEventLoop, w: f32, h: f32) -> bool {
         let at = if let Some(m) = &self.menu { Some(menu_at(m, w, h)) } else if self.addr.is_some() && !self.sugg.is_empty() { Some(self.sugg_at(w)) } else if self.find.is_some() { Some(find_at(w)) } else { None };
         let Some(at) = at else {
-            if let Some(p) = self.pop.as_mut().filter(|p| p.on) { p.on = false; p.win.set_visible(false) }
+            self.float_hide();
             return true;
         };
         let (Some(main), k) = (self.win.clone(), self.k) else { return false };
@@ -1108,11 +1406,18 @@ impl App {
         }
         true
     }
+    fn float_hide(&mut self) {
+        let Some(p) = self.pop.as_mut().filter(|p| p.on) else { return };
+        p.on = false;
+        p.win.set_visible(false);
+        #[cfg(target_os = "linux")]
+        for (i, t) in self.tabs.iter().enumerate() { if let Some(v) = t.web.as_ref().filter(|_| self.seen(i)) { v.redraw() } }
+    }
     /// Ana tuvalin ilgili bölümünü küçük pencereye kopyalar
     fn float_show(&mut self) {
         let k = self.k;
         let cv = &self.cv;
-        let need = self.tabs.get(self.cur).is_some_and(|t| t.web.is_some()) && (self.menu.is_some() || self.find.is_some() || self.addr.is_some() && !self.sugg.is_empty());
+        let need = self.webby() && (self.menu.is_some() || self.find.is_some() || self.addr.is_some() && !self.sugg.is_empty());
         let Some(p) = self.pop.as_mut().filter(|_| need) else { return };
         let (w, h) = ((p.at.w * k).round() as u32, (p.at.h * k).round() as u32);
         let (Some(nw), Some(nh)) = (std::num::NonZeroU32::new(w), std::num::NonZeroU32::new(h)) else { return };
@@ -1130,7 +1435,7 @@ impl App {
         if !p.on { p.on = true; p.win.set_visible(true) }
     }
     fn sugg_at(&self, w: f32) -> R {
-        R::new(150.0, TOP - 2.0, (w - 200.0 - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
+        R::new(150.0, TOP - 2.0, (w - 150.0 - SIDE - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
     }
     /// Açık menü, öneri listesi, arama kutusu ve sorular için gereken boy
     fn room(&self, w: f32, h: f32) -> f32 {
@@ -1141,11 +1446,14 @@ impl App {
         if !self.asks.is_empty() { p = p.max(62.0) }
         p.min(h - TOP)
     }
-    fn draw_page(&mut self, w: f32, h: f32) {
+    fn tint(&self, i: usize) -> Rgba {
+        if self.tabs[i].quiet { VIOLET } else { RED }
+    }
+    fn draw_page(&mut self, c: usize) {
         let k = self.k;
-        let c = self.cur;
         let z = self.tabs[c].zoom;
-        let view = R::new(0.0, TOP * k, w * k, (h - TOP) * k);
+        let r = self.pane(c);
+        let view = R::new((r.x * k).round(), (r.y * k).round(), (r.w * k).round(), (r.h * k).round());
         self.cv.push(view, [0.0; 4]);
         let Some(s) = self.tabs[c].scene.clone() else {
             let b = if self.tabs[c].own { BG } else { Rgba(20, 20, 26, 255) };
@@ -1154,7 +1462,7 @@ impl App {
             return;
         };
         self.cv.rect(view, s.back, [0.0; 4]);
-        let (dx, dy) = ((-self.tabs[c].x * z * k).round(), (TOP * k - self.tabs[c].y * z * k).round());
+        let (dx, dy) = ((view.x - self.tabs[c].x * z * k).round(), (view.y - self.tabs[c].y * z * k).round());
         self.cv.draw(&s.list.items, &mut self.sh, &s.pics, z * k, dx, dy);
         // Seçili metin ve bulunan sözcükler
         let mut marks: Vec<(R, Rgba)> = vec![];
@@ -1170,7 +1478,7 @@ impl App {
                 marks.extend(r.map(|r| (r, Rgba(80, 140, 255, 95))));
             }
         }
-        if let Some((e, at)) = &self.find {
+        if let Some((e, at)) = self.find.as_ref().filter(|_| c == self.cur) {
             for (n, (i, a, l)) in finds(&s, &e.text()).into_iter().enumerate() {
                 let r = fixed(&s.list.items[i], a, a + l, &mut self.sh);
                 marks.extend(r.map(|r| (r, if n == *at { Rgba(255, 120, 0, 150) } else { Rgba(255, 220, 0, 95) })));
@@ -1179,24 +1487,23 @@ impl App {
         for (r, col) in marks {
             self.cv.rect(R::new(r.x * z * k + dx, r.y * z * k + dy, r.w * z * k, r.h * z * k), col, [0.0; 4]);
         }
-        self.cv.draw(&s.list.fixed, &mut self.sh, &s.pics, z * k, 0.0, TOP * k);
+        self.cv.draw(&s.list.fixed, &mut self.sh, &s.pics, z * k, view.x, view.y);
         // Kaydırma çubuğu
-        let vh = h - TOP;
-        if s.h * z > vh + 1.0 {
-            let t = self.thumb(h);
-            let hot = self.bar.is_some() || self.mouse.0 > w - 14.0 && self.mouse.1 > TOP;
-            self.rect(R::new(w - if hot { 10.0 } else { 7.0 }, t.0, if hot { 7.0 } else { 4.0 }, t.1), Rgba(130, 130, 150, if hot { 220 } else { 150 }), 3.5);
+        if s.h * z > r.h + 1.0 {
+            let t = self.thumb(c);
+            let hot = self.bar.is_some() && c == self.cur || r.has(self.mouse.0, self.mouse.1) && self.mouse.0 > r.x + r.w - 14.0;
+            self.rect(R::new(r.x + r.w - if hot { 10.0 } else { 7.0 }, t.0, if hot { 7.0 } else { 4.0 }, t.1), Rgba(130, 130, 150, if hot { 220 } else { 150 }), 3.5);
         }
         self.cv.pop();
     }
     /// (y, boy)
-    fn thumb(&self, h: f32) -> (f32, f32) {
-        let t = &self.tabs[self.cur];
-        let Some(s) = &t.scene else { return (TOP, 0.0) };
-        let vh = h - TOP;
+    fn thumb(&self, i: usize) -> (f32, f32) {
+        let (t, r) = (&self.tabs[i], self.pane(i));
+        let Some(s) = &t.scene else { return (r.y, 0.0) };
+        let vh = r.h;
         let all = (s.h * t.zoom).max(1.0);
         let l = (vh * vh / all).max(36.0);
-        (TOP + (vh - l) * (t.y * t.zoom / (all - vh).max(1.0)).clamp(0.0, 1.0), l)
+        (r.y + (vh - l) * (t.y * t.zoom / (all - vh).max(1.0)).clamp(0.0, 1.0), l)
     }
 
     fn draw_bars(&mut self, w: f32) {
@@ -1211,20 +1518,25 @@ impl App {
             let tw = self.tabs[i].w;
             let r = R::new(x, 6.0, (tw - 4.0).max(4.0), TABS - 6.0);
             let on = i == self.cur;
+            let near = !on && self.seen(i);
+            let tint = self.tint(i);
             let over = r.has(mx, my) && self.menu.is_none();
-            if on || over {
+            if on || over || near {
                 self.rect(R::new(r.x, r.y, r.w, r.h + 10.0).and(&R::new(0.0, 0.0, w, TABS)), if on { PANEL } else { Rgba(20, 20, 27, 255) }, 9.0);
-                if on { self.rect(R::new(r.x, TABS - 9.0, r.w, 9.0), PANEL, 0.0); self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), RED, 1.0) }
+                if on { self.rect(R::new(r.x, TABS - 9.0, r.w, 9.0), PANEL, 0.0); self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), tint, 1.0) }
+                if near { self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), DIM, 1.0) }
             }
             self.hot.push((r, Act::Tab(i)));
             let cy = r.y + r.h / 2.0;
             let t = &self.tabs[i];
-            let (busy, icon, own, title) = (t.load < 1.0, t.icon.clone(), t.own, t.title.clone());
+            let (busy, icon, own, title, quiet) = (t.load < 1.0, t.icon.clone(), t.own, t.title.clone(), t.quiet);
             if busy {
                 // Dönen nokta
                 let a = self.last.elapsed().as_secs_f32() + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);
                 for q in 0..3 { let g = a * 6.0 - q as f32 * 0.7; self.rect(R::new(r.x + 17.0 + g.cos() * 6.0 - 1.8, cy + g.sin() * 6.0 - 1.8, 3.6, 3.6), Rgba(255, 51, 85, 255 - q * 80), 1.8) }
                 self.live = true;
+            } else if quiet {
+                self.icon("gizli", r.x + 17.0, cy, 19.0, VIOLET, false);
             } else {
                 let p = if icon.is_empty() && own { self.logo.clone() } else { icon };
                 let src = if p.len() == 64 * 64 { 64 } else { page::ICON };
@@ -1259,20 +1571,26 @@ impl App {
         self.button(R::new(110.0, y, 32.0, 32.0), "ev", Act::Home, true);
         let web = url.starts_with("http");
         self.button(R::new(w - 40.0, y, 32.0, 32.0), "menu", Act::Menu, true);
+        self.button(R::new(w - 74.0, y, 32.0, 32.0), "yan", Act::Split, true);
+        if self.mate().is_some() { self.rect(R::new(w - 66.0, y + 30.0, 16.0, 2.0), RED, 1.0) }
         // Sayfayı hangi motorun gösterdiği; basınca değişir
         let eng = self.tabs[self.cur].eng;
         let side = if web && w > 620.0 { PILL } else { 0.0 };
         if side > 0.0 {
-            let q = R::new(w - 48.0 - PILL + 8.0, y + 2.0, PILL - 12.0, 28.0);
+            let q = R::new(w - SIDE - PILL + 10.0, y + 2.0, PILL - 12.0, 28.0);
             let over = q.has(mx, my) && self.menu.is_none();
             self.rect(q, if over { LINE } else { FIELD }, 14.0);
             self.rect(R::new(q.x + 12.0, q.y + 10.5, 7.0, 7.0), if eng { Rgba(90, 150, 255, 255) } else { RED }, 3.5);
             self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { web::OWN }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
             self.hot.push((q, Act::Engine));
         }
-        let bar = R::new(150.0, y - 1.0, (w - 150.0 - 50.0 - side).max(80.0), 34.0);
+        let bar = R::new(150.0, y - 1.0, (w - 150.0 - SIDE - side).max(80.0), 34.0);
         let edit = self.addr.clone();
-        if edit.is_some() { self.rect(R::new(bar.x - 1.5, bar.y - 1.5, bar.w + 3.0, bar.h + 3.0), RED, 12.0) }
+        let quiet = self.tabs[self.cur].quiet;
+        let keys = edit.is_none() && !self.logins().is_empty();
+        // Yıldız ve anahtar için ayrılan yer
+        let tail = if keys { 80.0 } else { 50.0 };
+        if edit.is_some() || quiet { let c = self.tint(self.cur); self.rect(R::new(bar.x - 1.5, bar.y - 1.5, bar.w + 3.0, bar.h + 3.0), if edit.is_some() { c } else { Rgba(c.0, c.1, c.2, 120) }, 12.0) }
         self.rect(bar, if edit.is_some() { Rgba(20, 20, 28, 255) } else { FIELD }, 10.5);
         self.hot.push((bar, Act::Addr));
         let tls = url.starts_with("https://");
@@ -1287,8 +1605,8 @@ impl App {
             let u = Url::parse(&url).ok();
             let host = u.as_ref().and_then(|u| u.host_str()).unwrap_or("").to_string();
             let rest = url.split_once(&host).map_or("", |x| x.1).to_string();
-            let hw = self.label(R::new(x, bar.y, bar.x + bar.w - 50.0 - x, bar.h), &host, 14.0, 400, INK, false);
-            self.label(R::new(x + hw, bar.y, (bar.x + bar.w - 50.0 - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
+            let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
+            self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
         } else {
             self.label(inner, "Ara ya da adres yaz", 14.0, 400, DIM, false);
         }
@@ -1298,6 +1616,12 @@ impl App {
             if q.has(mx, my) { self.rect(q, LINE, 7.0) }
             self.icon("yildiz", q.x + 14.0, q.y + 14.0, 18.0, if m { RED } else { DIM }, m);
             self.hot.push((q, Act::Star));
+            if keys {
+                let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
+                if q.has(mx, my) { self.rect(q, LINE, 7.0) }
+                self.icon("anahtar", q.x + 14.0, q.y + 14.0, 18.0, INK, false);
+                self.hot.push((q, Act::Fill));
+            }
         }
         let p = self.tabs[self.cur].shown;
         if p < 0.995 { self.rect(R::new(0.0, TOP - 2.5, w * p, 2.5), RED, 0.0) }
@@ -1356,13 +1680,14 @@ impl App {
     fn draw_over(&mut self, w: f32, h: f32) {
         let (mx, my) = self.mouse;
         // Üzerinde durulan bağlantının gerçek adresi
-        let eng = self.tabs[self.cur].web.is_some();
-        if my > TOP && self.menu.is_none() && self.bar.is_none() && !eng {
-            if let Some(u) = self.hit(mx, my).and_then(|n| self.tabs[self.cur].scene.as_ref()?.links.get(&n).cloned()).filter(|u| !u.is_empty() && !u.starts_with("kizil:")) {
+        let eng = self.webby();
+        if let Some(i) = self.pane_at(mx, my).filter(|_| self.menu.is_none() && self.bar.is_none()) {
+            let r = self.pane(i);
+            if let Some(u) = self.hit(i, mx, my).and_then(|n| self.tabs[i].scene.as_ref()?.links.get(&n).cloned()).filter(|u| !u.is_empty() && !u.starts_with("kizil:")) {
                 let f = self.sh.pick(&"system-ui".into(), 400, false);
-                let tw = self.sh.width(f, 12.5, 0.0, &u).min(w * 0.7) + 20.0;
-                self.rect(R::new(0.0, h - 25.0, tw, 25.0), Rgba(26, 26, 36, 245), 0.0);
-                self.label(R::new(10.0, h - 25.0, tw - 18.0, 25.0), &u, 12.5, 400, Rgba(200, 200, 214, 255), false);
+                let tw = self.sh.width(f, 12.5, 0.0, &u).min(r.w * 0.7) + 20.0;
+                self.rect(R::new(r.x, h - 25.0, tw, 25.0), Rgba(26, 26, 36, 245), 0.0);
+                self.label(R::new(r.x + 10.0, h - 25.0, tw - 18.0, 25.0), &u, 12.5, 400, Rgba(200, 200, 214, 255), false);
             }
         }
         let mut y = h;
@@ -1371,17 +1696,19 @@ impl App {
             let host = a.req.url.host_str().unwrap_or("").to_string();
             let (t, p) = (format!("{} indirilsin mi?{}", a.name, if a.size > 0 { format!("  ({})", mb(a.size)) } else { String::new() }), if bad { format!("Bu dosya program çalıştırabilir. {host} adresine güvenmiyorsan indirme.") } else { format!("Kaynak: {host}") });
             y = if eng { TOP } else { y - 62.0 };
-            self.panel(w, y, 62.0, if bad { Rgba(58, 24, 26, 255) } else { PANEL });
+            self.panel(R::new(0.0, y, w, 62.0), if bad { Rgba(58, 24, 26, 255) } else { PANEL });
             self.label(R::new(18.0, y + 9.0, w - 260.0, 24.0), &t, 14.5, 600, INK, false);
             self.label(R::new(18.0, y + 32.0, w - 260.0, 20.0), &p, 13.0, 400, if bad { Rgba(255, 170, 150, 255) } else { DIM }, false);
             self.pill(R::new(w - 214.0, y + 14.0, 92.0, 34.0), "İndir", RED, Act::Yes);
             self.pill(R::new(w - 112.0, y + 14.0, 94.0, 34.0), "Vazgeç", LINE, Act::No);
         } else {
             let t = &self.tabs[self.cur];
-            if let Some(m) = t.offer.clone().filter(|_| t.load >= 1.0 && !eng) {
+            if let Some(m) = t.offer.clone().filter(|_| t.load >= 1.0 && t.web.is_none()) {
                 y -= 54.0;
-                self.panel(w, y, 54.0, PANEL);
-                self.label(R::new(18.0, y, w - 330.0, 54.0), &format!("{m}. KızılFire bu sayfaya yetmeyebilir."), 14.0, 400, INK, false);
+                let r = self.pane(self.cur);
+                let w = r.x + r.w;
+                self.panel(R::new(r.x, y, r.w, 54.0), PANEL);
+                self.label(R::new(r.x + 18.0, y, (r.w - 330.0).max(0.0), 54.0), &format!("{m}. KızılFire bu sayfaya yetmeyebilir."), 14.0, 400, INK, false);
                 self.pill(R::new(w - 288.0, y + 10.0, 168.0, 34.0), &format!("{} ile aç", web::NAME), RED, Act::Hint(true));
                 self.pill(R::new(w - 112.0, y + 10.0, 94.0, 34.0), "Kapat", LINE, Act::Hint(false));
             }
@@ -1417,7 +1744,7 @@ impl App {
             }
         }
         if let Some(m) = &self.menu {
-            let (n, top) = (m.items.len().min(12), m.top);
+            let (n, top) = (m.items.len().min(rows(h)), m.top);
             let names: Vec<String> = m.items.iter().skip(top).take(n).map(|i| i.0.clone()).collect();
             let R { x, y, w: mw, h: mh } = menu_at(m, w, h);
             self.hot.clear();
@@ -1439,7 +1766,7 @@ impl App {
                 let v = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8);
                 if eng {
                     // Sayfanın üstüne çizilemediği için ileti araç çubuğunda gösterilir
-                    let r = R::new(150.0, TABS + 6.0, (w - 200.0 - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
+                    let r = R::new(150.0, TABS + 6.0, (w - 150.0 - SIDE - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
                     self.rect(r, v(Rgba(58, 26, 38, 255)), 10.5);
                     self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(INK), false);
                     if o < 1.0 { self.live = true }
@@ -1451,9 +1778,9 @@ impl App {
             }
         }
     }
-    fn panel(&mut self, w: f32, y: f32, h: f32, c: Rgba) {
-        self.rect(R::new(0.0, y - 1.0, w, 1.0), LINE, 0.0);
-        self.rect(R::new(0.0, y, w, h), c, 0.0);
+    fn panel(&mut self, r: R, c: Rgba) {
+        self.rect(R::new(r.x, r.y - 1.0, r.w, 1.0), LINE, 0.0);
+        self.rect(r, c, 0.0);
     }
     fn pill(&mut self, r: R, t: &str, c: Rgba, a: Act) {
         self.rect(r, c, 9.0);
@@ -1464,21 +1791,21 @@ impl App {
     // ---- fare ----
 
     /// Ekran noktası → sayfa noktası
-    fn spot(&self, x: f32, y: f32, fixed: bool) -> (f32, f32) {
-        let t = &self.tabs[self.cur];
-        let (px, py) = (x / t.zoom, (y - TOP) / t.zoom);
+    fn spot(&self, i: usize, x: f32, y: f32, fixed: bool) -> (f32, f32) {
+        let (t, r) = (&self.tabs[i], self.pane(i));
+        let (px, py) = ((x - r.x) / t.zoom, (y - r.y) / t.zoom);
         if fixed { (px, py) } else { (px + t.x, py + t.y) }
     }
-    fn hit(&self, x: f32, y: f32) -> Option<Id> {
-        if y < TOP { return None }
-        let s = self.tabs[self.cur].scene.as_ref()?;
-        let (a, b) = (self.spot(x, y, true), self.spot(x, y, false));
+    fn hit(&self, i: usize, x: f32, y: f32) -> Option<Id> {
+        if !self.pane(i).has(x, y) { return None }
+        let s = self.tabs[i].scene.as_ref()?;
+        let (a, b) = (self.spot(i, x, y, true), self.spot(i, x, y, false));
         let find = |fx: bool, p: (f32, f32)| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(p.0, p.1)).map(|h| h.1);
         find(true, a).or_else(|| find(false, b))
     }
     /// En yakın metin konumu (öğe, harf)
     fn caret(&mut self, x: f32, y: f32) -> Option<(usize, usize)> {
-        let (px, py) = self.spot(x, y, false);
+        let (px, py) = self.spot(self.cur, x, y, false);
         let s = self.tabs[self.cur].scene.clone()?;
         let mut best: Option<(f32, usize)> = None;
         for (i, it) in s.list.items.iter().enumerate() {
@@ -1555,20 +1882,30 @@ impl App {
                 (MouseButton::Left, a) => self.act(a),
                 (MouseButton::Middle, Act::Tab(i) | Act::Shut(i)) => self.shut(i),
                 (MouseButton::Right, Act::Tab(i)) => {
-                    self.menu = Some(Menu { at: (x, y), w: 210.0, top: 0, items: vec![("Yeni sekme".into(), Do::Act(Act::New)), ("Sekmeyi kapat".into(), Do::Act(Act::Shut(i))), ("Kapatılan sekmeyi aç".into(), Do::Reopen)] });
+                    let side = if self.mate().is_some() && self.seen(i) { ("Yan yana görünümü kapat".into(), Do::Act(Act::Split)) } else if i == self.cur { ("Yanına yeni sekme aç".into(), Do::Act(Act::Split)) } else { ("Açık sekmeyle yan yana göster".into(), Do::Beside(self.tabs[i].id)) };
+                    self.menu = Some(Menu { at: (x, y), w: 250.0, top: 0, items: vec![side, ("Yeni sekme".into(), Do::Act(Act::New)), ("Sekmeyi kapat".into(), Do::Act(Act::Shut(i))), ("Kapatılan sekmeyi aç".into(), Do::Reopen)] });
                 }
                 _ => {}
             }
             return self.paint();
         }
         self.addr = None;
-        if y < TOP || eng { return self.paint() }
-        let (w, h) = self.size();
+        if y < TOP { return self.paint() }
+        if b == MouseButton::Left && self.on_grip(x, y) {
+            // Çift tıklama ortalar
+            if self.dbl.0.elapsed() < Duration::from_millis(400) && self.dbl.1 .1 > TOP { if let Some(p) = &mut self.pair { p.at = 0.5 } self.fit() } else { self.grip = Some(Instant::now()) }
+            self.dbl = (Instant::now(), (x, y));
+            return self.paint();
+        }
+        let Some(c) = self.pane_at(x, y) else { return self.paint() };
+        self.aim(c);
+        if self.tabs[c].web.is_some() { return self.paint() }
+        let r = self.pane(c);
         match b {
-            MouseButton::Left if x > w - 13.0 => {
-                let t = self.thumb(h);
+            MouseButton::Left if x > r.x + r.w - 13.0 => {
+                let t = self.thumb(c);
                 self.bar = Some(if y >= t.0 && y <= t.0 + t.1 { y - t.0 } else { t.1 / 2.0 });
-                self.drag_bar(h);
+                self.drag_bar();
             }
             MouseButton::Left => {
                 let near = (self.dbl.1 .0 - x).abs() < 4.0 && (self.dbl.1 .1 - y).abs() < 4.0;
@@ -1576,11 +1913,11 @@ impl App {
                 self.dbl = (Instant::now(), (x, y));
                 self.press = Some(((x, y), false));
                 self.tab().sel = None;
-                if twice && self.hit(x, y).is_none() { self.word(x, y) }
+                if twice && self.hit(c, x, y).is_none() { self.word(x, y) }
             }
-            MouseButton::Middle => if let Some(n) = self.hit(x, y) { let q = self.spot(x, y, false); self.send(self.cur, Cmd::Click { node: Some(n), x: q.0, y: q.1, new: true }) },
+            MouseButton::Middle => if let Some(n) = self.hit(c, x, y) { let q = self.spot(c, x, y, false); self.send(c, Cmd::Click { node: Some(n), x: q.0, y: q.1, new: true }) },
             MouseButton::Right => {
-                let link = self.hit(x, y).and_then(|n| self.tabs[self.cur].scene.as_ref()?.links.get(&n).cloned()).filter(|u| u.starts_with("http"));
+                let link = self.hit(c, x, y).and_then(|n| self.tabs[self.cur].scene.as_ref()?.links.get(&n).cloned()).filter(|u| u.starts_with("http"));
                 let mut items = vec![];
                 if let Some(u) = link { items.push(("Bağlantıyı yeni sekmede aç".into(), Do::Open(u.clone(), true))); items.push(("Bağlantı adresini kopyala".into(), Do::Copy(u))) }
                 if self.tabs[self.cur].sel.is_some() {
@@ -1608,24 +1945,25 @@ impl App {
             if a < b { self.tab().sel = Some([(i, a), (i, b)]) }
         }
     }
-    fn drag_bar(&mut self, h: f32) {
+    fn drag_bar(&mut self) {
         let Some(g) = self.bar else { return };
-        let l = self.thumb(h).1;
+        let (l, r) = (self.thumb(self.cur).1, self.pane(self.cur));
         let y = self.mouse.1;
         let t = self.tab();
         let Some(s) = &t.scene else { return };
-        let vh = h - TOP;
-        let f = ((y - g - TOP) / (vh - l).max(1.0)).clamp(0.0, 1.0);
+        let vh = r.h;
+        let f = ((y - g - r.y) / (vh - l).max(1.0)).clamp(0.0, 1.0);
         t.to = f * (s.h - vh / t.zoom).max(0.0);
         t.y = t.to;
     }
     fn up(&mut self) {
         self.bar = None;
+        if self.grip.take().is_some() { self.fit(); self.later(); return self.paint() }
         let Some((p, moved)) = self.press.take() else { return };
         if !moved && self.tabs[self.cur].sel.is_none() {
-            let n = self.hit(p.0, p.1);
-            let (x, y) = self.spot(p.0, p.1, false);
             let c = self.cur;
+            let n = self.hit(c, p.0, p.1);
+            let (x, y) = self.spot(c, p.0, p.1, false);
             let new = self.mods.control_key() || self.mods.super_key();
             let live = self.tabs[c].scene.as_ref().is_some_and(|s| s.live & 1 != 0 || s.focus.is_some());
             if n.is_some() || live { self.send(c, Cmd::Click { node: n, x, y, new }) }
@@ -1634,35 +1972,42 @@ impl App {
     }
     fn moved(&mut self) {
         let (x, y) = self.mouse;
-        let (_, h) = self.size();
-        if self.bar.is_some() { self.drag_bar(h) }
+        if let Some(t) = self.grip {
+            let w = self.size().0;
+            if let Some(p) = &mut self.pair { p.at = clamp_split(x / w.max(1.0)) }
+            if t.elapsed() > Duration::from_millis(50) { self.grip = Some(Instant::now()); self.fit() }
+            return self.paint();
+        }
+        if self.bar.is_some() { self.drag_bar() }
         if let Some((p, m)) = self.press {
             if m || (p.0 - x).hypot(p.1 - y) > 5.0 {
-                if let (Some(a), Some(b)) = (self.caret(p.0, p.1), self.caret(x, y.max(TOP))) {
+                if let (Some(a), Some(b)) = (self.caret(p.0, p.1), self.caret(x, y.max(self.pane(self.cur).y))) {
                     self.press = Some((p, true));
                     self.tab().sel = Some([a, b]);
                 }
             }
         }
         let hot = self.hot.iter().rev().find(|q| q.0.has(x, y)).map(|q| q.1.clone());
+        let i = self.pane_at(x, y).unwrap_or(self.cur);
         let c = match hot {
             Some(Act::Addr) => CursorIcon::Text,
             Some(_) => CursorIcon::Pointer,
-            None if y > TOP => match self.hit(x, y) {
+            None if self.on_grip(x, y) => CursorIcon::EwResize,
+            None if y > TOP => match self.hit(i, x, y) {
                 Some(_) => CursorIcon::Pointer,
                 None => {
-                    let q = self.spot(x, y, false);
-                    let over = self.tabs[self.cur].scene.as_ref().is_some_and(|s| s.list.items.iter().any(|i| matches!(i, It::Text { x, base, w, size, .. } if q.0 >= *x && q.0 <= x + w && q.1 > base - size && q.1 < base + size * 0.3)));
+                    let q = self.spot(i, x, y, false);
+                    let over = self.tabs[i].scene.as_ref().is_some_and(|s| s.list.items.iter().any(|i| matches!(i, It::Text { x, base, w, size, .. } if q.0 >= *x && q.0 <= x + w && q.1 > base - size && q.1 < base + size * 0.3)));
                     if over { CursorIcon::Text } else { CursorIcon::Default }
                 }
             },
             None => CursorIcon::Default,
         };
         if let Some(w) = &self.win { w.set_cursor(c) }
-        if y > TOP && self.hover.elapsed() > Duration::from_millis(30) && self.tabs[self.cur].scene.as_ref().is_some_and(|s| s.live & 2 != 0) {
+        if y > TOP && self.hover.elapsed() > Duration::from_millis(30) && self.tabs[i].scene.as_ref().is_some_and(|s| s.live & 2 != 0) {
             self.hover = Instant::now();
-            let q = self.spot(x, y, false);
-            self.send(self.cur, Cmd::Hover(q.0, q.1));
+            let q = self.spot(i, x, y, false);
+            self.send(i, Cmd::Hover(q.0, q.1));
         }
         self.paint();
     }
@@ -1672,6 +2017,15 @@ impl App {
             Act::Tab(i) => self.show(i),
             Act::Shut(i) => self.shut(i),
             Act::New => self.open(HOME, true, None),
+            Act::Quiet => self.open_as(HOME, true, None, true),
+            Act::Split => if self.mate().is_some() { self.join() } else { self.split(None) },
+            Act::Fill => {
+                let l = self.logins();
+                if let [u] = &l[..] { let u = u.clone(); self.fill(&u) } else {
+                    let x = self.hot.iter().find(|h| h.1 == Act::Fill).map_or(0.0, |h| h.0.x);
+                    self.menu = Some(Menu { at: (x - 180.0, TOP - 4.0), w: 240.0, top: 0, items: l.into_iter().map(|u| (if u.is_empty() { "(kullanıcı adı yok)".into() } else { u.clone() }, Do::Fill(u))).collect() })
+                }
+            }
             Act::Back => self.hop(-1),
             Act::Fwd => self.hop(1),
             Act::Reload => self.reload(),
@@ -1695,7 +2049,7 @@ impl App {
                 let (w, _) = self.size();
                 let z = self.tabs[self.cur].zoom;
                 self.menu = Some(Menu { at: (w - 250.0, TOP - 4.0), w: 240.0, top: 0, items: vec![
-                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Sayfada bul".into(), Do::Find), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
+                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Yeni gizli sekme".into(), Do::Act(Act::Quiet)), (if self.mate().is_some() { "Yan yana görünümü kapat" } else { "Yan yana iki sayfa" }.into(), Do::Act(Act::Split)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Kayıtlı şifreler".into(), Do::Own("kizil:sifreler")), ("Başka tarayıcıdan aktar".into(), Do::Own("kizil:aktar")), ("Sayfada bul".into(), Do::Find), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
                     ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), (format!("{VERSION} hakkında"), Do::Own("kizil:hakkinda")),
                 ] });
             }
@@ -1716,7 +2070,7 @@ impl App {
     fn run_do(&mut self, d: Do) {
         match d {
             Do::Choose(n, v) => self.send(self.cur, Cmd::Choose(n, v)),
-            Do::Open(u, new) => if new { self.open(&u, false, None) } else { self.go(&u) },
+            Do::Open(u, new) => if new { let q = self.tabs[self.cur].quiet; self.open_as(&u, false, None, q) } else { self.go(&u) },
             Do::Copy(t) => { self.copy(t); self.tell("Kopyalandı") }
             Do::CopySel => { let t = self.selected(); self.copy(t) }
             Do::Act(a) => self.act(a),
@@ -1724,6 +2078,8 @@ impl App {
             Do::Zoom(z) => self.zoom(z),
             Do::Find => { self.keys(); self.find = Some((Edit::default(), 0)); self.addr = None }
             Do::Reopen => if let Some(u) = self.closed.pop() { self.open(&u, true, None) },
+            Do::Fill(u) => self.fill(&u),
+            Do::Beside(id) => self.split(Some(id)),
             Do::None => {}
         }
     }
@@ -1741,7 +2097,7 @@ impl App {
     }
     fn seek(&mut self, d: isize) {
         let c = self.cur;
-        let h = self.size().1;
+        let h = self.pane(c).h;
         let Some((e, at)) = &mut self.find else { return };
         if let Some(v) = &self.tabs[c].web { if !e.t.is_empty() { v.find(&e.text(), d < 0) } return }
         let Some(s) = self.tabs[c].scene.clone() else { return };
@@ -1750,7 +2106,7 @@ impl App {
         *at = (*at as isize + d).rem_euclid(l.len() as isize) as usize;
         if let It::Text { base, .. } = &s.list.items[l[*at].0] {
             let t = &mut self.tabs[c];
-            let vh = (h - TOP) / t.zoom;
+            let vh = h / t.zoom;
             if *base < t.to + 60.0 || *base > t.to + vh - 40.0 { t.to = base - vh / 2.0 }
         }
     }
@@ -1776,7 +2132,7 @@ impl App {
     fn key(&mut self, k: &WKey, text: Option<&str>) {
         let ctrl = self.mods.control_key() && !self.mods.alt_key() || self.mods.super_key();
         let shift = self.mods.shift_key();
-        let (_, h) = self.size();
+        let h = self.pane(self.cur).h;
         let named = match k {
             WKey::Named(n) => Some(*n),
             _ => None,
@@ -1787,6 +2143,8 @@ impl App {
             match l.as_str() {
                 "t" if shift => return self.run_do(Do::Reopen),
                 "t" => return self.open(HOME, true, None),
+                "n" if shift => return self.act(Act::Quiet),
+                "y" if shift => return self.act(Act::Split),
                 "w" => return self.shut(c),
                 "l" | "e" => { let u = self.tabs[c].url.clone(); self.addr = Some(Edit::new(if u.starts_with("kizil:") { "" } else { &u })); self.sugg.clear(); return self.paint() }
                 "r" => return self.reload(),
@@ -1875,7 +2233,7 @@ impl App {
             if focus { return }
         }
         let t = &mut self.tabs[c];
-        let page = (h - TOP) / t.zoom * 0.9;
+        let page = h / t.zoom * 0.9;
         match named {
             Some(NamedKey::ArrowDown) => t.to += 70.0,
             Some(NamedKey::ArrowUp) => t.to -= 70.0,
@@ -1893,11 +2251,25 @@ impl App {
     }
 }
 
+/// Yan yana sayfalardan birinin yeri
+fn half(at: f32, w: f32, h: f32, right: bool) -> R {
+    let x = (w * at).round();
+    let (y, h) = (TOP + MARK, (h - TOP - MARK).max(1.0));
+    if right { R::new(x + GAP / 2.0, y, (w - x - GAP / 2.0).max(1.0), h) } else { R::new(0.0, y, (x - GAP / 2.0).max(1.0), h) }
+}
+fn clamp_split(at: f32) -> f32 {
+    // Ortaya yaklaşınca tam ortaya oturur
+    if (at - 0.5).abs() < 0.012 { 0.5 } else { at.clamp(0.2, 0.8) }
+}
+/// Menünün pencereye sığan satırı
+fn rows(h: f32) -> usize {
+    (((h - 18.0) / 32.0) as usize).clamp(3, ROWS)
+}
 fn find_at(w: f32) -> R {
     R::new((w - 396.0).max(4.0), TOP + 10.0, 380.0, 44.0)
 }
 fn menu_at(m: &Menu, w: f32, h: f32) -> R {
-    let (mw, mh) = (m.w.max(190.0), m.items.len().min(12) as f32 * 32.0 + 12.0);
+    let (mw, mh) = (m.w.max(190.0), m.items.len().min(rows(h)) as f32 * 32.0 + 12.0);
     R::new(m.at.0.min(w - mw - 6.0).max(4.0), if m.at.1 + mh > h { (h - mh - 6.0).max(4.0) } else { m.at.1 }, mw, mh)
 }
 /// Aranan metnin geçtiği yerler: (öğe, ilk harf, harf sayısı)
@@ -1954,6 +2326,9 @@ impl ApplicationHandler<Msg> for App {
             self.next += 1;
             self.tabs.push(Tab::new(id, &u, &t));
         }
+        let p = self.s.v["split"].clone();
+        let id = |k: usize| p[k].as_u64().and_then(|n| self.tabs.get(n as usize)).map(|t| t.id);
+        self.pair = id(0).zip(id(1)).filter(|(a, b)| a != b).map(|(a, b)| Pair { a, b, at: clamp_split(p[2].as_f64().unwrap_or(0.5) as f32) });
         self.cur = usize::MAX;
         let e = self.s.str("search", "ddg");
         let first = self.first.take().filter(|u| u.starts_with("http")).map_or(HOME.to_string(), |u| go_to(&u, &e));
@@ -1971,6 +2346,9 @@ impl ApplicationHandler<Msg> for App {
                 self.tell(t);
             }
             Msg::Ready => {}
+            Msg::Vault(v) => if self.vault.names.is_empty() { self.vault = *v; self.paint() },
+            Msg::Found(l) => { self.found = Some(l); self.refresh("kizil:aktar") }
+            Msg::Took(t) => self.took(*t),
             Msg::Again(u) => {
                 if u.starts_with("http") { let u = go_to(&u, "ddg"); self.open(&u, true, None) }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
@@ -1994,7 +2372,7 @@ impl ApplicationHandler<Msg> for App {
         match e {
             WindowEvent::CloseRequested => { self.keep(); ev.exit() }
             WindowEvent::RedrawRequested => self.draw(ev),
-            WindowEvent::Resized(_) => { if !self.tabs.is_empty() { self.measure(self.cur.min(self.tabs.len() - 1)); self.place() } self.paint() }
+            WindowEvent::Resized(_) => { if !self.tabs.is_empty() { self.fit() } self.paint() }
             // Klavye sayfaya geçti: açık adres kutusu ve menü kapanır
             WindowEvent::Focused(false) => self.lost = Some(Instant::now()),
             WindowEvent::Focused(true) => {
@@ -2003,7 +2381,7 @@ impl ApplicationHandler<Msg> for App {
                 if let (None, None, None, Some(v)) = (&self.addr, &self.menu, &self.find, self.tabs.get(self.cur).and_then(|t| t.web.as_ref())) { v.focus() }
             }
             WindowEvent::Moved(_) if self.pop.as_ref().is_some_and(|p| p.on) => { self.menu = None; if let Some(p) = &mut self.pop { p.at.w = 0.0 } self.paint() }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => { self.k = scale_factor as f32; self.icons.clear(); if !self.tabs.is_empty() { self.measure(self.cur); self.place() } self.paint() }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => { self.k = scale_factor as f32; self.icons.clear(); if !self.tabs.is_empty() { self.fit() } self.paint() }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => { if let Some(p) = &mut self.pop { p.over = false } self.mouse = (position.x as f32 / self.k, position.y as f32 / self.k); self.moved() }
             WindowEvent::CursorLeft { .. } => if !self.pop.as_ref().is_some_and(|p| p.on && p.over) { self.left = self.mouse; self.mouse = (-1.0, -1.0); self.paint() },
@@ -2013,15 +2391,20 @@ impl ApplicationHandler<Msg> for App {
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.up(),
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta { MouseScrollDelta::LineDelta(x, y) => (x * 60.0, y * 110.0), MouseScrollDelta::PixelDelta(p) => (p.x as f32 / self.k, p.y as f32 / self.k) };
+                let high = self.size().1;
+                let at = self.pane_at(self.mouse.0, self.mouse.1);
                 if let Some(m) = &mut self.menu {
-                    let max = m.items.len().saturating_sub(12);
+                    let max = m.items.len().saturating_sub(rows(high));
                     m.top = if dy < 0.0 { (m.top + 1).min(max) } else { m.top.saturating_sub(1) };
                 } else if self.mods.control_key() {
+                    if let Some(i) = at { self.aim(i) }
                     let z = self.tabs[self.cur].zoom * if dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
                     self.zoom(z);
                 } else {
                     let side = self.mods.shift_key();
-                    let t = self.tab();
+                    // Fare hangi sayfanın üstündeyse o kayar
+                    let i = at.unwrap_or(self.cur.min(self.tabs.len() - 1));
+                    let t = &mut self.tabs[i];
                     if side { t.x -= dy / t.zoom } else { t.to = (t.to - dy / t.zoom).max(0.0); t.x -= dx / t.zoom }
                 }
                 self.paint();
@@ -2039,7 +2422,8 @@ impl ApplicationHandler<Msg> for App {
         if self.dirty.is_some_and(|d| d <= Instant::now()) { self.keep() }
         if self.lost.is_some_and(|t| t.elapsed() > Duration::from_millis(180)) {
             self.lost = None;
-            if self.tabs.get(self.cur).is_some_and(|t| t.web.is_some()) { (self.addr, self.menu) = (None, None); self.paint() }
+            if self.webby() { (self.addr, self.menu) = (None, None); self.paint() }
+            if let Some(i) = self.want.take().and_then(|id| self.index(id)).filter(|i| self.seen(*i)) { self.aim(i) }
         }
         web::pump();
         if cfg!(target_os = "linux") && self.tabs.iter().any(|t| t.web.is_some()) {
@@ -2067,6 +2451,16 @@ impl ApplicationHandler<Msg> for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn halves() {
+        for (w, at) in [(1240.0, 0.5), (481.0, 0.2), (1001.0, 0.8)] {
+            let (a, b) = (half(at, w, 800.0, false), half(at, w, 800.0, true));
+            assert!(a.x == 0.0 && (b.x - a.w - GAP).abs() < 0.01 && (b.x + b.w - w).abs() < 0.01 && a.y == b.y && a.y + a.h == 800.0, "{w}");
+        }
+        assert_eq!([0.0, 0.495, 0.6, 1.0].map(clamp_split), [0.2, 0.5, 0.6, 0.8]);
+        assert_eq!([100.0, 320.0, 900.0].map(rows), [3, 9, ROWS]);
+    }
 
     #[test]
     fn address() {

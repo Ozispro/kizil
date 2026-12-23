@@ -7,6 +7,7 @@
 mod css;
 mod dom;
 mod html;
+mod import;
 mod layout;
 mod net;
 mod own;
@@ -16,6 +17,7 @@ mod store;
 mod style;
 mod text;
 mod ui;
+mod vault;
 mod web;
 
 /// Toplam bellek sayacı: betiklerin bilgisayarı doldurmasını önler. Üst sınıra gelinirse program kapanır, sekmeler sonraki açılışta geri gelir.

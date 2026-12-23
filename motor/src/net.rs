@@ -421,10 +421,13 @@ pub struct Net {
     hsts: Mutex<HashSet<String>>,
     /// https desteklemediği görülen siteler
     plain: Mutex<HashSet<String>>,
-    pub block: RwLock<Block>,
+    /// Gizli sekmelerin ağı aynı listeyi kullanır
+    pub block: Arc<RwLock<Block>>,
     pub adblock: AtomicBool,
     pub https_only: AtomicBool,
     pub blocked: AtomicU64,
+    /// Aktarıcı reklam sunucularına bağlanmasın (eklenti çalışmayan görünümler için)
+    strict: bool,
     limit: tokio::sync::Semaphore,
 }
 
@@ -438,7 +441,22 @@ impl Net {
     pub fn new(dns: &str) -> Arc<Self> {
         Self::with_roots(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
     }
+    /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
+    pub fn quiet(&self, dns: &str) -> Arc<Self> {
+        Self::make(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }, self.block.clone(), true)
+    }
+    /// Gizli sekmeler kapandı: gezinmeden kalan her şey silinir
+    pub fn forget(&self) {
+        self.jar.lock().unwrap().clear();
+        self.cache.lock().unwrap().clear();
+        self.idle.lock().unwrap().clear();
+        self.hsts.lock().unwrap().clear();
+        self.plain.lock().unwrap().clear();
+    }
     fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
+        Self::make(dns, roots, Arc::default(), cfg!(target_os = "linux"))
+    }
+    fn make(dns: &str, roots: rustls::RootCertStore, block: Arc<RwLock<Block>>, strict: bool) -> Arc<Self> {
         // Sertifika doğrulaması her zaman açıktır; kapatan bir ayar yoktur
         #[allow(deprecated)]
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
@@ -453,10 +471,11 @@ impl Net {
             jar: Mutex::default(),
             hsts: Mutex::default(),
             plain: Mutex::default(),
-            block: RwLock::default(),
+            block,
             adblock: AtomicBool::new(true),
             https_only: AtomicBool::new(false),
             blocked: AtomicU64::new(0),
+            strict,
             limit: tokio::sync::Semaphore::new(24),
         })
     }
@@ -796,7 +815,7 @@ impl Net {
             _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?;
                 let n = String::from_utf8_lossy(&b).to_ascii_lowercase();
                 // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
-                if cfg!(target_os = "linux") && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) {
+                if self.strict && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) {
                     self.blocked.fetch_add(1, Relaxed);
                     c.read_u16().await?;
                     return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await;
@@ -1115,6 +1134,21 @@ mod tests {
         assert!(!j.get(&s, false, false).contains("a="));
     }
 
+    #[test]
+    fn quiet_is_apart() {
+        let n = Net::new("system");
+        let q = n.quiet("system");
+        let u = Url::parse("https://a.com/").unwrap();
+        n.jar.lock().unwrap().set(&u, "asil=1");
+        q.jar.lock().unwrap().set(&u, "gizli=1");
+        assert_eq!((n.jar.lock().unwrap().get(&u, false, false), q.jar.lock().unwrap().get(&u, false, false)), ("asil=1".into(), "gizli=1".into()));
+        q.forget();
+        assert_eq!((n.jar.lock().unwrap().count(), q.jar.lock().unwrap().count()), (1, 0));
+        // Reklam listesi ortak, bellekte bir kez durur
+        *n.block.write().unwrap() = Block::load();
+        let ad = Url::parse("https://doubleclick.net/x").unwrap();
+        assert!(q.block.read().unwrap().hit(&ad, &u));
+    }
     #[test]
     fn blocker() {
         let b = Block::load();

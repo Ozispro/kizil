@@ -29,8 +29,7 @@ pub enum WebEv {
     Up(String),
     Full(bool),
     Sound(bool),
-    /// Kullanıcı sayfaya tıkladı (yalnızca Linux'ta gönderilir)
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Kullanıcı sayfaya tıkladı
     Focus,
     Down(PathBuf),
     Saved(PathBuf, bool),
@@ -43,6 +42,8 @@ pub struct Shared {
     /// Reklam kuralları bu oturumda yüklendi mi
     ready: bool,
     pub wipe: bool,
+    /// Gizli sekmeler: ayrı klasör, diske yazılmayan oturum
+    quiet: bool,
 }
 
 pub struct View {
@@ -62,6 +63,12 @@ pub struct Setup<'a> {
     pub https: bool,
     pub dark: bool,
     pub downloads: PathBuf,
+}
+
+/// Gizli sekmelerin klasörü. Oturum bellekte durur; motorun yine de bıraktığı dosyalar açılışta ve kapanışta silinir
+const QUIET: &str = "web-gizli";
+pub fn sweep() {
+    let _ = std::fs::remove_dir_all(store::data().join(QUIET));
 }
 
 /// Pencere açılmadan önce yapılması gereken hazırlık
@@ -166,10 +173,10 @@ fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
 
 impl Shared {
     /// `port`: şifreli DNS aktarıcısının kapısı (0: kullanma)
-    pub fn new(port: u16) -> Self {
-        let dir = store::data().join("web");
+    pub fn new(port: u16, quiet: bool) -> Self {
+        let dir = store::data().join(if quiet { QUIET } else { "web" });
         let _ = std::fs::create_dir_all(&dir);
-        Self { ctx: WebContext::new(Some(dir.clone())), dir, port, ready: false, wipe: false }
+        Self { ctx: WebContext::new(Some(dir.clone())), dir, port, ready: quiet, wipe: false, quiet }
     }
 
     pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
@@ -187,6 +194,7 @@ impl Shared {
             .with_url(s.url)
             // Zemin rengi vermeyen sayfalar beyaz zemin bekler
             .with_background_color((255, 255, 255, 255))
+            .with_incognito(self.quiet)
             .with_devtools(true)
             .with_clipboard(true)
             .with_hotkeys_zoom(true)
@@ -224,10 +232,13 @@ impl Shared {
                 if !fresh && n > 40 || m.body().len() > 70_000 { return }
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(m.body()) else { return };
                 let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                // Sayfa adres çubuğunda başka bir site gibi görünemez
+                let same = |u: &str| url::Url::parse(u).is_ok_and(|u| u.host_str() == m.uri().host());
                 match v["t"].as_str() {
-                    Some("yer") => f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)),
+                    Some("yer") => if same(&text("u")) { f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)) },
+                    Some("odak") => f7(WebEv::Focus),
                     Some("simge") => f7(WebEv::Icon(text("u"))),
-                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBD\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
+                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
@@ -296,8 +307,18 @@ impl View {
     pub fn stop(&self) {
         self.run("window.stop()");
     }
+    /// Görünümün gerçekten gösterdiği adres; sayfanın bildirdiğine güvenilmez
+    pub fn url(&self) -> String {
+        self.v.url().unwrap_or_default()
+    }
     pub fn reload(&self) {
         let _ = self.v.reload();
+    }
+    /// Üstündeki küçük pencere kalkınca açılan yeri yeniden çizer (bileşik masaüstü yoksa boş kalırdı)
+    #[cfg(target_os = "linux")]
+    pub fn redraw(&self) {
+        use wry::WebViewExtUnix;
+        gtk::prelude::WidgetExt::queue_draw(&self.v.webview());
     }
     pub fn zoom(&self, z: f32) {
         let _ = self.v.zoom(z as f64);
