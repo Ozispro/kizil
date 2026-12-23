@@ -21,7 +21,7 @@ Artık günlük kullanıma uygun: YouTube, Google, Instagram, WhatsApp Web, alı
 
 **Düzeltilen**
 
-- iPhone ve iPad: sitelere doğru tarayıcı kimliği gönderiliyor. iOS 16.4'ten eski cihazlarda eksik web özelliklerini tamamlayan bir ek var; yine de daha yeni iOS isteyen siteler (örneğin Claude) açılamaz, program bunu ekranda söyler.
+- iPhone ve iPad: sitelere doğru tarayıcı kimliği gönderiliyor. iOS 16.4'ten eski cihazlarda eksik web özelliklerini tamamlayan bir ek var; claude.com'un ana sayfası bununla açılıyor. Yine de daha yeni iOS isteyen siteler (örneğin Claude'un sohbet sayfası) eski iPhone'da hiçbir tarayıcıda açılmaz; program bunu ekranda söyler.
 - Kapatılan sekmelerin belleği artık gerçekten geri veriliyor (0.3.0'da geri verilmiyordu).
 - Pencere boyutu değişince sayfa düzeni yeniden uyarlanıyor; tek renkli simgeler, bazı biçim dosyaları ve menüler düzeltildi.
 - [z00mggwp](https://github.com/z00mggwp) katkısı: yazı gölgesi, kesikli ve çift kenarlıklar, yeni renk geçişleri, `:has()` ve form seçicileri, geriye sayan listeler, Türkçe ı/İ büyük-küçük harf dönüşümü, HTML okuyucu düzeltmeleri.
