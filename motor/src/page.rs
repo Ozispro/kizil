@@ -2351,10 +2351,10 @@ mod tests {
             "/v/tas.js" => "export const t='taş'",
             "/dongu.js" => "import {ikinci} from './dongu2.js';export const geri=()=>ikinci;",
             "/dongu2.js" => "import {geri} from './dongu.js';export const ikinci='döngü'",
-            "/gec.js" => "import {say} from './ortak.js';export default 'geç'+say()",
+            "/gec.js" => { std::thread::sleep(Duration::from_millis(200)); "import {say} from './ortak.js';export default 'geç'+say()" }
             _ => "throw 1",
         }.into()));
-        let h = "<p id=o></p><script type=importmap>{\"imports\":{\"paket/\":\"/v/\"}}</script><script nomodule src=/eski.js></script><script type=module src=/ana.js></script><script type=module>import {say} from '/ortak.js';import yaz from '/ortak.js';yaz('iç'+say());import('/yok.js').catch(()=>yaz('bitti'))</script>";
+        let h = "<p id=o></p><script type=importmap>{\"imports\":{\"paket/\":\"/v/\"}}</script><script nomodule src=/eski.js></script><script type=module src=/ana.js></script><script type=module>import {say} from '/ortak.js';import yaz from '/ortak.js';yaz('iç'+say());import('/yok.js').catch(()=>import('/ana.js')).then(()=>yaz('bitti'))</script>";
         let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 10);
         assert!(t.contains("ana1taş") && t.contains("ana.js"), "{t}");
         // Her modül bir kez indirilir ve bir kez çalışır; eski tarayıcı betiği hiç istenmez
