@@ -14,7 +14,10 @@ engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFi
 sim() {
   local a=$1 n=$2 i=0 d; shift 2
   W=12 run "https://phet.colorado.edu/sims/html/$a/latest/${a}_all.html?locale=tr"
-  shot $a-1; local w; w=$(engine); d="-"
+  shot $a-1
+  # Açılış ekranında kaldıysa bir süre daha beklenir
+  [ "$(colors $a-1)" -lt 300 ] && { sleep 20; say "$a: 17 sn'de açılmadı, 20 sn daha beklendi"; shot $a-1; }
+  local w; w=$(engine); d="-"
   if [ $n -gt 1 ]; then t d $((960 - (401 + (n - 1) * 250) / 2 + 200)) 540; sleep 4; shot $a-2; d=$(diffpx $a-1 $a-2); else cp "$O/$a-1.png" "$O/$a-2.png"; fi
   local s=""
   while [ $# -ge 4 ]; do
@@ -23,20 +26,21 @@ sim() {
   say "PhET $a: $w, '$(name)', renk $(colors $a-1), ilk ekrana dokunma $d, sürükleme${s:- -}, bellek $(mem)"
   stop
 }
-sim circuit-construction-kit-dc 2 960 600 1100 450
-sim energy-skate-park-basics 3 960 600 1100 450
-sim build-an-atom 3 960 600 1100 450
-sim masses-and-springs 4 960 600 1100 450
-sim ph-scale 3 960 600 1100 450
-sim balancing-chemical-equations 2 960 600 1100 450
-sim wave-on-a-string 1 960 600 1100 450
-sim fractions-intro 3 960 600 1100 450
-sim states-of-matter-basics 3 960 600 1100 450
-sim faradays-law 1 960 600 1100 450
-sim geometric-optics 2 960 600 1100 450
-sim projectile-motion 4 960 600 1100 450
-sim forces-and-motion-basics 4 500 900 700 560
-sim molecule-shapes 2 960 600 1100 450
+# Koordinatlar 1920x1080 pencerede, elle bakılarak seçildi. Başı ve sonu aynı olan sürükleme dokunuştur
+sim circuit-construction-kit-dc 2 111 328 900 550            # pili çalışma alanına
+sim energy-skate-park-basics 3
+sim build-an-atom 3 384 848 657 515                          # protonu çekirdeğe
+sim masses-and-springs 4 263 924 788 490                     # kütleyi yaya
+sim ph-scale 3 626 864 1232 747                              # ölçeri suya
+sim balancing-chemical-equations 3
+sim wave-on-a-string 1 414 576 414 400                       # teli yukarı
+sim fractions-intro 3 833 823 833 520                        # dilimi daireye
+sim states-of-matter-basics 2 980 929 980 870                # ısıtıcı
+sim faradays-law 1 1313 470 1000 500                         # mıknatısı bobine
+sim geometric-optics 2 460 485 460 620                       # kalemi aşağı
+sim projectile-motion 4 722 960 722 960                      # ateşle
+sim forces-and-motion-basics 4 323 833 760 600 955 778 955 778  # oyuncuyu ipe, sonra "Başla!"
+sim molecule-shapes 2                                        # WebKit'te açılmalı
 echo "--- program çıktısı"; tail -n 40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images
