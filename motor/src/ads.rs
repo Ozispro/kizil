@@ -32,6 +32,7 @@ impl Ads<'_> {
         let tag = match &d.nodes[n].data {
             Data::Text(t) => return if t.trim().is_empty() || label(t) { Has::Nothing } else { Has::Content },
             Data::Elem { tag, .. } => tag.as_str(),
+            Data::Comment(_) => return Has::Nothing,
             Data::Doc => return Has::Content,
         };
         match tag {

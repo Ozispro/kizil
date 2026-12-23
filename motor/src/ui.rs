@@ -46,6 +46,9 @@ const PILL: f32 = 112.0;
 /// Menüde aynı anda görünen satır
 const ROWS: usize = 13;
 const HOME: &str = "kizil:baslat";
+/// Yeni yazılan harfin belirme ve imlecin kayma süresi (saniye)
+const FADE: f32 = 0.14;
+const GLIDE: f32 = 0.09;
 
 pub enum Msg {
     Page(u64, Ev),
@@ -66,11 +69,13 @@ struct Edit {
     t: Vec<char>,
     at: usize,
     from: usize,
+    /// Yeni yazılan, henüz belirmekte olan harfler: (ilk, son, ne zaman)
+    fresh: Vec<(usize, usize, Instant)>,
 }
 impl Edit {
     fn new(s: &str) -> Self {
         let t: Vec<char> = s.chars().collect();
-        Self { at: t.len(), from: 0, t }
+        Self { at: t.len(), from: 0, t, fresh: vec![] }
     }
     fn text(&self) -> String {
         self.t.iter().collect()
@@ -83,6 +88,12 @@ impl Edit {
         let c: Vec<char> = s.chars().filter(|c| !c.is_control()).take(8000).collect();
         let n = c.len();
         self.t.splice(a..b, c);
+        // Değişen yerden sonraki harfler kayar; silinenlerin hareketi biter
+        self.fresh.retain_mut(|f| {
+            if f.0 >= b { (f.0, f.1) = (f.0 - (b - a) + n, f.1 - (b - a) + n) }
+            f.2.elapsed().as_secs_f32() < FADE && (f.1 <= a || f.0 >= a + n)
+        });
+        if n > 0 { self.fresh.push((a, a + n, Instant::now())) }
         (self.at, self.from) = (a + n, a + n);
     }
     fn go(&mut self, at: usize, keep: bool) {
@@ -245,6 +256,12 @@ struct App {
     again: bool,
     /// Güncellemeden sonraki ilk açılışın animasyonu
     intro: Option<Intro>,
+    /// Yazı alanındaki imlecin kayması: (alan, nereden, nereye, ne zaman)
+    glide: Option<(&'static str, f32, f32, Instant)>,
+    /// Yalnızca yazı alanı hareketli: sonraki karede bütün pencere değil bu bölüm çizilir
+    typing: Option<R>,
+    /// Pencerenin bütünü yeniden çizilmeli
+    whole: std::cell::Cell<bool>,
 }
 
 fn svg_icon(n: &str) -> &'static str {
@@ -358,7 +375,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None,
+        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(),
     };
     let _ = ev.run_app(&mut a);
     a.keep();
@@ -378,6 +395,10 @@ impl App {
         self.win.as_ref().map_or((1000.0, 700.0), |w| { let s = w.inner_size(); (s.width as f32 / self.k, s.height as f32 / self.k) })
     }
     fn paint(&self) {
+        self.whole.set(true);
+        self.redraw();
+    }
+    fn redraw(&self) {
         if let Some(w) = &self.win { w.request_redraw() }
     }
     fn tab(&mut self) -> &mut Tab {
@@ -1096,7 +1117,13 @@ impl App {
             for (n, at) in moved { self.send(c, Cmd::Roll(n, at[0], at[1])) }
         }
         self.live = live;
+        let same = (self.cv.w, self.cv.h) == (s.width as usize, s.height as usize);
         self.cv.resize(s.width as usize, s.height as usize);
+        // Harf belirirken yalnızca yazı alanı çizilir; sayfa her karede baştan çizilmez
+        let whole = self.whole.replace(false);
+        let part = self.typing.take().filter(|_| !whole && same && !live && self.intro.is_none());
+        if self.addr.is_none() && self.find.is_none() { self.glide = None }
+        if let Some(r) = part { self.cv.push(r, [0.0; 4]) }
         self.hot.clear();
         let web = self.tabs[c].web.is_some();
         if web {
@@ -1108,11 +1135,12 @@ impl App {
         } else {
             self.push = 0.0;
             if let Some(p) = self.pop.as_mut().filter(|p| p.on) { p.on = false; p.win.set_visible(false) }
-            self.draw_page(w, h);
+            if part.is_none() { self.draw_page(w, h) }
         }
         self.draw_bars(w);
         self.draw_card(w);
         self.draw_over(w, h);
+        if part.is_some() { self.cv.pop() }
         self.float_show();
         // Sistem motorunun sayfası tuvalin üstünde durur, animasyon orada görünmez
         if web { self.intro = None }
@@ -1432,23 +1460,46 @@ impl App {
         let s = shrink(&self.logo, 64, d);
         self.stamp(&s, d, x * self.k, y * self.k);
     }
-    fn field(&mut self, e: &Edit, r: R, hint: &str) {
+    fn field(&mut self, e: &Edit, r: R, hint: &'static str) {
         let k = self.k;
         let f = self.sh.pick(&"system-ui".into(), 400, false);
         let at = |s: &mut Self, n: usize| { let t: String = e.t[..n.min(e.t.len())].iter().collect(); s.sh.width(f, 14.0, 0.0, &t) };
         let cx = at(self, e.at);
         let off = (cx - r.w + 4.0).max(0.0);
-        self.cv.push(R::new(r.x * k, r.y * k, r.w * k, r.h * k), [0.0; 4]);
+        // İmleç yeni yerine kayarak gider; harf ise ilk karede yerindedir, yazı gecikmez
+        let to = cx - off;
+        let ease = |t: Instant, len: f32| 1.0 - (1.0 - (t.elapsed().as_secs_f32() / len).min(1.0)).powi(3);
+        let g = match self.glide.filter(|g| g.0 == hint) {
+            Some(g) if (g.2 - to).abs() < 0.1 => g,
+            Some(g) => (hint, g.1 + (g.2 - g.1) * ease(g.3, GLIDE), to, Instant::now()),
+            None => (hint, to, to, Instant::now()),
+        };
+        self.glide = Some(g);
+        let caret = g.1 + (to - g.1) * ease(g.3, GLIDE);
+        let fresh = e.fresh.iter().any(|f| ease(f.2, FADE) < 1.0);
+        let area = R::new(r.x * k, r.y * k, r.w * k, r.h * k);
+        if fresh || caret != to { self.typing = Some(area) }
+        self.cv.push(area, [0.0; 4]);
         let (a, b) = e.span();
         if a != b {
             let (x0, x1) = (at(self, a), at(self, b));
             self.rect(R::new(r.x + x0 - off, r.y + 7.0, x1 - x0, r.h - 14.0), Rgba(255, 51, 85, 110), 2.0);
         }
-        if e.t.is_empty() { self.label(r, hint, 14.0, 400, DIM, false); } else {
+        if e.t.is_empty() { self.label(r, hint, 14.0, 400, DIM, false); } else if fresh {
+            // Yeni harfler aşağıdan hafifçe yükselerek belirir
+            let fc = self.sh.face(f).clone();
+            let base = r.y + r.h / 2.0 + (fc.asc - fc.desc) * 14.0 / 2.0;
+            let mut x = (r.x - off) * k;
+            for (i, c) in e.t.iter().enumerate() {
+                let p = e.fresh.iter().find(|f| f.0 <= i && i < f.1).map_or(1.0, |f| ease(f.2, FADE));
+                self.cv.text(&mut self.sh, x, (base + 5.0 * (1.0 - p)) * k, c.encode_utf8(&mut [0; 4]), f, 14.0 * k, 0.0, Rgba(INK.0, INK.1, INK.2, (255.0 * (0.35 + 0.65 * p)) as u8));
+                x += self.sh.glyph(f, *c).adv * 14.0 * k;
+            }
+        } else {
             let t = e.text();
             self.label(R::new(r.x - off, r.y, 1e6, r.h), &t, 14.0, 400, INK, false);
         }
-        self.rect(R::new(r.x + cx - off, r.y + 8.0, 1.3, r.h - 16.0), INK, 0.0);
+        self.rect(R::new(r.x + caret, r.y + 8.0, 1.3, r.h - 16.0), INK, 0.0);
         self.cv.pop();
     }
 
@@ -2261,12 +2312,18 @@ impl ApplicationHandler<Msg> for App {
         if cfg!(target_os = "linux") && self.tabs.iter().any(|t| t.web.is_some()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
-            if self.live || self.say.is_some() { self.paint() }
+            if self.live || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }
             return;
         }
         {
         // Hareket yokken işlemci hiç kullanılmaz
-        if self.live {
+        if let (false, Some(_)) = (self.live, self.typing) {
+            // Harf belirirken saniyede en çok 70 kare yeter
+            let next = self.last + Duration::from_millis(14);
+            let now = Instant::now();
+            if next <= now { self.redraw() }
+            ev.set_control_flow(ControlFlow::WaitUntil(next.max(now + Duration::from_millis(2))));
+        } else if self.live {
             self.paint();
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
         } else if let Some((_, t)) = &self.say {
@@ -2305,5 +2362,22 @@ mod tests {
         e.key(Key::Right, ModifiersState::SHIFT);
         e.put("Ş");
         assert_eq!(e.text(), "Şir ");
+    }
+    #[test]
+    fn fresh() {
+        let at = |e: &Edit| e.fresh.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>();
+        let mut e = Edit::new("ab");
+        assert!(at(&e).is_empty());
+        e.go(2, false);
+        e.put("c");
+        // Araya yazılınca sonraki harflerin hareketi onlarla kayar
+        e.go(1, false);
+        e.put("xy");
+        assert_eq!((e.text(), at(&e)), ("axybc".into(), vec![(4, 5), (1, 3)]));
+        e.key(Key::Back, ModifiersState::empty());
+        assert_eq!((e.text(), at(&e)), ("axbc".into(), vec![(3, 4)]));
+        e.key(Key::Home, ModifiersState::empty());
+        e.key(Key::Del, ModifiersState::empty());
+        assert_eq!((e.text(), at(&e)), ("xbc".into(), vec![(2, 3)]));
     }
 }
