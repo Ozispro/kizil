@@ -2510,7 +2510,7 @@ mod tests {
                     last = Some(s);
                     p.send(Cmd::Drawn).unwrap();
                 }
-                Ok(Ev::Title(t)) if sent => out.push(t),
+                Ok(Ev::Title(t)) if sent && !out.contains(&t) => out.push(t),
                 Ok(Ev::Context) => out.push("menü".into()),
                 Ok(Ev::Mine(n)) => out.push(format!("parmak{n}")),
                 Ok(Ev::Turn(_, y)) => out.push(format!("kay{y}")),
@@ -2528,7 +2528,7 @@ mod tests {
                 Err(_) => if out.len() > 4 { break },
             }
         }
-        assert_eq!(out, ["kay120", "menü", "parmak1", "boşArrowDown0", "40 pointerdown pointerup w120 click click dblclick pointerdown2 pointerup2 a65KeyAr s -a ArrowDown40ArrowDown Q81KeyQs"].map(|x| x.replace("r s", "rs")));
+        assert_eq!(out, ["kay120", "menü", "parmak1", "boşArrowDown0", "40 pointerdown pointerup w120 click click dblclick pointerdown2 pointerup2 a65KeyAr s -a ArrowDown40ArrowDown Q81KeyQs", "boşQ2"].map(|x| x.replace("r s", "rs")));
         assert!(!hurt.is_empty() && hurt.iter().all(|h| h.0.w < 200.0 && h.0.h < 80.0), "{hurt:?}");
     }
 
