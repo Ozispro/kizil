@@ -13,6 +13,43 @@
     addEventListener('DOMContentLoaded', hide);
     let first; Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => first, set: (v) => { first = cut(v); } });
   }
+  // Reklam kutuları: resmi engellenen ya da "Reklam" etiketli bağlantı, boş ama tıklanabilir bir yer bırakmadan kalkar.
+  // KızılFire'daki karşılığı src/ads.rs; ikisi aynı kuralı uygular.
+  if (C.ad) {
+    const label = (t) => /^\s*(reklam|sponsorlu|ad|ads|advertisement|sponsored|anzeige|publicidad|publicité)\s*$/i.test(t);
+    const blocked = new WeakSet(), hidden = new Map(), box = /^(A|DIV|SECTION|ASIDE|CENTER|FIGURE|PICTURE|P|SPAN|LI|INS)$/;
+    const sponsored = (e) => { if (!e.matches('a[href][rel~="sponsored" i]')) return false; const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (label(w.currentNode.data)) return true; return false; };
+    // 0 boş ya da yalnızca etiket, 1 reklam, 2 gerçek içerik
+    const look = (n, d) => {
+      if (n.nodeType === 3) return !n.data.trim() || label(n.data) ? 0 : 2;
+      if (n.nodeType !== 1) return 0;
+      const t = n.tagName;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|SOURCE)$/.test(t)) return 0;
+      if (t === 'IMG') return blocked.has(n) ? 1 : 2;
+      if (t === 'A' && sponsored(n)) return 1;
+      if (!box.test(t) || d > 9) return 2;
+      let most = 0;
+      for (let k = n.firstChild; k; k = k.nextSibling) { const h = look(k, d + 1); if (h === 2) return 2; if (h) most = h; }
+      return most;
+    };
+    const hide = (e) => {
+      if (look(e, 0) !== 1) return;
+      for (let p; (p = e.parentElement) && box.test(p.tagName) && look(p, 0) === 1;) e = p;
+      if (hidden.has(e)) return;
+      hidden.set(e, [e.style.getPropertyValue('display'), e.style.getPropertyPriority('display')]);
+      e.style.setProperty('display', 'none', 'important');
+    };
+    const scan = () => {
+      // Sonradan gerçek içerik gelen kutu geri açılır
+      for (const [e, v] of hidden) if (!e.isConnected) hidden.delete(e); else if (look(e, 0) !== 1) { hidden.delete(e); e.style.setProperty('display', ...v); }
+      for (const e of document.querySelectorAll('a[href][rel~="sponsored" i]')) hide(e);
+    };
+    // Chromium, eklentinin engellediği resmi sayfadan kaldırır; yalnızca bozuk olan resim görünür kalır
+    addEventListener('error', (e) => { const i = e.target; if (i?.tagName === 'IMG') setTimeout(() => { if (i.isConnected && !i.naturalWidth && getComputedStyle(i).display === 'none' && i.style.display !== 'none') { blocked.add(i); hide(i); } }, 0); }, true);
+    let wait = 0;
+    new MutationObserver(() => { wait ||= setTimeout(() => { wait = 0; scan(); }, 100); }).observe(document, { childList: true, subtree: true });
+    addEventListener('DOMContentLoaded', scan);
+  }
   // Adres çubuğu ve geri/ileri: sayfa kendi içinde gezinince de doğru kalsın
   const N = window.navigation, at = () => send({ t: 'yer', u: location.href, i: N?.currentEntry ? N.currentEntry.index : -1 });
   at();

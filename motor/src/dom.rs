@@ -2,13 +2,19 @@
 // Copyright (C) 2026 Ozispro
 //! Belge ağacı. Düğümler tek bir dizide durur; işaretçi yerine sıra numarası kullanılır,
 //! böylece serbest bırakılmış belleğe erişim (tarayıcı açıklarının en yaygın türü) baştan mümkün olmaz.
+use std::collections::HashMap;
+
 pub type Id = usize;
+/// Gölge kökünün etiketi. Üst düğümü ev sahibidir, ama onun çocukları arasında yer almaz.
+pub const SHADE: &str = "#gölge";
 
 #[derive(Debug, Clone)]
 pub enum Data {
     Doc,
     Elem { tag: String, attrs: Vec<(String, String)> },
     Text(String),
+    /// Çizilmez; ama Lit, Vue ve React gibi kitaplıklar yerlerini yorumlarla işaretler
+    Comment(String),
 }
 
 #[derive(Debug, Clone)]
@@ -23,6 +29,8 @@ pub struct Dom {
     pub nodes: Vec<Node>,
     /// Yeniden kullanılacak boş yerler
     free: Vec<Id>,
+    /// Ev sahibi → gölge kökü
+    pub shades: HashMap<Id, Id>,
 }
 
 pub const MAX_NODES: usize = 250_000;
@@ -30,7 +38,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![] }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new() }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
@@ -46,9 +54,10 @@ impl Dom {
     /// Belgeden çıkmış, kimsenin elinde olmayan alt ağacın yerini geri kazanır
     pub fn release(&mut self, n: Id, gone: &mut dyn FnMut(Id)) {
         let mut l = vec![];
-        self.walk(n, &mut |_, x| { l.push(x); true });
+        self.deep(n, &mut |_, x| { l.push(x); true });
         for x in l {
             gone(x);
+            self.shades.remove(&x);
             self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
             self.free.push(x);
         }
@@ -161,6 +170,80 @@ impl Dom {
                 st.extend(self.nodes[x].kids.iter().rev());
             }
         }
+    }
+    /// `walk` gibi, ama gölge ağaçlarına da iner
+    pub fn deep(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {
+        let mut st = vec![n];
+        while let Some(x) = st.pop() {
+            if f(self, x) {
+                st.extend(self.nodes[x].kids.iter().rev());
+                st.extend(self.shades.get(&x));
+            }
+        }
+    }
+    /// Öğeye gölge kökü takar; varsa olanı verir
+    pub fn attach(&mut self, host: Id) -> Id {
+        if let Some(s) = self.shades.get(&host) { return *s }
+        let s = self.make(Data::Elem { tag: SHADE.into(), attrs: vec![] });
+        self.nodes[s].parent = Some(host);
+        self.shades.insert(host, s);
+        s
+    }
+    /// `<template shadowrootmode>`: belgede hazır yazılmış gölge ağaçları
+    pub fn declared(&mut self) {
+        let mut l = vec![];
+        self.walk(0, &mut |d, x| { if d.tag(x) == "template" && d.attr(x, "shadowrootmode").is_some() { l.push(x) } true });
+        for t in l {
+            let Some(host) = self.nodes[t].parent.filter(|p| self.is_elem(*p) && !self.shades.contains_key(p)) else { continue };
+            let s = self.attach(host);
+            for k in std::mem::take(&mut self.nodes[t].kids) { self.append(s, k) }
+            self.detach(t);
+        }
+    }
+    /// Düğümün içinde bulunduğu gölge kökü
+    pub fn scope(&self, mut n: Id) -> Option<Id> {
+        if self.shades.is_empty() { return None }
+        while let Some(p) = self.nodes[n].parent {
+            if self.tag(p) == SHADE { return Some(p) }
+            n = p;
+        }
+        None
+    }
+    /// Gölge ağacında `name` adlı ilk yuva
+    fn slot(&self, shade: Id, name: &str) -> Option<Id> {
+        let mut r = None;
+        self.walk(shade, &mut |d, x| { if r.is_none() && d.tag(x) == "slot" && d.attr(x, "name").unwrap_or("") == name { r = Some(x) } r.is_none() });
+        r
+    }
+    /// Ev sahibinin çocuğu hangi yuvada görünür?
+    pub fn slot_of(&self, n: Id) -> Option<Id> {
+        let s = *self.shades.get(&self.nodes[n].parent?)?;
+        self.slot(s, self.attr(n, "slot").unwrap_or(""))
+    }
+    /// Yuvaya yerleşen düğümler
+    pub fn assigned(&self, slot: Id) -> Vec<Id> {
+        let Some(s) = self.scope(slot).filter(|_| self.tag(slot) == "slot") else { return vec![] };
+        let name = self.attr(slot, "name").unwrap_or("");
+        let Some(host) = self.nodes[s].parent.filter(|_| self.slot(s, name) == Some(slot)) else { return vec![] };
+        self.nodes[host].kids.iter().copied().filter(|k| self.attr(*k, "slot").unwrap_or("") == name).collect()
+    }
+    /// Çizilen ağaçtaki çocuklar: gölge kökü ev sahibinin, yuvaya konanlar yuvanın içinde görünür
+    pub fn flat(&self, n: Id) -> Vec<Id> {
+        if !self.shades.is_empty() {
+            if let Some(s) = self.shades.get(&n) { return self.nodes[*s].kids.clone() }
+            if self.tag(n) == "slot" {
+                let l = self.assigned(n);
+                if !l.is_empty() { return l }
+            }
+        }
+        self.nodes[n].kids.clone()
+    }
+    /// Çizilen ağaçtaki üst öğe
+    pub fn over(&self, n: Id) -> Option<Id> {
+        let p = self.nodes[n].parent?;
+        if self.shades.is_empty() { return Some(p) }
+        if self.tag(p) == SHADE { return self.nodes[p].parent }
+        self.slot_of(n).or(Some(p))
     }
     pub fn find(&self, tag: &str) -> Option<Id> {
         let mut r = None;

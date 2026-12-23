@@ -131,6 +131,7 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             }
             s.v["marks"] = json!(out);
         }
+        s.renew();
         s
     }
     pub fn save(&self) {
@@ -155,6 +156,24 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         if let Some(m) = self.v["sites"].as_object_mut() {
             match e { Some(e) if m.len() < 1000 => { m.insert(site.into(), json!(e)); } _ => { m.remove(site); } }
         }
+    }
+    /// KızılFire bu sürümde açamadığı siteyi sistem motoruna bırakır; yeni sürümde yeniden denenir
+    pub fn learn(&mut self, site: &str) {
+        if !self.v["ogrenilen"].is_object() { self.v["ogrenilen"] = json!({}) }
+        if let Some(m) = self.v["ogrenilen"].as_object_mut() {
+            m.retain(|_, v| v == crate::VERSION);
+            if m.len() < 1000 { m.insert(site.into(), json!(crate::VERSION)); }
+        }
+    }
+    pub fn learned(&self, site: &str) -> bool {
+        self.v["ogrenilen"][site] == crate::VERSION
+    }
+    /// 0.4.0, kendiliğinden geçtiği siteleri kullanıcının seçimi gibi kalıcı yazıyordu; motor artık daha çok siteyi
+    /// açtığı için o kayıtlar bir kez silinir
+    fn renew(&mut self) {
+        if self.v["motor_kaydi"] == 2 { return }
+        if let Some(m) = self.v["sites"].as_object_mut() { m.retain(|_, v| v != "web") }
+        self.v["motor_kaydi"] = json!(2);
     }
     /// (adres, ad)
     pub fn list(&self, k: &str) -> Vec<(String, String)> {
