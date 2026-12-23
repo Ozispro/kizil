@@ -3,10 +3,8 @@
 # Linux paketini Pardus 23 (ETAP 23) ve Pardus 25'te (MEB 25) kurup dener. Hiçbir şey yayınlamaz
 name: Pardus
 on:
-  push:
-    branches: [claude/project-thread-0ecx94]
   pull_request:
-    paths: ['motor/linux/**', '.github/pardus/**', '.github/workflows/pardus.yml']
+    paths: ['motor/**', '.github/pardus/**', '.github/workflows/pardus.yml']
 permissions:
   contents: read
   actions: read
