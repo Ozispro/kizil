@@ -8,6 +8,7 @@ mod ads;
 mod canvas;
 mod css;
 mod dom;
+mod guide;
 mod html;
 mod import;
 mod intro;

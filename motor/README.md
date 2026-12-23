@@ -77,6 +77,7 @@ Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. 
 | `page.rs` | Sekme işçisi: yükleme, form, tıklama, betik sırası |
 | `web.rs`, `assets/web.js` | Sistem motoru |
 | `update.rs`, `intro.rs` | Güncelleme ve yeni sürümün açılış animasyonu |
+| `guide.rs` | Kullanım kılavuzu: konular, arama, "Yerini göster" |
 | `ui.rs`, `own.rs`, `store.rs` | Pencere, kendi sayfalarımız, kayıtlar |
 | `vault.rs`, `assets/fill.js` | Kayıtlı şifreler ve giriş kutularını doldurma |
 | `import.rs` | Başka tarayıcıdan yer imi, geçmiş ve sekme aktarma |
