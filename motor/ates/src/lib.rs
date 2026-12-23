@@ -57,6 +57,8 @@ pub trait Args {
     fn bytes(&mut self, i: usize) -> Option<Vec<u8>>;
     /// Betiği hemen çalıştırır; içindeki hata sayfaya bildirilir, işlevi durdurmaz
     fn run(&mut self, src: &str, at: &str) -> Result<(), Halt>;
+    /// Hatanın çıktığı yerdeki kod parçası; bilinmiyorsa boş
+    fn near(&mut self, _: usize) -> String { String::new() }
 }
 pub type Native = fn(&mut dyn Args) -> Result<V, Halt>;
 
@@ -76,6 +78,8 @@ pub struct Dead;
 /// Modül çizgesinin durumu
 pub enum Graph { Ready, Missing(Vec<String>), Bad(String) }
 
+/// Reddedilip karşılanmayan söz: kimliği, okunur hâli, kendisi, nedeni
+struct Loose { id: i32, text: String, p: v8::Global<v8::Promise>, why: v8::Global<v8::Value> }
 struct Mod { at: String, m: v8::Global<v8::Module>, asks: Vec<String>, json: Option<String> }
 struct State {
     natives: &'static [(&'static str, Native)],
@@ -84,7 +88,7 @@ struct State {
     by: RefCell<HashMap<String, Option<usize>>>,
     /// Modülün V8'deki kimliği → sırası
     ids: RefCell<HashMap<i32, usize>>,
-    loose: RefCell<Vec<(i32, String)>>,
+    loose: RefCell<Vec<Loose>>,
     dead: Cell<bool>,
 }
 
@@ -147,6 +151,21 @@ fn told(s: Scope<'_, '_, '_>, e: v8::Local<v8::Value>) -> String {
     let stack = v8::Local::<v8::Object>::try_from(e).ok().and_then(|o| o.get(s, k.into())).filter(|v| v.is_string());
     stack.unwrap_or(e).to_rust_string_lossy(s)
 }
+/// Küçültülmüş betiklerde satır numarası işe yaramaz: hatanın çıktığı yerin çevresi
+fn near(s: Scope<'_, '_, '_>, e: v8::Local<v8::Value>) -> Option<String> {
+    if !e.is_native_error() { return None }
+    let m = v8::Exception::create_message(s, e);
+    let l: Vec<u16> = m.get_source_line(s)?.to_rust_string_lossy(s).encode_utf16().skip(m.get_start_column().saturating_sub(100)).take(220).collect();
+    Some(String::from_utf16_lossy(&l))
+}
+/// Yakalanmayan hatayı sayfaya bildirir (window.onerror); sayfa hazır değilse yalnızca günlüğe
+fn mishap(s: Scope<'_, '_, '_>, st: &State, e: v8::Local<v8::Value>) {
+    let (g, k, u) = (s.get_current_context().global(s), word(s, "$kizilHata"), v8::undefined(s));
+    match g.get(s, k.into()).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()) {
+        Some(f) => drop(f.call(s, u.into(), &[e])),
+        None => { let t = told(s, e); (st.hooks.complain)(&t) }
+    }
+}
 
 struct Call<'a, 's, 'i, 'b> { s: Scope<'a, 's, 'i>, a: &'b v8::FunctionCallbackArguments<'s> }
 impl Args for Call<'_, '_, '_, '_> {
@@ -181,6 +200,10 @@ impl Args for Call<'_, '_, '_, '_> {
         let Some(st) = state(self.s) else { return Err(Halt::Stop) };
         run(self.s, &st, src, at).map_err(|_| Halt::Stop)
     }
+    fn near(&mut self, i: usize) -> String {
+        let e = self.a.get(i as i32);
+        near(self.s, e).unwrap_or_default()
+    }
 }
 fn native<'s>(s: &mut v8::PinScope<'s, '_>, a: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
     let (Some(st), Some(i)) = (state(s), a.data().uint32_value(s)) else { return };
@@ -212,7 +235,7 @@ fn run(s: Scope<'_, '_, '_>, st: &State, src: &str, at: &str) -> Result<(), Dead
     let t = v8::String::new(tc, src);
     let r = t.and_then(|t| v8::Script::compile(tc, t, Some(&o))).and_then(|x| x.run(tc));
     if tc.has_terminated() || st.dead.get() { return Err(Dead) }
-    if r.is_none() { if let Some(e) = tc.exception() { let t = told(tc, e); (st.hooks.complain)(&t) } }
+    if r.is_none() { if let Some(e) = tc.exception() { tc.reset(); mishap(tc, st, e) } }
     Ok(())
 }
 fn index(st: &State, m: v8::Local<v8::Module>) -> Option<usize> {
@@ -263,8 +286,12 @@ unsafe extern "C" fn rejected(m: v8::PromiseRejectMessage) {
     let Some(st) = state(s) else { return };
     let id = m.get_promise().get_identity_hash().get();
     match m.get_event() {
-        v8::PromiseRejectEvent::PromiseRejectWithNoHandler => { let t = m.get_value().map_or(String::new(), |v| told(s, v)); st.loose.borrow_mut().push((id, t)) }
-        v8::PromiseRejectEvent::PromiseHandlerAddedAfterReject => st.loose.borrow_mut().retain(|x| x.0 != id),
+        v8::PromiseRejectEvent::PromiseRejectWithNoHandler => {
+            let v = m.get_value().unwrap_or_else(|| v8::undefined(s).into());
+            let l = Loose { id, text: told(s, v), p: v8::Global::new(s, m.get_promise()), why: v8::Global::new(s, v) };
+            st.loose.borrow_mut().push(l)
+        }
+        v8::PromiseRejectEvent::PromiseHandlerAddedAfterReject => st.loose.borrow_mut().retain(|x| x.id != id),
         _ => {}
     }
 }
@@ -365,7 +392,21 @@ impl Vm {
         self.until.store(0, Relaxed);
         if self.st.dead.get() || self.iso.is_execution_terminating() { self.st.dead.set(true); return Err(Dead) }
         while v8::Platform::pump_message_loop(platform(), &self.iso, false) {}
-        for (_, t) in std::mem::take(&mut *self.st.loose.borrow_mut()) { (self.st.hooks.loose)(&t) }
+        let l = std::mem::take(&mut *self.st.loose.borrow_mut());
+        if l.is_empty() { return Ok(()) }
+        // Karşılanmayan sözler sayfaya da bildirilir (unhandledrejection)
+        self.arm();
+        inside!(self, |tc| {
+            let (g, k, u) = (tc.get_current_context().global(tc), word(tc, "$kizilSoz"), v8::undefined(tc));
+            let f = g.get(tc, k.into()).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok());
+            for x in l {
+                (self.st.hooks.loose)(&x.text);
+                let (p, w) = (v8::Local::new(tc, x.p), v8::Local::new(tc, x.why));
+                if let Some(f) = f { f.call(tc, u.into(), &[p.into(), w]); }
+            }
+        });
+        self.until.store(0, Relaxed);
+        if self.st.dead.get() || self.iso.is_execution_terminating() { self.st.dead.set(true); return Err(Dead) }
         Ok(())
     }
 

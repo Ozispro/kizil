@@ -250,13 +250,23 @@
     PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
 
+  // Yakalanmayan hatalar ve karşılanmayan sözler pencereye bildirilir. Dinleyicinin kendi hatası yeniden bildirilmez
+  let hurt = false;
+  mishap = (e) => {
+    if (hurt) return; hurt = true;
+    const m = /(?:\(|at )(\S+?):(\d+):(\d+)\)?$/m.exec(e && e.stack || '') || ['', '', 0, 0];
+    try { dispatch(G, new ErrorEvent('error', { cancelable: true, message: 'Uncaught ' + (e instanceof Error ? `${e.name}: ${e.message}` : e), filename: m[1], lineno: +m[2], colno: +m[3], error: e })); } finally { hurt = false; }
+  };
+  Object.defineProperty(G, '$kizilHata', { value: report });
+  Object.defineProperty(G, '$kizilSoz', { value: (promise, reason) => { dispatch(G, new PromiseRejectionEvent('unhandledrejection', { cancelable: true, promise, reason })); } });
+
   // PhET: simülasyon açılamazsa ya da durmadan hata verirse sayfa öbür motorda yeniden açılır
   if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
-    let bad = 0, was = 0, sec = 0; addEventListener('error', () => { bad++; });
+    let bad = 0, was = 0, sec = 0; for (const k of ['error', 'unhandledrejection']) addEventListener(k, () => { bad++; });
     const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
     const look = setInterval(() => {
       if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
-      if (up() ? n < 20 : sec < (bad ? 12 : 60)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
+      if (up() ? n < 20 : sec < (bad ? 8 : 45)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
     }, 1000);
   }
 

@@ -296,7 +296,7 @@ mod tests {
     fn plays_and_ends() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut s = Sound::default();
-        let mut go = |l: Vec<V>| { let V::Str(op) = l[0].clone() else { panic!() }; let tx = tx.clone(); s.call(&op, &mut Say(l), move |i| drop(tx.send(i))) };
+        let mut go = |l: Vec<V>| { let V::Str(op) = l[0].clone() else { panic!() }; let tx = tx.clone(); s.call(&op, &mut Say(l), move |i| { let _ = tx.send(i); }) };
         let V::List(o) = go(vec!["open".into()]).unwrap() else { panic!() };
         let (desk, out) = (o[0].clone(), o[2].clone());
         // 0,05 saniyelik ses parçası, kazançtan geçip çıkışa gider

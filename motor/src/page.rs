@@ -2076,7 +2076,7 @@ impl Page {
     }
     fn complain(&mut self, e: &str) {
         self.faults += 1;
-        if crate::noisy() { eprintln!("betik: {}", e.chars().take(600).collect::<String>()) }
+        if crate::noisy() { eprintln!("betik: {}", e.chars().take(1200).collect::<String>()) }
     }
     fn quit(&mut self) {
         self.scripting = false;
@@ -2166,10 +2166,16 @@ impl Page {
         let ok = Url::parse(u).ok().filter(|u| u.scheme() == "data" || matches!(u.scheme(), "http" | "https") && self.csp.from(u, &self.addr, &self.pass) && self.brought.len() <= 3000);
         let (net, from) = (self.ctx.net.clone(), self.addr.clone());
         self.task(async move {
-            let Some(url) = ok else { return What::Module(key, None, false) };
+            let sad = |w: String| if crate::noisy() { eprintln!("modül {key}: {w}") };
+            let Some(url) = ok else { sad("izin yok".into()); return What::Module(key, None, false) };
             if url.scheme() == "data" { let got = data_url(url.as_str()).map(|b| (key.clone(), decode_text(&b, "charset=utf-8"))); return What::Module(key, got, false) }
             let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from), extra: Some(Box::new(net::Extra { method: "GET".into(), ..Default::default() })) };
-            let r = tokio::time::timeout(Duration::from_secs(20), net.fetch(q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200 && !r.mime().contains("html"));
+            let r = match tokio::time::timeout(Duration::from_secs(20), net.fetch(q)).await {
+                Ok(Ok(r)) if r.status == 200 && !r.mime().contains("html") => Some(r),
+                Ok(Ok(r)) => { sad(format!("{} {}", r.status, r.mime())); None }
+                Ok(Err(e)) => { sad(e); None }
+                Err(_) => { sad("süre doldu".into()); None }
+            };
             let json = r.as_ref().is_some_and(|r| r.mime().contains("json"));
             What::Module(key, r.map(|r| (r.url.to_string(), decode_text(&r.body, "charset=utf-8"))), json)
         });
@@ -2601,6 +2607,20 @@ mod tests {
         assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}");
         let (t, l) = play(u, &[], &page(""), &[], "sonuç", 20);
         assert!(t == "sonuç null" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
+    }
+
+    /// Yakalanmayan hata sayfaya bildirilir; açılırken hata verip takılan simülasyon öbür motora geçer
+    #[test]
+    fn errors_reach_the_page() {
+        let html = "<p id=o></p><script>let l=[];const w=t=>{l.push(t);if(l.length>5)setTimeout(()=>o.textContent=l.join(' '))};onerror=(m,u,y,x,e)=>{w('A'+m+(y>0&&x>0)+(e instanceof Error));return true};\
+            addEventListener('error',e=>w('B'+e.message));addEventListener('unhandledrejection',e=>{w('C'+e.reason+(e.promise instanceof Promise))});</script>\
+            <script>null.x</script><script>setTimeout(()=>{throw Error('iki')});Promise.reject(3);Promise.reject(4).catch(()=>w('D'))</script>";
+        let (t, _) = play("https://phet.colorado.edu/deneme", &[], html, &[], "A", 10);
+        for x in ["AUncaught TypeError: Cannot read properties of null (reading 'x')truetrue", "BUncaught TypeError", "AUncaught Error: ikitruetrue", "C3true", "D"] { assert!(t.contains(x), "{x}: {t}") }
+        assert!(!t.contains("C4"), "{t}");
+        let now = Instant::now();
+        let (_, l) = play("https://phet.colorado.edu/sims/html/deneme/latest/deneme_tr.html", &[], "<p>.</p><script>null.x</script>", &[], "gerek", 20);
+        assert!(l.contains(&"gerek Simülasyon açılamadı".to_string()) && now.elapsed().as_secs() < 14, "{l:?}");
     }
 
     /// Ham girdi: sürükleme, tıklama, tekerlek, klavye ve parmak; canlı SVG'nin yalnızca değişen yeri yenilenir

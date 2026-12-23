@@ -24,7 +24,7 @@ sim() {
     i=$((i + 1)); shot x-once; t s $1 $2 $3 $4; sleep 2; shot $a-3$i; s+=" $(diffpx x-once $a-3$i)"; shift 4
   done
   # Açılmadıysa ya da öbür motora geçtiyse nedeni yazılır
-  { [ "$(colors $a-1)" -lt 300 ] || grep -q "motor değişiyor" "$O/kizil.txt"; } && grep -aE "^(betik|yakalanmayan|motor)" -A3 "$O/kizil.txt" | head -12
+  { [ "$(colors $a-1)" -lt 300 ] || grep -q "motor değişiyor" "$O/kizil.txt"; } && grep -aE "^(betik|modül|yakalanmayan|motor)" -A5 "$O/kizil.txt" | cut -c1-420 | head -20
   say "PhET $a: $w, '$(name)', renk $(colors $a-1), ilk ekrana dokunma $d, sürükleme${s:- -}, bellek $(mem)"
   stop
 }
