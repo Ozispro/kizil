@@ -173,6 +173,12 @@ sleep 5; shot 15-phet
 say "PhET: '$(name)', renk $(colors 14-phet), dokunma farkı $(diffpx 14-phet 15-phet), bellek $(mem)"
 stop
 W=20 run "https://phet.colorado.edu/tr/simulations/browse"; shot 16-phet-liste; say "PhET listesi: '$(name)', renk $(colors 16-phet-liste)"; stop
+# Öğretmenin yolu: tanıtım sayfası, sonra simülasyonu başlatan düğme
+if [ -n "$E" ]; then
+  W=14 run "https://phet.colorado.edu/tr/simulations/forces-and-motion-basics"; shot 17-phet-tanitim; A=$(name)
+  for p in "660 480" "480 560" "960 560"; do t d $p; sleep 9; [ "$(name)" != "$A" ] && break; done
+  sleep 6; shot 18-phet-tanitimdan; say "PhET tanıtım sayfasından: '$A' > '$(name)' (dokunulan yer $p)"; stop
+fi
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

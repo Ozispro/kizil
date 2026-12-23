@@ -31,7 +31,7 @@ sim() {
 # Koordinatlar 1920x1080 pencerede, elle bakılarak seçildi. Başı ve sonu aynı olan sürükleme dokunuştur
 sim circuit-construction-kit-dc 2 111 328 900 550            # pili çalışma alanına
 sim energy-skate-park-basics 3
-sim build-an-atom 3 384 848 657 515                          # protonu çekirdeğe
+sim build-an-atom 3 358 862 657 515                          # protonu çekirdeğe
 sim masses-and-springs 4 263 924 788 490                     # kütleyi yaya
 sim ph-scale 3 626 864 1232 747                              # ölçeri suya
 sim balancing-chemical-equations 3

@@ -9,8 +9,8 @@ as /usr/bin/kizil >/dev/null 2>&1 & sleep 9; stop
 engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFire; }
 images() { for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 480x -quality 45 jpg:- | base64 -w0)"; done; }
 
-L="acid-base-solutions area-builder area-model-algebra area-model-decimals area-model-introduction area-model-multiplication arithmetic
-atomic-interactions balancing-act balancing-chemical-equations balloons-and-static-electricity bending-light blackbody-spectrum build-a-fraction
+L="acid-base-solutions alpha-decay area-builder area-model-algebra area-model-decimals area-model-introduction area-model-multiplication arithmetic
+atomic-interactions balancing-act balancing-chemical-equations balloons-and-static-electricity bending-light beta-decay blackbody-spectrum build-a-fraction
 build-a-molecule build-a-nucleus build-an-atom buoyancy buoyancy-basics calculus-grapher capacitor-lab-basics center-and-variability charges-and-fields
 circuit-construction-kit-ac circuit-construction-kit-ac-virtual-lab circuit-construction-kit-dc circuit-construction-kit-dc-virtual-lab collision-lab
 color-vision concentration coulombs-law curve-fitting density diffusion energy-forms-and-changes energy-skate-park energy-skate-park-basics
@@ -21,8 +21,8 @@ graphing-quadratics graphing-slope-intercept gravity-and-orbits gravity-force-la
 isotopes-and-atomic-mass john-travoltage keplers-laws least-squares-regression magnet-and-compass magnets-and-electromagnets make-a-ten
 masses-and-springs masses-and-springs-basics mean-share-and-balance membrane-transport models-of-the-hydrogen-atom molarity molecule-polarity
 molecule-shapes molecule-shapes-basics molecules-and-light my-solar-system natural-selection neuron normal-modes number-compare number-line-distance
-number-line-integers number-line-operations number-pairs number-play ohms-law pendulum-lab ph-scale ph-scale-basics plinko-probability
-projectile-data-lab projectile-motion projectile-sampling-distributions proportion-playground quadrilateral quantum-measurement ratio-and-proportion
+number-line-integers number-line-operations number-pairs number-play ohms-law pendulum-lab ph-scale ph-scale-basics photoelectric-effect plinko-probability
+projectile-data-lab projectile-motion projectile-sampling-distributions proportion-playground quadrilateral quantum-coin-toss quantum-measurement ratio-and-proportion
 reactants-products-and-leftovers resistance-in-a-wire rutherford-scattering sound-waves states-of-matter states-of-matter-basics trig-tour
 under-pressure unit-rates vector-addition vector-addition-equations wave-interference wave-on-a-string waves-intro"
 n=0

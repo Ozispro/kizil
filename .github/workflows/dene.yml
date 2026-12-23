@@ -4,7 +4,7 @@
 name: Dene
 on:
   pull_request:
-    paths: ['motor/**', '.github/workflows/dene.yml']
+    paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,13 @@ jobs:
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
-  # Yalnızca derlenir: uygulama paketi yayında hazırlanır
+      # Yayındaki gibi derlenir ve gerçekten açılır: pencere, bir PhET simülasyonu, YouTube
+      - run: cargo build --release
+      - name: Pencereyi aç
+        continue-on-error: true
+        timeout-minutes: 5
+        run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
+  # Derlenir ve açılır; uygulama paketi yayında hazırlanır
   mac:
     runs-on: macos-15
     env:
@@ -43,3 +49,7 @@ jobs:
             nm -mu target/$t-apple-darwin/release/kizil-motor | grep CoreAudio
             if nm -mu target/$t-apple-darwin/release/kizil-motor | grep ProcessTap | grep -v weak; then echo "::error::ProcessTap zayıf bağlanmamış"; exit 1; fi
           done
+      - name: Pencereyi aç
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash ../.github/dene/mac.sh target/$(uname -m | sed s/arm64/aarch64/)-apple-darwin/release/kizil-motor
