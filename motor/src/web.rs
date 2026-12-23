@@ -367,7 +367,21 @@ pub fn heavy(u: &url::Url) -> bool {
     let s = net::site(h);
     // Betiksiz de çalışan özel sürümler bizim motorda kalır
     if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
+    // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları ve 3B simülasyonlar sistem motorunda
+    if h == PHET { return sim(u).is_none_or(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "density" | "buoyancy" | "buoyancy-basics")) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
+}
+
+const PHET: &str = "phet.colorado.edu";
+/// Adres bir PhET simülasyonuysa adı
+fn sim(u: &url::Url) -> Option<&str> {
+    let mut p = u.path_segments().filter(|_| u.host_str() == Some(PHET))?;
+    if (p.next(), p.next()) != (Some("sims"), Some("html")) { return None }
+    p.next().filter(|s| !s.is_empty())
+}
+/// Motor seçiminin hatırlandığı ad: site. Simülasyonlar tek tek hatırlanır, birinin geçişi ötekileri etkilemez
+pub fn key(u: &url::Url) -> String {
+    sim(u).map_or_else(|| net::site(u.host_str().unwrap_or("")), |s| format!("{PHET}/{s}"))
 }
 
 /// "+Fire": betiklerini V8'in çalıştırdığı siteler. V8 makine kodu ürettiği için çok hızlıdır; KızılFire'ın sayfaları ayrı
@@ -375,7 +389,7 @@ pub fn heavy(u: &url::Url) -> bool {
 pub fn fire(u: &url::Url) -> bool {
     if cfg!(feature = "cek") && std::env::var_os("ATES").is_some() { return true }
     let Some(h) = u.host_str().filter(|_| u.scheme() == "https" && u.port().is_none()) else { return false };
-    matches!(net::site(h).as_str(), "youtube.com" | "youtube-nocookie.com") || matches!(h, "youtube.googleapis.com" | "phet.colorado.edu")
+    matches!(net::site(h).as_str(), "youtube.com" | "youtube-nocookie.com") || matches!(h, "youtube.googleapis.com" | PHET)
 }
 
 #[cfg(test)]
@@ -385,8 +399,10 @@ mod tests {
     #[test]
     fn choice() {
         let u = |s: &str| url::Url::parse(s).unwrap();
-        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/"] { assert!(heavy(&u(s)), "{s}") }
-        for s in ["https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/"] { assert!(!heavy(&u(s)), "{s}") }
+        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/", "https://phet.colorado.edu/tr/", "https://phet.colorado.edu/sims/html/density/latest/density_tr.html"] { assert!(heavy(&u(s)), "{s}") }
+        for s in ["https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
+        assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
+        assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");
     }
     #[test]
     fn blocker_files() {

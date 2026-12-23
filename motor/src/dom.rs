@@ -31,6 +31,8 @@ pub struct Dom {
     free: Vec<Id>,
     /// Ev sahibi → gölge kökü
     pub shades: HashMap<Id, Id>,
+    /// Tam ekran gösterilen öğe
+    pub full: Option<Id>,
 }
 
 pub const MAX_NODES: usize = 250_000;
@@ -38,7 +40,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new() }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), full: None }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {

@@ -124,7 +124,7 @@
   class TimeRanges { constructor(l = []) { Object.defineProperty(this, '$l', { value: l }); } get length() { return this.$l.length / 2; } $a(i) { if (!(i >= 0 && i < this.length)) throw new DOMException('Sıra sınır dışında', 'IndexSizeError'); return i; } start(i) { return this.$l[this.$a(i) * 2]; } end(i) { return this.$l[this.$a(i) * 2 + 1]; } }
   class MediaError { constructor(c, m) { this.code = c; this.message = m; } } for (const o of [MediaError, MediaError.prototype]) Object.assign(o, { MEDIA_ERR_ABORTED: 1, MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 });
   class TrackList extends EventTarget { constructor(l = []) { super(); l.forEach((t, i) => { this[i] = t; }); this.length = l.length; } getTrackById(i) { return [...this].find((t) => t.id === i) || null; } [Symbol.iterator]() { return Array.prototype[Symbol.iterator].call(this); } $add(t) { this[this.length++] = t; } } for (const t of ['change', 'addtrack', 'removetrack']) TrackList.prototype['on' + t] = null;
-  class VTTCue { constructor(a, b, t) { this.startTime = a; this.endTime = b; this.text = t; this.id = ''; } } class TextTrack extends EventTarget { constructor(k, l, g) { super(); this.kind = k; this.label = l || ''; this.language = g || ''; this.id = ''; this.mode = 'disabled'; this.cues = []; this.activeCues = []; } addCue(c) { this.cues.push(c); } removeCue(c) { this.cues = this.cues.filter((x) => x !== c); } }
+  class TextTrackCue extends EventTarget { constructor(a, b) { super(); this.startTime = a; this.endTime = b; this.id = ''; this.pauseOnExit = false; this.onenter = this.onexit = null; } } class VTTCue extends TextTrackCue { constructor(a, b, t) { super(a, b); Object.assign(this, { text: t, region: null, vertical: '', snapToLines: true, line: 'auto', lineAlign: 'start', position: 'auto', positionAlign: 'auto', size: 100, align: 'center' }); } getCueAsHTML() { const f = document.createDocumentFragment(); f.append(this.text); return f; } } class TextTrack extends EventTarget { constructor(k, l, g) { super(); this.kind = k; this.label = l || ''; this.language = g || ''; this.id = ''; this.mode = 'disabled'; this.cues = []; this.activeCues = []; } addCue(c) { this.cues.push(c); } removeCue(c) { this.cues = this.cues.filter((x) => x !== c); } }
   // Öğenin durumu; oynatıcı ilk kaynakla birlikte açılır
   const reels = new WeakMap(), alive = new Map(), NONE = { ready: 0, time: 0, dur: NaN, w: 0, h: 0, ended: false, seeking: false, stuck: false, shown: 0, lost: 0, fail: null };
   const reel = (e) => { let m = reels.get(e); if (!m) { reels.set(e, m = { on: false, ms: null, paused: true, rate: 1, base: 1, vol: 1, mute: null, look: NONE, net: 0, err: null, seeking: false, loaded: false, tick: 0, wait: [], src: '', gen: 0, auto: true, flow: 0, cbs: new Map(), cb: 0, texts: null, start: 0, pitch: true }); } return m; };
@@ -217,16 +217,43 @@
   for (const [C, l] of [[SourceBufferList, ['addsourcebuffer', 'removesourcebuffer']], [SourceBuffer, ['updatestart', 'update', 'updateend', 'error', 'abort']], [MediaSource, ['sourceopen', 'sourceended', 'sourceclose']]]) for (const t of l) C.prototype['on' + t] = null;
   class MediaMetadata { constructor(o = {}) { Object.assign(this, { title: '', artist: '', album: '', artwork: [] }, o); } }
   const Audio = function (u) { const a = document.createElement('audio'); a.preload = 'auto'; if (u !== undefined) a.src = u; return a; }; Audio.prototype = HTMLAudioElement.prototype;
-  give({ MediaSource, SourceBuffer, SourceBufferList, TimeRanges, MediaError, TextTrack, VTTCue, Audio, MediaMetadata });
+  const HTMLTrackElement = el('HTMLTrackElement', HTMLElement, { kind: '', src: ['src', 'u'], srclang: '', label: '', default: ['default', 'b'] }); TAGS.track = HTMLTrackElement;
+  tell(HTMLTrackElement.prototype, { get track() { return this.$t ||= new TextTrack(this.kind || 'subtitles', this.label, this.srclang); }, get readyState() { return 0; } });
+  // Şifreli yayın açılmaz; oynatıcılar yalnızca adların varlığına bakar
+  class MediaKeySystemAccess { getConfiguration() { return {}; } createMediaKeys() { return Promise.reject(new DOMException('Şifreli yayın desteklenmiyor', 'NotSupportedError')); } } class MediaKeys {} class MediaKeySession extends EventTarget {}
+  give({ MediaSource, SourceBuffer, SourceBufferList, TimeRanges, MediaError, TextTrack, TextTrackCue, TextTrackList: TrackList, AudioTrackList: TrackList, VTTCue, HTMLTrackElement, Audio, MediaMetadata, MediaKeySystemAccess, MediaKeys, MediaKeySession, MediaEncryptedEvent: evc('MediaEncryptedEvent', Event, { initDataType: '', initData: null }) });
   Object.assign(navigator, {
     mediaCapabilities: { decodingInfo: (c) => { const v = c && c.video, a = c && c.audio, size = v ? v.width * v.height : 0, ok = (!v || plays(`${v.contentType}; width=${v.width}; height=${v.height}; framerate=${v.framerate}`) === 'probably') && (!a || plays(a.contentType) === 'probably') && !c.keySystemConfiguration; return Promise.resolve({ supported: ok, smooth: ok, powerEfficient: ok && size <= 1280 * 720, configuration: c }); } },
     mediaSession: { metadata: null, playbackState: 'none', setActionHandler() {}, setPositionState() {} }, requestMediaKeySystemAccess: () => Promise.reject(new DOMException('Şifreli yayın desteklenmiyor', 'NotSupportedError')),
   });
   // Belgede hazır yazılmış <video src>, <audio src>
   const scan = () => { for (const e of document.querySelectorAll('video,audio')) if (reel(e).net === 0 && (e.hasAttribute('src') || e.querySelector('source'))) open(e); };
+  // ---- tam ekran ----
+  // Pencere kabul edince ('full' iletisi) öğe büyür, söz tutulur. Yalnızca kullanıcının dokunuşundan sonra istenebilir
+  let big = null, bigWish = null, bigOut = [];
+  const bigNow = () => (big && big.isConnected ? big : null);
+  const bigTell = (e, t) => { for (const n of [t, 'webkit' + t]) fire(e && e.isConnected ? e : document, Event, n, { bubbles: true, composed: true }); };
+  const goBig = (e) => new Promise((ok, no) => {
+    if (bigNow() === e) return ok();
+    if (!e.isConnected || N.now() - acted > 5000) { later(e, 'fullscreenerror', 'webkitfullscreenerror'); return no(new TypeError('Tam ekran yalnızca dokununca açılır')); }
+    if (bigWish) bigWish.no(new TypeError('Yerine başka istek geldi')); bigWish = { e, ok, no }; N.full(e.$);
+  });
+  const leaveBig = () => (bigNow() ? new Promise((ok) => { bigOut.push(ok); N.full(-1); }) : Promise.reject(new TypeError('Tam ekran açık değil')));
+  const bigGate = (on) => {
+    const w = bigWish, old = big; bigWish = null; big = on && w ? w.e : null;
+    if (big) { bigTell(big, 'fullscreenchange'); w.ok(); return; }
+    if (old) bigTell(old, 'fullscreenchange'); if (w) { bigTell(w.e, 'fullscreenerror'); w.no(new TypeError('Tam ekran açılamadı')); } for (const f of bigOut.splice(0)) f();
+  };
+  tell(Element.prototype, { requestFullscreen() { return goBig(this); }, webkitRequestFullscreen() { goBig(this).catch(() => {}); }, webkitRequestFullScreen() { goBig(this).catch(() => {}); } });
+  tell(HTMLVideoElement.prototype, { webkitEnterFullscreen() { goBig(this).catch(() => {}); }, webkitEnterFullScreen() { goBig(this).catch(() => {}); }, get webkitSupportsFullscreen() { return true; }, get webkitDisplayingFullscreen() { return bigNow() === this; } });
+  tell(Document.prototype, {
+    get fullscreenElement() { return bigNow(); }, get webkitFullscreenElement() { return bigNow(); }, get webkitCurrentFullScreenElement() { return bigNow(); }, get webkitIsFullScreen() { return !!bigNow(); }, get fullscreen() { return !!bigNow(); },
+    get fullscreenEnabled() { return true; }, get webkitFullscreenEnabled() { return true; }, exitFullscreen() { return leaveBig(); }, webkitExitFullscreen() { leaveBig().catch(() => {}); }, webkitCancelFullScreen() { leaveBig().catch(() => {}); },
+  });
   // Rust'tan gelenler; ilgilenilmeyene false
   const mediaGate = (op, a, b, c, d) => {
     if (op === 'flow') { const f = flows.get(a); if (!f) return true; if (b === 'end' || b === 'fail') flows.delete(a); try { if (b === 'head') f(b, c[0], c[1], c[2]); else f(b, c); } catch (e) { report(e); } return true; }
     if (op === 'film') { const e = alive.get(a); if (e) film(e); return true; }
+    if (op === 'full') { bigGate(a); return true; }
     if (op === 'ready') scan(); return false;
   };

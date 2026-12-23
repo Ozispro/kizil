@@ -363,7 +363,7 @@
   }
   const CTX = new WeakMap();
   class HTMLCanvasElement extends HTMLElement {
-    getContext(t) { t = String(t); if (t === '2d') { let c = CTX.get(this); if (!c) CTX.set(this, c = new CanvasRenderingContext2D(this)); return c; } if (/webgl|webgpu/.test(t)) N.solid(this.$); return null; }
+    getContext(t) { t = String(t); if (t === '2d') { let c = CTX.get(this); if (!c) CTX.set(this, c = new CanvasRenderingContext2D(this)); return c; } if (/webgl|webgpu/.test(t)) { N.solid(this.$); if (FIRE && G.THREE) N.need('Sayfada 3B çizim var', 1); } return null; }
     toDataURL() { CTX.get(this)?.$f(); const u = N.snap(this.$); if (u === null) throw new DOMException('Çizim alanında başka siteden resim var', 'SecurityError'); return u; }
     toBlob(f) { const u = this.toDataURL(); setTimeout(() => f(new Blob([atob(u.split(',')[1])], { type: 'image/png' })), 0); } captureStream() { return {}; } transferControlToOffscreen() { return this; }
     setAttribute(k, v) { super.setAttribute(k, v); if (k === 'width' || k === 'height') { CTX.get(this)?.$r(); N.resize(this.$); } }

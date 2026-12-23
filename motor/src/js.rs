@@ -43,6 +43,8 @@ pub enum Job {
     Text(String),
     Input(Id, &'static str),
     Focus(Option<Id>),
+    /// Pencere tam ekrana geçti ya da çıktı
+    Full(bool),
     Submit(Id, Option<Id>),
     Hover(Option<Id>, Option<Id>),
     /// Farenin ham hareketi
@@ -311,6 +313,7 @@ impl Js {
             }
             Job::Input(i, k) => drop(self.gate([s("input"), n(Some(i)), s(k)])?),
             Job::Focus(i) => drop(self.gate([s("focus"), n(i)])?),
+            Job::Full(on) => drop(self.gate([s("full"), V::from(on)])?),
             Job::Submit(f, by) => if self.ask([s("submit"), n(Some(f)), n(by)])? { me.borrow_mut().send_form(by, f) },
             Job::Hover(a, b) => drop(self.gate([s("hover"), n(a), n(b)])?),
             Job::Roll(i) => drop(self.gate([s("roll"), n(Some(i))])?),
@@ -431,6 +434,8 @@ const NATIVE: &[(&str, Native)] = &[
     }),
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
+    // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir
+    ("full", |a| { let i = (num(a, 0) >= 0.0).then(|| id(a, 0)); page(|p| { p.wide = i.filter(|i| p.has(*i)); let on = p.wide.is_some(); (p.out)(Ev::Full(on)) })?; ok!(true) }),
     ("bbox", |a| { let i = id(a, 0); list(page(|p| p.bbox(i))?.map(|v| V::Num(v as f64))) }),
     ("ctm", |a| { let (i, d) = (id(a, 0), yes(a, 1)); list(page(|p| p.ctm(i, d))?.map(|v| V::Num(v as f64))) }),
     ("length", |a| { let i = id(a, 0); ok!(page(|p| p.length(i))?) }),
@@ -465,7 +470,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
-    ("need", |a| { let t = text(a, 0)?; page(|p| if p.touched() { p.needs(&t) })?; ok!(true) }),
+    ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
     ("scroll", |_| { let v = page(|p| { let h = p.last.as_ref().map_or(p.vh, |l| l.1.h); [p.y, h] })?; list(v.map(|v| V::Num(v as f64))) }),

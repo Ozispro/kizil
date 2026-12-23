@@ -205,6 +205,37 @@ pub type Place = (R, Id, bool, Option<R>, Option<usize>);
 /// Kırpma alanı; içi kaydırılmışsa kaçıncı alan olduğu
 type Cut = (R, Rad, Option<usize>);
 
+/// `transform` büyütmesi: oranlar ve yerinde kalan nokta
+struct Grow { k: (f32, f32), at: (f32, f32) }
+impl Grow {
+    fn r(&self, r: R) -> R {
+        let (a, b) = ((r.x - self.at.0) * self.k.0 + self.at.0, (r.y - self.at.1) * self.k.1 + self.at.1);
+        let (w, h) = (r.w * self.k.0, r.h * self.k.1);
+        R { x: a.min(a + w), y: b.min(b + h), w: w.abs(), h: h.abs() }
+    }
+    fn item(&self, i: It) -> It {
+        let (kx, ky) = (self.k.0.abs(), self.k.1.abs());
+        let k = kx.min(ky);
+        let rad = |r: Rad| r.map(|v| v * k);
+        let edge = |b: [f32; 4]| [b[0] * ky, b[1] * kx, b[2] * ky, b[3] * kx];
+        // Yazı aynalanmaz: ters çevrilen öğede kutusunun yeni yerine yazılır
+        let text = |x: f32, base: f32, w: f32| { let r = self.r(R::new(x, base, w, 0.0)); (r.x, r.y, r.w) };
+        match i {
+            It::Rect(r, c, q) => It::Rect(self.r(r), c, rad(q)),
+            It::Grad(r, g, q) => It::Grad(self.r(r), g, rad(q)),
+            It::Border(r, b, c, q) => It::Border(self.r(r), edge(b), c, rad(q)),
+            It::Dash(r, b, c, d, q) => It::Dash(self.r(r), edge(b), c, d, rad(q)),
+            It::Shadow(r, q, s) => It::Shadow(self.r(r), rad(q), Arc::new(Shadow { x: s.x * kx, y: s.y * ky, blur: s.blur * k, spread: s.spread * k, ..*s })),
+            It::Img(r, key, v, q, o) => It::Img(self.r(r), key, self.r(v), rad(q), o),
+            It::Text { x, base, w, text: t, face, size, spacing, c, node } => { let (x, base, w) = text(x, base, w); It::Text { x, base, w, text: t, face, size: size * k, spacing: spacing * k, c, node } }
+            It::Glow { x, base, text: t, face, size, spacing, c, blur } => { let (x, base, _) = text(x, base, 0.0); It::Glow { x, base, text: t, face, size: size * k, spacing: spacing * k, c, blur: blur * k } }
+            It::Clip(r, q) => It::Clip(self.r(r), rad(q)),
+            It::Roll(a) => It::Roll(Arc::new(Area { r: self.r(a.r), vis: self.r(a.vis), at: (a.at.0 * kx, a.at.1 * ky), max: (a.max.0 * kx, a.max.1 * ky), ..(*a).clone() })),
+            i => i,
+        }
+    }
+}
+
 struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Option<usize>, stick: Option<usize> }
 type Later<'b> = Vec<Late<'b>>;
 
@@ -260,7 +291,24 @@ impl<'a> Builder<'a> {
         if let Some(l) = &mut self.all { l.push((r, n, fixed, s, self.stick)) }
     }
 
+    /// Büyütülen öğe kendi ölçüsünde dizilir, çıkan liste sonra büyütülür
     fn stack(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
+        let Some(k) = b.s.stretch else { return self.layer(b, ox, oy, out, fixed) };
+        let px = |l: &Len, base: f32| l.px(b.s.size, Some(base), self.env).unwrap_or(0.0);
+        let (dx, dy) = b.s.shift.as_ref().map_or((0.0, 0.0), |s| (px(&s.0, b.w), px(&s.1, b.h)));
+        let g = Grow { k, at: (ox + b.x + dx + px(&b.s.pin.0, b.w), oy + b.y + dy + px(&b.s.pin.1, b.h)) };
+        let clips = std::mem::take(&mut self.clips);
+        let outer = self.outer;
+        self.outer = clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| Grow { k: (1.0 / k.0, 1.0 / k.1), at: g.at }.r(o));
+        let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
+        let mut l = vec![];
+        self.layer(b, ox, oy, &mut l, fixed);
+        (self.clips, self.outer) = (clips, outer);
+        out.extend(l.into_iter().map(|i| g.item(i)));
+        for p in self.all.iter_mut().flatten().skip(places) { (p.0, p.3) = (g.r(p.0), p.3.map(|r| g.r(r))) }
+        for h in &mut self.list.hits[hits..] { h.0 = g.r(h.0) }
+    }
+    fn layer(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
         let mut later: Later = vec![];
         self.own(b, ox, oy, out, fixed);
         let mut inner = vec![];
@@ -564,7 +612,7 @@ impl<'a> Builder<'a> {
         let order = |k: &Bx| (k.s.float != 0) as u8;
         for pass in 0..2 {
             for k in b.kids.iter().filter(|k| order(k) == pass) {
-                if k.s.pos != Pos::Static || (k.s.z.is_some() && matches!(b.k, Kind::Flex | Kind::Grid)) || k.s.opacity < 1.0 && s.opacity == 1.0 {
+                if k.s.pos != Pos::Static || (k.s.z.is_some() && matches!(b.k, Kind::Flex | Kind::Grid)) || k.s.opacity < 1.0 && s.opacity == 1.0 || k.s.stretch.is_some() {
                     let stick = (k.s.pos == Pos::Sticky).then(|| {
                         let at = |i: usize| k.s.inset[i].px(k.s.size, Some(self.env.vh), self.env);
                         let e = |i: usize| s.border(i) + s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0);

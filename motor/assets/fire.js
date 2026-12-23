@@ -4,6 +4,9 @@
   const give = (o) => { for (const k in o) Object.defineProperty(G, k, { value: o[k], writable: true, configurable: true, enumerable: false }); };
   const tell = (o, m) => { for (const k of Object.getOwnPropertyNames(m)) Object.defineProperty(o, k, { ...Object.getOwnPropertyDescriptor(m, k), enumerable: false }); };
 
+  // Program adıyla uyuşan ortam bilgisi
+  { const u = navigator.userAgent; navigator.platform = /Windows/.test(u) ? 'Win32' : /Mac OS/.test(u) ? 'MacIntel' : 'Linux x86_64'; if (/Chrome\//.test(u)) navigator.vendor = 'Google Inc.'; navigator.appVersion = u.replace(/^Mozilla\//, ''); }
+
   // ---- kareler ----
   let rafs = new Map(), rafNow = rafs, rafNo = 0;
   give({
@@ -14,7 +17,8 @@
 
   // ---- fare, parmak ----
   const held = new Map(), want = new Map(), fingers = new Map();
-  let over = null, press = null, quiet = false, last = null, px = 0, py = 0;
+  // `acted`: kullanıcının sayfaya son dokunduğu an
+  let over = null, press = null, quiet = false, last = null, px = 0, py = 0, acted = -1e9;
   const count = { n: 0, t: 0, x: 0, y: 0, b: 0 };
   const line = (e) => { const l = []; for (let x = e; x; x = x.parentNode || x.host) if (x instanceof Element) l.push(x); return l; };
   const fire = (e, C, t, o) => { if (!e) return true; const v = new C(t, o); v.isTrusted = true; return dispatch(e, v); };
@@ -220,12 +224,49 @@
   const wake = () => { for (const c of desks) c.$run && c.$run(); };
   give({ AudioContext, webkitAudioContext: AudioContext, BaseAudioContext, AudioNode, AudioParam, AudioBuffer, AudioScheduledSourceNode, AudioBufferSourceNode, OscillatorNode, ConstantSourceNode, GainNode, BiquadFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, StereoPannerNode, PannerNode, ChannelSplitterNode, ChannelMergerNode, WaveShaperNode, AnalyserNode, AudioDestinationNode, AudioListener, PeriodicWave });
 
+  // ---- küçük eksikler ----
+  refl(simple.HTMLSourceElement, { src: ['src', 'u'], srcset: '', sizes: '', type: '', media: '' });
+  refl(HTMLElement, { inert: ['inert', 'b'], autofocus: ['autofocus', 'b'], nonce: '', enterKeyHint: '', inputMode: '' });
+  for (const k of 'Label Hidden Expanded Selected Checked Pressed Disabled Live Modal Current Busy Atomic Level Orientation Description RoleDescription HasPopup Invalid Required ReadOnly Placeholder KeyShortcuts ValueNow ValueMin ValueMax ValueText PosInSet SetSize MultiLine MultiSelectable AutoComplete Sort ColCount ColIndex RowCount RowIndex'.split(' ')) { const a = 'aria-' + k.toLowerCase(); def(Element.prototype, 'aria' + k, function () { return this.getAttribute(a); }, function (v) { v === null || v === undefined ? this.removeAttribute(a) : this.setAttribute(a, v); }); }
+  const looks = (e) => getComputedStyle(e), edge0 = (e, k) => parseFloat(looks(e)['border-' + k + '-width'] || looks(e).getPropertyValue('border-' + k + '-width')) || 0;
+  tell(Element.prototype, {
+    checkVisibility(o = {}) { if (!N.rect(this.$)) return false; if ((o.visibilityProperty || o.checkVisibilityCSS) && looks(this).visibility !== 'visible') return false; if (o.opacityProperty || o.checkOpacity) for (let p = this; p; p = p.parentElement) if (looks(p).opacity === '0') return false; return true; },
+    scrollIntoViewIfNeeded() { this.scrollIntoView({ block: 'nearest' }); },
+  });
+  tell(HTMLElement.prototype, {
+    get offsetParent() { if (this === document.body || !N.rect(this.$)) return null; const p0 = looks(this).position; if (p0 === 'fixed') return null; for (let p = this.parentElement; p; p = p.parentElement) if (p === document.body || looks(p).position !== 'static' || p0 === 'static' && /^(TD|TH|TABLE)$/.test(p.tagName)) return p; return null; },
+    get offsetTop() { const p = this.offsetParent; return Math.round(box(this)[1] - (p && p !== document.body ? box(p)[1] + edge0(p, 'top') : 0)); }, get offsetLeft() { const p = this.offsetParent; return Math.round(box(this)[0] - (p && p !== document.body ? box(p)[0] + edge0(p, 'left') : 0)); },
+  });
+  Object.assign(navigator, {
+    connection: Object.assign(new EventTarget(), { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, onchange: null }), deviceMemory: 4, getGamepads: () => [], userActivation: { get hasBeenActive() { return acted > 0; }, get isActive() { return N.now() - acted < 5000; } },
+    storage: { estimate: () => Promise.resolve({ quota: 5e7, usage: 0 }), persisted: () => Promise.resolve(false), persist: () => Promise.resolve(false) }, locks: { request: (n, o, f) => Promise.resolve((f || o)({ name: n, mode: 'exclusive' })), query: () => Promise.resolve({ held: [], pending: [] }) },
+  });
+  tell(Document.prototype, { get pictureInPictureEnabled() { return false; }, get pictureInPictureElement() { return null; }, exitPictureInPicture() { return Promise.reject(new DOMException('Küçük pencere yok', 'InvalidStateError')); }, get lastModified() { return new Date().toLocaleString('en-US'); }, get prerendering() { return false; }, get wasDiscarded() { return false; }, hasStorageAccess: () => Promise.resolve(true), requestStorageAccess: () => Promise.resolve(), getAnimations: () => [], get timeline() { return { currentTime: N.now() }; } });
+  const screenBox = Object.create(EventTarget.prototype, { width: { get: () => innerWidth }, height: { get: () => innerHeight }, scale: { value: 1 }, offsetLeft: { value: 0 }, offsetTop: { value: 0 }, pageLeft: { get: () => scrollX }, pageTop: { get: () => scrollY }, onresize: { value: null, writable: true }, onscroll: { value: null, writable: true } });
+  give({
+    visualViewport: screenBox, crossOriginIsolated: false, MediaStream: class MediaStream extends EventTarget {}, Selection: class Selection {},
+    XMLSerializer: class XMLSerializer { serializeToString(n) { if (n.nodeType === 9) n = n.documentElement; const s = n.outerHTML ?? n.textContent; return n.localName === 'svg' && !n.hasAttribute('xmlns') ? s.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"') : s; } },
+    scheduler: { postTask: (f, o = {}) => new Promise((ok, no) => { if (o.signal && o.signal.aborted) return no(o.signal.reason); setTimeout(() => { try { ok(f()); } catch (e) { no(e); } }, o.delay || 0); }), yield: () => new Promise((ok) => setTimeout(ok, 0)) },
+    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
+  });
+
+  // PhET: simülasyon açılamazsa ya da durmadan hata verirse sayfa öbür motorda yeniden açılır
+  if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
+    let bad = 0, was = 0, sec = 0; addEventListener('error', () => { bad++; });
+    const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value); } catch { return false; } };
+    const look = setInterval(() => {
+      if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
+      if (up() ? n < 20 : sec < (bad ? 12 : 60)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
+    }, 1000);
+  }
+
   more = (op, a, b, c, d) => {
     if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);
-    if (op === 'ptr') { if ((b[0] === 1 || b[0] === 2) && desks.size) wake(); return ptr(a, b); }
+    if (op === 'ptr') { if (b[0] === 1 || b[0] === 2) { acted = N.now(); if (desks.size) wake(); } return ptr(a, b); }
     if (op === 'key' && desks.size) wake();
     if (op === 'press') {
+      acted = N.now();
       const [key, code, num, m, repeat, location] = b, e = document.$a && document.$a.isConnected ? document.$a : document.body; if (a !== 'keyup' && desks.size) wake();
       const c = a === 'keypress' ? (key === 'Enter' ? 13 : key.charCodeAt(0)) : 0;
       return !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
