@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ozispro
+# Linux paketini Pardus 23 (ETAP 23) ve Pardus 25'te (MEB 25) kurup dener. Hiçbir şey yayınlamaz
+name: Pardus
+on:
+  push:
+    branches: [claude/project-thread-0ecx94]
+  pull_request:
+    paths: ['motor/linux/**', '.github/pardus/**', '.github/workflows/pardus.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paket:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl desktop-file-utils dpkg-dev fonts-dejavu-core fonts-liberation git imagemagick libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xz-utils
+      - uses: actions/checkout@v4
+      - run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: pardus-${{ hashFiles('motor/Cargo.lock') }}
+      - run: cargo build --release
+        working-directory: motor
+      - run: bash motor/linux/paketle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paket
+          path: motor/cikti/*.deb
+  dene:
+    # Yayındaki sürüm derlemeyi beklemeden denenir
+    strategy:
+      fail-fast: false
+      matrix:
+        sistem: [yirmiuc, yirmibes]
+        paket: [yayindaki, yeni]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi al
+        run: |
+          mkdir p
+          if [ ${{ matrix.paket }} = yayindaki ]; then gh release download -p '*Pardus.deb' -D p; exit; fi
+          for _ in $(seq 100); do
+            gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
+            sleep 15
+          done
+          exit 1
+      - name: Dene
+        timeout-minutes: 25
+        run: |
+          sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
+          mkdir -p cikti
+          docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/dene.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}
+          path: cikti
