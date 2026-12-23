@@ -276,6 +276,13 @@ impl<'a> Builder<'a> {
                         q = R::new(inn.x + (inn.w - n.w * f) / 2.0, inn.y + (inn.h - n.h * f) / 2.0, n.w * f, n.h * f);
                     }
                     out.push(It::Img(q, k.clone(), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
+                    if b.node.is_some_and(|n| self.dom.tag(n) == "video") && inn.w > 60.0 && inn.h > 60.0 {
+                        // Oynat düğmesi: KızılFire video açamaz, basınca sistem motoru oynatır
+                        let d = 56.0;
+                        let c = R::new(inn.x + (inn.w - d) / 2.0, inn.y + (inn.h - d) / 2.0, d, d);
+                        out.push(It::Rect(c, Rgba(0, 0, 0, 170), [d / 2.0; 4]));
+                        for i in 0..22 { let h = 22.0 - i as f32; out.push(It::Rect(R::new(c.x + 19.0 + i as f32, c.y + (d - h) / 2.0, 1.0, h), Rgba(255, 255, 255, 255), [0.0; 4])) }
+                    }
                 }
                 _ => {
                     if let Some((t, _)) = b.label.as_ref().filter(|l| !l.0.is_empty() && inn.w > 8.0) {
@@ -522,7 +529,8 @@ pub fn target(d: &Dom, n: Id) -> Option<Id> {
     d.up(n, |d, x| match d.tag(x) {
         "a" => d.attr(x, "href").is_some(),
         "input" => d.attr(x, "type") != Some("hidden"),
-        "button" | "select" | "textarea" | "summary" | "label" => true,
+        "button" | "select" | "textarea" | "summary" | "label" | "video" => true,
+        "iframe" => d.attr(x, "src").is_some_and(|s| s.starts_with("http") || s.starts_with('/')),
         _ => false,
     })
 }

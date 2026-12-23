@@ -720,6 +720,7 @@ pub struct Rule {
 pub struct Sheet {
     pub rules: Vec<Rule>,
     pub imports: Vec<String>,
+    pub faces: Vec<crate::text::FaceRule>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -912,6 +913,7 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
         if let Some(at) = head.strip_prefix('@') {
             let i = ident(at);
             let (name, q) = (at[..i].to_ascii_lowercase(), at[i..].trim());
+            if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
             let go = match name.as_str() {
                 "media" => media(q, m),
                 "supports" => supports(q),
@@ -935,6 +937,40 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
         };
         nested(&full, body, m, out, depth);
     }
+}
+/// @font-face
+fn face(body: &str) -> Option<crate::text::FaceRule> {
+    let mut f = crate::text::FaceRule { family: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
+    for (k, v, _) in declarations(body) {
+        match &*k {
+            "font-family" => f.family = unesc(v.trim().trim_matches(['"', '\''])).to_lowercase(),
+            "font-style" => f.italic = v.trim_start().starts_with("italic") || v.trim_start().starts_with("oblique"),
+            "font-weight" => {
+                let n: Vec<u16> = v.split_whitespace().filter_map(|w| match w { "normal" => Some(400), "bold" => Some(700), w => w.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n as u16) }).collect();
+                if let (Some(a), Some(b)) = (n.first(), n.last()) { f.weight = (*a.min(b), *a.max(b)) }
+            }
+            "unicode-range" => f.ranges = v.split(',').filter_map(|r| {
+                let r = r.trim().trim_start_matches(['U', 'u']).strip_prefix('+')?;
+                let (a, b) = r.split_once('-').map_or_else(|| (r.replace('?', "0"), r.replace('?', "f")), |(a, b)| (a.into(), b.into()));
+                Some((u32::from_str_radix(&a, 16).ok()?, u32::from_str_radix(&b, 16).ok()?))
+            }).take(300).collect(),
+            // Birden çok src satırında sonuncusu geçerlidir
+            "src" => {
+                (f.urls, f.local) = (vec![], vec![]);
+                for x in commas(&v) {
+                    let x = x.trim();
+                    let low = x.to_ascii_lowercase();
+                    if low.starts_with("local(") { f.local.push(x[6..].split(')').next().unwrap_or("").trim().trim_matches(['"', '\'']).into()); continue }
+                    if !low.starts_with("url(") || low.contains("embedded-opentype") || low.contains("format(\"svg") || low.contains("format('svg") || low.contains(".eot") { continue }
+                    let q = x[4..].trim_start();
+                    let u = match q.chars().next() { Some(c @ ('"' | '\'')) => q[1..].split(c).next(), _ => q.split(')').next() };
+                    if let Some(u) = u.map(str::trim).filter(|u| !u.is_empty() && f.urls.len() < 4) { f.urls.push(unesc(u)) }
+                }
+            }
+            _ => {}
+        }
+    }
+    (!f.family.is_empty() && !(f.urls.is_empty() && f.local.is_empty())).then_some(f)
 }
 fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, depth: u32) {
     let d = declarations(body);

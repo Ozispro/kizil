@@ -454,7 +454,7 @@ impl App {
         match self.s.str("engine", "auto").as_str() {
             "own" => site == Some("web"),
             "web" => site != Some("own"),
-            _ => site.map_or_else(|| web::heavy(u), |s| s == "web"),
+            _ => site.map_or_else(|| web::heavy(u) || self.s.learned(&net::site(u.host_str().unwrap_or(""))), |s| s == "web"),
         }
     }
     /// Aynı sekmede sistem motoruyla açar
@@ -856,14 +856,14 @@ impl App {
             }
             Ev::Hop(d) => if here && d != 0 { self.hop(d as isize) },
             Ev::Copy(x) => if here { self.copy(x); self.tell("Kopyalandı") },
-            Ev::Need(_) if self.tabs[i].eng => {}
-            Ev::Need(why) => {
+            Ev::Need(..) if self.tabs[i].eng => {}
+            Ev::Need(why, must) => {
                 let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
                 let site = net::site(u.host_str().unwrap_or(""));
-                let auto = self.s.str("engine", "auto") != "own" && self.s.engine(&site) != Some("own") && !self.tabs[i].posted && web::available();
+                let auto = must && self.s.str("engine", "auto") != "own" && self.s.engine(&site) != Some("own") && !self.tabs[i].posted && web::available();
                 if auto {
-                    // Site öğrenilir: bir dahaki sefere doğrudan doğru motorda açılır
-                    self.s.set_engine(&site, Some("web"));
+                    // Site bu sürüm için öğrenilir: bir dahaki sefere doğrudan doğru motorda açılır
+                    self.s.learn(&site);
                     self.later();
                     self.tabs[i].nav = Nav::Same;
                     self.to_web(i, &u);

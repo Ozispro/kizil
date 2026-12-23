@@ -4,6 +4,7 @@
 //! HTML, CSS, belge, yerleşim, çizim ve ağ katmanı Rust ile yazıldı; JavaScript dilini Boa yorumlar.
 #![forbid(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod canvas;
 mod css;
 mod dom;
 mod html;
@@ -62,7 +63,7 @@ fn shot(a: &[String]) {
             Ok(page::Ev::Progress(p)) if p >= 1.0 => { done = Some(()); end = Instant::now() + Duration::from_millis(calm_ms.max(4000)) }
             Ok(page::Ev::Title(t)) => eprintln!("başlık {t}"),
             Ok(page::Ev::Error(_, e)) => { eprintln!("hata {e}"); return }
-            Ok(page::Ev::Need(e)) => eprintln!("TAM MOTOR: {e}"),
+            Ok(page::Ev::Need(e, must)) => eprintln!("{}: {e}", if must { "TAM MOTOR" } else { "öneri" }),
             Ok(page::Ev::Say(e)) => eprintln!("ileti: {e}"),
             Ok(page::Ev::Moved(u, n)) => eprintln!("adres {u} yeni={n}"),
             Ok(page::Ev::Open(r, n)) => { eprintln!("aç {} yeni={n} gövde={:?}", r.url, r.body.as_ref().map(|b| String::from_utf8_lossy(b).into_owned())); if !n { p.send(page::Cmd::Go(r)).unwrap() } }
@@ -82,7 +83,8 @@ fn shot(a: &[String]) {
             },
         }
     }
-    eprintln!("bellek {} MB", MEM.allocated() >> 20);
+    let peak = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok()));
+    eprintln!("bellek {} MB, en çok {} MB", MEM.allocated() >> 20, peak.unwrap_or(0) >> 10);
     let Some(s) = last else { eprintln!("sahne yok"); return };
     let mut c = paint::Canvas::new(w as usize, h as usize);
     let mut sh = text::Shaper::new(ctx.fonts.clone());

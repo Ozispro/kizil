@@ -7,8 +7,10 @@ use super::*;
 use boa_engine::{
     context::HostHooks,
     error::{EngineError, RuntimeLimitError},
+    builtins::promise::PromiseState,
     job::{Job as Micro, JobExecutor},
     js_string,
+    module::{Module, ModuleLoader, ModuleRequest, Referrer},
     native_function::{NativeFunction, NativeFunctionPointer},
     object::{builtins::JsArray, FunctionObjectBuilder},
     Context, JsError, JsObject, JsResult, JsString, JsValue, Script, Source,
@@ -26,6 +28,14 @@ const MEMORY: usize = 700 << 20;
 pub enum Job {
     Boot,
     Script(Id, String),
+    /// Modülün çizgesi hazırlansın: (öğe, adres, satır içi kaynak)
+    Graph(Id, String, Option<String>),
+    /// Bir modül dosyası geldi: (istenen adres, yanıtın adresi ve içeriği, JSON mu)
+    Module(String, Option<(String, String)>, bool),
+    /// Hazır modül çalıştırılsın
+    Run(Id),
+    /// import() çağrısı: (söz, adres)
+    Bring(u32, Option<String>),
     Loaded(Id, bool),
     Ready,
     Load,
@@ -116,7 +126,17 @@ impl JobExecutor for Queue {
         for k in 0u32.. {
             let Some(j) = self.0.borrow_mut().pop_front() else { return Ok(()) };
             if k % 64 == 63 { page(|_| ())? }
-            let r = match j { Micro::PromiseJob(p) => p.call(c).map(drop), Micro::GenericJob(g) => g.call(c).map(drop), _ => Ok(()) };
+            let r = match j {
+                Micro::PromiseJob(p) => p.call(c).map(drop),
+                Micro::GenericJob(g) => g.call(c).map(drop),
+                // Modül istekleri: yükleyicimiz hiç beklemediği için tek adımda biter
+                Micro::AsyncJob(a) => {
+                    let cell = RefCell::new(&mut *c);
+                    let mut f = std::pin::pin!(a.call(&cell));
+                    match f.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) { std::task::Poll::Ready(r) => r.map(drop), std::task::Poll::Pending => Ok(()) }
+                }
+                _ => Ok(()),
+            };
             if let Err(e) = r {
                 if e.as_engine().is_some() { return Err(e) }
             }
@@ -124,6 +144,66 @@ impl JobExecutor for Queue {
         Ok(())
     }
 }
+
+/// Modüller. Dosyalar ağdan sayfanın kendi sırasıyla gelir; yükleyici yalnızca gelmiş olanları verir,
+/// eksikleri not eder. Eksikler gelince çizge yeniden denenir.
+#[derive(Default)]
+struct Mods {
+    /// adres → modül; None: alınamadı ya da okunamadı
+    map: RefCell<HashMap<String, Option<Module>>>,
+    missing: RefCell<Vec<String>>,
+}
+fn place(p: Option<&std::path::Path>) -> String {
+    p.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+impl ModuleLoader for Mods {
+    fn load_imported_module(self: Rc<Self>, by: Referrer, q: ModuleRequest, _: &RefCell<&mut Context>) -> impl Future<Output = JsResult<Module>> {
+        let name = q.specifier().to_std_string_lossy();
+        let r = page(|p| p.locate(&name, &place(by.path()))).and_then(|u| {
+            let bad = |t: &str| boa_engine::JsNativeError::typ().with_message(format!("modül {t}: {name}"));
+            let u = u.ok_or_else(|| bad("adresi çözülemedi"))?;
+            match self.map.borrow().get(&u) {
+                Some(Some(m)) => Ok(m.clone()),
+                Some(None) => Err(bad("alınamadı").into()),
+                None => { self.missing.borrow_mut().push(u); Err(bad("bekleniyor").into()) }
+            }
+        });
+        async { r }
+    }
+    fn init_import_meta(self: Rc<Self>, meta: &JsObject, m: &Module, c: &mut Context) {
+        let at = place(m.path());
+        let _ = meta.create_data_property(js_string!("url"), s(&at), c);
+        let f = c.global_object().get(js_string!("$kizilCoz"), c).ok().and_then(|f| f.as_callable()).and_then(|f| f.call(&JsValue::undefined(), &[s(&at)], c).ok());
+        if let Some(f) = f { let _ = meta.create_data_property(js_string!("resolve"), f, c); }
+    }
+}
+/// import() çağrılarını kendi yükleyicimize bağlar. Eklenen metinde tırnak yoktur; bir dizgenin ya da açıklamanın
+/// içine denk gelse de kodu bozmaz.
+fn bridge(src: &str, base: usize) -> std::borrow::Cow<'_, str> {
+    let b = src.as_bytes();
+    let (mut o, mut from) = (String::new(), 0);
+    for (i, _) in src.match_indices("import") {
+        let k = i + 6 + b[i + 6..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+        let before = if i == 0 { b' ' } else { b[i - 1] };
+        // "...import(x)" yayma işlecidir, "a.import(x)" ise bir yöntem
+        let dot = before == b'.' && !src[..i].ends_with("...");
+        if b.get(k) != Some(&b'(') || dot || before.is_ascii_alphanumeric() || matches!(before, b'_' | b'$' | b'#') || before >= 128 { continue }
+        o.push_str(&src[from..i]);
+        o.push_str(&format!("$kizilAl({base},"));
+        from = k + 1;
+    }
+    if from == 0 { return src.into() }
+    o.push_str(&src[from..]);
+    o.into()
+}
+fn source(src: &str) -> Source<'static, boa_engine::parser::source::UTF8Input<&[u8]>> {
+    Source::from_bytes(src)
+}
+
+/// Çizgesi beklenen modülün sahibi
+#[derive(Clone, Copy)]
+enum Who { Tag(Id), Call(u32) }
+struct Wait { who: Who, url: String, module: Option<Module> }
 
 struct Hooks;
 impl HostHooks for Hooks {
@@ -146,11 +226,15 @@ type Done<T> = Result<T, Dead>;
 pub struct Js {
     c: Context,
     gate: JsObject,
+    mods: Rc<Mods>,
+    waits: Vec<Wait>,
+    ready: HashMap<Id, Module>,
 }
 
 impl Js {
     fn new() -> Result<Self, String> {
-        let mut c = Context::builder().job_executor(Rc::new(Queue::default())).host_hooks(Rc::new(Hooks)).instructions_remaining(FUEL).build().map_err(|e| e.to_string())?;
+        let mods = Rc::new(Mods::default());
+        let mut c = Context::builder().module_loader(mods.clone()).job_executor(Rc::new(Queue::default())).host_hooks(Rc::new(Hooks)).instructions_remaining(FUEL).build().map_err(|e| e.to_string())?;
         let l = c.runtime_limits_mut();
         l.set_loop_iteration_limit(40_000_000);
         l.set_recursion_limit(1200);
@@ -163,7 +247,7 @@ impl Js {
         let f = c.eval(Source::from_bytes(PRELUDE)).map_err(|e| e.to_string())?;
         let g = c.global_object().into();
         let gate = f.as_callable().ok_or("giriş")?.call(&JsValue::undefined(), &[o.into(), g], &mut c).map_err(|e| e.to_string())?;
-        Ok(Self { gate: gate.as_object().ok_or("kapı")?.clone(), c })
+        Ok(Self { gate: gate.as_object().ok_or("kapı")?.clone(), c, mods, waits: vec![], ready: HashMap::new() })
     }
     fn end<T>(&mut self, r: JsResult<T>) -> Done<Option<T>> {
         let r = match r {
@@ -182,12 +266,17 @@ impl Js {
     fn ask(&mut self, a: &[JsValue]) -> Done<bool> {
         Ok(self.gate(a)?.is_none_or(|v| v.as_boolean() != Some(false)))
     }
-    fn eval(&mut self, src: &str) -> Done<()> {
+    /// `at`: betiğin adresi; göreli import() çağrıları buna göre çözülür
+    fn eval(&mut self, src: &str, at: &str) -> Done<()> {
         if deep(src) {
             let _ = page(|p| p.complain("betik aşırı iç içe"));
             return Ok(());
         }
-        let r = match Script::parse(Source::from_bytes(src), None, &mut self.c) {
+        let own = page(|p| p.base_no(at)).map_err(|_| Dead)?;
+        let new = bridge(src, own);
+        let mut r = Script::parse(source(&new), None, &mut self.c);
+        if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, &mut self.c) }
+        let r = match r {
             Err(e) => Err(e),
             Ok(x) => {
                 // Belirli aralıklarla durup süreyi ve belleği denetler
@@ -204,16 +293,98 @@ impl Js {
         self.end(r).map(drop)
     }
 
+    /// Modülü okur ve listeye koyar
+    fn admit(&mut self, key: String, at: &str, src: &str, json: bool) -> Option<Module> {
+        let r = if deep(src) { None } else if json { Some(Module::parse_json(JsString::from(src), &mut self.c)) } else {
+            let own = page(|p| p.base_no(at)).ok()?;
+            // Boa, dosyanın sonundaki noktalı virgülsüz "export {…}" bildirimini okuyamıyor
+            let src = &format!("{src}\n;");
+            let new = bridge(src, own);
+            let path = std::path::Path::new(at);
+            let mut r = Module::parse(source(&new).with_path(path), None, &mut self.c);
+            if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Module::parse(source(src).with_path(path), None, &mut self.c) }
+            Some(r)
+        };
+        let m = match r {
+            Some(Ok(m)) => Some(m),
+            Some(Err(e)) => { let _ = page(|p| p.complain(&format!("{at}: {e}"))); None }
+            None => { let _ = page(|p| p.complain("modül aşırı iç içe")); None }
+        };
+        if !key.is_empty() { self.mods.map.borrow_mut().insert(key, m.clone()); }
+        m
+    }
+    /// Bekleyen çizgeleri dener: eksik dosyalar istenir, tamamlananlar çalışma sırasına girer
+    fn advance(&mut self) -> Done<()> {
+        let mut keep = vec![];
+        for mut w in std::mem::take(&mut self.waits) {
+            if w.module.is_none() {
+                match self.mods.map.borrow().get(&w.url) {
+                    Some(m) => w.module = m.clone(),
+                    None => { page(|p| p.bring(&w.url)).map_err(|_| Dead)?; keep.push(w); continue }
+                }
+            }
+            let Some(m) = w.module.clone() else { self.settled(w.who, Err("modül alınamadı".into()))?; continue };
+            self.mods.missing.borrow_mut().clear();
+            let r = m.load(&mut self.c);
+            self.c.run_jobs().map_err(|_| Dead)?;
+            let lost = std::mem::take(&mut *self.mods.missing.borrow_mut());
+            match r.state() {
+                PromiseState::Fulfilled(_) => self.settled(w.who, Ok(m))?,
+                _ if !lost.is_empty() => { page(|p| lost.iter().for_each(|u| p.bring(u))).map_err(|_| Dead)?; keep.push(w) }
+                PromiseState::Rejected(e) => { let t = e.display().to_string(); self.settled(w.who, Err(t))? }
+                PromiseState::Pending => keep.push(w),
+            }
+        }
+        self.waits.append(&mut keep);
+        Ok(())
+    }
+    /// Çizge tamamlandı ya da kurulamadı
+    fn settled(&mut self, who: Who, r: Result<Module, String>) -> Done<()> {
+        match (who, r) {
+            (Who::Tag(n), Ok(m)) => { self.ready.insert(n, m); page(|p| p.graphed(n, true)).map_err(|_| Dead) }
+            (Who::Tag(n), Err(e)) => page(|p| { p.complain(&e); p.graphed(n, false) }).map_err(|_| Dead),
+            (Who::Call(i), Ok(m)) => {
+                let a = match self.start(&m) { Ok(p) => [JsValue::from(p), m.namespace(&mut self.c).into()], Err(e) if e.as_engine().is_some() => return Err(Dead), Err(e) => [JsValue::undefined(), e.into_opaque(&mut self.c).map_err(|_| Dead)?] };
+                let [a, b] = a;
+                self.gate(&[s("brought"), JsValue::from(i), a, b]).map(drop)
+            }
+            (Who::Call(i), Err(e)) => self.gate(&[s("brought"), JsValue::from(i), JsValue::undefined(), s(&e)]).map(drop),
+        }
+    }
+    fn start(&mut self, m: &Module) -> JsResult<boa_engine::object::builtins::JsPromise> {
+        m.link(&mut self.c)?;
+        m.evaluate(&mut self.c)
+    }
+
     fn job(&mut self, me: &Rc<RefCell<Page>>, j: Job) -> Done<()> {
         let e = |t: &str| JsValue::from(JsString::from(t));
         match j {
             Job::Boot => {}
             Job::Script(id, src) => {
                 self.gate(&[e("script"), n(Some(id))])?;
-                self.eval(&src)?;
+                let at = page(|p| p.script_at(id)).map_err(|_| Dead)?;
+                self.eval(&src, &at)?;
                 self.gate(&[e("script"), n(None)])?;
             }
-            Job::Code(src) => self.eval(&src)?,
+            Job::Code(src) => self.eval(&src, "")?,
+            Job::Graph(id, url, src) => {
+                let module = match src { Some(t) => match self.admit(String::new(), &url, &t, false) { Some(m) => Some(m), None => return self.settled(Who::Tag(id), Err("modül okunamadı".into())) }, None => None };
+                self.waits.push(Wait { who: Who::Tag(id), url, module });
+                self.advance()?;
+            }
+            Job::Module(url, got, json) => {
+                match got { Some((at, t)) => drop(self.admit(url, &at, &t, json)), None => drop(self.mods.map.borrow_mut().insert(url, None)) }
+                // Art arda gelen dosyalar bitince tek seferde denenir
+                if !me.borrow().jobs.iter().any(|j| matches!(j, Job::Module(..))) { self.advance()? }
+            }
+            Job::Run(id) => if let Some(m) = self.ready.remove(&id) {
+                let r = self.start(&m);
+                if let Some(p) = self.end(r)? { self.gate(&[e("await"), p.into()])?; }
+            },
+            Job::Bring(i, url) => match url {
+                Some(url) => { self.waits.push(Wait { who: Who::Call(i), url, module: None }); self.advance()? }
+                None => self.settled(Who::Call(i), Err("modül adresi çözülemedi".into()))?,
+            },
             Job::Loaded(id, ok) => drop(self.gate(&[e("loaded"), n(Some(id)), e(if ok { "load" } else { "error" })])?),
             Job::Ready => drop(self.gate(&[e("ready")])?),
             Job::Load => {
@@ -334,22 +505,50 @@ const NATIVE: &[(&str, NativeFunctionPointer)] = &[
     ("val", |_, a, _| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
     ("setval", |_, a, c| { let (i, v) = (id(a, 0), text(a, 1, c)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
     ("on", |_, a, _| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
-    ("seton", |_, a, _| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
+    ("seton", |_, a, _| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
     ("focus", |_, a, _| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } })?; ok!(true) }),
     ("act", |_, a, _| { let i = id(a, 0); page(|p| if let Some(t) = p.has(i).then(|| paint::target(p.d(), i)).flatten() { if p.toggle(t).is_some() { p.jobs.push_back(Job::Input(t, "input")); p.jobs.push_back(Job::Input(t, "change")) } else { p.click(t, 0.0, false) } })?; ok!(true) }),
     ("submit", |_, a, _| { let (f, b) = (id(a, 0), id(a, 1)); page(|p| if p.has(f) { let b = p.has(b).then_some(b); p.send_form(b, f) })?; ok!(true) }),
-    ("listen", |_, a, c| { let t = text(a, 1, c)?; page(|p| if p.types.len() < 400 && p.types.insert(t) { p.soon(30) })?; ok!(true) }),
+    ("listen", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| { if matches!(t.as_str(), "load" | "error") && p.has(i) && p.tag(i) == "img" && p.picture(i).is_some_and(|k| !p.sizes.contains_key(&k)) { p.watch(i) } if p.types.len() < 400 && p.types.insert(t) { p.soon(30) } })?; ok!(true) }),
     ("scripts", |_, a, c| {
         let i = id(a, 0);
         let l = page(|p| p.inserted(i))?;
         for (at, src) in l {
             if deep(&src) { continue }
-            let r = c.eval(Source::from_bytes(&src));
+            let own = page(|p| p.base_no(""))?;
+            let new = bridge(&src, own);
+            let mut r = Script::parse(source(&new), None, c);
+            if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(&src), None, c) }
+            let r = r.and_then(|x| x.evaluate(c));
             if let Err(e) = r { if e.as_engine().is_some() { return Err(e) } page(|p| p.complain(&e.to_string()))?; }
             let _ = at;
         }
         ok!(true)
     }),
+    ("bring", |_, a, c| { let (i, b, t) = (num(a, 0) as u32, num(a, 1) as usize, text(a, 2, c)?); page(|p| { let at = p.bases.get(b).cloned().unwrap_or_default(); let u = p.locate(&t, &at); p.jobs.push_back(Job::Bring(i, u)) })?; ok!(true) }),
+    ("locate", |_, a, c| { let (t, at) = (text(a, 0, c)?, text(a, 1, c)?); Ok(opt(page(|p| p.locate(&t, &at))?)) }),
+    ("draw", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| p.draw(i, &t))?; ok!(true) }),
+    ("resize", |_, a, _| { let i = id(a, 0); page(|p| { p.boards.remove(&i); p.pics.retain(|k, _| *k.0 != *format!("tuval:{i}")); })?; ok!(true) }),
+    ("measure", |_, a, c| { let (f, t) = (text(a, 0, c)?, text(a, 1, c)?); let v = page(|p| crate::canvas::measure(&mut p.sh, &f, &t))?; list(v.map(|v| JsValue::from(v as f64)), c) }),
+    ("pixels", |_, a, c| {
+        let (i, x, y, w, h) = (id(a, 0), num(a, 1) as i32, num(a, 2) as i32, num(a, 3).clamp(1.0, 16384.0) as u32, num(a, 4).clamp(1.0, 16384.0) as u32);
+        if w as usize * h as usize > crate::canvas::MOST { return Ok(JsValue::null()) }
+        let Some(v) = page(|p| p.board(i).filter(|b| !b.taint).map(|b| b.read(x, y, w, h)))? else { return Ok(JsValue::null()) };
+        let v = boa_engine::object::builtins::AlignedVec::from_iter(64, v);
+        Ok(boa_engine::object::builtins::JsArrayBuffer::from_byte_block(v, c)?.into())
+    }),
+    ("paste", |_, a, c| {
+        let (i, w, x, y) = (id(a, 0), num(a, 2) as u32, num(a, 3) as i32, num(a, 4) as i32);
+        let Some(b) = a.get(1).and_then(|v| v.as_object()).and_then(|o| boa_engine::object::builtins::JsArrayBuffer::from_object(o.clone()).ok()) else { return ok!(false) };
+        let d = b.to_vec().unwrap_or_default();
+        page(|p| { if let Some(b) = p.board(i) { b.write(&d, w, x, y) } if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) } })?;
+        let _ = c;
+        ok!(true)
+    }),
+    ("snap", |_, a, _| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
+    ("solid", |_, a, _| { let i = id(a, 0); page(|p| p.solid.insert(i))?; ok!(true) }),
+    ("watch", |_, a, _| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
+    ("natural", |_, a, c| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.picture(i)).flatten().map(|k| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [s.w, s.h, 1.0])))? { Some(v) => list(v.map(|v| JsValue::from(v as f64)), c), None => Ok(JsValue::null()) } }),
     ("url", |_, _, _| Ok(s(&page(|p| p.addr.to_string())?))),
     ("base", |_, _, _| Ok(s(&page(|p| p.url.to_string())?))),
     ("parse", |_, a, c| {

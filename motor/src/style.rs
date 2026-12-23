@@ -875,8 +875,8 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
     }
     for (k, v) in attrs {
         match k.as_str() {
-            "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "canvas" | "iframe" | "hr" | "svg" | "embed" | "object" | "col") => put("width", size(v)),
-            "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "canvas" | "iframe" | "svg" | "embed" | "object") => put("height", size(v)),
+            "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "iframe" | "hr" | "svg" | "embed" | "object" | "col") => put("width", size(v)),
+            "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "iframe" | "svg" | "embed" | "object") => put("height", size(v)),
             "bgcolor" => put("background-color", if v.starts_with('#') || color(v).is_some() { v.clone() } else { format!("#{v}") }),
             "background" if t == "body" || t == "table" || cellish => put("background-image", format!("url(\"{}\")", v.replace('"', ""))),
             "text" if t == "body" => put("color", v.clone()),

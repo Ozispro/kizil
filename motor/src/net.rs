@@ -152,6 +152,18 @@ async fn race(ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
     None
 }
 
+/// Yalnızca geliştirme derlemesinde: VEKIL=ip:kapı verilirse bağlantılar o HTTP vekilinden geçer. Yayınlanan programda yoktur.
+#[cfg(feature = "cek")]
+async fn test_tunnel(host: &str, port: u16) -> Option<TcpStream> {
+    let at = std::env::var("VEKIL").ok()?;
+    if local_name(host) || host.parse::<IpAddr>().is_ok() { return None }
+    let mut s = TcpStream::connect(at).await.ok()?;
+    s.write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").as_bytes()).await.ok()?;
+    let mut b = vec![];
+    while !b.ends_with(b"\r\n\r\n") && b.len() < 8192 { b.push(s.read_u8().await.ok()?) }
+    b.starts_with(b"HTTP/1.1 200").then_some(s)
+}
+
 // ---- engelleyici ----
 
 #[derive(Default)]
@@ -436,7 +448,13 @@ fn limits(k: Kind) -> usize {
 
 impl Net {
     pub fn new(dns: &str) -> Arc<Self> {
-        Self::with_roots(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
+        #[allow(unused_mut)]
+        let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        #[cfg(feature = "cek")]
+        if let Some(l) = std::env::var_os("KOK").and_then(|p| <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::pem_file_iter(p).ok()) {
+            l.flatten().for_each(|c| drop(roots.add(c)));
+        }
+        Self::with_roots(dns, roots)
     }
     fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
         // Sertifika doğrulaması her zaman açıktır; kapatan bir ayar yoktur
@@ -614,7 +632,11 @@ impl Net {
             }
         }
         if got.is_none() {
-            let ips = self.resolve(host).await?;
+            #[cfg(feature = "cek")]
+            let tunnel = test_tunnel(host, port).await;
+            #[cfg(not(feature = "cek"))]
+            let tunnel: Option<TcpStream> = None;
+            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host).await? };
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
             let from_public = r.from.as_ref().is_some_and(|f| !is_local(f));
             if (sub || body.is_some()) && from_public && ips.iter().any(private) {
@@ -623,7 +645,7 @@ impl Net {
             if ips.is_empty() {
                 return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
             }
-            let s = race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))?;
+            let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
             let mut s: Stream = if tls { Box::new(self.secure_tls(host, s).await.map_err(tls_error)?) } else { Box::new(s) };
             let x = timeout(Duration::from_secs(60), exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop)).await.map_err(|_| err("Site yanıt vermedi."))??;
             got = Some((x, s));

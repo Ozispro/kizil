@@ -463,9 +463,10 @@ impl Layouter<'_> {
             }
             "video" => match d.attr(n, "poster") {
                 Some(p) => image(self, &p.to_string()),
-                None => control("▶ video desteklenmiyor".into(), true),
+                None => control("▶ Videoyu oynat".into(), true),
             },
-            "canvas" | "iframe" | "embed" | "object" => control(if tag == "iframe" { "Gömülü sayfa engellendi".into() } else { String::new() }, true),
+            "canvas" => image(self, &format!("tuval:{n}")),
+            "iframe" | "embed" | "object" => control(d.attr(n, "src").filter(|_| tag == "iframe").and_then(|u| u.split("//").nth(1)).and_then(|u| u.split('/').next()).map_or(String::new(), |h| format!("↗ {h} içeriğini aç")), true),
             "input" => {
                 let ty = d.attr(n, "type").unwrap_or("text").to_ascii_lowercase();
                 let v = self.values.get(&n).cloned().or_else(|| d.attr(n, "value").map(String::from));
@@ -637,7 +638,7 @@ impl Layouter<'_> {
                         let keep = matches!(s.white, White::Pre | White::PreWrap);
                         let brk = !matches!(s.white, White::Nowrap | White::Pre);
                         let mut cur = String::new();
-                        let t = case(t, s.upper, self.tr);
+                        let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
                         for c in t.chars().chain(['\u{0}']) {
                             if c == '\n' && keep || c == '\n' && s.white == White::PreLine || matches!(c, ' ' | '\n' | '\t' | '\r' | '\0' | '\u{200b}') {
                                 if !cur.is_empty() {
@@ -976,7 +977,7 @@ impl Layouter<'_> {
             match i {
                 Inl::Text(t, s, n) => {
                     let f = self.sh.pick(&s.family, s.weight, s.italic);
-                    let t = case(t, s.upper, self.tr);
+                    let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
                     let (a, d) = self.strut(s, f);
                     let shift = self.shift(s);
                     let keep = matches!(s.white, White::Pre | White::PreWrap);
