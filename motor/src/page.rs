@@ -2294,6 +2294,10 @@ mod tests {
         let t = o.iter().find(|x| x.starts_with("başlık SONUÇ")).expect("sonuç yok");
         assert!(t.starts_with("başlık SONUÇ 820,1020,200,20,0,40,70,"), "{t}");
         for x in ["kay300", "sonfalse", "boy0", "boy70"] { assert!(t.contains(x), "{x}: {t}") }
+        // Uygulama düzeni: ekran boyunda esnek kutu ve ızgaradaki alanlar kendi içinde kayar
+        let app = "<style>body{margin:0}.a{display:flex;height:300px}.b{display:grid;height:200px;grid-template-rows:20px 1fr}.s{overflow-y:auto}.s div{height:900px}</style><div class=a><div class=s id=x><div></div></div></div><div class=b><p style='margin:0'></p><div class=s id=y><div></div></div></div><script>onload=()=>{document.title='SONUÇ '+[x.clientHeight,x.scrollHeight,y.clientHeight,y.scrollHeight]}</script>";
+        let (_, o) = play("https://deneme.test/", &[], app, &[], "SONUÇ", 3);
+        assert!(o.iter().any(|x| x == "başlık SONUÇ 300,900,180,900"), "{o:?}");
         assert!(s.contains("satır19") && s.contains("son"), "{s}");
     }
 

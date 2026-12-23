@@ -1592,9 +1592,11 @@ impl Layouter<'_> {
                 let (a0, a1) = if col { (&ks.m[0], &ks.m[2]) } else { (&ks.m[3], &ks.m[1]) };
                 p += if matches!(a0, Len::Auto) { share } else if col { it.m[0] } else { it.m[3] };
                 let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
-                if !col && al == Align::Stretch && matches!(ks.h, Len::Auto) && c - it.m[0] - it.m[2] > k.h + 0.5 && !matches!(k.k, Kind::Image(_)) && ks.aspect.is_none() {
+                if !col && al == Align::Stretch && matches!(ks.h, Len::Auto) && (c - it.m[0] - it.m[2] - k.h).abs() > 0.5 && !matches!(k.k, Kind::Image(_)) && ks.aspect.is_none() {
+                    // Uzun içerik de satırın boyuna iner: taşan bölüm alanın içinde kayar
                     let mh = self.px(&ks, &ks.maxh, ih).unwrap_or(f32::INFINITY);
-                    self.item(k, iw, ih, Some(it.size), Some((c - it.m[0] - it.m[2]).min(mh)));
+                    let ml = self.px(&ks, &ks.minh, ih).unwrap_or(0.0);
+                    self.item(k, iw, ih, Some(it.size), Some((c - it.m[0] - it.m[2]).min(mh).max(ml)));
                 }
                 let (cs, m0, m1) = if col { (k.w, it.m[3], it.m[1]) } else { (k.h, it.m[0], it.m[2]) };
                 let (c0, c1) = if col { (&ks.m[3], &ks.m[1]) } else { (&ks.m[0], &ks.m[2]) };
@@ -1792,7 +1794,9 @@ impl Layouter<'_> {
             self.item(k, w, None, fw, None);
             let h = k.h + m[0] + m[2];
             if p.3 == 1 {
-                hs[p.1].0 = hs[p.1].0.max(h);
+                // Kendi içinde kayan öğe, satırı içeriği kadar uzatmaz
+                let least = if ks.scroll && matches!(ks.h, Len::Auto) { self.px(&ks, &ks.minh, None).unwrap_or(0.0) + m[0] + m[2] } else { h };
+                hs[p.1].0 = hs[p.1].0.max(least);
                 hs[p.1].1 = hs[p.1].1.max(h);
             }
         }
@@ -1820,7 +1824,7 @@ impl Layouter<'_> {
             let ks = k.s.clone();
             let m = margins[i];
             let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
-            if al == Align::Stretch && matches!(ks.h, Len::Auto) && h - m[0] - m[2] > k.h + 0.5 && !matches!(k.k, Kind::Image(_) | Kind::Control) && ks.aspect.is_none() {
+            if al == Align::Stretch && matches!(ks.h, Len::Auto) && (h - m[0] - m[2] - k.h).abs() > 0.5 && !matches!(k.k, Kind::Image(_) | Kind::Control) && ks.aspect.is_none() {
                 let kw = k.w;
                 self.item(k, w, Some(h), Some(kw), Some(h - m[0] - m[2]));
             } else if matches!(ks.h, Len::Pct(_)) {
