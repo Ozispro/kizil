@@ -201,6 +201,27 @@ pub struct Scene {
     pub raw: bool,
 }
 
+/// GEÇİCİ: sayfanın üst katmanlarının iskeleti, en çok 3 saniyede bir
+fn skeleton(d: &Dom) {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut l = LAST.lock().unwrap();
+    if l.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return }
+    *l = Some(Instant::now());
+    eprintln!("iskelet");
+    fn go(d: &Dom, n: Id, depth: usize, left: &mut usize) {
+        for k in &d.nodes[n].kids {
+            let t = d.tag(*k);
+            if t.is_empty() || matches!(t, "script" | "style" | "head" | "#text") || *left == 0 || d.attr(*k, "class").is_some_and(|c| c.contains("a11y")) { continue }
+            *left -= 1;
+            let a: Vec<String> = ["id", "class", "width", "height", "transform", "visibility", "display", "opacity", "clip-path", "style"].iter().filter_map(|k2| d.attr(*k, k2).map(|v| format!("{k2}=\"{}\"", v.chars().take(260).collect::<String>()))).collect();
+            let mut all = 0; d.walk(*k, &mut |_, _| { all += 1; true });
+            eprintln!("isk {}{t} {} [{all}]", "  ".repeat(depth), a.join(" "));
+            if depth < 9 { go(d, *k, depth + 1, left) }
+        }
+    }
+    go(d, 0, 0, &mut 90);
+}
+
 pub const ICON: u32 = 32;
 
 pub struct Ctx {
@@ -1030,6 +1051,7 @@ impl Page {
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
         let dom = self.dom.take()?;
+        if self.fire && std::env::var("KIZIL_GUNLUK").is_ok_and(|v| v == "2") { skeleton(&dom) }
         let env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
         let m = self.media();
         if self.cascade.is_none() {
