@@ -2,6 +2,33 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.2
+
+Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtada parmak her yerde çalışıyor.
+
+**Yeni**
+
+- **KızılFire v2.3.3 +Fire:** PhET simülasyonlarının betiklerini artık V8 çalıştırıyor. Simülasyonlar KızılFire'da açılıyor, parçaları fareyle ya da parmakla sürükleniyor. Pardus 23 ve 25'te gerçek sitedeki simülasyonlarla denendi; "Kuvvet ve Hareket" 290 MB bellek kullandı, öteki motorda 1150 MB kullanıyordu.
+- **Yedek plan:** 3B simülasyonlar (Molekül Şekilleri gibi) doğrudan öteki motorla açılır. KızılFire'da açılamayan simülasyon da kendiliğinden ona geçer.
+- **Video ve ses:** KızılFire, YouTube ve PhET sayfalarında H.264 video ve AAC ses oynatıyor, tam ekranı destekliyor.
+- **YouTube (deneysel):** YouTube yine Chromium ya da WebKit ile açılır. Açıkken motor düğmesine basarsan KızılFire'da deneyebilirsin.
+- **Akıllı tahta:** Parmakla dokunma, kaydırma ve basılı tutma araç çubuğunda, menülerde ve KızılFire sayfalarında da çalışır.
+- **Okul ağı:** Linux'ta sisteme kurulu sertifikaları KızılFire da tanır; kendi sertifikasını kullanan okul ağlarında siteler açılır.
+- **Kılavuz sadeleşti:** Aradığını yazıp bulabilir, Yerini göster ile düğmenin pencerede nerede olduğunu görebilirsin. Derste simülasyon ve video açma konusu eklendi. Yan yana düğmesinin artık yazısı var.
+
+**Düzeltilen**
+
+- Pardus 23'te sesli videolar yavaş oynuyordu.
+- Pardus paketi, ses ve video eklentilerini kendisi kurar.
+- Büyütülmüş ya da kaydırılmış sayfa parçaları (`transform: scale`, `matrix`) doğru yerde çizilir.
+
+**Eksik**
+
+- YouTube'un kendi oynatıcısı KızılFire'da deneme videosuyla çalıştı, ama sitenin tamamı gerçek bağlantıda denenmedi. Bu yüzden varsayılan motoru değişmedi.
+- Video ve ses, YouTube ve PhET dışındaki sitelerde öteki motorla oynar. KızılFire'da WebGL (3B çizim), WebSocket, dosya yükleme ve `:hover` yok.
+- Program büyüdü: Windows dosyası __EXE__, Pardus paketi 24 MB.
+- Gerçek bir akıllı tahtada ve macOS'ta denenmedi. Sorun görürsen Issues sayfasına yaz.
+
 ## Kizil V.0.4.1
 
 KızılFire artık çok daha fazla siteyi kendisi açıyor; Chromium ve WebKit son çareye indi.

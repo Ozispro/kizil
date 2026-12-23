@@ -33,6 +33,9 @@ jobs:
         with:
           name: paket
           path: motor/cikti/*.deb
+      # Yayındaki gibi: burada kalan test Linux dosyalarının yayınlanmasını engellerdi
+      - run: cargo test --release
+        working-directory: motor
   dene:
     # Yayındaki sürüm derlemeyi beklemeden denenir
     strategy:

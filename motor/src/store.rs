@@ -128,7 +128,7 @@ impl Store {
             walk(&lib["dial"], &mut out);
             walk(&lib["marks"], &mut out);
             if out.is_empty() {
-out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
+out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://phet.colorado.edu/tr/", "PhET"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
             }
             s.v["marks"] = json!(out);
         }

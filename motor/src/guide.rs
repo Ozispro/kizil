@@ -31,6 +31,9 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "yanyana", icon: "yan", title: "İki sayfayı yan yana aç", words: "2 sayfa ikili tab ekranı böl ikiye bölme bölünmüş split çift ekran aynı anda modu", place: Some(Place::Split), say: "Ekranı ikiye bölen düğme bu",
         steps: &["Sağ üstteki <b>Yan yana</b> düğmesine bas. Ekran ikiye bölünür.", "Yeni açılan tarafa ikinci siteyi yaz.", "Tek sayfaya dönmek için <b>aynı düğmeye</b> yeniden bas."],
         tips: &["Açık bir sekmeyi yanına almak için ona sağ tıkla, <b>Açık sekmeyle yan yana göster</b>'i seç.", "Üstünde renkli çizgi olan sayfa seçilidir. Ötekine geçmek için içine tıkla.", "Genişliği ayarlamak için aradaki çizgiyi sürükle.", "Pencere darsa düğmenin yazısı gizlenir, yalnızca iki sütunlu simgesi kalır."] },
+    Topic { id: "ders", icon: "tam", title: "Derste simülasyon ya da video aç", words: "phet okul öğretmen fizik kimya matematik biyoloji deney simülasyon youtube akıllı tahta parmak", place: Some(Place::Addr), say: "Buraya phet.colorado.edu/tr yaz",
+        steps: &["Üstteki <b>uzun kutuya</b> <b>phet.colorado.edu/tr</b> yaz, <kbd>Enter</kbd>'a bas.", "Simülasyonunu seç, <b>oynat</b> düğmesine bas.", "Parçaları fareyle ya da <b>parmağınla</b> sürükle."],
+        tips: &["Sayfanın bütün ekranı kaplaması için <kbd>F11</kbd>'e bas, çıkmak için yeniden bas.", "YouTube videosunda sağ alttaki köşeli düğme tam ekran yapar. Çıkmak için <kbd>Esc</kbd>'e bas.", "Simülasyonlar KızılFire'da açılır ve az bellek kullanır. 3B olanlar ve YouTube __MOTOR__ ile açılır.", "Simülasyon ders sırasında dondu mu? Adres kutusunun solundaki <b>yenile</b> düğmesine bas."] },
     Topic { id: "sekme", icon: "arti", title: "Yeni sekme aç, sekme kapat", words: "tab artı çarpı bağlantı link uyuyan ram bellek", place: Some(Place::New), say: "Yeni sekme için artıya bas",
         steps: &["Açmak için sekmelerin yanındaki <b>artıya</b> bas.", "Kapatmak için sekmenin <b>çarpısına</b> bas."],
         tips: &["Bağlantıyı yeni sekmede açmak için <kbd>__CTRL__</kbd> basılıyken tıkla.", "Kızıl'ı yeniden açınca sekmelerin geri gelir. İstemezsen Ayarlar'dan <b>Açık sekmeleri hatırla</b>'yı kapat.", "Arka planda en çok üç __MOTOR__ sekmesi açık kalır. Ötekiler uyur, tıklayınca yeniden yüklenir."] },
@@ -203,7 +206,7 @@ mod tests {
     }
     #[test]
     fn finds_topics() {
-        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli")] {
+        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol")] {
             assert_eq!(search(q).first().map(|t| t.id), Some(id), "{q}");
         }
         assert!(search("qwxz").is_empty() && search("").is_empty());

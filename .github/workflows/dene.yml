@@ -31,10 +31,15 @@ jobs:
         working-directory: motor
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update
-      - run: cargo build --release
+      - run: rustup update stable --no-self-update && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Derle (yayındaki gibi, Apple Silicon ve Intel)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
       - name: Eski macOS'ta da açılır mı
         # macOS 14.2'de gelen ses işlevleri zayıf bağlanmış olmalı
         run: |
-          nm -mu target/release/kizil-motor | grep -E "CoreAudio" | head -40
-          if nm -mu target/release/kizil-motor | grep "ProcessTap" | grep -v weak; then echo "::error::ProcessTap zayıf bağlanmamış"; exit 1; fi
+          for t in aarch64 x86_64; do
+            nm -mu target/$t-apple-darwin/release/kizil-motor | grep CoreAudio
+            if nm -mu target/$t-apple-darwin/release/kizil-motor | grep ProcessTap | grep -v weak; then echo "::error::ProcessTap zayıf bağlanmamış"; exit 1; fi
+          done
