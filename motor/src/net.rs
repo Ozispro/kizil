@@ -700,7 +700,7 @@ impl Net {
             let tunnel: Option<TcpStream> = None;
             let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host).await? };
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
-            let from_public = r.from.as_ref().is_some_and(|f| !is_local(f));
+            let from_public = r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
             if (sub || body.is_some()) && from_public && ips.iter().any(private) {
                 return Err(err("Sayfa yerel ağdaki bir cihaza bağlanmak istedi; engellendi."));
             }

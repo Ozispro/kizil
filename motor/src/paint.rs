@@ -488,10 +488,13 @@ impl<'a> Builder<'a> {
         let run = |start: f32, step: f32, lo: f32, hi: f32, rep: bool| -> Vec<f32> {
             if !rep { return vec![start] }
             let first = start - ((start - lo) / step).ceil() * step;
-            (0..400).map(|i| first + i as f32 * step).take_while(|v| *v < hi).collect()
+            (0..1000).map(|i| first + i as f32 * step).take_while(|v| *v < hi).collect()
         };
-        let ys = run(y0, h, r.y, r.y + r.h, s.bg_rep.1);
-        for x in run(x0, w, r.x, r.x + r.w, s.bg_rep.0) {
+        // Tek noktalık resim yan yana dizilmez, uzatılır: oynatıcı düğmelerinin arkasındaki karartma böyledir
+        let (wide, tall) = (s.bg_rep.0 && n.w <= 1.0, s.bg_rep.1 && n.h <= 1.0);
+        let (xs, w) = if wide { (vec![r.x], r.w) } else { (run(x0, w, r.x, r.x + r.w, s.bg_rep.0), w) };
+        let (ys, h) = if tall { (vec![r.y], r.h) } else { (run(y0, h, r.y, r.y + r.h, s.bg_rep.1), h) };
+        for x in xs {
             for y in &ys {
                 out.push(It::Img(R::new(x, *y, w, h), k.clone(), r, rad, s.opacity));
             }
