@@ -45,7 +45,7 @@ Program açıldıktan biraz sonra ve 6 saatte bir GitHub'daki son sürüme bakar
 - **Windows:** "Yükle" denince yeni exe arka planda iner. Boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Aynıysa programın yerine konur ve program yeniden açılınca gelir. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
 - **macOS ve Linux:** yalnızca haber verilir, menüden indirme sayfası açılır.
 
-Yeni sürümün ilk açılışında kısa bir animasyon oynar; tıklayınca ya da tuşa basınca geçilir.
+Yeni sürümün ilk açılışında kısa bir animasyon oynar; tıklayınca ya da tuşa basınca geçilir. Altında programın ve KızılFire'ın sürümü yazar; motorun sürümü `main.rs` içindeki `ENGINE` sabitidir ve elle yükseltilir.
 
 Eski sürüme dönülmez. Yeni sürümde `Kizil-V.X.Y.Z-Windows.exe` adı ve `vX.Y.Z` etiketi korunmalı; güncelleme bunlara bakar. Dosyalar ayrıca imzalanmaz: güven, GitHub hesabına ve HTTPS bağlantısına dayanır.
 
