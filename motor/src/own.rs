@@ -35,7 +35,7 @@ form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;bord
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
 <div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span></div><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form><div class=\"g\">{tiles}</div>
-<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
 }
 
 pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> String {
@@ -86,6 +86,38 @@ pub fn about() -> String {
 <h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME))
 }
 
+/// Kullanım kılavuzu. Metin `assets/kilavuz.html` içinde; sisteme göre değişen yerler burada doldurulur.
+pub fn guide() -> String {
+    let mac = cfg!(target_os = "macos");
+    let ctrl = if mac { "Cmd" } else { "Ctrl" };
+    // (tuşlar, iş, Mac'te de var mı)
+    let keys: String = [
+        ("__CTRL__+L", "Adres çubuğuna geç", true),
+        ("__CTRL__+T", "Yeni sekme", true),
+        ("__CTRL__+W", "Sekmeyi kapat", true),
+        ("__CTRL__+Shift+T", "Kapatılan sekmeyi aç", true),
+        ("Ctrl+Tab", "Sonraki sekme (Shift ile önceki)", true),
+        ("__CTRL__+1", "Birinci sekme; 2'den 8'e kadar aynı biçimde, 9 son sekme", true),
+        ("Alt+Sol ok", "Geri", false),
+        ("Alt+Sağ ok", "İleri", false),
+        ("__CTRL__+R", "Sayfayı yenile", true),
+        ("__CTRL__+F", "Sayfada bul", true),
+        ("__CTRL__+D", "Yer imi ekle ya da sil", true),
+        ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", false),
+        ("Ctrl+H", "Geçmiş", false),
+        ("__CTRL__+J", "İndirilenler", true),
+        ("F11", "Tam ekran", false),
+    ].iter().filter(|k| k.2 || !mac).map(|(k, t, _)| format!("<tr><td class=\"s\">{}</td><td>{t}</td></tr>", k.split('+').map(|k| format!("<kbd>{k}</kbd>")).collect::<Vec<_>>().join(" + "))).collect();
+    let (ads, dns) = if cfg!(windows) {
+        ("İki motorda da çalışır. Kapatıp açtıysan tam geçerli olması için Kızıl'ı yeniden başlat.", "İki motorda da geçerlidir.")
+    } else if mac {
+        ("KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir.", "KızılFire'da geçerlidir; WebKit, Mac'in kendi DNS'ini kullanır.")
+    } else {
+        ("KızılFire'da ve WebKit ile açılan sitelerde çalışır.", "İki motorda da geçerlidir.")
+    };
+    shell("Kılavuz", &include_str!("../assets/kilavuz.html").replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns))
+}
+
 /// GPL-3.0 metni ve kullanılan parçaların lisansları
 pub fn licenses() -> String {
     let mut t = String::new();
@@ -96,4 +128,24 @@ pub fn licenses() -> String {
 pub fn error(url: &str, msg: &str) -> String {
     let u: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
     shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guide_is_whole() {
+        let g = guide();
+        assert!(!g.contains("__"), "doldurulmamış yer kaldı");
+        // İçindekiler listesindeki her bağlantının bölümü var
+        for a in g.split("href=\"#").skip(1).filter_map(|x| x.split('"').next()) {
+            assert!(g.contains(&format!("id=\"{a}\"")), "{a}");
+        }
+        // Kılavuzda adı geçen ayarlar gerçekten var
+        let s = include_str!("own.rs").split("pub fn about").next().unwrap();
+        for n in ["Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik"] {
+            assert!(g.contains(n) && s.contains(n), "{n}");
+        }
+    }
 }

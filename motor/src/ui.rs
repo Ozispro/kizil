@@ -41,6 +41,8 @@ const INK: Rgba = Rgba(236, 236, 242, 255);
 const DIM: Rgba = Rgba(143, 143, 160, 255);
 const RED: Rgba = Rgba(255, 51, 85, 255);
 const PILL: f32 = 112.0;
+/// Menüde aynı anda görünen satır
+const ROWS: usize = 13;
 const HOME: &str = "kizil:baslat";
 
 pub enum Msg {
@@ -800,6 +802,7 @@ impl App {
                 let l: Vec<_> = self.downs.iter().map(|d| (d.name.clone(), match &d.end { None => format!("{} / {}", mb(d.got), if d.size > 0 { mb(d.size) } else { "?".into() }), Some(Ok(n)) => mb(*n), Some(Err(e)) => format!("Hata: {e}") }, matches!(d.end, Some(Ok(_))))).collect();
                 ("indirilenler", own::downloads(&l))
             }
+            "kilavuz" => ("kilavuz", own::guide()),
             "hakkinda" => ("hakkinda", own::about()),
             "lisanslar" => ("lisanslar", own::licenses()),
             _ => ("baslat", own::start(&self.s)),
@@ -1417,7 +1420,7 @@ impl App {
             }
         }
         if let Some(m) = &self.menu {
-            let (n, top) = (m.items.len().min(12), m.top);
+            let (n, top) = (m.items.len().min(ROWS), m.top);
             let names: Vec<String> = m.items.iter().skip(top).take(n).map(|i| i.0.clone()).collect();
             let R { x, y, w: mw, h: mh } = menu_at(m, w, h);
             self.hot.clear();
@@ -1696,7 +1699,7 @@ impl App {
                 let z = self.tabs[self.cur].zoom;
                 self.menu = Some(Menu { at: (w - 250.0, TOP - 4.0), w: 240.0, top: 0, items: vec![
                     ("Yeni sekme".into(), Do::Act(Act::New)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Sayfada bul".into(), Do::Find), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
-                    ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), (format!("{VERSION} hakkında"), Do::Own("kizil:hakkinda")),
+                    ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), ("Kılavuz".into(), Do::Own("kizil:kilavuz")), (format!("{VERSION} hakkında"), Do::Own("kizil:hakkinda")),
                 ] });
             }
             Act::Pick(i) => {
@@ -1897,7 +1900,7 @@ fn find_at(w: f32) -> R {
     R::new((w - 396.0).max(4.0), TOP + 10.0, 380.0, 44.0)
 }
 fn menu_at(m: &Menu, w: f32, h: f32) -> R {
-    let (mw, mh) = (m.w.max(190.0), m.items.len().min(12) as f32 * 32.0 + 12.0);
+    let (mw, mh) = (m.w.max(190.0), m.items.len().min(ROWS) as f32 * 32.0 + 12.0);
     R::new(m.at.0.min(w - mw - 6.0).max(4.0), if m.at.1 + mh > h { (h - mh - 6.0).max(4.0) } else { m.at.1 }, mw, mh)
 }
 /// Aranan metnin geçtiği yerler: (öğe, ilk harf, harf sayısı)
@@ -2014,7 +2017,7 @@ impl ApplicationHandler<Msg> for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta { MouseScrollDelta::LineDelta(x, y) => (x * 60.0, y * 110.0), MouseScrollDelta::PixelDelta(p) => (p.x as f32 / self.k, p.y as f32 / self.k) };
                 if let Some(m) = &mut self.menu {
-                    let max = m.items.len().saturating_sub(12);
+                    let max = m.items.len().saturating_sub(ROWS);
                     m.top = if dy < 0.0 { (m.top + 1).min(max) } else { m.top.saturating_sub(1) };
                 } else if self.mods.control_key() {
                     let z = self.tabs[self.cur].zoom * if dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
