@@ -16,6 +16,7 @@ mod store;
 mod style;
 mod text;
 mod ui;
+mod update;
 mod web;
 
 /// Toplam bellek sayacı: betiklerin bilgisayarı doldurmasını önler. Üst sınıra gelinirse program kapanır, sekmeler sonraki açılışta geri gelir.

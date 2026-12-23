@@ -438,7 +438,7 @@ impl Net {
     pub fn new(dns: &str) -> Arc<Self> {
         Self::with_roots(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
     }
-    fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
+    pub(crate) fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
         // Sertifika doğrulaması her zaman açıktır; kapatan bir ayar yoktur
         #[allow(deprecated)]
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
