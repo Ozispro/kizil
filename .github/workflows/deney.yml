@@ -12,6 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          mkdir p cikti; gh release download -p '*Pardus.deb' -D p; sudo modprobe uinput || true
+          mkdir p cikti; gh release download -p '*Pardus.deb' -D p; sudo modprobe uinput || true; sudo modprobe snd-dummy || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null; sudo modprobe snd-dummy; } || true
           docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
           docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/deney.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
