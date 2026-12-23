@@ -43,6 +43,9 @@ sim geometric-optics 2 460 485 460 620                       # kalemi aşağı
 sim projectile-motion 4 722 960 722 960                      # ateşle
 sim forces-and-motion-basics 4 323 833 760 600 955 778 955 778  # oyuncuyu ipe, sonra "Başla!"
 sim molecule-shapes 2                                        # WebKit'te açılmalı
+# KızılFire'ın kendi sesi (Web Audio) hoparlöre ulaşıyor mu: ilk ekrana geçiş ve sıfırlama düğmesi ses çıkarır
+W=12 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr"
+loud >/tmp/ses.txt & P=$!; sleep 1; t d 585 540; sleep 2; t d 1648 338; sleep 1; t d 1648 338; wait $P; say "PhET sesi: $(cat /tmp/ses.txt), $(engine)"; stop
 echo "--- program çıktısı"; tail -n 40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

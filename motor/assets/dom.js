@@ -8,7 +8,9 @@
   if (!FIRE) { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
   const custom = new Map(), roots = new Set(), W = new Map(), def = (o, k, get, set) => Object.defineProperty(o, k, { get, set: set || (() => {}), configurable: true, enumerable: true });
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
-  let mishap = null;
+  let mishap = null, keepFile = null;
+  // Betiğin bastığı öğenin kendi işi; blob: bağlantısı dosya olarak verilir
+  const press = (e) => { if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$); };
   const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || '', c = FIRE && N.near(e); N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e)).replace('\n', () => (c ? '\n    kod: ' + c : '') + '\n')); } catch {} if (mishap) try { mishap(e); } catch {} };
 
   // Dev uzunluklar bütün programın belleğini tüketebilir; makul sınırın üstü hata verir
@@ -36,7 +38,7 @@
       const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? window), l = m && m.get(type);
       if (l) { const i = l.findIndex((x) => x.fn === fn && x.capture === cap); if (i >= 0) l.splice(i, 1); }
     }
-    dispatchEvent(ev) { return dispatch(this ?? window, ev); }
+    dispatchEvent(ev) { const t = this ?? window, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
   }
   const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
   // Belgenin kendisini kaydıran öğe
@@ -266,7 +268,7 @@
     get dataset() { return this.$d ||= data(this); }
     get innerText() { return N.get(this.$); } set innerText(v) { this.textContent = v; } get outerText() { return this.innerText; }
     get offsetWidth() { return Math.round(box(this)[2]); } get offsetHeight() { return Math.round(box(this)[3]); } get offsetTop() { return Math.round(box(this)[1] - (this.offsetParent ? box(this.offsetParent)[1] : 0)); } get offsetLeft() { return Math.round(box(this)[0] - (this.offsetParent ? box(this.offsetParent)[0] : 0)); } get offsetParent() { return this === document.body || !N.rect(this.$) ? null : document.body; }
-    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); if (dispatch(this, e)) N.act(this.$); }
+    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); if (dispatch(this, e)) press(this); }
     focus() { if (document.activeElement === this) return; const o = document.activeElement; document.$a = this; if (o && o !== document.body) dispatch(o, new FocusEvent('blur')); N.focus(this.$); dispatch(this, new FocusEvent('focus')); dispatch(this, new FocusEvent('focusin', { bubbles: true })); } blur() { if (document.activeElement !== this) return; document.$a = null; N.focus(-1); dispatch(this, new FocusEvent('blur')); dispatch(this, new FocusEvent('focusout', { bubbles: true })); }
     get isContentEditable() { return false; } get contentEditable() { return 'inherit'; } get draggable() { return false; } attachInternals() { return { setFormValue() {}, setValidity() {} }; } showPopover() { this.setAttribute('open', ''); } hidePopover() { this.removeAttribute('open'); }
   }
@@ -366,7 +368,7 @@
   class HTMLCanvasElement extends HTMLElement {
     getContext(t) { t = String(t); if (t === '2d') { let c = CTX.get(this); if (!c) CTX.set(this, c = new CanvasRenderingContext2D(this)); return c; } if (/webgl|webgpu/.test(t)) { N.solid(this.$); if (FIRE && G.THREE) N.need('Sayfada 3B çizim var', 1); } return null; }
     toDataURL() { CTX.get(this)?.$f(); const u = N.snap(this.$); if (u === null) throw new DOMException('Çizim alanında başka siteden resim var', 'SecurityError'); return u; }
-    toBlob(f) { const u = this.toDataURL(); setTimeout(() => f(new Blob([atob(u.split(',')[1])], { type: 'image/png' })), 0); } captureStream() { return {}; } transferControlToOffscreen() { return this; }
+    toBlob(f) { const u = this.toDataURL(); setTimeout(() => f(new Blob([Uint8Array.from(atob(u.split(',')[1]), (c) => c.charCodeAt(0))], { type: 'image/png' })), 0); } captureStream() { return {}; } transferControlToOffscreen() { return this; }
     setAttribute(k, v) { super.setAttribute(k, v); if (k === 'width' || k === 'height') { CTX.get(this)?.$r(); N.resize(this.$); } }
   }
   [['width', 300], ['height', 150]].forEach(([k, d]) => def(HTMLCanvasElement.prototype, k, function () { const v = parseInt(this.getAttribute(k), 10); return v >= 0 ? v : d; }, function (v) { this.setAttribute(k, Math.max(0, v | 0)); }));

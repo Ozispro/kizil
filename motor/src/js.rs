@@ -32,6 +32,8 @@ pub enum Job {
     /// import() çağrısı: (söz, adres)
     Bring(u32, Option<String>),
     Loaded(Id, bool),
+    /// Bağlantının gösterdiği, sayfanın kendi hazırladığı dosya programa verilsin
+    Keep(Id),
     /// Sayfanın içindeki alan kaydı
     Roll(Id),
     Ready,
@@ -318,6 +320,7 @@ impl Js {
             Job::Hover(a, b) => drop(self.gate([s("hover"), n(a), n(b)])?),
             Job::Roll(i) => drop(self.gate([s("roll"), n(Some(i))])?),
             Job::Win(t) => drop(self.gate([s("win"), s(t)])?),
+            Job::Keep(i) => drop(self.gate([s("keep"), n(Some(i))])?),
             Job::Hash(a, b) => drop(self.gate([s("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate([s("pop")])?),
         }
@@ -383,7 +386,7 @@ const NATIVE: &[(&str, Native)] = &[
     ("frag", |_| new_node(Data::Elem { tag: FRAG.into(), attrs: vec![] })),
     ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; if p.named(i) { p.ids = None } if !p.stain(i, Some("class")) || !quiet { p.touch(st) } true })?) }),
     ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().detach(i); if p.named(i) { p.ids = None } if !quiet { p.touch(st) } })?; ok!(true) }),
-    ("copy", |a| { let (i, d) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| if p.has(i) { p.dm().copy(i, d) } else { None })?)) }),
+    ("copy", |a| { let (i, d) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| { let c = if p.has(i) { p.dm().copy(i, d) } else { None }; if let Some(c) = c.filter(|c| p.d().tag(*c) == FRAG) { p.kept.insert(c); } c })?)) }),
     ("html", |a| { let (i, t) = (id(a, 0), text(a, 1)?); ok!(page(|p| { if !p.has(i) || p.d().full() { return false } let mut st = p.styled(i); p.empty(i); html::parse_into(p.dm(), i, &t); if t.contains("<style") || t.contains("<link") { st = true } if t.contains("<script") { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); p.ran.extend(l) } p.ids = None; p.altered(i, st, None); true })?) }),
     ("inner", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { for k in &p.d().nodes[i].kids { html::write(p.d(), *k, &mut o, 0) } } o })?)) }),
     ("outer", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { html::write(p.d(), i, &mut o, 0) } o })?)) }),
@@ -498,6 +501,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
     ("seed", |a| { let k = yes(a, 0); let l: Vec<(String, String)> = page(|p| p.shelf(k, |m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),
+    // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
+    ("keep", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
     ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(600).collect::<String>()) })?; ok!(true) }),
 ];

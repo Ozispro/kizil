@@ -217,7 +217,8 @@ struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize }
 struct Pop { win: Rc<Window>, surf: softbuffer::Surface<Rc<Window>, Rc<Window>>, at: R, on: bool, key: bool, over: bool }
 /// Kapatılan sekmenin küçülen görüntüsü
 struct Ghost { at: usize, w: f32, full: f32, on: bool, title: String, icon: Vec<[u8; 4]> }
-struct Ask { name: String, size: u64, req: Req, quiet: bool }
+/// `data`: sayfanın kendi hazırladığı dosya; yoksa adresinden indirilir
+struct Ask { name: String, size: u64, req: Req, quiet: bool, data: Option<Vec<u8>> }
 struct Down { name: String, path: PathBuf, got: u64, size: u64, end: Option<Result<u64, String>> }
 
 /// Yan yana duran iki sekme (kimlikleri) ve soldakinin payı
@@ -1345,7 +1346,8 @@ impl App {
                 self.send(i, Cmd::Own(u.clone(), own::error(u.as_str(), &m)));
             }
             Ev::File { view: true, ref req, ref name, .. } if !self.tabs[i].posted && self.s.str("engine", "auto") != "own" && web::available() => { let u = req.url.clone(); self.tabs[i].title = name.clone(); self.to_web(i, &u) }
-            Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet }) } }
+            Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet, data: None }) } }
+            Ev::Keep { name, data } => if self.asks.len() < 5 { if let Ok(u) = Url::parse(&self.tabs[i].url) { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size: data.len() as u64, req: Req::new(u, Kind::Page, None), quiet, data: Some(data) }) } },
             Ev::Menu { node, at, opts } => {
                 if !here { return }
                 let (z, r) = (self.tabs[i].zoom, self.pane(i));
@@ -1415,10 +1417,13 @@ impl App {
             let from = a.req.url.to_string();
             let mut last = Instant::now();
             let cell = std::sync::Mutex::new(&mut last);
-            let r = net.save(a.req, &part, |n, t| {
-                if let Ok(mut l) = cell.lock() { if l.elapsed() > Duration::from_millis(150) { **l = Instant::now(); let _ = p.send_event(Msg::Down(i, n, t)); } }
-                true
-            }).await;
+            let r = match a.data {
+                Some(d) => std::fs::write(&part, &d).map(|()| d.len() as u64).map_err(|e| e.to_string()),
+                None => net.save(a.req, &part, |n, t| {
+                    if let Ok(mut l) = cell.lock() { if l.elapsed() > Duration::from_millis(150) { **l = Instant::now(); let _ = p.send_event(Msg::Down(i, n, t)); } }
+                    true
+                }).await,
+            };
             let r = match r {
                 Ok(n) => {
                     // Windows dosyanın internetten geldiğini bilsin (SmartScreen uyarısı çalışır)

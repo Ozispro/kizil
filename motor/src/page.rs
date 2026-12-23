@@ -151,6 +151,8 @@ pub enum Ev {
     Error(Url, String),
     /// `view`: PDF, video ya da ses; sistem motoru gösterebilir
     File { name: String, size: u64, req: Req, view: bool },
+    /// Sayfanın kendi hazırladığı dosya (blob: bağlantısı)
+    Keep { name: String, data: Vec<u8> },
     Menu { node: Id, at: R, opts: Vec<(String, String)> },
     Open(Req, bool),
     /// kizil: adresi
@@ -1618,6 +1620,7 @@ impl Page {
             "a" => {
                 let h = self.attr(n, "href").unwrap_or_default();
                 let new = new || self.attr(n, "target").is_some_and(|t| t == "_blank");
+                if self.fire && (h.starts_with("blob:") || h.starts_with("data:") && self.attr(n, "download").is_some()) { return self.jobs.push_back(Job::Keep(n)) }
                 self.follow(&h, new);
             }
             "video" => self.needs("Video"),

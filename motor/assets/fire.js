@@ -273,6 +273,7 @@
   more = (op, a, b, c, d) => {
     if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);
+    if (op === 'keep') { const e = wrap(a); return void (e && keepFile(e)); }
     if (op === 'ptr') { if (b[0] === 1 || b[0] === 2) { acted = N.now(); if (desks.size) wake(); } return ptr(a, b); }
     if (op === 'key' && desks.size) wake();
     if (op === 'press') {
