@@ -374,7 +374,7 @@ pub fn heavy(u: &url::Url) -> bool {
 
 const PHET: &str = "phet.colorado.edu";
 /// Adres bir PhET simülasyonuysa adı
-fn sim(u: &url::Url) -> Option<&str> {
+pub fn sim(u: &url::Url) -> Option<&str> {
     let mut p = u.path_segments().filter(|_| u.host_str() == Some(PHET))?;
     if (p.next(), p.next()) != (Some("sims"), Some("html")) { return None }
     p.next().filter(|s| !s.is_empty())

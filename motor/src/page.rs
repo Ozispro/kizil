@@ -561,7 +561,9 @@ impl Page {
         }
         if self.glance.is_some_and(|t| t <= Instant::now()) {
             self.glance = None;
-            if self.veiled() { self.needs(VEIL) } else if let Some(w) = self.embeds() { self.needs(w) }
+            if !self.sim() {
+                if self.veiled() { self.needs(VEIL) } else if let Some(w) = self.embeds() { self.needs(w) }
+            }
         }
         if self.judge.is_some_and(|t| t <= Instant::now()) {
             self.judge = None;
@@ -1023,6 +1025,8 @@ impl Page {
     /// Yerleşimi hesaplar. Betikler ölçü sorunca da çağrılır; sonuç değişiklik yoksa yeniden kullanılır.
     fn lay(&mut self) -> Option<()> {
         if self.restyle { self.styles() }
+        // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
+        if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
         let dom = self.dom.take()?;
         let env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
         let m = self.media();
@@ -2265,6 +2269,10 @@ impl Page {
     fn embeds(&self) -> Option<&'static str> {
         self.solid.iter().any(|n| self.rects.get(n).is_some_and(|r| r[2] * r[3] >= self.vw * self.vh * 0.3)).then_some("Sayfada 3B çizim var")
     }
+    /// PhET simülasyonu mu? Yavaş tahtada açılması uzun sürebilir; açılıp açılmadığını fire.js'teki nöbetçi izler
+    fn sim(&self) -> bool {
+        self.fire && crate::web::sim(&self.addr).is_some()
+    }
     /// Yazısı az ama görünür içeriği olan sayfa mı: çizim alanı, resim ya da yazı kutusu?
     fn drawn(&self) -> bool {
         self.boards.keys().any(|n| self.rects.get(n).is_some_and(|r| r[2] >= 200.0 && r[3] >= 100.0))
@@ -2292,6 +2300,8 @@ impl Page {
         let pass = { let mut hit = false; self.d().deep(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.rects.get(&x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
         if any(&title, &["just a moment", "attention required", "bir dakika", "are you a robot", "robot check", "human verification", "security check"]) || n < 1500 && any(&low, &["verify you are human", "verify you're not a robot", "not a robot", "robot değil", "robot olmad", "insan olduğunuzu"]) {
             self.needs("Site robot denetimi yapıyor");
+        } else if self.sim() {
+            // Kalanına nöbetçi bakar
         } else if n < 1800 && low.contains("javascript") && any(&low, &["enable", "disabled", "requires", "required", "need", "turn on", "etkin", "gerek", "açık", "açın", "devre"]) {
             self.needs("Site tam JavaScript desteği istiyor");
         } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
@@ -2579,6 +2589,17 @@ mod tests {
             }
         }
         (last, other)
+    }
+
+    /// 3B isteyen simülasyon beklemeden öbür motora geçer; üç boyutlu kitaplığı olmayan sayfa yalnızca bunu desteklemediğimizi öğrenir
+    #[test]
+    fn three_d_hands_over() {
+        let page = |three: &str| format!("<p id=o>.</p><script>{three}try{{o.textContent='sonuç '+document.createElement('canvas').getContext('webgl')}}catch(e){{o.textContent='hata '+e}}</script>");
+        let u = "https://phet.colorado.edu/sims/html/deneme/latest/deneme_tr.html";
+        let (_, l) = play(u, &[], &page("window.THREE={REVISION:'125'};"), &[], "gerek", 20);
+        assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}");
+        let (t, l) = play(u, &[], &page(""), &[], "sonuç", 20);
+        assert!(t == "sonuç null" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
     }
 
     /// Ham girdi: sürükleme, tıklama, tekerlek, klavye ve parmak; canlı SVG'nin yalnızca değişen yeri yenilenir
