@@ -112,6 +112,9 @@ if [ -n "$E" ]; then
   t b 900 600 900; sleep 2; shot 04-basili; say "basılı tutma: $(diffpx 03-kaydirma 04-basili) nokta değişti"
   t d 300 900; sleep 1; t s 900 300 900 1000; t s 900 300 900 1000; sleep 1; t d 600 170; sleep 2; shot 05-baglanti
   say "bağlantıya dokunma: renk $(convert "$O/05-baglanti.png" -crop 1x1+900+600 +repage -format '%[pixel:p{0,0}]' info:) (yeşil olmalı)"
+  # Araç çubuğu: adres kutusuna dokunup yazma, sonra menü
+  t d 800 83; sleep 1; xdotool type "127.0.0.1:8099/a.html"; xdotool key Return; sleep 3; say "adres kutusuna dokunup yazma: '$(name)' (Deneme olmalı)"
+  shot 07-menu-once; t d 1896 83; sleep 1; shot 07-menu; say "menüye dokunma: $(diffpx 07-menu-once 07-menu) nokta değişti"
   stop
 fi
 
@@ -125,7 +128,7 @@ done
 
 # Aynı videolar sistem motorunda: adres çubuğundaki motor düğmesiyle geçilir. Üçüncüsü YouTube gibi parça parça yükler (MSE)
 ffmpeg -v error -i /tmp/s/v.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof -y /tmp/s/f.mp4
-P="const v=document.querySelector('video');onclick=()=>v.play();setInterval(()=>document.title=navigator.vendor.slice(0,5)+(v.error?' HATA '+v.error.code:' t='+v.currentTime.toFixed(1)),300);"
+P="const v=document.querySelector('video');onclick=()=>v.play();ondblclick=()=>v.requestFullscreen();setInterval(()=>document.title=navigator.vendor.slice(0,5)+(v.error?' HATA '+v.error.code:' t='+v.currentTime.toFixed(1)),300);"
 V="<!doctype html><title>V</title><body style='background:#113;height:900px'><video style='width:1200px;display:block'"
 for f in mp4 webm; do echo "$V src=v.$f></video><script>$P</script>"; done | { read -r a; read -r b; echo "$a" >/tmp/s/1.html; echo "$b" >/tmp/s/2.html; }
 echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=async()=>{const d=await(await fetch('f.mp4')).arrayBuffer();m.addSourceBuffer('video/mp4; codecs=\"avc1.64001e,mp4a.40.2\"').appendBuffer(d)}</script>" >/tmp/s/3.html
@@ -134,17 +137,23 @@ for n in 1 2 3; do
   if ! name | grep -q Apple; then xdotool mousemove 1779 81 click 1; sleep 5; fi
   xdotool mousemove 1600 600 click 1; sleep 3; shot 08-video$n-a; L=$(loud); shot 09-video$n-b
   say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça): '$(name)', görüntü farkı $(diffpx 08-video$n-a 09-video$n-b), ses ${L:-yok}"
+  if [ $n = 3 ]; then
+    [ -n "$E" ] && { t d 1896 83; sleep 2; shot 09-menu-video; t d 1500 900; sleep 1; }
+    xdotool mousemove 600 500 click --repeat 2 --delay 120 1; sleep 3; shot 09-tamekran
+    say "tam ekran: üst kenarın rengi $(convert "$O/09-tamekran.png" -crop 1x1+960+20 +repage -format '%[pixel:p{0,0}]' info:)"
+  fi
   stop
 done
 
+# (Yukarıda 127.0.0.1 için sistem motoru seçildi; burada başka ad kullanılır.)
 # Okul ağı gibi: kendi sertifikası sisteme kurulu bir https sunucusu (KızılFire'da açılmalı)
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Okul Deneme" -addext "basicConstraints=critical,CA:TRUE" -keyout /tmp/ca.key -out /usr/local/share/ca-certificates/okul.crt 2>/dev/null
-openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout /tmp/s.key -out /tmp/s.csr 2>/dev/null
-printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' >/tmp/ext
+openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout /tmp/s.key -out /tmp/s.csr 2>/dev/null
+printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n' >/tmp/ext
 openssl x509 -req -in /tmp/s.csr -CA /usr/local/share/ca-certificates/okul.crt -CAkey /tmp/ca.key -CAcreateserial -days 30 -extfile /tmp/ext -out /tmp/s.crt 2>/dev/null
 update-ca-certificates >/dev/null 2>&1
 python3 -c "import http.server,ssl,os;os.chdir('/tmp/s');s=http.server.ThreadingHTTPServer(('127.0.0.1',8443),http.server.SimpleHTTPRequestHandler);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain('/tmp/s.crt','/tmp/s.key');s.socket=c.wrap_socket(s.socket,server_side=True);s.serve_forever()" >/dev/null 2>&1 &
-sleep 1; W=4 run https://127.0.0.1:8443/b.html; shot 06-okul-sertifikasi
+sleep 1; W=4 run https://localhost:8443/b.html; shot 06-okul-sertifikasi
 say "okul sertifikası: '$(name)', renk $(convert "$O/06-okul-sertifikasi.png" -crop 1x1+900+600 +repage -format '%[pixel:p{0,0}]' info:) (yeşil olmalı)"; stop
 
 # Gerçek siteler
