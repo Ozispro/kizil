@@ -40,10 +40,12 @@ Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalı�
 
 ## Güncelleme
 
-Program açıldıktan biraz sonra ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). Ayarlar'dan kapatılabilir, "Şimdi denetle" ile elle de çalışır.
+Program açıldıktan biraz sonra ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). Yeni sürüm varsa üstte "yüklemek ister misin?" diye sorar; onaylamadan hiçbir şey inmez. "Sonra" denirse menüde bekler. Ayarlar'dan kapatılabilir, "Şimdi denetle" ile elle de çalışır.
 
-- **Windows:** yeni exe arka planda iner. Boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Aynıysa programın yerine konur ve program yeniden açılınca gelir. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
+- **Windows:** "Yükle" denince yeni exe arka planda iner. Boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Aynıysa programın yerine konur ve program yeniden açılınca gelir. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
 - **macOS ve Linux:** yalnızca haber verilir, menüden indirme sayfası açılır.
+
+Yeni sürümün ilk açılışında kısa bir animasyon oynar; tıklayınca ya da tuşa basınca geçilir.
 
 Eski sürüme dönülmez. Yeni sürümde `Kizil-V.X.Y.Z-Windows.exe` adı ve `vX.Y.Z` etiketi korunmalı; güncelleme bunlara bakar. Dosyalar ayrıca imzalanmaz: güven, GitHub hesabına ve HTTPS bağlantısına dayanır.
 
@@ -72,7 +74,7 @@ Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. 
 | `net.rs` | HTTP, TLS, DNS, çerez, engelleyici |
 | `page.rs` | Sekme işçisi: yükleme, form, tıklama, betik sırası |
 | `web.rs`, `assets/web.js` | Sistem motoru |
-| `update.rs` | Kendiliğinden güncelleme |
+| `update.rs`, `intro.rs` | Güncelleme ve yeni sürümün açılış animasyonu |
 | `ui.rs`, `own.rs`, `store.rs` | Pencere, kendi sayfalarımız, kayıtlar |
 | `linux/` | Pardus/Debian paketi |
 | `yama/` | Küçük değişiklikle kullanılan `boa_string` |

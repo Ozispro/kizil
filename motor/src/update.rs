@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! Kendiliğinden güncelleme: GitHub'daki son sürüme bakar, dosyayı indirir, doğrular ve programın yerine koyar.
-//! Windows'ta kurulum tamamen kendiliğindendir; ötekilerde yalnızca haber verilir (.deb için yönetici izni gerekir).
+//! Güncelleme: GitHub'daki son sürüme bakar, kullanıcı isterse dosyayı indirir, doğrular ve programın yerine koyar.
+//! Windows'ta kurulum kendiliğindendir; ötekilerde yalnızca haber verilir (.deb için yönetici izni gerekir).
 use crate::net::{Kind, Net, Req};
 use serde_json::Value;
 use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         Arc,
     },
     time::Duration,
@@ -27,6 +27,10 @@ type Ver = [u32; 3];
 pub enum News {
     /// Daha yeni sürüm yok
     Latest,
+    /// Yeni sürüm var; kullanıcı isterse kurulur
+    Offer(String),
+    /// İniyor (yüzde)
+    Load(String, u64),
     /// Yeni sürüm yerine kondu; yeniden başlatınca açılır
     Ready(String),
     /// Yeni sürüm var ama elle kurulmalı
@@ -38,8 +42,19 @@ pub enum News {
 #[derive(Default)]
 pub struct Switch {
     pub on: AtomicBool,
+    now: Notify,
+    install: AtomicBool,
+}
+impl Switch {
     /// "Şimdi denetle"
-    pub now: Notify,
+    pub fn check(&self) {
+        self.now.notify_one();
+    }
+    /// Kullanıcı "Yükle" dedi
+    pub fn install(&self) {
+        self.install.store(true, Relaxed);
+        self.now.notify_one();
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,10 +130,12 @@ struct Job {
     swapped: bool,
 }
 impl Job {
-    async fn check(&mut self) -> News {
-        self.run().await.unwrap_or_else(News::Failed)
+    /// Yalnızca bakar, bir şey indirmez
+    async fn check(&self) -> News {
+        match self.find().await { Ok(Ok((_, r, _))) => News::Offer(show(r.ver)), Ok(Err(n)) => n, Err(e) => News::Failed(e) }
     }
-    async fn run(&mut self) -> Result<News, String> {
+    /// Kurulabilecek yeni sürümü bulur (program dosyası, sürüm, geçici dosya); yoksa haberi verir
+    async fn find(&self) -> Result<Result<(PathBuf, Release, PathBuf), News>, String> {
         let url = |s: &str| Url::parse(s).map_err(|e| e.to_string());
         // Fetch türü çerez göndermez: GitHub oturumu açıksa bile istek kimliksizdir
         let ask = Req::new(url(&self.api)?, Kind::Fetch, None);
@@ -128,19 +145,35 @@ impl Job {
         if r.url.scheme() != "https" || r.url.host_str().map(String::from) != host { return Err("yanıt başka adresten geldi".into()) }
         let v: Value = serde_json::from_slice(&r.body).map_err(|_| "GitHub yanıtı anlaşılamadı")?;
         let Some(new) = newer(&v, self.have)? else {
-            return Ok(if self.swapped { News::Ready(show(self.have)) } else { News::Latest });
+            return Ok(Err(if self.swapped { News::Ready(show(self.have)) } else { News::Latest }));
         };
         let ver = show(new.ver);
-        let Some(exe) = self.exe.clone() else { return Ok(News::Manual(ver)) };
+        let Some(exe) = self.exe.clone() else { return Ok(Err(News::Manual(ver))) };
         let part = beside(&exe, ".yeni");
-        // Program yönetici izni isteyen bir klasördeyse boşuna indirilmez
+        // Program yönetici izni isteyen bir klasördeyse elle kurulur
         if let Err(e) = fs::File::create(&part) {
             crate::store::log(&format!("güncelleme: klasöre yazılamıyor: {e}"));
-            return Ok(News::Manual(ver));
+            return Ok(Err(News::Manual(ver)));
         }
-        let from = Req::new(url(&format!("{}/v{ver}/{}", self.files, new.name))?, Kind::Page, None);
+        let _ = fs::remove_file(&part);
+        Ok(Ok((exe, new, part)))
+    }
+    async fn install(&mut self, tell: &(dyn Fn(News) + Send + Sync)) -> News {
+        self.run(tell).await.unwrap_or_else(News::Failed)
+    }
+    async fn run(&mut self, tell: &(dyn Fn(News) + Send + Sync)) -> Result<News, String> {
+        // Soru ekranda beklerken dosyalar değişmiş olabilir; bilgi yeniden alınır
+        let (exe, new, part) = match self.find().await? { Ok(x) => x, Err(n) => return Ok(n) };
+        let ver = show(new.ver);
+        tell(News::Load(ver.clone(), 0));
+        let from = Req::new(Url::parse(&format!("{}/v{ver}/{}", self.files, new.name)).map_err(|e| e.to_string())?, Kind::Page, None);
         let size = new.size;
-        let got = timeout(Duration::from_secs(1800), self.net.save(from, &part, |n, _| n <= size)).await.unwrap_or_else(|_| Err("indirme çok uzun sürdü".into()));
+        let last = AtomicU64::new(0);
+        let got = timeout(Duration::from_secs(1800), self.net.save(from, &part, |n, _| {
+            let p = n * 100 / size;
+            if last.swap(p, Relaxed) != p { tell(News::Load(ver.clone(), p.min(100))) }
+            n <= size
+        })).await.unwrap_or_else(|_| Err("indirme çok uzun sürdü".into()));
         let running = !self.swapped;
         let end = match got {
             Err(e) => Err(e),
@@ -167,7 +200,7 @@ pub fn exe() -> Option<PathBuf> {
 }
 
 /// Açılıştan biraz sonra ve 6 saatte bir bakar. `f(haber, kullanıcı mı istedi)`
-pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: impl Fn(News, bool) + Send + 'static) {
+pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: impl Fn(News, bool) + Send + Sync + 'static) {
     let exe = exe();
     let Some(have) = version(env!("CARGO_PKG_VERSION")) else { return };
     rt.spawn(async move {
@@ -181,8 +214,9 @@ pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: imp
                 for end in [".eski", ".yeni"] { let _ = fs::remove_file(beside(x, end)); }
             }
             wait = Duration::from_secs(6 * 3600);
+            let install = sw.install.swap(false, Relaxed);
             if !asked && !sw.on.load(Relaxed) { continue }
-            let n = job.check().await;
+            let n = if install { job.install(&|n| f(n, true)).await } else { job.check().await };
             if let News::Failed(e) = &n {
                 wait = Duration::from_secs(3600);
                 crate::store::log(&format!("güncelleme: {e}"));
@@ -270,10 +304,14 @@ mod tests {
         fs::write(&exe, "eski program").unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let mut j = Job { net: Net::with_roots("system", roots), api: format!("{at}/sahte"), files: at.clone(), exe: Some(exe.clone()), have: [0, 4, 1], swapped: false };
-        let go = |j: &mut Job, a: &str| { j.api = format!("{at}/{a}"); rt.block_on(j.check()) };
+        let go = |j: &mut Job, a: &str| { j.api = format!("{at}/{a}"); rt.block_on(j.install(&|_| {})) };
         assert!(matches!(go(&mut j, "sahte"), News::Failed(e) if e.contains("doğrulanamadı")));
         assert_eq!(fs::read(&exe).unwrap(), b"eski program");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "sahte dosya silinir");
+        // Sormadan hiçbir şey inmez
+        j.api = format!("{at}/iyi");
+        assert_eq!(rt.block_on(j.check()), News::Offer("9.0.1".into()));
+        assert_eq!((fs::read(&exe).unwrap(), fs::read_dir(&d).unwrap().count()), (b"eski program".to_vec(), 1));
         assert_eq!(go(&mut j, "iyi"), News::Ready("9.0.1".into()));
         assert_eq!(fs::read(&exe).unwrap(), b"yeni program");
         assert_eq!(fs::read(beside(&exe, ".eski")).unwrap(), b"eski program");
@@ -301,7 +339,7 @@ mod tests {
         fs::write(&exe, "eski").unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let mut j = Job { net: Net::new("system"), api: API.into(), files: FILES.into(), exe: Some(exe.clone()), have: [0, 0, 1], swapped: false };
-        let n = rt.block_on(j.check());
+        let n = rt.block_on(j.install(&|_| {}));
         assert!(matches!(n, News::Ready(_)), "{n:?}");
         assert!(fs::metadata(&exe).unwrap().len() > 1 << 20);
         let _ = fs::remove_dir_all(d);
