@@ -154,7 +154,7 @@ jobs:
   yayinla:
     # Bir platform derlenemese de ötekiler yayınlansın
     if: ${{ !cancelled() }}
-    needs: [windows, mac, linux, ios]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,7 +171,7 @@ jobs:
           path: hazir
       - uses: actions/download-artifact@v4
         with:
-          pattern: yayin-*
+          pattern: yayin-{windows,linux}
           merge-multiple: true
           path: hazir
       - name: Sürümleri yayınla
@@ -191,3 +191,27 @@ jobs:
             if [ -n "$F" ]; then gh release upload "v$V" $F --clobber; fi
           done
           gh release list
+
+  apple:
+    # Mac makinesi bazen uzun süre bulunmuyor: Windows ve Linux onu beklemez, bu dosyalar sonradan eklenir
+    if: ${{ !cancelled() && needs.yayinla.result == 'success' }}
+    needs: [mac, ios, yayinla]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yayin-{mac-*,ios}
+          merge-multiple: true
+          path: hazir
+      - name: Mac ve iOS dosyalarını sürümlere ekle
+        run: |
+          set -euo pipefail
+          for F in $(ls hazir/Kizil-V.* 2>/dev/null || true); do
+            V=$(basename "$F" | sed -E 's/^Kizil-V\.([0-9.]+)-.*/\1/')
+            if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" "$F" --clobber; fi
+          done
