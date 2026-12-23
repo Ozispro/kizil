@@ -542,6 +542,7 @@ impl Layouter<'_> {
                 }
                 image(self, &format!("svg:{x}"))
             }
+            "video" if self.images.contains_key(&*format!("{}{n}", crate::paint::FILM)) => image(self, &format!("{}{n}", crate::paint::FILM)),
             "video" => match d.attr(n, "poster") {
                 Some(p) => image(self, &p.to_string()),
                 None => control("▶ Videoyu oynat".into(), true),

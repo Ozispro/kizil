@@ -3,7 +3,7 @@
 //! Sayfanın kurduğu ses düğümleri (Web Audio). Sesi `web-audio-api` kitaplığı hesaplar; burası betikteki nesnelerin
 //! numaralarını onun düğümleriyle eşler. Ses aygıtı ancak sayfa gerçekten ses çıkarınca açılır.
 use ates::{Args, V};
-use std::{collections::HashMap, io::Cursor, panic::{catch_unwind, AssertUnwindSafe}};
+use std::{collections::HashMap, io::Cursor, panic::{catch_unwind, AssertUnwindSafe}, sync::{mpsc::channel, Arc}, time::{Duration, Instant}};
 use web_audio_api::{
     context::{AudioContext, AudioContextOptions, AudioContextState, BaseAudioContext, OfflineAudioContext},
     node::*,
@@ -69,20 +69,41 @@ const RATE: f32 = 48_000.0;
 /// Bir sayfanın açabileceği ses bağlamı ve tutabileceği düğüm, ses parçası sayısı
 const MOST: (usize, usize, usize) = (6, 20_000, 4_000);
 
-struct Desk { c: AudioContext, loud: bool }
+/// `dead`: ses aygıtı takıldı; bağlam bir daha kullanılmaz, zamanı bilgisayarın saatiyle sürer
+struct Desk { c: Arc<AudioContext>, dead: Option<(Instant, f64)> }
+impl Desk {
+    /// Kitaplığın bekleten işleri ayrı iş parçacığında yapılır: aygıt yanıt vermezse sayfa donmaz
+    fn calmly(&mut self, f: impl FnOnce(&AudioContext) -> bool + Send + 'static) -> bool {
+        if self.dead.is_some() { return false }
+        let ((tx, rx), c) = (channel(), self.c.clone());
+        let on = std::thread::Builder::new().name("ses".into()).spawn(move || { let r = catch_unwind(AssertUnwindSafe(|| f(&c))).unwrap_or(false); let _ = tx.send(r); }).is_ok();
+        let ok = on && rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false);
+        if !ok { crate::store::log("ses aygıtı yanıt vermedi; bu sayfa sessiz sürüyor"); self.dead = Some((Instant::now(), self.c.current_time())) }
+        ok
+    }
+    fn time(&self) -> f64 { self.dead.map_or_else(|| self.c.current_time(), |(t, n)| n + t.elapsed().as_secs_f64()) }
+}
+/// Aygıtı bırakıp durur. Önce aygıttan ayrılınır: bazı aygıtlar (ALSA üzerinden PulseAudio) duraklatılamaz ve kitaplık
+/// bu durumda çizelgesini kaybeder
+fn hush(c: &AudioContext) -> bool {
+    if c.state() != AudioContextState::Running { return true }
+    if c.sink_id() != "none" && c.set_sink_id_sync("none".into()).is_err() { return false }
+    c.suspend_sync();
+    true
+}
 #[derive(Default)]
 pub struct Sound { desks: HashMap<u32, Desk>, nodes: HashMap<u32, (u32, Node)>, clips: HashMap<u32, AudioBuffer>, last: u32 }
 impl Drop for Sound {
     fn drop(&mut self) {
         // Bağlam bırakılınca susmaz, kapatılması gerekir
-        for d in self.desks.values() { let _ = catch_unwind(AssertUnwindSafe(|| d.c.close_sync())); }
+        for (_, d) in self.desks.drain().filter(|d| d.1.dead.is_none()) { let _ = std::thread::Builder::new().name("ses".into()).spawn(move || catch_unwind(AssertUnwindSafe(|| d.c.close_sync()))); }
     }
 }
 
-/// Bilgisayarda ses çıkışı var mı
+/// Bilgisayarda gerçekten açılabilen bir ses çıkışı var mı
 fn ready() -> bool {
     use cpal::traits::{DeviceTrait, HostTrait};
-    cpal::default_host().default_output_device().is_some_and(|d| d.default_output_config().is_ok())
+    cpal::default_host().default_output_device().is_some_and(|d| d.default_output_config().is_ok_and(|c| d.build_output_stream_raw(c.config(), c.sample_format(), |_, _| {}, |_| {}, None).is_ok()))
 }
 fn floats(b: &[u8]) -> Vec<f32> {
     b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
@@ -117,22 +138,21 @@ impl Sound {
                 self.last += 2;
                 let k = self.last;
                 self.nodes.insert(k - 1, (k, Node::Out(c.destination())));
-                self.desks.insert(k, Desk { c, loud: false });
+                self.desks.insert(k, Desk { c: Arc::new(c), dead: None });
                 Ok(V::List(vec![k.into(), RATE.into(), (k - 1).into()]))
             }
-            "time" => Ok(self.desks.get(&i).map_or(0.0, |d| d.c.current_time()).into()),
+            "time" => Ok(self.desks.get(&i).map_or(0.0, Desk::time).into()),
             "run" => {
                 let Some(d) = self.desks.get_mut(&i) else { return Ok(false.into()) };
+                if d.dead.is_some() { return Ok(true.into()) }
                 if d.c.state() == AudioContextState::Closed { return Ok(false.into()) }
-                // Aygıt yoksa sessiz sürer; sayfanın zamanı yine işler
-                if !std::mem::replace(&mut d.loud, true) && ready() {
-                    if let Err(e) = d.c.set_sink_id_sync(String::new()) { crate::store::log(&format!("ses aygıtı: {e}")); return Ok(false.into()) }
-                }
-                d.c.resume_sync();
+                // Önce sessiz başlar, sonra aygıta geçer: duran bağlam aygıta geçirilirken kitaplık aygıtı duraklatmaya
+                // kalkar, bu da her aygıtta olmaz. Aygıt yoksa sessiz sürer; sayfanın zamanı yine işler
+                d.calmly(|c| { c.resume_sync(); c.sink_id() != "none" || !ready() || c.set_sink_id_sync(String::new()).map_err(|e| crate::store::log(&format!("ses aygıtı: {e}"))).is_ok() });
                 Ok(true.into())
             }
-            "hush" => { if let Some(d) = self.desks.get(&i) { if d.c.state() == AudioContextState::Running { d.c.suspend_sync() } } Ok(V::Undef) }
-            "close" => { self.nodes.retain(|_, x| x.0 != i); if let Some(d) = self.desks.remove(&i) { d.c.close_sync() } Ok(V::Undef) }
+            "hush" => { if let Some(d) = self.desks.get_mut(&i) { d.calmly(hush); } Ok(V::Undef) }
+            "close" => { self.nodes.retain(|_, x| x.0 != i); if let Some(mut d) = self.desks.remove(&i) { d.calmly(|c| { c.close_sync(); true }); } Ok(V::Undef) }
             "make" => {
                 let Some(d) = self.desks.get(&i) else { return Err("Ses bağlamı kapalı".into()) };
                 if self.nodes.len() >= MOST.1 { return Err("Çok fazla ses düğümü".into()) }

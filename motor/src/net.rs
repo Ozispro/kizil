@@ -389,12 +389,19 @@ pub enum Kind {
     /// Betiğin kendi isteği (fetch, XMLHttpRequest)
     Fetch,
 }
+/// Parça parça gelen yanıt
+pub enum Flow { Head(u16, String, HashMap<String, String>), Data(Vec<u8>), /** hata nedeni */ End(Option<String>) }
+/// Yanıtın parçaları geldikçe buraya verilir; sıkıştırılmış yanıtlar bütün olarak döner
+#[derive(Clone)]
+pub struct Live(pub Arc<dyn Fn(Flow) + Send + Sync>);
+impl std::fmt::Debug for Live { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("Live") } }
 /// Betik isteğinin ayrıntıları
 #[derive(Clone, Debug, Default)]
 pub struct Extra {
     pub method: String,
     pub heads: Vec<(String, String)>,
     pub ctype: String,
+    pub live: Option<Live>,
 }
 #[derive(Clone, Debug)]
 pub struct Req {
@@ -446,6 +453,15 @@ pub struct Net {
     limit: tokio::sync::Semaphore,
 }
 
+#[cfg(windows)]
+macro_rules! wide { () => { "Windows NT 10.0; Win64; x64" } }
+#[cfg(target_os = "macos")]
+macro_rules! wide { () => { "Macintosh; Intel Mac OS X 10_15_7" } }
+#[cfg(not(any(windows, target_os = "macos")))]
+macro_rules! wide { () => { "X11; Linux x86_64" } }
+/// +Fire sitelerine giden ad: bu siteler yeteneği tarayıcının adından anlar, tanımadığına yarım sayfa verir
+const WIDE: &str = concat!("Mozilla/5.0 (", wide!(), ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
+pub fn agent(u: &Url) -> &'static str { if crate::web::fire(u) && u.host_str() != Some("phet.colorado.edu") { WIDE } else { UA } }
 pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
 
 fn limits(k: Kind) -> usize {
@@ -533,7 +549,7 @@ impl Net {
             let mut head = format!("POST {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\n\r\n", sv.path, sv.host, q.len()).into_bytes();
             head.extend(&q);
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false).await {
+                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None).await {
                     if h.0 == 200 {
                         if keep { self.keep(key, s) }
                         return parse(&b);
@@ -543,7 +559,7 @@ impl Net {
             let ips = if sv.ips.is_empty() { system(&sv.host).await? } else { sv.ips.clone() };
             let s = race(ips, 443).await.ok_or_else(|| err("DNS sunucusuna ulaşılamadı"))?;
             let mut s: Stream = Box::new(self.secure_tls(&sv.host, s).await?);
-            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false).await?;
+            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None).await?;
             if h.0 != 200 {
                 return Err(err("DNS sunucusu isteği reddetti"));
             }
@@ -620,7 +636,7 @@ impl Net {
         let method = match ex { Some(e) if !(e.method == "POST" && body.is_none() && r.body.is_some()) => e.method.as_str(), None if body.is_some() => "POST", _ => "GET" };
         let fetch = r.kind == Kind::Fetch;
         let own_accept = ex.and_then(|e| e.heads.iter().find(|h| h.0.eq_ignore_ascii_case("accept"))).map(|h| h.1.clone());
-        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {UA}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery],
+        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery], agent(r.from.as_ref().filter(|_| sub).unwrap_or(u)),
             match r.kind { Kind::Page => "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5", Kind::Style => "text/css,*/*;q=0.1", Kind::Image => "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", Kind::Script => "*/*", Kind::Fetch => own_accept.as_deref().unwrap_or("*/*") });
         if r.kind == Kind::Page {
             h += "Upgrade-Insecure-Requests: 1\r\n";
@@ -656,12 +672,25 @@ impl Net {
         let key = format!("{} {host} {port}", u.scheme());
         let page = r.kind == Kind::Page;
         let stop = |st: u16, h: &HashMap<String, String>| page && (200..300).contains(&st) && as_file(h);
+        // Akan yanıt: yönlendirme değilse ve betik okuyabilecekse parçalar beklemeden verilir
+        let live = ex.and_then(|e| e.live.as_ref()).filter(|_| method != "OPTIONS");
+        let begun = AtomicBool::new(false);
+        let tap = |st: u16, h: &HashMap<String, String>, d: Option<Vec<u8>>| -> bool {
+            let Some(l) = live else { return false };
+            if let Some(d) = d { l.0(Flow::Data(d)); return true }
+            if matches!(st, 301 | 302 | 303 | 307 | 308) || h.get("content-encoding").is_some_and(|e| !e.trim().is_empty() && !e.trim().eq_ignore_ascii_case("identity")) || !same && !allowed(h, r.from.as_ref()) { return false }
+            begun.store(true, Relaxed);
+            l.0(Flow::Head(st, u.to_string(), h.clone()));
+            true
+        };
+        let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
+        let long = Duration::from_secs(if live.is_some() { 1800 } else { 60 });
         let mut got = None;
         if body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok(Ok(x)) = timeout(Duration::from_secs(20), exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop)).await {
+                if let Ok(Ok(x)) = timeout(if live.is_some() { long } else { Duration::from_secs(20) }, exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop, tap)).await {
                     got = Some((x, s));
-                }
+                } else if begun.load(Relaxed) { return Err(err("Yanıt yarıda kesildi.")) }
             }
         }
         if got.is_none() {
@@ -680,7 +709,7 @@ impl Net {
             }
             let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
             let mut s: Stream = if tls { Box::new(self.secure_tls(host, s).await.map_err(tls_error)?) } else { Box::new(s) };
-            let x = timeout(Duration::from_secs(60), exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop)).await.map_err(|_| err("Site yanıt vermedi."))??;
+            let x = timeout(long, exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop, tap)).await.map_err(|_| err("Site yanıt vermedi."))??;
             got = Some((x, s));
         }
         let Some((((status, head, cookies), body, keep), s)) = got else { return Err(err("Bağlantı kurulamadı.")) };
@@ -733,7 +762,7 @@ impl Net {
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
-            let wait = if raised && !must { 6 } else { 90 };
+            let wait = if raised && !must { 6 } else if r.extra.as_ref().is_some_and(|e| e.live.is_some()) { 1800 } else { 90 };
             let got = timeout(Duration::from_secs(wait), self.once(&r, &up, body.as_deref())).await.unwrap_or_else(|_| Err(err("Site yanıt vermedi.")));
             let resp = match got {
                 Ok(x) => x,
@@ -748,8 +777,7 @@ impl Net {
             // Başka kaynağın yanıtını betik ancak o site izin verirse okuyabilir (CORS)
             if r.kind == Kind::Fetch && r.extra.as_ref().is_none_or(|e| e.method != "OPTIONS") {
                 if let Some(t) = r.from.as_ref().filter(|t| t.origin() != u.origin()) {
-                    let ok = resp.head.get("access-control-allow-origin").is_some_and(|v| v.trim() == "*" || v.trim() == t.origin().ascii_serialization());
-                    if !ok { return Err(err("Site bu isteğe izin vermiyor (CORS).")) }
+                    if !allowed(&resp.head, Some(t)) { return Err(err("Site bu isteğe izin vermiyor (CORS).")) }
                 }
             }
             if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
@@ -790,7 +818,7 @@ impl Net {
             if !matches!(e.method.as_str(), "GET" | "HEAD" | "POST") || !names.is_empty() {
                 let mut heads = vec![("Access-Control-Request-Method".to_string(), e.method.clone())];
                 if !names.is_empty() { heads.push(("Access-Control-Request-Headers".into(), names.join(","))) }
-                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ctype: String::new() })) };
+                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ..Extra::default() })) };
                 let a = self.get(ask).await?;
                 let has = |h: &str, v: &str| a.head.get(h).is_some_and(|l| l.split(',').any(|x| x.trim() == "*" || x.trim().eq_ignore_ascii_case(v)));
                 let origin = r.from.as_ref().map(|f| f.origin().ascii_serialization()).unwrap_or_default();
@@ -1083,8 +1111,14 @@ impl Body {
     }
 }
 
+/// Başka kaynağın yanıtını betik ancak o site izin verirse okuyabilir (CORS)
+fn allowed(h: &HashMap<String, String>, from: Option<&Url>) -> bool {
+    h.get("access-control-allow-origin").is_some_and(|v| v.trim() == "*" || from.is_some_and(|f| v.trim() == f.origin().ascii_serialization()))
+}
+/// Akan yanıtın alıcısı: önce gövdesiz çağrılır (parçalar istenmiyorsa `false`), sonra her parçayla
+type Tap<'a> = &'a (dyn Fn(u16, &HashMap<String, String>, Option<Vec<u8>>) -> bool + Sync);
 /// İsteği gönderir, yanıtı okur. (başlık, gövde, bağlantı yeniden kullanılabilir mi)
-async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync)) -> R<(Head, Vec<u8>, bool)> {
+async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>) -> R<(Head, Vec<u8>, bool)> {
     s.write_all(msg).await?;
     s.flush().await?;
     let mut buf = Vec::with_capacity(8192);
@@ -1098,6 +1132,12 @@ async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &
     let mode = if no_body || matches!(st, 204 | 304) { Mode::Len(0) } else if chunk { Mode::Chunk } else if let Some(n) = len { Mode::Len(n) } else { Mode::Close };
     let mut b = Body::new(buf, mode);
     let mut raw = vec![];
+    if let Some(t) = tap.filter(|t| t(*st, h, None)) {
+        // Uzun süre hiç veri gelmezse bağlantı kopmuş sayılır
+        while let Some(d) = timeout(Duration::from_secs(45), b.next(s)).await.map_err(|_| err("Site yanıt vermedi."))?? { t(*st, h, Some(d)); }
+        let keep = b.clean && !h.get("connection").is_some_and(|c| c.to_ascii_lowercase().contains("close"));
+        return Ok((head, raw, keep));
+    }
     while let Some(d) = b.next(s).await? {
         raw.extend(d);
         if raw.len() > max {

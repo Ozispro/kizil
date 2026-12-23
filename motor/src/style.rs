@@ -1053,9 +1053,12 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     })
 }
 
-pub fn ua() -> Sheet {
+/// Tarayıcının kendi biçimleri. `fire`: +Fire sayfasında video gerçek boyunda durur
+pub fn ua(fire: bool) -> Sheet {
     let mut s = Sheet::default();
-    sheet(include_str!("../assets/ua.css"), Media { w: 1000.0, h: 700.0, dark: false }, &mut s);
+    let m = Media { w: 1000.0, h: 700.0, dark: false };
+    sheet(include_str!("../assets/ua.css"), m, &mut s);
+    if fire { sheet("video{width:auto;height:auto;object-fit:contain}audio:not([controls]){display:none}", m, &mut s) }
     s
 }
 
@@ -1067,7 +1070,7 @@ mod tests {
         let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0 };
         let mut a = Sheet::default();
         sheet(css, Media { w: 1000.0, h: 700.0, dark: false }, &mut a);
-        let c = Cascade::new(Set::new(&[(0, &ua()), (1, &a)]).into(), HashMap::new(), env);
+        let c = Cascade::new(Set::new(&[(0, &ua(false)), (1, &a)]).into(), HashMap::new(), env);
         fn go(c: &Cascade, d: &Dom, n: Id, p: &Style, id: &str) -> Option<Style> {
             let s = if d.is_elem(n) { c.style(d, n, p).0 } else { p.clone() };
             if d.attr(n, "id") == Some(id) { return Some(s) }
@@ -1093,7 +1096,7 @@ mod tests {
     #[test]
     fn quotes() {
         let d = crate::html::parse("<q>a</q>", false);
-        let c = Cascade::new(Set::new(&[(0, &ua())]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let c = Cascade::new(Set::new(&[(0, &ua(false))]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }

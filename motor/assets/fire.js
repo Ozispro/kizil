@@ -13,7 +13,7 @@
   const frame = (t) => { rafNow = rafs; rafs = new Map(); for (const f of rafNow.values()) try { f.call(G, t); } catch (e) { report(e); } };
 
   // ---- fare, parmak ----
-  const held = new Map(), fingers = new Map();
+  const held = new Map(), want = new Map(), fingers = new Map();
   let over = null, press = null, quiet = false, last = null, px = 0, py = 0;
   const count = { n: 0, t: 0, x: 0, y: 0, b: 0 };
   const line = (e) => { const l = []; for (let x = e; x; x = x.parentNode || x.host) if (x instanceof Element) l.push(x); return l; };
@@ -29,16 +29,21 @@
   };
   const FOCUS = 'a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]';
   const focusAt = (e) => { const f = line(e).find((x) => x.matches(FOCUS) && !x.disabled); if (f) { if (document.$a !== f) f.focus(); } else if (document.$a) document.$a.blur(); };
-  const drop = (id, o) => { const e = held.get(id); if (e) { held.delete(id); fire(e, PointerEvent, 'lostpointercapture', { ...o, cancelable: false }); } };
+  // Yakalama isteği, bir sonraki işaretçi olayından hemen önce yürürlüğe girer: olayın içinde yapılan istek eskisini bozmaz
+  const settleGrab = (id, o) => {
+    const a = held.get(id), b = want.get(id), f = (e, t) => fire(e, PointerEvent, t, { ...o, button: 0, cancelable: false }); if (a === b) return;
+    held.delete(id); if (a) f(a.isConnected ? a : document, 'lostpointercapture'); if (b) { held.set(id, b); f(b, 'gotpointercapture'); }
+  };
   tell(Element.prototype, {
-    setPointerCapture(i) { if (held.get(i) === this) return; const o = { pointerId: i, bubbles: true }; drop(i, o); held.set(i, this); fire(this, PointerEvent, 'gotpointercapture', { ...o, pointerType: i > 1 ? 'touch' : 'mouse' }); },
-    releasePointerCapture(i) { if (held.get(i) === this) drop(i, { pointerId: i, bubbles: true }); },
-    hasPointerCapture(i) { return held.get(i) === this; },
+    setPointerCapture(i) { if (i !== 1 && !fingers.has(i)) throw new DOMException('Etkin işaretçi yok', 'NotFoundError'); if (i !== 1 || last && last.buttons) want.set(i, this); },
+    releasePointerCapture(i) { if (i !== 1 && !fingers.has(i)) throw new DOMException('Etkin işaretçi yok', 'NotFoundError'); if (want.get(i) === this) want.delete(i); },
+    hasPointerCapture(i) { return want.get(i) === this; },
   });
   const ptr = (i, [kind, x, y, button, buttons, mods, dx, dy, finger]) => {
-    const touch = finger > 0, id = touch ? finger + 1 : 1, hit = i >= 0 ? wrap(i) : null, grab = held.get(id), at = grab && grab.isConnected ? grab : hit;
+    const touch = finger > 0, id = touch ? finger + 1 : 1, hit = i >= 0 ? wrap(i) : null;
     const o = last = { bubbles: true, cancelable: true, composed: true, view: G, clientX: x, clientY: y, x, y, pageX: x, pageY: y + N.scroll()[0], screenX: x, screenY: y, button, buttons, which: kind === 1 || kind === 2 ? button + 1 : buttons & 1 ? 1 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8), movementX: x - px, movementY: y - py, pointerId: id, pointerType: touch ? 'touch' : 'mouse', isPrimary: !touch || fingers.size === 0 || fingers.keys().next().value === id, pressure: buttons || touch && kind < 2 ? 0.5 : 0, width: touch ? 24 : 1, height: touch ? 24 : 1 };
     px = x; py = y;
+    settleGrab(id, o); const grab = held.get(id), at = grab && grab.isConnected ? grab : hit;
     if (kind === 1) { const t = N.now(); count.n = t - count.t < 500 && count.b === button && Math.hypot(x - count.x, y - count.y) < (touch ? 24 : 5) ? count.n + 1 : 1; Object.assign(count, { t, x, y, b: button }); }
     if (touch) return finger1(kind, id, hit, at, o);
     if (kind === 4) { if (over && !grab) { cross(over, null, o, 'pointer', 'mouse'); over = null; } return; }
@@ -54,7 +59,7 @@
     fire(at, PointerEvent, buttons ? 'pointermove' : 'pointerup', o); if (!quiet) fire(at, MouseEvent, 'mouseup', m);
     if (buttons) return -1;
     quiet = false; const from = press; press = null;
-    if (held.has(1)) { drop(1, o); if (hit !== over) { const w = over; over = hit; cross(w, hit, o, 'pointer', 'mouse'); } }
+    want.delete(1); if (held.has(1)) { settleGrab(1, o); if (hit !== over) { const w = over; over = hit; cross(w, hit, o, 'pointer', 'mouse'); } }
     if (button !== 0) { fire(at, MouseEvent, 'auxclick', m); return -1; }
     const up = new Set(line(from)), e = from && line(at).find((q) => up.has(q));
     return e ? e.$ : -1;
@@ -63,14 +68,13 @@
   const touches = (t, f, o) => { const l = [...fingers.values()].map(touchOf); l.item = (i) => l[i] || null; const mine = l.filter((x) => x.target === f.e), ch = [touchOf(f)]; ch.item = (i) => ch[i] || null; return fire(f.e, TouchEvent, t, { ...o, touches: l, targetTouches: mine, changedTouches: ch, cancelable: t !== 'touchcancel' }); };
   const finger1 = (kind, id, hit, at, o) => {
     if (kind === 1) {
-      const f = { id, e: hit, x: o.x, y: o.y, x0: o.x, y0: o.y, moved: false, own: false }; if (!hit) return; fingers.set(id, f); held.set(id, hit);
+      const f = { id, e: hit, x: o.x, y: o.y, x0: o.x, y0: o.y, moved: false, own: false }; if (!hit) return; fingers.set(id, f); want.set(id, hit);
       cross(null, hit, o, 'pointer'); f.quiet = !fire(hit, PointerEvent, 'pointerdown', o); f.own = !touches('touchstart', f, o); return !f.own;
     }
     const f = fingers.get(id); if (!f) return -1;
     f.x = o.x; f.y = o.y; if (Math.hypot(f.x - f.x0, f.y - f.y0) > 14) f.moved = true;
     if (kind === 0) { fire(at, PointerEvent, 'pointermove', { ...o, button: -1 }); if (!touches('touchmove', f, o)) f.own = true; return !f.own; }
-    fingers.delete(id); const gone = kind === 4;
-    fire(at, PointerEvent, gone ? 'pointercancel' : 'pointerup', o); const free = touches(gone ? 'touchcancel' : 'touchend', f, o); drop(id, o); cross(at, null, o, 'pointer');
+    const gone = kind === 4; fire(at, PointerEvent, gone ? 'pointercancel' : 'pointerup', o); fingers.delete(id); const free = touches(gone ? 'touchcancel' : 'touchend', f, o); want.delete(id); settleGrab(id, o); cross(at, null, o, 'pointer');
     if (gone || f.moved || f.own || !free || !hit) return -1;
     const m = { ...o, detail: count.n, button: 0, buttons: 0 };
     if (over !== hit) { const w = over && over.isConnected ? over : null; over = hit; cross(w, hit, m, null, 'mouse'); }
@@ -217,6 +221,7 @@
   give({ AudioContext, webkitAudioContext: AudioContext, BaseAudioContext, AudioNode, AudioParam, AudioBuffer, AudioScheduledSourceNode, AudioBufferSourceNode, OscillatorNode, ConstantSourceNode, GainNode, BiquadFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, StereoPannerNode, PannerNode, ChannelSplitterNode, ChannelMergerNode, WaveShaperNode, AnalyserNode, AudioDestinationNode, AudioListener, PeriodicWave });
 
   more = (op, a, b, c, d) => {
+    if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);
     if (op === 'ptr') { if ((b[0] === 1 || b[0] === 2) && desks.size) wake(); return ptr(a, b); }
     if (op === 'key' && desks.size) wake();

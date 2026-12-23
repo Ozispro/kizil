@@ -5,6 +5,7 @@
 //! buradaki yerel işlevler. Betik yalnızca kendi sekmesinin belgesine dokunabilir; her iş süre ve bellek sınırıyla çalışır.
 use super::*;
 use ates::{Args, Dead, Graph, Halt, Native, Vm, V};
+use crate::net::Flow;
 use std::rc::Weak;
 
 #[path = "boa.rs"]
@@ -12,7 +13,7 @@ mod boa;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = include_str!("../assets/fire.js");
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -51,6 +52,10 @@ pub enum Job {
     Frame,
     /// decodeAudioData bitti: ses parçası (numara, kanal, uzunluk, hız)
     Heard(u32, Option<Vec<V>>),
+    /// Akan yanıtın bir parçası
+    Flow(u32, Flow),
+    /// Oynatıcının durumu değişti
+    Film(Id),
     /// Ses kaynağının çalması bitti
     Hushed(u32),
     Win(&'static str),
@@ -146,7 +151,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| std::fs::read_to_string(std::path::Path::new(&p).with_file_name("fire.js")).ok());
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -264,6 +269,16 @@ impl Js {
                 let t = page(|p| p.born.elapsed().as_secs_f64() * 1000.0).map_err(|_| Dead)?;
                 self.gate([s("frame"), V::Num(t)])?;
                 me.borrow_mut().flush();
+            }
+            Job::Film(i) => { self.gate([s("film"), V::Num(i as f64)])?; }
+            Job::Flow(i, f) => {
+                let (k, v) = match f {
+                    Flow::Head(st, url, h) => ("head", V::List(vec![V::Num(st as f64), s(&url), s(&h.iter().filter(|h| !h.0.starts_with("set-cookie")).map(|h| format!("{}: {}\n", h.0, h.1)).collect::<String>())])),
+                    Flow::Data(d) => ("data", V::Bytes(d)),
+                    Flow::End(None) => ("end", V::Null),
+                    Flow::End(Some(e)) => ("fail", V::Str(e)),
+                };
+                self.gate([s("flow"), i.into(), s(k), v])?;
             }
             Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
             Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
@@ -459,11 +474,22 @@ const NATIVE: &[(&str, Native)] = &[
     ("scrollTo", |a| { let y = num(a, 0).max(0.0) as f32; page(|p| if (p.y - y).abs() > 0.5 { p.y = y; (p.out)(Ev::Scroll(y + 8.0)) })?; ok!(true) }),
     ("media", |a| { let q = text(a, 0)?; ok!(page(|p| css::media(&q, p.media()))?) }),
     ("supports", |a| ok!(css::supports(&text(a, 0)?))),
-    ("agent", |_| Ok(s(net::UA))),
+    ("agent", |_| Ok(s(&page(|p| net::agent(&p.addr))?))),
     ("now", |_| ok!(page(|p| (p.born.elapsed().as_secs_f64() * 10_000.0).round() / 10.0)?)),
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
+    ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
+    ("cut", |a| { let i = num(a, 0) as u32; page(|p| if let Some(h) = p.flows.remove(&i) { h.abort() })?; ok!(true) }),
+    ("film", |a| { let (op, n) = (text(a, 0)?, id(a, 1)); page(|p| p.film(&op, n, a))? }),
+    ("encode", |a| Ok(V::Bytes(text(a, 0)?.into_bytes()))),
+    ("decode", |a| {
+        let (l, b, strict) = (text(a, 0)?, a.bytes(1).unwrap_or_default(), yes(a, 2));
+        if l == "utf-8" { return Ok(match String::from_utf8(b) { Ok(t) => V::Str(t), Err(_) if strict => V::Null, Err(e) => V::Str(String::from_utf8_lossy(e.as_bytes()).into_owned()) }) }
+        let (t, bad) = encoding_rs::Encoding::for_label(l.as_bytes()).unwrap_or(encoding_rs::UTF_8).decode_without_bom_handling(&b);
+        Ok(if bad && strict { V::Null } else { V::Str(t.into_owned()) })
+    }),
+    ("charset", |a| { let l = text(a, 0)?; Ok(opt(encoding_rs::Encoding::for_label(l.as_bytes()).map(|e| e.name().to_ascii_lowercase()))) }),
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
     ("seed", |a| { let k = yes(a, 0); let l: Vec<(String, String)> = page(|p| p.shelf(k, |m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),

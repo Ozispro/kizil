@@ -38,6 +38,10 @@ wuff = "0.2"
 # +Fire sayfalarının sesi
 web-audio-api = "1.8"
 cpal = "0.18"
+# +Fire sayfalarının videosu: H.264 (kaynağından derlenir) ve AAC
+openh264 = { version = "0.9.10", default-features = false, features = ["source"] }
+symphonia-core = "0.6.1"
+symphonia-codec-aac = "0.6.1"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 wry = { version = "0.58", features = ["devtools"] }

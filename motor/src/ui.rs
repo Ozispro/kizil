@@ -1288,6 +1288,13 @@ impl App {
                     return self.redraw();
                 }
             }
+            Ev::Film(k) => {
+                // Videonun yeni karesi: yalnızca videonun yeri çizilir
+                let Some(s) = self.tabs[i].scene.clone().filter(|_| self.seen(i)) else { return };
+                let Some(f) = s.pics.films.get(&k) else { return };
+                let now = paint::Pics { films: [(k, f.clone())].into(), ..Default::default() };
+                match paint::changed((&s.list, &paint::Pics::default()), (&s.list, &now)) { Some(l) => { let l = self.placed(i, l); self.hurt.extend(l); return self.redraw() } None => {} }
+            }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),
             Ev::Error(u, m) => {
                 self.tabs[i].load = 1.0;
@@ -2906,6 +2913,21 @@ impl App {
     }
 }
 
+/// Deneme: DOKUN=1 iken fare parmak gibi davranır
+#[cfg(feature = "cek")]
+fn finger(e: WindowEvent) -> Option<WindowEvent> {
+    use std::sync::Mutex;
+    static AT: Mutex<(f64, f64, bool)> = Mutex::new((0.0, 0.0, false));
+    if std::env::var_os("DOKUN").is_none() { return Some(e) }
+    let mut a = AT.lock().ok()?;
+    let touch = |phase, a: &(f64, f64, bool), device_id| Some(WindowEvent::Touch(Touch { device_id, phase, location: winit::dpi::PhysicalPosition::new(a.0, a.1), force: None, id: 7 }));
+    match e {
+        WindowEvent::CursorMoved { position, device_id } => { (a.0, a.1) = (position.x, position.y); if a.2 { touch(TouchPhase::Moved, &a, device_id) } else { None } }
+        WindowEvent::MouseInput { state, device_id, .. } => { a.2 = state == ElementState::Pressed; touch(if a.2 { TouchPhase::Started } else { TouchPhase::Ended }, &a, device_id) }
+        WindowEvent::CursorEntered { .. } | WindowEvent::CursorLeft { .. } => None,
+        e => Some(e),
+    }
+}
 /// Deneme derlemesinde çizim sürelerini yazar
 fn clock(_at: Instant, _what: &str) {
     #[cfg(feature = "cek")]
@@ -3103,6 +3125,8 @@ impl ApplicationHandler<Msg> for App {
         }
     }
     fn window_event(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
+        #[cfg(feature = "cek")]
+        let Some(e) = finger(e) else { return };
         // Animasyon tıklama ya da tuşla geçilir
         if self.intro.is_some() && matches!(&e, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::Touch(Touch { phase: TouchPhase::Started, .. }) | WindowEvent::KeyboardInput { is_synthetic: false, .. }) {
             self.intro = None;
