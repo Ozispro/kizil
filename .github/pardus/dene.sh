@@ -77,8 +77,9 @@ U=$(id -u okul); mkdir -p /run/user/$U; chown okul /run/user/$U; chmod 700 /run/
 BUS=
 as() { sudo -u okul env DISPLAY=:7 HOME=/home/okul XDG_RUNTIME_DIR=/run/user/$U LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS="$BUS" "$@"; }
 as dbus-daemon --session --fork --print-address=1 >/tmp/bus </dev/null; BUS=$(head -1 /tmp/bus)
+# norewinds: onsuz boş hoparlör sesi gerçek hızında tüketmiyor, video da yavaşlıyor
 as pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1; sleep 1
-as pactl load-module module-null-sink sink_name=k >/dev/null; as pactl set-default-sink k
+as pactl load-module module-null-sink sink_name=k norewinds=1 >/dev/null; as pactl set-default-sink k
 as openbox >/dev/null 2>&1 &
 sleep 1
 
