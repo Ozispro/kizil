@@ -71,6 +71,7 @@ ab_glyph_rasterizer 0.1.10  |  Apache-2.0  |  https://github.com/alexheretic/ab-
 adler2 2.0.1  |  0BSD OR MIT OR Apache-2.0  |  https://github.com/oyvindln/adler2
 ahash 0.8.17  |  MIT OR Apache-2.0  |  https://github.com/tkaitchuck/ahash
 aligned-vec 0.6.4  |  MIT  |  https://github.com/sarah-ek/aligned-vec/
+alloc-no-stdlib 3.0.0  |  BSD-3-Clause  |  https://github.com/dropbox/rust-alloc-no-stdlib
 alloc-no-stdlib 2.0.4  |  BSD-3-Clause  |  https://github.com/dropbox/rust-alloc-no-stdlib
 alloc-stdlib 0.2.4  |  BSD-3-Clause  |  https://github.com/dropbox/rust-alloc-no-stdlib
 allocator-api2 0.2.22  |  MIT OR Apache-2.0  |  https://github.com/zakarumych/allocator-api2
@@ -94,6 +95,7 @@ boa_interner 0.22.0  |  Unlicense OR MIT  |  https://github.com/boa-dev/boa
 boa_macros 0.22.0  |  Unlicense OR MIT  |  https://github.com/boa-dev/boa
 boa_parser 0.22.0  |  Unlicense OR MIT  |  https://github.com/boa-dev/boa
 boa_string 0.22.0  |  Unlicense OR MIT  |  https://github.com/boa-dev/boa
+brotli-decompressor 6.4.2  |  BSD-3-Clause/MIT  |  https://github.com/dropbox/rust-brotli-decompressor
 brotli-decompressor 5.0.3  |  BSD-3-Clause/MIT  |  https://github.com/dropbox/rust-brotli-decompressor
 bytemuck 1.25.2  |  Zlib OR Apache-2.0 OR MIT  |  https://github.com/Lokathor/bytemuck
 bytemuck_derive 1.12.1  |  Zlib OR Apache-2.0 OR MIT  |  https://github.com/Lokathor/bytemuck
@@ -417,6 +419,7 @@ winnow 1.0.5  |  MIT  |  https://github.com/winnow-rs/winnow
 write16 1.0.0  |  Apache-2.0 OR MIT  |  https://github.com/hsivonen/write16
 writeable 0.6.4  |  Unicode-3.0  |  https://github.com/unicode-org/icu4x
 wry 0.58.2  |  Apache-2.0 OR MIT  |  https://github.com/tauri-apps/wry
+wuff 0.2.10  |  MIT  |  https://github.com/nicoburns/wuff
 x11 2.21.0  |  MIT  |  https://github.com/AltF02/x11-rs.git
 x11-dl 2.21.0  |  MIT  |  https://github.com/AltF02/x11-rs.git
 x11rb 0.13.2  |  MIT OR Apache-2.0  |  https://github.com/psychon/x11rb
@@ -1129,7 +1132,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-alloc-no-stdlib 2.0.4, alloc-stdlib 0.2.4, brotli-decompressor 5.0.3
+alloc-no-stdlib 2.0.4, alloc-no-stdlib 3.0.0, alloc-stdlib 0.2.4, brotli-decompressor 5.0.3, brotli-decompressor 6.4.2
 ------------------------------------------------------------------------------
 Copyright (c) 2016 Dropbox, Inc.
 All rights reserved.
@@ -11944,3 +11947,29 @@ freely, subject to the following restrictions:
 2. Altered source versions must be plainly marked as such, and must not be
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
+
+------------------------------------------------------------------------------
+wuff 0.2.10
+------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) Nico Burns and the wuff contributors
+Copyright (c) 2013-2017 by the WOFF2 Authors (Google woff2)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -56,7 +56,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     let enc = |u: &str| url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>();
     let sites: String = s.v["sites"].as_object().into_iter().flatten().take(400).map(|(h, k)| format!("<div class=\"row\"><a class=\"t\">{}</a><small>{}</small><a class=\"x\" href=\"kizil:motor-sil?u={}\">Unut</a></div>", e(h), if k == "web" { web::NAME } else { web::OWN }, enc(h))).collect();
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
-<h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte basit sayfalar KızılFire ile, ağır siteler {} ile aynı sekmede açılır</p></div><select name=\"engine\">{}</select></div>{}
+<h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {VERSION}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
@@ -76,12 +76,12 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
         chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler kaydedilmez"),
         web::NAME,
-        if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesine basınca ya da bir site KızılFire'a ağır gelince burada görünür.</p>".to_string() } else { sites }))
+        if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesiyle seçtiğin siteler burada görünür.</p>".to_string() } else { sites }))
 }
 
 pub fn about() -> String {
     shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span>
-<p>Kızıl'ın iki motoru var. Basit sayfaları kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. YouTube, sohbet uygulamaları, alışveriş ve banka gibi ağır siteler aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
 <h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır.</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; KızılFire'ın çerezleri diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
 <h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi; ayrı bir korumalı alanı (sandbox) yok. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>

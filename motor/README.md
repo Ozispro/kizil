@@ -1,13 +1,13 @@
 # Kızıl 0.4: iki motor, tek pencere
 
-Basit sayfaları kendi motorumuz **KızılFire** açar: HTML ve CSS okuyucusu, belge, yerleşim, çizim, ağ katmanı ve pencere Rust ile sıfırdan yazıldı. Ağır siteler aynı sekmede işletim sisteminin motoruyla açılır (Windows'ta Chromium tabanlı WebView2, macOS ve Linux'ta WebKit). Tek dosyadır, kurulum istemez.
+Siteleri önce kendi motorumuz **KızılFire** açar: HTML ve CSS okuyucusu, belge, yerleşim, çizim, ağ katmanı ve pencere Rust ile sıfırdan yazıldı. Onun açamadığı siteler aynı sekmede işletim sisteminin motoruyla açılır (Windows'ta Chromium tabanlı WebView2, macOS ve Linux'ta WebKit). Tek dosyadır, kurulum istemez.
 
 Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`), yazı tipi okuma (`fontdb`, `ab_glyph`), resim açma (`image`, `resvg`), şifreleme (`rustls`), pencere açma (`winit`, `softbuffer`) ve sistem motorunun penceresi (`wry`).
 
 ## Hangi site hangi motorla açılır?
 
-- **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, basit JavaScript kullanan siteler.
-- **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri; giriş sayfaları; KızılFire'a ağır gelen her sayfa.
+- **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, paket ve kod siteleri, modern JavaScript kullanan siteler. Listede olmayan her site önce burada denenir.
+- **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) ve son çare olarak KızılFire'da açılamayan sayfa: WebGL, robot denetimi, boş kalan sayfa. Giriş sayfasında öteki motor yalnızca önerilir.
 
 Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir.
 
@@ -15,12 +15,12 @@ Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalı�
 
 | Çalışır | Çalışmaz |
 |---|---|
-| Flex, grid, tablo, float, renk geçişi, gölge, SVG, tek renkli simgeler | Web yazı tipleri, animasyonlu CSS |
-| JavaScript: jQuery, React, Vue, Alpine ve Bootstrap denendi | Modüller (`type=module`), canvas, WebGL, iframe |
+| Flex, grid, tablo, float, renk geçişi, gölge, SVG, web yazı tipleri, yapışkan başlık, sayfa içi kaydırma | Animasyonlu CSS, `:hover` |
+| JavaScript: jQuery, React, Vue, Alpine ve Bootstrap denendi; modüller, gölge ağacı, Canvas 2D | WebGL, WebSocket, worker, sayfanın içinde iframe |
 | Formlar, girişler, `fetch`, `localStorage`, `history` | Video, ses, dosya yükleme |
 | Sekmeler, yer imleri, geçmiş, sayfada bulma, indirme | Uzantılar |
 
-Çalışmayan bir şey gerekince site sistem motoruna geçer.
+Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi tek bir parça eksikse sayfa kalır, o parça istenince öteki motor önerilir ya da açılır.
 
 ## Güvenlik
 
