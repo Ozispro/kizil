@@ -1219,6 +1219,25 @@ mod tests {
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
         assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
     }
+    /// Hız için eklenen süzgeç ve sıra önbelleği sonucu değiştirmemeli
+    #[test]
+    fn fast_path_matches() {
+        let d = crate::html::parse("<DIV id=Ana class='x y'><section><ul><li>a<li class=k>b<li>c</ul></section></div><p class=x>z</p><ul><li>d</ul>", false);
+        for s in ["div li", "DIV > section li", "#Ana .k", "#ana .k", ".x.y ul li:nth-child(2)", ".X li", "section ~ p li", "p ~ ul li", "div + p + ul > li", "p + ul li:last-child", "li:nth-last-of-type(1)", "li + li", ":is(div, p) > ul li", "body p.x"] {
+            let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
+            let slow: Vec<bool> = (0..d.nodes.len()).map(|n| d.is_elem(n) && l[0].matches(&d, n)).collect();
+            let _steady = Steady::new();
+            let needs = l[0].needs();
+            let fast: Vec<bool> = (0..d.nodes.len()).map(|n| d.is_elem(n) && l[0].matches_under(&d, n, &Bloom::above(&d, n), &needs)).collect();
+            assert_eq!(slow, fast, "{s}");
+        }
+    }
+    #[test]
+    fn color_names() {
+        for (s, c) in [("red", Some(Rgba(255, 0, 0, 255))), (" RebeccaPurple ", Some(Rgba(102, 51, 153, 255))), ("graytext", Some(Rgba(128, 128, 128, 255))), ("transparent", Some(CLEAR)), ("1px", None), ("solid", None), ("", None)] {
+            assert_eq!(color(s), c, "{s}");
+        }
+    }
     #[test]
     fn select_forms_and_language() {
         let d = crate::html::parse("<html lang=tr-TR><body><p>a</p><p lang=en>b <i>c</i></p><p lang=trx>d</p><input required><input readonly><input type=checkbox><textarea></textarea><select required></select>", false);

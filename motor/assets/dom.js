@@ -192,7 +192,14 @@
     forEach(f, t) { this.l.forEach(f, t); } [Symbol.iterator]() { return this.l[Symbol.iterator](); } entries() { return this.l.entries(); } keys() { return this.l.keys(); } values() { return this.l.values(); }
   }
   const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
-  const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
+  const styleEntry = (m, cur) => { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } };
+  const parseStyle = (s) => {
+    const m = new Map();
+    if (!s) return m;
+    // Tırnak ve ayraç yoksa (çoğu satır içi stil) harf harf gezmeye gerek yok
+    if (!/["'()]/.test(s)) { for (const p of s.split(';')) styleEntry(m, p); return m; }
+    let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { styleEntry(m, cur); cur = ''; continue; } cur += c; } return m;
+  };
   const styleOf = (e) => {
     const rd = () => parseStyle(N.attr(e.$, 'style') || ''), wr = (m) => e.setAttribute('style', [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''));
     const api = {

@@ -960,8 +960,27 @@ impl Canvas {
             // Kutunun altı görünmez; bulanık zeminde (`under`) içi de boyanır
             let (i0, i1) = if s.under { (0, 0) } else { core(&r, 1.0, &[0.0; 4], y) };
             let (i0, i1) = (i0.clamp(x0, x1), i1.clamp(x0, x1));
-            let edge = if i0 < i1 { (x0..i0).chain(i1..x1) } else { (x0..x1).chain(0..0) };
-            for x in edge {
+            let mut edge = [(x0, x1), (0, 0)];
+            if i0 < i1 {
+                edge = [(x0, i0), (i1, x1)];
+            } else if !s.under && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]) {
+                // Köşelerden uzakta uzaklık yalnızca satıra bağlıdır: o aralık tek değerle boyanır
+                let fy = y as f32 + 0.5;
+                let cy = fy - q.y - q.h / 2.0;
+                let (r0, r1) = if cy < 0.0 { (rad[0], rad[1]) } else { (rad[3], rad[2]) };
+                let near = q.h / 2.0 - cy.abs();
+                let (l, r) = (q.x + near.max(r0), q.x + q.w - near.max(r1));
+                let (a, z) = ((l.max(0.0).ceil() as usize).clamp(x0, x1), (r.max(0.0).floor() as usize).clamp(x0, x1));
+                if a < z && l <= q.x + q.w / 2.0 && r >= q.x + q.w / 2.0 {
+                    let t = (0.5 - (-near) / (2.0 * b.max(0.5))).clamp(0.0, 1.0);
+                    let k = (t * t * (3.0 - 2.0 * t) * 255.0) as u32;
+                    for d in &mut self.px[y * self.w + a..y * self.w + z] {
+                        mix(d, s.color, k);
+                    }
+                    edge = [(x0, a), (z, x1)];
+                }
+            }
+            for x in edge.into_iter().flat_map(|(a, z)| a..z) {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let soft = |d: f32| { let t = (0.5 - d / (2.0 * b.max(0.5))).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
                 let a = if s.under && rad[0] < q.w.min(q.h) * 0.3 {
