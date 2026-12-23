@@ -25,6 +25,8 @@ mod web;
 pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 });
 
 pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
+/// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
+pub const ENGINE: &str = "2.3.3";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
