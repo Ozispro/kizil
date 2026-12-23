@@ -9,6 +9,7 @@ mod canvas;
 mod css;
 mod dom;
 mod html;
+mod import;
 mod intro;
 mod layout;
 mod net;
@@ -19,6 +20,7 @@ mod store;
 mod style;
 mod text;
 mod ui;
+mod vault;
 mod update;
 mod web;
 

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Programın kendi sayfaları (başlangıç, yer imleri, geçmiş, ayarlar…). Hepsi kendi motorumuzla çizilir.
-use crate::{page::html_escape as e, store::Store, web, VERSION};
+use crate::{import::Profile, page::html_escape as e, store::Store, web, VERSION};
+use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 pub const LOGO: &str = include_str!("../assets/logo.svg");
 
 const CSS: &str = "*{box-sizing:border-box}html{background:#0d0d12;color:#ececf2;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5}body{margin:0;min-height:100vh}
 a{color:#ff6b84;text-decoration:none}h1{font-size:26px;font-weight:600;margin:0 0 6px}h2{font-size:16px;margin:26px 0 8px;font-weight:600}.wrap{max-width:860px;margin:0 auto;padding:34px 24px 60px}p{margin:6px 0;color:#a9a9b8}
 .row{display:flex;gap:12px;align-items:center;padding:9px 14px;border-radius:9px;background:#17171f;margin:6px 0;border:1px solid #22222d}.row a.t{flex:1;color:#ececf2;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.row small{color:#77778a;max-width:260px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.x{color:#77778a}input[type=text],select{background:#1b1b25;color:#ececf2;border:1px solid #32323f;border-radius:9px;padding:9px 12px;font-size:15px;font-family:'Segoe UI',system-ui,sans-serif}
+.x{color:#77778a}input[type=text],input[type=password],select{background:#1b1b25;color:#ececf2;border:1px solid #32323f;border-radius:9px;padding:9px 12px;font-size:15px;font-family:'Segoe UI',system-ui,sans-serif}
 button,.btn{background:#ff3355;color:white;border:0;border-radius:9px;padding:9px 18px;font-size:15px;font-family:'Segoe UI',system-ui,sans-serif;display:inline-block}.btn.g{background:#262632;color:#ececf2}
 label{color:#ececf2}.set{display:flex;align-items:center;gap:14px;padding:12px 16px;background:#17171f;border:1px solid #22222d;border-radius:11px;margin:8px 0}.set div{flex:1}.set p{margin:0;font-size:13px}.set select{width:250px}.set input[type=checkbox]{width:18px;height:18px;background:#1b1b25;border:1px solid #55556a}
 .tag{display:inline-block;background:#2a1119;color:#ff6b84;border-radius:20px;padding:2px 11px;font-size:13px}";
@@ -34,8 +35,53 @@ form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;bord
 .g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
-<div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span></div><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form><div class=\"g\">{tiles}</div>
-<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
+<div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span></div><div style=\"padding:0 24px\"><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form></div><div class=\"g\">{tiles}</div>
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
+}
+
+fn enc(u: &str) -> String {
+    url::form_urlencoded::byte_serialize(u.as_bytes()).collect()
+}
+
+/// Gizli sekmenin başlangıç sayfası
+pub fn quiet() -> String {
+    shell("Gizli sekme", &format!("<style>html{{background:#0d0d12 linear-gradient(180deg,#1d1436 0,#0d0d12 420px) no-repeat}}form{{display:flex;margin:24px 0 30px;background:#1a1a24;border:1px solid #3d3360;border-radius:26px;padding:5px 5px 5px 8px}}form input{{flex:1;min-width:0;background:none!important;border:0!important}}form button{{border-radius:22px;background:#8b5cf6}}li{{margin:6px 0;color:#c4c4d0}}</style>
+<div class=\"wrap\" style=\"max-width:680px;padding-top:70px\"><h1>Gizli sekme</h1><p>Burada açtığın siteler geçmişe yazılmaz ve program kapanınca geri gelmez.</p>
+<form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form>
+<h2>Ne silinir?</h2><ul><li>Çerezler ve açtığın oturumlar, son gizli sekme kapanınca silinir. Öteki sekmelerdeki oturumların burada görünmez.</li></ul>
+<h2>Ne kalır?</h2><ul><li>İndirdiğin dosyalar ve eklediğin yer imleri kalır.</li><li>Gizli sekme seni internette görünmez yapmaz: girdiğin siteler, okulun ya da internet sağlayıcın bağlantını yine görebilir.</li></ul></div>"))
+}
+
+/// Kayıtlı girişler. Şifrelerin kendisi sayfaya hiç yazılmaz.
+pub fn logins(names: &BTreeMap<String, Vec<String>>, fault: Option<&str>, files: &[PathBuf], done: Option<&Path>, sure: bool) -> String {
+    let rows: String = names.iter().flat_map(|(h, l)| l.iter().map(move |n| (h, n))).take(1000).map(|(h, n)| {
+        let q = format!("h={}&amp;n={}", enc(h), enc(n));
+        format!("<div class=\"row\"><a class=\"t\" href=\"https://{0}/\">{0}</a><small>{1}</small><a href=\"kizil:sifre-kopyala?{q}\">Şifreyi kopyala</a><a class=\"x\" href=\"kizil:sifre-sil?{q}\">Sil</a></div>", e(h), e(if n.is_empty() { "(kullanıcı adı yok)" } else { n }))
+    }).collect();
+    let show = |p: &Path| e(&p.to_string_lossy());
+    let found: String = files.iter().filter(|f| Some(f.as_path()) != done).map(|f| format!("<div class=\"row\"><a class=\"t\">{}</a><a href=\"kizil:sifre-csv?p={}\">Aktar</a></div>", show(f), enc(&f.to_string_lossy()))).collect();
+    let after = done.map_or(String::new(), |p| format!("<div class=\"set\"><div>Aktarılan dosyayı sil<p>{} içinde şifrelerin herkesin okuyabileceği biçimde duruyor.</p></div><a class=\"btn\" href=\"kizil:sifre-csv-sil\">Dosyayı sil</a></div>", show(p)));
+    let all = if let Some(t) = fault { format!("<p style=\"color:#ffaa3c\">{}</p>", e(t)) } else if rows.is_empty() { "<p>Henüz kayıtlı giriş yok.</p>".to_string() } else { format!("{rows}{}", if sure { "<div class=\"set\"><div>Bütün kayıtlı girişler silinsin mi?<p>Geri alınamaz</p></div><a class=\"btn\" href=\"kizil:sifreler-sil?evet=1\">Hepsini sil</a><a class=\"btn g\" href=\"kizil:sifreler\">Vazgeç</a></div>" } else { "<p><a class=\"x\" href=\"kizil:sifreler-sil\">Bütün kayıtlı girişleri sil</a></p>" }) };
+    shell("Kayıtlı şifreler", &format!("<style>.add{{display:flex;gap:10px;flex-wrap:wrap}}.add input{{flex:1;min-width:150px}}</style><div class=\"wrap\"><h1>Kayıtlı şifreler</h1><p>Bir sitenin girişi kayıtlıysa adres çubuğunda anahtar simgesi çıkar; basınca kutular doldurulur. Şifreler bu bilgisayarda şifreli durur.</p>{after}
+<h2>Kayıtlı girişler</h2>{all}
+<h2>Elle ekle</h2><form class=\"add\" action=\"kizil:sifre-ekle\"><input type=\"text\" name=\"site\" placeholder=\"Site (ornek.com)\"><input type=\"text\" name=\"n\" placeholder=\"Kullanıcı adı\"><input type=\"password\" name=\"p\" placeholder=\"Şifre\"><button>Kaydet</button></form>
+<h2>Başka tarayıcıdan aktar</h2><p>Eski tarayıcının şifre ayarlarında \"Şifreleri dışa aktar\" de ve CSV dosyasını İndirilenler, Belgeler ya da Masaüstü klasörüne kaydet. Sonra bu sayfayı yenile.</p>{found}
+<form class=\"add\" action=\"kizil:sifre-csv\"><input type=\"text\" name=\"p\" placeholder=\"Dosya başka yerdeyse tam yolunu yaz\"><button>Aktar</button></form></div>"))
+}
+
+/// Başka tarayıcıdan aktarma. `None`: hâlâ aranıyor
+pub fn import(l: Option<&[Profile]>) -> String {
+    let body = match l {
+        None => "<p>Bilgisayarındaki tarayıcılar aranıyor…</p>".to_string(),
+        Some([]) => "<p>Aktarılabilecek bir tarayıcı bulunamadı.</p><p><a class=\"btn g\" href=\"kizil:aktar-yenile\">Yeniden ara</a></p>".into(),
+        Some(l) => {
+            let o: String = l.iter().enumerate().map(|(i, p)| format!("<option value=\"{i}\">{}</option>", e(&p.name))).collect();
+            let c = |k: &str, t: &str, d: &str, on: bool| format!("<label class=\"set\"><div>{t}<p>{d}</p></div><input type=\"checkbox\" name=\"{k}\"{}></label>", if on { " checked" } else { "" });
+            format!("<form action=\"kizil:aktar-al\"><div class=\"set\"><div>Hangi tarayıcı?<p>O tarayıcıdaki hiçbir şey değişmez ya da silinmez</p></div><select name=\"i\">{o}</select></div>{}{}{}<p style=\"margin-top:20px\"><button>Aktar</button> &nbsp; <a class=\"btn g\" href=\"kizil:aktar-yenile\">Yeniden ara</a></p></form>",
+                c("marks", "Yer imleri", "Var olanlar yinelenmez", true), c("visits", "Geçmiş", "En yeni 1500 kayıt", true), c("tabs", "Açık sekmeler", "Tıklayana kadar yüklenmez. Firefox'ta desteklenmez", false))
+        }
+    };
+    shell("Başka tarayıcıdan aktar", &format!("<div class=\"wrap\"><h1>Başka tarayıcıdan aktar</h1>{body}<h2>Şifreler</h2><p>Tarayıcılar şifreleri kendileri kilitlediği için buradan alınamaz. <a href=\"kizil:sifreler\">Kayıtlı şifreler</a> sayfasında dosyayla aktarabilirsin.</p></div>"))
 }
 
 pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> String {
@@ -61,7 +107,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {VERSION}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
-<h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p>
+<h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p><p><a href=\"kizil:sifreler\">Kayıtlı şifreler</a> · <a href=\"kizil:aktar\">Başka tarayıcıdan aktar</a></p>
 <h2>Motoru seçilmiş siteler</h2>{}</div>",
         web::NAME,
         opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
@@ -89,7 +135,7 @@ pub fn about() -> String {
 }
 
 /// Yan yana sayfalar, gizli sekme, kayıtlı şifreler ve aktarma programda var mı? Yoksa kılavuzda da görünmezler.
-const FRESH: bool = false;
+const FRESH: bool = true;
 
 /// Kullanım kılavuzu. Metin `assets/kilavuz.html` içinde; sisteme göre değişen yerler burada doldurulur,
 /// `<!--yeni-->` arasındaki bölümler yalnızca `FRESH` ise gösterilir.

@@ -12,12 +12,16 @@ KızılFire artık çok daha fazla siteyi kendisi açıyor; Chromium ve WebKit s
 - **Öteki motor son çare:** Sayfada video ya da gömülü çerçeve olması artık motor değiştirmiyor. Site ancak KızılFire'da gerçekten açılamıyorsa öteki motora geçiyor; giriş sayfalarında yalnızca öneriliyor. YouTube, WhatsApp, Instagram, alışveriş ve banka gibi siteler hâlâ doğrudan öteki motorla açılır; GitHub, Stack Overflow, Ekşi Sözlük ve haber siteleri artık önce KızılFire'da denenir. 0.4.0'ın kendiliğinden kaydettiği motor seçimleri bir kez sıfırlanır; istediğin siteyi araç çubuğundaki düğmeyle yeniden seçebilirsin.
 - **Otomatik güncelleme:** Yeni sürüm çıkınca Kızıl üstte sorar: Windows'ta onaylarsan iner, doğrulanır ve kurulur; macOS ve Linux'ta indirme sayfası açılır. Yeni sürümün ilk açılışında kısa bir animasyon oynar.
 - **Kullanım kılavuzu:** Menüdeki Kılavuz, özelliklerin nasıl kullanıldığını ve klavye kısayollarını internetsiz de gösterir.
+- **Yan yana iki sayfa** (Ctrl+Shift+Y): tek pencerede iki site.
+- **Gizli sekmeler** (Ctrl+Shift+N): geçmişe yazılmaz, çerezleri kapanınca silinir.
+- **Kayıtlı şifreler:** şifreli saklama, CSV'den aktarma, tek tıkla doldurma. Başka tarayıcıdan yer imi, geçmiş ve açık sekme aktarma.
 - Adres çubuğunda ve aramada yazarken harfler yumuşak belirir, imleç kayar.
 - Kaydırınca üstte kalan başlıklar, sayaçlı listeler, geçiş renkli yazılar ve dosyadan gelen simgeler KızılFire'da görünür.
 
 **Düzeltilen**
 
 - Gizlenen reklamın yerindeki boşluk kalkar, yanlışlıkla tıklanmaz.
+- Bir sayfanın adres çubuğunda başka site göstermesi engellendi.
 - Satır aralığı, tablo, düğme ve arama kutusu yerleşimleri Chrome'a yaklaştı.
 - Bir siteyi bozan betik hataları: `addEventListener`, belge sıralaması, görünürlük ve boyut gözcüleri.
 

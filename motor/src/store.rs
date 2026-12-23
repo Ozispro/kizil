@@ -190,6 +190,16 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         self.save();
         on
     }
+    /// Başka tarayıcıdan gelenleri var olanların arkasına ekler; kaç yeni kayıt geldiğini döndürür
+    pub fn merge(&mut self, k: &str, l: Vec<(String, String)>, max: usize) -> usize {
+        let old = self.list(k);
+        let mut seen: std::collections::HashSet<&str> = old.iter().map(|x| x.0.as_str()).collect();
+        let new: Vec<Value> = l.iter().filter(|x| seen.insert(&x.0)).take(max.saturating_sub(old.len())).map(|(u, n)| json!([u, n])).collect();
+        if !self.v[k].is_array() { self.v[k] = json!([]) }
+        let n = new.len();
+        if let Some(a) = self.v[k].as_array_mut() { a.extend(new) }
+        n
+    }
     pub fn visit(&mut self, u: &str, name: &str) {
         if !self.on("history", true) || !u.starts_with("http") {
             return;

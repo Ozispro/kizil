@@ -555,7 +555,7 @@ impl Layouter<'_> {
                     "file" => control("Dosya seçilemez".into(), false),
                     "checkbox" | "radio" | "range" | "color" => control(String::new(), false),
                     "image" => image(self, &d.attr(n, "src").unwrap_or("").to_string()),
-                    "password" => control("•".repeat(v.unwrap_or_default().chars().count()), false),
+                    "password" if v.as_ref().is_some_and(|v| !v.is_empty()) => control("•".repeat(v.unwrap_or_default().chars().count()), false),
                     _ => match v.filter(|v| !v.is_empty()) {
                         Some(v) => control(v, false),
                         None => control(d.attr(n, "placeholder").unwrap_or("").into(), true),
