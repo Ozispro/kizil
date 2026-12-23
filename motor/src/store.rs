@@ -47,6 +47,7 @@ pub fn unused(dir: &std::path::Path, name: &str) -> PathBuf {
 /// Hata kaydı (`hata.txt`); 200 KB'ı geçince baştan başlar
 pub fn log(m: &str) {
     use std::io::Write;
+    if cfg!(feature = "cek") { eprintln!("{m}") }
     let p = data().join("hata.txt");
     let big = fs::metadata(&p).is_ok_and(|m| m.len() > 200_000);
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(!big).write(true).truncate(big).open(p) {

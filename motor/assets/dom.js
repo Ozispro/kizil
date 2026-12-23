@@ -1,18 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
 // Sayfa betiklerinin gördüğü tarayıcı nesneleri. Belgenin kendisi Rust tarafında durur; buradaki
 // nesneler yalnızca düğüm numarası taşır. N: Rust'ın sunduğu işlevler (yalnızca bu sayfanın belgesine dokunur).
-((N, G) => {
+// FIRE: dili V8 çalıştırıyor (+Fire); Boa için konmuş önlemler o zaman gerekmez.
+((N, G, FIRE) => {
   'use strict';
   // Boa `source` içinde zaten kaçışlı `/` imini ikinci kez kaçırıyor
-  { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
+  if (!FIRE) { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
   const custom = new Map(), roots = new Set(), W = new Map(), def = (o, k, get, set) => Object.defineProperty(o, k, { get, set: set || (() => {}), configurable: true, enumerable: true });
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
   const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || ''; N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e))); } catch {} };
 
   // Dev uzunluklar bütün programın belleğini tüketebilir; makul sınırın üstü hata verir
   const cap = (o, k, big) => { const f = o[k]; Object.defineProperty(o, k, { value: function (...a) { if (big(this, a) > 3e7) throw new RangeError('Çok uzun'); return Reflect.apply(f, this, a); }, writable: true, configurable: true }); };
-  cap(String.prototype, 'repeat', (t, a) => Math.max(+a[0] || 0, String(t).length * (+a[0] || 0) / 8)); for (const k of ['padStart', 'padEnd']) cap(String.prototype, k, (t, a) => +a[0] || 0);
-  for (const k of ['join', 'fill', 'concat', 'toString']) cap(Array.prototype, k, (t) => (t && +t.length) || 0); cap(Array, 'from', (t, a) => (a[0] && +a[0].length) || 0);
+  if (!FIRE) { cap(String.prototype, 'repeat', (t, a) => Math.max(+a[0] || 0, String(t).length * (+a[0] || 0) / 8)); for (const k of ['padStart', 'padEnd']) cap(String.prototype, k, (t, a) => +a[0] || 0);
+  for (const k of ['join', 'fill', 'concat', 'toString']) cap(Array.prototype, k, (t) => (t && +t.length) || 0); cap(Array, 'from', (t, a) => (a[0] && +a[0].length) || 0); }
 
   // ---- olaylar ----
   const L = new WeakMap();
@@ -576,7 +577,7 @@
   const navigator = { userAgent: N.agent(), appName: 'Netscape', appVersion: '5.0', appCodeName: 'Mozilla', product: 'Gecko', platform: 'Win32', vendor: '', language: 'tr-TR', languages: ['tr-TR', 'tr', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1', globalPrivacyControl: true, plugins: [], mimeTypes: [], webdriver: false, javaEnabled: () => false, sendBeacon: () => true, vibrate: () => false, clipboard: { writeText: (s) => { N.copyText(str(s)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('İzin yok', 'NotAllowedError')) }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) }, geolocation: { getCurrentPosition: (_, e) => e && e({ code: 1, message: 'İzin yok' }), watchPosition: () => 0, clearWatch() {} } };
   const CSS = { escape: (s) => String(s).replace(/[^\w\u0080-\uffff-]/g, '\\$&').replace(/^(-?)(\d)/, (_, a, d) => `${a}\\3${d} `), supports: (...a) => N.supports(a.length > 1 ? `(${a[0]}:${a[1]})` : a[0]) };
   const perf = { now: () => N.now(), timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], clearMarks() {}, clearMeasures() {}, timing: { navigationStart: Date.now() }, navigation: { type: 0 } };
-  const crypto = { getRandomValues(a) { const r = N.rand(a.byteLength), v = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < v.length; i++) v[i] = r[i]; return a; }, randomUUID() { const h = [...N.rand(16)]; h[6] = h[6] & 15 | 64; h[8] = h[8] & 63 | 128; const s = h.map((x) => x.toString(16).padStart(2, '0')).join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; } };
+  const crypto = { getRandomValues(a) { new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(N.rand(a.byteLength))); return a; }, randomUUID() { const h = [...new Uint8Array(N.rand(16))]; h[6] = h[6] & 15 | 64; h[8] = h[8] & 63 | 128; const s = h.map((x) => x.toString(16).padStart(2, '0')).join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; } };
   const Image = function (w, h) { const i = document.createElement('img'); if (w) i.width = w; if (h) i.height = h; return i; }; Image.prototype = HTMLImageElement.prototype;
   const Option = function (t = '', v, d, s) { const o = document.createElement('option'); o.textContent = t; if (v !== undefined) o.value = v; if (s) o.selected = true; return o; };
   class DOMParser { parseFromString(s, t) { return side(String(s), /xml/.test(t)); } }

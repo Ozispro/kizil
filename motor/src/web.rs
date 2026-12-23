@@ -370,6 +370,14 @@ pub fn heavy(u: &url::Url) -> bool {
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
+/// "+Fire": betiklerini V8'in çalıştırdığı siteler. V8 makine kodu ürettiği için çok hızlıdır; KızılFire'ın sayfaları ayrı
+/// süreçte olmadığından yalnızca güvenilen sitelerde ve şifreli bağlantıda kullanılır.
+pub fn fire(u: &url::Url) -> bool {
+    if cfg!(feature = "cek") && std::env::var_os("ATES").is_some() { return true }
+    let Some(h) = u.host_str().filter(|_| u.scheme() == "https" && u.port().is_none()) else { return false };
+    matches!(net::site(h).as_str(), "youtube.com" | "youtube-nocookie.com") || matches!(h, "youtube.googleapis.com" | "phet.colorado.edu")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
