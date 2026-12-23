@@ -4,6 +4,7 @@
 //! HTML, CSS, belge, yerleşim, çizim ve ağ katmanı Rust ile yazıldı; JavaScript dilini Boa yorumlar.
 #![forbid(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod ads;
 mod canvas;
 mod css;
 mod dom;

@@ -71,6 +71,8 @@ pub enum What {
     /// (istenen adres, yanıtın adresi ve içeriği, JSON mu)
     Module(String, Option<(String, String)>, bool),
     Fetch(u32, Result<Resp, String>),
+    /// Engelleyicinin durdurduğu resim
+    Ad(Arc<str>),
     Img(Arc<str>, Option<(Arc<Vec<u8>>, Natural)>),
     Pic((Arc<str>, u32, u32), Option<Vec<[u8; 4]>>),
     Icon(Vec<[u8; 4]>),
@@ -231,6 +233,8 @@ struct Page {
     sizes: HashMap<Arc<str>, Natural>,
     bytes: HashMap<Arc<str>, Arc<Vec<u8>>>,
     asked: HashSet<Arc<str>>,
+    /// Engelleyicinin durdurduğu resimler
+    ads: HashSet<Arc<str>>,
     busy: usize,
     total: usize,
     pics: Pics,
@@ -372,7 +376,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false }
+        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -603,6 +607,10 @@ impl Page {
                 };
                 if self.scripting { self.jobs.push_back(Job::Fetch(i, st, u, h, b)) }
             }
+            What::Ad(k) => {
+                self.ads.insert(k.clone());
+                self.got(What::Img(k, None));
+            }
             What::Img(k, d) => {
                 self.busy = self.busy.saturating_sub(1);
                 let n = match d {
@@ -680,6 +688,7 @@ impl Page {
         self.bytes = HashMap::new();
         self.pics = HashMap::new();
         self.asked = HashSet::new();
+        self.ads = HashSet::new();
         self.decoding = HashSet::new();
         self.values = HashMap::new();
         self.css = vec![];
@@ -907,7 +916,7 @@ impl Page {
         self.sizes.entry("".into()).or_insert(Natural { w: 0.0, h: 0.0 });
         let kept = self.tree.take().filter(|_| !self.stale);
         let (b, h, dark, env, mut want) = if let Some((b, h, dark, env)) = kept { (b, h, dark, env, vec![]) } else {
-            let mut l = Layouter { dom: &dom, css: &css, sh: &mut self.sh, env, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![] };
+            let mut l = Layouter { dom: &dom, css: &css, sh: &mut self.sh, env, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], ads: (!own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads }) };
             let mut b = l.tree();
             let env = l.env;
             let h = l.page(&mut b);
@@ -1056,7 +1065,10 @@ impl Page {
             } else if k.starts_with("data:") {
                 data_url(&k)
             } else if let Ok(url) = Url::parse(&k) {
-                n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await.ok().filter(|r| r.status == 200).map(|r| r.body)
+                match n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await {
+                    Err(e) if e == net::BLOCKED => return What::Ad(k),
+                    r => r.ok().filter(|r| r.status == 200).map(|r| r.body),
+                }
             } else {
                 None
             };
@@ -2339,6 +2351,38 @@ mod tests {
         // Kendiliğinden yönlendirme modeme istek gönderemez: sayfa olduğu yerde kalır
         assert!(open("<meta http-equiv=refresh content='0;url=http://192.168.1.1/kapat'><p>x", 500.0).0.is_some());
         assert!(s.list.items.iter().all(|i| !matches!(i, It::Img(_, k, ..) if k.contains("file") || k.contains("kizil"))));
+    }
+
+    /// Reklam gidince tıklanabilir boş yer kalmaz; gerçek bağlantılar kalır
+    #[test]
+    fn ads_leave_nothing_clickable() {
+        let html = "<style>a{display:block;height:250px}#w{height:282px}</style><p>üst</p>
+            <div id=w><div><a rel='sponsored nofollow' href=https://magaza.test/><span><img src='data:,' alt='Kampanya'></span><span>Reklam</span></a></div></div>
+            <div><a href=https://magaza.test/2><img src=https://doubleclick.net/a.png alt=Fırsat></a></div>
+            <p>alt</p><a rel=sponsored href=https://magaza.test/3>ortaklık bağlantısı</a><a href=/reklam>Reklam</a><a href=/logo><img src='data:,' alt=Logo></a>";
+        let run = |on: bool| {
+            let c = ctx().0;
+            c.net.adblock.store(on, Relaxed);
+            *c.net.block.write().unwrap() = net::Block::load();
+            let (tx, rx) = channel();
+            let p = start(c, false, move |e| drop(tx.send(e)));
+            p.send(Cmd::Size(900.0, 3000.0, 1.0)).unwrap();
+            p.send(Cmd::Net(0, What::Page(Ok(Resp { url: Url::parse("https://deneme.test/").unwrap(), status: 200, head: HashMap::from([("content-type".into(), "text/html; charset=utf-8".into())]), body: html.as_bytes().to_vec(), file: None }), Url::parse("https://deneme.test/").unwrap()))).unwrap();
+            let mut last = None;
+            while let Ok(e) = rx.recv_timeout(Duration::from_secs(2)) {
+                if let Ev::Scene(s) = e { last = Some(s) }
+            }
+            let s = last.unwrap();
+            let mut l: Vec<String> = s.list.hits.iter().filter_map(|h| s.links.get(&h.1).cloned()).collect();
+            l.sort();
+            l.dedup();
+            (l, at(&s, "alt").1 - at(&s, "üst").1)
+        };
+        let (l, gap) = run(true);
+        assert_eq!(l, ["https://deneme.test/logo", "https://deneme.test/reklam", "https://magaza.test/3"]);
+        assert!(gap < 100.0, "boşluk kaldı: {gap}");
+        // Engelleyici kapalıyken sayfaya dokunulmaz
+        assert!(run(false).0.iter().any(|l| l == "https://magaza.test/"));
     }
 
     #[test]

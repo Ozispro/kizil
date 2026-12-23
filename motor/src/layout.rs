@@ -116,6 +116,8 @@ pub struct Layouter<'a> {
     pub work: u32,
     pub tr: bool,
     pub wanted: Vec<Arc<str>>,
+    /// Reklam engelleyici açıksa
+    pub ads: Option<crate::ads::Ads<'a>>,
     /// İnmiş simge dosyaları
     pub sprites: &'a HashMap<Arc<str>, Arc<Dom>>,
     /// CSS sayaçları ve kapsam bitince dönecek eski değerleri
@@ -142,6 +144,15 @@ impl Floats {
     fn next(&self, y: f32) -> Option<f32> {
         self.0.iter().map(|f| f.4).filter(|b| *b > y + 0.01).min_by(f32::total_cmp)
     }
+}
+
+/// Resmin yükleneceği adres
+fn img_src(d: &Dom, n: Id) -> Option<String> {
+    // Tembel yüklenen resimler gerçek adresi başka öznitelikte taşır
+    d.attr(n, "src").filter(|s| !s.trim().is_empty() && !(s.starts_with("data:") && s.len() < 200)).or_else(|| ["data-src", "data-original", "data-lazy-src"].iter().find_map(|a| d.attr(n, a))).map(String::from).or_else(|| {
+        let set = d.attr(n, "srcset").or_else(|| d.attr(n, "data-srcset")).map(String::from).or_else(|| d.elem_kids(d.nodes[n].parent?).filter(|k| d.tag(*k) == "source").find_map(|k| d.attr(k, "srcset").map(String::from)))?;
+        crate::css::commas(&set).first().and_then(|x| x.split_whitespace().next()).map(String::from)
+    }).or_else(|| d.attr(n, "src").map(String::from))
 }
 
 fn join(a: f32, b: f32) -> f32 {
@@ -254,6 +265,9 @@ impl Layouter<'_> {
                     }
                     let (mut st, b, a) = self.css.style(self.dom, k, s);
                     if st.display == Display::None {
+                        continue;
+                    }
+                    if self.ads.as_ref().is_some_and(|a| a.gone(self.dom, k, &|i| img_src(self.dom, i).map(|s| (self.key)(&s)))) {
                         continue;
                     }
                     self.count(&st);
@@ -482,11 +496,7 @@ impl Layouter<'_> {
         };
         Some(match tag {
             "img" => {
-                // Tembel yüklenen resimler gerçek adresi başka öznitelikte taşır
-                let src = d.attr(n, "src").filter(|s| !s.trim().is_empty() && !(s.starts_with("data:") && s.len() < 200)).or_else(|| ["data-src", "data-original", "data-lazy-src"].iter().find_map(|a| d.attr(n, a))).map(String::from).or_else(|| {
-                    let set = d.attr(n, "srcset").or_else(|| d.attr(n, "data-srcset")).map(String::from).or_else(|| d.elem_kids(d.nodes[n].parent?).filter(|k| d.tag(*k) == "source").find_map(|k| d.attr(k, "srcset").map(String::from)))?;
-                    crate::css::commas(&set).first().and_then(|x| x.split_whitespace().next()).map(String::from)
-                }).or_else(|| d.attr(n, "src").map(String::from))?;
+                let src = img_src(d, n)?;
                 let mut b = image(self, &src);
                 b.label = d.attr(n, "alt").map(|a| (a.to_string(), true));
                 b
