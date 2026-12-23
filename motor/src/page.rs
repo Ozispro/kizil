@@ -2616,6 +2616,7 @@ mod tests {
                 Ev::Moved(u, n) => other.push(format!("adres {u} {n}")),
                 Ev::Title(t) => other.push(format!("başlık {t}")),
                 Ev::Say(t) => other.push(format!("ileti {t}")),
+                Ev::Keep { name, data } => other.push(format!("dosya {name} {data:?}")),
                 Ev::Crash => { other.push("ÇÖKTÜ".into()); break }
                 _ => {}
             }
@@ -2646,6 +2647,24 @@ mod tests {
         let now = Instant::now();
         let (_, l) = play("https://phet.colorado.edu/sims/html/deneme/latest/deneme_tr.html", &[], "<p>.</p><script>null.x</script>", &[], "gerek", 20);
         assert!(l.contains(&"gerek Simülasyon açılamadı".to_string()) && now.elapsed().as_secs() < 14, "{l:?}");
+    }
+
+    /// Kopyalanan belge parçasının çocukları üstlerini bilir: lit-html sayfaya koyacağı öğeleri böyle bulur
+    #[test]
+    fn copied_fragments() {
+        let html = "<p id=o></p><template id=t><b>x<!--m--></b><i></i></template><script>const f=document.importNode(t.content,true),g=t.content.cloneNode(true),w=document.createTreeWalker(f,129);let n,c=0;while(n=w.nextNode())c+=n.parentNode?1:0;\
+            o.textContent=['A',f.firstChild.parentNode===f,f.lastChild.previousSibling===f.firstChild,g.firstChild.parentNode===g,c,f.firstChild.getRootNode()===f].join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "A", 10); assert!(t.contains("A true true true 3 true"), "{u}: {t} {l:?}") }
+    }
+
+    /// Sayfanın kendi hazırladığı dosya (ekran görüntüsü gibi) yalnızca kullanıcının dokunuşuyla indirilir
+    #[test]
+    fn made_files() {
+        let html = "<p id=o>bas</p><script>const k=(n,u)=>{const a=document.createElement('a');a.download=n;a.href=u;a.click()};k('olmaz.txt',URL.createObjectURL(new Blob(['yok'])));\
+            const c=document.createElement('canvas');c.width=c.height=2;c.getContext('2d').fillRect(0,0,2,2);o.onclick=()=>{k('bir.bin',URL.createObjectURL(new Blob([new Uint8Array([0,255,128,10])])));c.toBlob(b=>k('iki.png',URL.createObjectURL(b)));k('../üç.txt','data:text/plain;base64,w6c=')}</script>";
+        let (_, l) = play("https://phet.colorado.edu/deneme", &[], html, &["bas"], "", 4);
+        let l: Vec<&String> = l.iter().filter(|x| x.starts_with("dosya")).collect();
+        assert!(l.len() == 3 && l.contains(&&"dosya bir.bin [0, 255, 128, 10]".to_string()) && l.iter().any(|x| x.starts_with("dosya iki.png [137, 80, 78, 71, 13, 10, 26, 10")) && l.iter().any(|x| x.ends_with("[195, 167]") && !x.contains("..")), "{l:?}");
     }
 
     /// Ham girdi: sürükleme, tıklama, tekerlek, klavye ve parmak; canlı SVG'nin yalnızca değişen yeri yenilenir

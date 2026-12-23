@@ -889,7 +889,7 @@ pub mod tests {
     use std::sync::mpsc::{channel, Receiver};
     /// 160x120, saniyede 25 kare, 2 saniye: B kareli H.264 ve AAC; sol yarıda parlaklık kare sırasıyla artar
     pub const CLIP: &[u8] = include_bytes!("../assets/deneme/film.mp4");
-    fn film() -> (Film, Receiver<bool>) { let (tx, rx) = channel(); let tx = Mutex::new(tx); (Film::new(move |n| drop(tx.lock().unwrap().send(matches!(n, Note::Frame)))), rx) }
+    fn film() -> (Film, Receiver<bool>) { let (tx, rx) = channel(); let tx = Mutex::new(tx); (Film::new(move |n| { let _ = tx.lock().unwrap().send(matches!(n, Note::Frame)); }), rx) }
     fn until(f: &Film, ok: impl Fn(&Look) -> bool) -> Look {
         let t = Instant::now();
         loop { let l = f.look(); if ok(&l) { return l } assert!(t.elapsed() < Duration::from_secs(8), "beklenen olmadı: {l:?}"); std::thread::sleep(Duration::from_millis(4)) }
