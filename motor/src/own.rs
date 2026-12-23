@@ -88,28 +88,37 @@ pub fn about() -> String {
 <h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME))
 }
 
-/// Kullanım kılavuzu. Metin `assets/kilavuz.html` içinde; sisteme göre değişen yerler burada doldurulur.
+/// Yan yana sayfalar, gizli sekme, kayıtlı şifreler ve aktarma programda var mı? Yoksa kılavuzda da görünmezler.
+const FRESH: bool = false;
+
+/// Kullanım kılavuzu. Metin `assets/kilavuz.html` içinde; sisteme göre değişen yerler burada doldurulur,
+/// `<!--yeni-->` arasındaki bölümler yalnızca `FRESH` ise gösterilir.
 pub fn guide() -> String {
+    guide_with(FRESH)
+}
+fn guide_with(fresh: bool) -> String {
     let mac = cfg!(target_os = "macos");
     let ctrl = if mac { "Cmd" } else { "Ctrl" };
-    // (tuşlar, iş, Mac'te de var mı)
+    enum Os { All, NotMac, Fresh }
     let keys: String = [
-        ("__CTRL__+L", "Adres çubuğuna geç", true),
-        ("__CTRL__+T", "Yeni sekme", true),
-        ("__CTRL__+W", "Sekmeyi kapat", true),
-        ("__CTRL__+Shift+T", "Kapatılan sekmeyi aç", true),
-        ("Ctrl+Tab", "Sonraki sekme (Shift ile önceki)", true),
-        ("__CTRL__+1", "Birinci sekme; 2'den 8'e kadar aynı biçimde, 9 son sekme", true),
-        ("Alt+Sol ok", "Geri", false),
-        ("Alt+Sağ ok", "İleri", false),
-        ("__CTRL__+R", "Sayfayı yenile", true),
-        ("__CTRL__+F", "Sayfada bul", true),
-        ("__CTRL__+D", "Yer imi ekle ya da sil", true),
-        ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", false),
-        ("Ctrl+H", "Geçmiş", false),
-        ("__CTRL__+J", "İndirilenler", true),
-        ("F11", "Tam ekran", false),
-    ].iter().filter(|k| k.2 || !mac).map(|(k, t, _)| format!("<tr><td class=\"s\">{}</td><td>{t}</td></tr>", k.split('+').map(|k| format!("<kbd>{k}</kbd>")).collect::<Vec<_>>().join(" + "))).collect();
+        ("__CTRL__+L", "Adres çubuğuna geç", Os::All),
+        ("__CTRL__+T", "Yeni sekme", Os::All),
+        ("__CTRL__+W", "Sekmeyi kapat", Os::All),
+        ("__CTRL__+Shift+T", "Kapatılan sekmeyi aç", Os::All),
+        ("__CTRL__+Shift+Y", "Yan yana iki sayfayı aç ya da kapat", Os::Fresh),
+        ("__CTRL__+Shift+N", "Yeni gizli sekme", Os::Fresh),
+        ("Ctrl+Tab", "Sonraki sekme (Shift ile önceki)", Os::All),
+        ("__CTRL__+1", "Birinci sekme; 2'den 8'e kadar aynı biçimde, 9 son sekme", Os::All),
+        ("Alt+Sol ok", "Geri", Os::NotMac),
+        ("Alt+Sağ ok", "İleri", Os::NotMac),
+        ("__CTRL__+R", "Sayfayı yenile", Os::All),
+        ("__CTRL__+F", "Sayfada bul", Os::All),
+        ("__CTRL__+D", "Yer imi ekle ya da sil", Os::All),
+        ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", Os::NotMac),
+        ("Ctrl+H", "Geçmiş", Os::NotMac),
+        ("__CTRL__+J", "İndirilenler", Os::All),
+        ("F11", "Tam ekran", Os::NotMac),
+    ].iter().filter(|k| match k.2 { Os::All => true, Os::NotMac => !mac, Os::Fresh => fresh }).map(|(k, t, _)| format!("<tr><td class=\"s\">{}</td><td>{t}</td></tr>", k.split('+').map(|k| format!("<kbd>{k}</kbd>")).collect::<Vec<_>>().join(" + "))).collect();
     let (ads, dns) = if cfg!(windows) {
         ("İki motorda da çalışır. Kapatıp açtıysan tam geçerli olması için Kızıl'ı yeniden başlat.", "İki motorda da geçerlidir.")
     } else if mac {
@@ -123,7 +132,10 @@ pub fn guide() -> String {
     } else {
         format!("<li><b>Kur:</b> {by_hand}</li>")
     };
-    shell("Kılavuz", &include_str!("../assets/kilavuz.html").replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns).replace("__GUNCELLEME__", &up))
+    let quiet = if mac { "<li><b>Mac'te:</b> WebKit ile açılan gizli sayfalarda şifreli DNS ve reklam listesi çalışmaz.</li>" } else if cfg!(target_os = "linux") { "<li><b>Linux'ta:</b> WebKit ile açılan gizli sekmeler oturumu birbiriyle paylaşmaz; her birinde ayrı giriş yapman gerekir.</li>" } else { "" };
+    let safe = if cfg!(windows) { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık hizmeti yoksa şifre kaydedilemez ve sayfa nedenini yazar." };
+    let text: String = include_str!("../assets/kilavuz.html").split("<!--yeni-->").enumerate().filter(|(i, _)| fresh || i % 2 == 0).map(|x| x.1).collect();
+    shell("Kılavuz", &text.replace("__GIZLI__", quiet).replace("__KASA__", safe).replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns).replace("__GUNCELLEME__", &up))
 }
 
 /// GPL-3.0 metni ve kullanılan parçaların lisansları
@@ -144,7 +156,12 @@ mod tests {
 
     #[test]
     fn guide_is_whole() {
-        let g = guide();
+        // Özellik programa girince `FRESH` de açılmalı, daha önce değil
+        assert_eq!(FRESH, include_str!("ui.rs").contains("\"Yan yana iki sayfa\""), "FRESH ile program uyuşmuyor");
+        assert!(!guide_with(false).contains("yanyana") && guide_with(true).contains("Yeni gizli sekme"));
+        for g in [guide_with(false), guide_with(true)] { whole(&g) }
+    }
+    fn whole(g: &str) {
         assert!(!g.contains("__"), "doldurulmamış yer kaldı");
         // İçindekiler listesindeki her bağlantının bölümü var
         for a in g.split("href=\"#").skip(1).filter_map(|x| x.split('"').next()) {
