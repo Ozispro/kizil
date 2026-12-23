@@ -11,6 +11,8 @@ use std::rc::Weak;
 mod boa;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
+/// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
+const FIRE: &str = include_str!("../assets/fire.js");
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -42,6 +44,14 @@ pub enum Job {
     Focus(Option<Id>),
     Submit(Id, Option<Id>),
     Hover(Option<Id>, Option<Id>),
+    /// Farenin ham hareketi
+    Mouse(Mouse),
+    /// requestAnimationFrame
+    Frame,
+    /// decodeAudioData bitti: ses parçası (numara, kanal, uzunluk, hız)
+    Heard(u32, Option<Vec<V>>),
+    /// Ses kaynağının çalması bitti
+    Hushed(u32),
     Win(&'static str),
     Hash(String, String),
     Pop,
@@ -134,8 +144,12 @@ impl Js {
         let own = std::env::var("DOMJS").ok().and_then(|p| std::fs::read_to_string(p).ok());
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
+        #[cfg(feature = "cek")]
+        let extra = std::env::var("DOMJS").ok().and_then(|p| std::fs::read_to_string(std::path::Path::new(&p).with_file_name("fire.js")).ok());
+        #[cfg(not(feature = "cek"))]
+        let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
-        let d: Box<dyn Dil> = if fire { Box::new(Vm::new(NATIVE, pre, HOOKS, MEMORY, LONGEST)?) } else { Box::new(boa::Boa::new(pre)?) };
+        let d: Box<dyn Dil> = if fire { Box::new(Vm::new(NATIVE, &pre.replacen("/*+FIRE*/", extra.as_deref().unwrap_or(FIRE), 1), HOOKS, MEMORY, LONGEST)?) } else { Box::new(boa::Boa::new(pre)?) };
         Ok(Self { d, waits: vec![], ready: HashMap::new() })
     }
     fn gate(&mut self, a: impl Into<Vec<V>>) -> Done<Option<V>> {
@@ -174,6 +188,23 @@ impl Js {
         }
     }
 
+    /// Tıklama olayları ve ardından öğenin kendi işi (bağlantı, kutu, düğme)
+    fn tap(&mut self, me: &Rc<RefCell<Page>>, at: Option<Id>, hit: Option<Id>, (x, y): (f32, f32), new: bool, names: &[&str]) -> Done<()> {
+        let (hit, old, sy) = { let mut p = me.borrow_mut(); p.meet(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y) };
+        let Some(t) = at.or(hit) else { return Ok(()) };
+        let pos = V::List(vec![x.into(), (y - sy).into(), if new { 1 } else { 0 }.into(), new.into()]);
+        let l = V::List(names.iter().map(|t| s(t)).collect());
+        let ok = self.ask([s("mouse"), n(Some(t)), pos, l])?;
+        let mut p = me.borrow_mut();
+        match (old, hit) {
+            (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { p.values.extend(o); p.soon(0) },
+            (_, Some(h)) if ok => p.click(h, x, new),
+            (_, None) => p.leave(),
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn job(&mut self, me: &Rc<RefCell<Page>>, j: Job) -> Done<()> {
         match j {
             Job::Boot => {}
@@ -210,20 +241,26 @@ impl Js {
             Job::Fetch(i, st, url, head, body) => {
                 self.gate([s("fetch"), i.into(), V::Num(st as f64), V::List(vec![s(&url), s(&head)]), V::Str(body)])?;
             }
-            Job::Click { at, hit, x, y, new } => {
-                let (hit, old, sy) = { let mut p = me.borrow_mut(); p.gesture = Instant::now(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y) };
-                let Some(t) = at.or(hit) else { return Ok(()) };
-                let pos = V::List(vec![x.into(), (y - sy).into(), if new { 1 } else { 0 }.into(), new.into()]);
-                let l = V::List(["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map(s).into());
-                let ok = self.ask([s("mouse"), n(Some(t)), pos, l])?;
-                let mut p = me.borrow_mut();
-                match (old, hit) {
-                    (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { p.values.extend(o); p.soon(0) },
-                    (_, Some(h)) if ok => p.click(h, x, new),
-                    (_, None) => p.leave(),
+            Job::Click { at, hit, x, y, new } => self.tap(me, at, hit, (x, y), new, &["pointerdown", "mousedown", "pointerup", "mouseup", "click"])?,
+            Job::Mouse(m) => {
+                let quiet = matches!(m.kind, Act::Move | Act::Leave);
+                let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } p.fresh(); (if m.kind == Act::Leave { None } else { p.under(m.x, m.y) }, p.y) };
+                let v = [m.kind as u8 as f32, m.x, m.y - sy, m.button as f32, m.held as f32, m.mods as f32, m.by.0, m.by.1, m.finger as f32].map(V::from);
+                let r = self.gate([s("ptr"), n(at), V::List(v.into())])?;
+                match (m.kind, r) {
+                    // Basılan ve bırakılan yerin ortak öğesine tıklanmış sayılır
+                    (Act::Up, Some(V::Num(t))) if t >= 0.0 => self.tap(me, Some(t as Id), None, (m.x, m.y), m.mods & 9 != 0, &["click"])?,
+                    (Act::Move, _) => me.borrow_mut().pointer(at),
                     _ => {}
                 }
             }
+            Job::Frame => {
+                let t = page(|p| p.born.elapsed().as_secs_f64() * 1000.0).map_err(|_| Dead)?;
+                self.gate([s("frame"), V::Num(t)])?;
+                me.borrow_mut().flush();
+            }
+            Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
+            Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
             Job::Key(k) => {
                 let (name, code) = match k { Key::Back => ("Backspace", 8), Key::Del => ("Delete", 46), Key::Left => ("ArrowLeft", 37), Key::Right => ("ArrowRight", 39), Key::Up => ("ArrowUp", 38), Key::Down => ("ArrowDown", 40), Key::Home => ("Home", 36), Key::End => ("End", 35), Key::Enter => ("Enter", 13), Key::Tab | Key::BackTab => ("Tab", 9), Key::Esc => ("Escape", 27) };
                 let v = |t: &str| [s("key"), V::from(0), s(t), s(name), V::from(code)];
@@ -288,33 +325,33 @@ macro_rules! ok { ($e:expr) => { Ok(V::from($e)) }; }
 const NATIVE: &[(&str, Native)] = &[
     ("kind", |a| { let i = id(a, 0); ok!(page(|p| { p.kept.insert(i); match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Doc) => 9, Some(Data::Text(_)) => 3, Some(Data::Elem { tag, .. }) if tag == FRAG => 11, Some(Data::Elem { tag, .. }) if tag == SHADE => 12, Some(Data::Comment(_)) => 8, _ => 1 } })?) }),
     ("tag", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.d().tag(i).to_string()).unwrap_or_default())?)) }),
-    ("svg", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().up(i, |d, x| d.tag(x) == "svg").is_some() || p.has(i) && matches!(p.d().tag(i), "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse" | "use" | "defs" | "tspan" | "linearGradient" | "stop"))?) }),
+    ("svg", |a| { let i = id(a, 0); ok!(page(|p| p.vector.contains(&i) || p.has(i) && p.d().up(i, |d, x| d.tag(x) == "svg").is_some() || p.has(i) && matches!(p.d().tag(i), "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse" | "use" | "defs" | "tspan" | "linearGradient" | "stop"))?) }),
     ("up", |a| { let i = id(a, 0); Ok(n(page(|p| p.d().nodes.get(i).and_then(|x| x.parent).filter(|x| p.d().tag(*x) != FRAG || p.kept.contains(x)))?)) }),
     ("kids", |a| { let i = id(a, 0); let l = page(|p| p.d().nodes.get(i).map(|x| x.kids.clone()).unwrap_or_default())?; list(l.into_iter().map(|k| n(Some(k)))) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
     ("before", |a| { let (x, y) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(x) && p.has(y) && p.d().path(x) < p.d().path(y))?) }),
     ("get", |a| { let i = id(a, 0); Ok(s(&page(|p| if !p.has(i) { String::new() } else if let Data::Comment(t) = &p.d().nodes[i].data { t.clone() } else { p.d().text(i) })?)) }),
-    ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.touch(st) })?; ok!(true) }),
-    ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.touch(st); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
+    ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.altered(i, st, None) })?; ok!(true) }),
+    ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.altered(i, st, None); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
     ("text", |a| { let t = text(a, 0)?; new_node(Data::Text(t)) }),
     ("remark", |a| { let t = text(a, 0)?; new_node(Data::Comment(t)) }),
-    ("make", |a| { let t = text(a, 0)?; new_node(Data::Elem { tag: t.chars().take(80).collect(), attrs: vec![] }) }),
+    ("make", |a| { let (t, svg) = (text(a, 0)?, yes(a, 1)); let r = new_node(Data::Elem { tag: t.chars().take(80).collect(), attrs: vec![] })?; if let (true, V::Num(i)) = (svg, &r) { let i = *i as Id; page(|p| p.vector.insert(i))?; } Ok(r) }),
     ("shade", |a| { let (i, make) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| { if !p.has(i) || !p.d().is_elem(i) { return None } if make && !p.d().full() { let s = p.dm().attach(i); p.touch(true); return Some(s) } p.d().shades.get(&i).copied() })?)) }),
     ("slot", |a| { let i = id(a, 0); Ok(n(page(|p| if p.has(i) && !p.d().shades.is_empty() { p.d().slot_of(i) } else { None })?)) }),
     ("assigned", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().assigned(i) } else { vec![] })?; list(l.into_iter().map(|k| n(Some(k)))) }),
     ("sheet", |a| { let (i, t) = (num(a, 0) as u32, text(a, 1)?); page(|p| { if p.made.len() < 20_000 || p.made.contains_key(&i) { p.made.insert(i, format!("s{t}").into()); } if p.adopted.values().any(|l| l.contains(&i)) { p.touch(true) } })?; ok!(true) }),
     ("adopt", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.adopted.insert(i, t.split(',').filter_map(|x| x.parse().ok()).collect()); p.touch(true) })?; ok!(true) }),
     ("frag", |_| new_node(Data::Elem { tag: FRAG.into(), attrs: vec![] })),
-    ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; p.ids = None; p.touch(st); true })?) }),
-    ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); p.dm().detach(i); p.ids = None; p.touch(st) })?; ok!(true) }),
+    ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; if p.named(i) { p.ids = None } if !p.stain(i, Some("class")) || !quiet { p.touch(st) } true })?) }),
+    ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().detach(i); if p.named(i) { p.ids = None } if !quiet { p.touch(st) } })?; ok!(true) }),
     ("copy", |a| { let (i, d) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| if p.has(i) { p.dm().copy(i, d) } else { None })?)) }),
-    ("html", |a| { let (i, t) = (id(a, 0), text(a, 1)?); ok!(page(|p| { if !p.has(i) || p.d().full() { return false } let mut st = p.styled(i); p.empty(i); html::parse_into(p.dm(), i, &t); if t.contains("<style") || t.contains("<link") { st = true } if t.contains("<script") { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); p.ran.extend(l) } p.ids = None; p.touch(st); true })?) }),
+    ("html", |a| { let (i, t) = (id(a, 0), text(a, 1)?); ok!(page(|p| { if !p.has(i) || p.d().full() { return false } let mut st = p.styled(i); p.empty(i); html::parse_into(p.dm(), i, &t); if t.contains("<style") || t.contains("<link") { st = true } if t.contains("<script") { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); p.ran.extend(l) } p.ids = None; p.altered(i, st, None); true })?) }),
     ("inner", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { for k in &p.d().nodes[i].kids { html::write(p.d(), *k, &mut o, 0) } } o })?)) }),
     ("outer", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { html::write(p.d(), i, &mut o, 0) } o })?)) }),
     ("attr", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.has(i).then(|| p.d().attr(i, &k).map(String::from)).flatten())?)) }),
-    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.values.remove(&i); } p.touch(st) })?; ok!(true) }),
-    ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style"); p.touch(st) })?; ok!(true) }),
+    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.values.remove(&i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
+    ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style"); p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("names", |a| { let i = id(a, 0); let l = page(|p| match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Elem { attrs, .. }) => attrs.iter().map(|x| s(&x.0)).collect(), _ => vec![] })?; list(l) }),
     ("byid", |a| { let k = text(a, 0)?; Ok(n(page(|p| p.byid(&k))?)) }),
     ("find", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.query(i, &q, true)).map(|l| l.map_or(V::Null, |l| n(l.first().copied()))) }),
@@ -358,6 +395,17 @@ const NATIVE: &[(&str, Native)] = &[
         ok!(true)
     }),
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
+    ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
+    ("bbox", |a| { let i = id(a, 0); list(page(|p| p.bbox(i))?.map(|v| V::Num(v as f64))) }),
+    ("ctm", |a| { let (i, d) = (id(a, 0), yes(a, 1)); list(page(|p| p.ctm(i, d))?.map(|v| V::Num(v as f64))) }),
+    ("length", |a| { let i = id(a, 0); ok!(page(|p| p.length(i))?) }),
+    ("au", |a| {
+        let op = text(a, 0)?;
+        if op == "read" { let (i, r, b) = (num(a, 1) as u32, num(a, 2) as f32, a.bytes(3).unwrap_or_default()); page(|p| p.task(async move { What::Heard(i, tokio::task::spawn_blocking(move || sound::open(b, r)).await.ok().flatten()) }))?; return Ok(V::Undef) }
+        // Sayfa, kullanıcı dokunana kadar ses çıkaramaz
+        if op == "run" && !page(|p| p.met)? { return Ok(V::Bool(false)) }
+        page(|p| { let (gen, tx) = (p.gen, p.tx.clone()); p.sound.call(&op, a, move |i| drop(tx.send(Cmd::Net(gen, What::Hushed(i))))) })?.map_err(Halt::Range)
+    }),
     ("solid", |a| { let i = id(a, 0); page(|p| p.solid.insert(i))?; ok!(true) }),
     ("watch", |a| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
     ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.picture(i)).flatten().map(|k| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [s.w, s.h, 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),

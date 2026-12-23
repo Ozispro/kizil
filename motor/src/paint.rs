@@ -6,8 +6,10 @@ use crate::{
     dom::{Dom, Id},
     layout::*,
     style::*,
+    svg::Art,
     text::Shaper,
 };
+use resvg::tiny_skia;
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -22,7 +24,7 @@ impl R {
 }
 type Rad = [f32; 4];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum It {
     Rect(R, Rgba, Rad),
     Grad(R, Arc<Grad>, Rad),
@@ -86,10 +88,17 @@ pub struct List {
     pub anchors: HashMap<String, f32>,
     /// İlk iki ekrandaki yazının (gizli, görünen) uzunluğu; açılır menüler sayılmaz
     pub veil: (usize, usize),
+    /// Canlı SVG'ler: (öğe, eni, boyu, CSS görünümü)
+    pub lives: Vec<(Id, f32, f32, Arc<Style>)>,
 }
 
 /// (anahtar, en, boy) → ekrana hazır pikseller
-pub type Pics = HashMap<(Arc<str>, u32, u32), Arc<Vec<[u8; 4]>>>;
+pub type Shots = HashMap<(Arc<str>, u32, u32), Arc<Vec<[u8; 4]>>>;
+/// Sahnenin resimleri: hazır pikseller ve betiğin çizdiği canlı SVG'ler ("canli:düğüm")
+#[derive(Clone, Default)]
+pub struct Pics { pub shots: Shots, pub arts: HashMap<Arc<str>, Arc<Art>> }
+/// Canlı SVG'nin anahtarı
+pub const LIVE: &str = "canli:";
 pub fn pixels(r: &R) -> (u32, u32) {
     (r.w.round().clamp(1.0, 6000.0) as u32, r.h.round().clamp(1.0, 6000.0) as u32)
 }
@@ -335,6 +344,10 @@ impl<'a> Builder<'a> {
         let e: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0) + bw[i]);
         let inn = R::new(x + e[3], y + e[0], (b.w - e[1] - e[3]).max(0.0), (b.h - e[0] - e[2]).max(0.0));
         match &b.k {
+            Kind::Image(k) if k.starts_with(LIVE) => if let Some(n) = b.node.filter(|_| inn.w > 0.0 && inn.h > 0.0) {
+                self.list.lives.push((n, inn.w, inn.h, s.clone()));
+                out.push(It::Img(inn, k.clone(), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
+            },
             Kind::Image(k) => match self.sizes.get(k) {
                 Some(n) if n.w > 0.0 => {
                     let mut q = inn;
@@ -683,6 +696,8 @@ pub struct Canvas {
     pub h: usize,
     pub px: Vec<u32>,
     clip: Vec<(R, Rad)>,
+    /// Canlı SVG'lerin çizildiği geçici alan
+    spare: Vec<u8>,
 }
 
 #[inline]
@@ -738,7 +753,7 @@ fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![] }
+        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![], spare: vec![] }
     }
     pub fn resize(&mut self, w: usize, h: usize) {
         if (w, h) != (self.w, self.h) {
@@ -1042,10 +1057,40 @@ impl Canvas {
             }
         }
     }
+    /// Canlı SVG: ekranın ilgili parçası alınır, üstüne çizilir ve geri konur
+    #[allow(clippy::too_many_arguments)]
+    fn art(&mut self, a: &Art, r: R, vis: R, rad: Rad, op: f32, k: f32, sh: &mut Shaper) {
+        let Some((x0, y0, x1, y1)) = self.bounds(&vis.and(&r)) else { return };
+        let (w, h) = (x1 - x0, y1 - y0);
+        let solid = op >= 0.999;
+        let mut d = std::mem::take(&mut self.spare);
+        d.clear();
+        d.resize(w * h * 4, 0);
+        if solid { for y in 0..h { for (o, p) in d[y * w * 4..(y + 1) * w * 4].chunks_exact_mut(4).zip(&self.px[(y0 + y) * self.w + x0..]) { o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]) } } }
+        let Some(mut pm) = tiny_skia::Pixmap::from_vec(d, tiny_skia::IntSize::from_wh(w as u32, h as u32).expect("boy")) else { return };
+        // Sayfa ölçeğine ek olarak sığdırma: alan, çizimin kendi alanından farklı olabilir
+        let (kx, ky) = if a.w > 0.0 && a.h > 0.0 { (r.w / a.w, r.h / a.h) } else { (k, k) };
+        a.draw(&mut pm, tiny_skia::Transform::from_row(kx, 0.0, 0.0, ky, r.x - x0 as f32, r.y - y0 as f32), sh);
+        let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        for y in 0..h {
+            let row = &pm.data()[y * w * 4..(y + 1) * w * 4];
+            let at = (y0 + y) * self.w + x0;
+            if solid && plain { for (p, s) in self.px[at..at + w].iter_mut().zip(row.chunks_exact(4)) { *p = (s[0] as u32) << 16 | (s[1] as u32) << 8 | s[2] as u32 } continue }
+            for (x, s) in row.chunks_exact(4).enumerate() {
+                if s[3] == 0 { continue }
+                let e = if rad == [0.0; 4] { 1.0 } else { (0.5 - sdf(&vis, &rad, (x0 + x) as f32 + 0.5, (y0 + y) as f32 + 0.5)).clamp(0.0, 1.0) };
+                let k = (e * op * self.cover(x0 + x, y0 + y) as f32) as u32;
+                // Tuval önçarpımlı renk tutar
+                let f = |v: u8| (v as u32 * 255 / s[3] as u32).min(255) as u8;
+                mix(&mut self.px[at + x], Rgba(f(s[0]), f(s[1]), f(s[2]), s[3]), k);
+            }
+        }
+        self.spare = pm.take();
+    }
     fn image(&mut self, r: R, key: &Arc<str>, vis: R, rad: Rad, op: f32, pics: &Pics) {
         let (w, h) = pixels(&r);
         let Some((x0, y0, x1, y1)) = self.bounds(&vis.and(&r)) else { return };
-        let Some(img) = pics.get(&(key.clone(), w, h)) else { return };
+        let Some(img) = pics.shots.get(&(key.clone(), w, h)) else { return };
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1158,8 +1203,9 @@ impl Canvas {
         // İç içe kaydırma ve yapışma: (dx, dy, görünen üst, alt, kapanınca çubuğu çizilecek alan)
         type Frame = (f32, f32, f32, f32, Option<(Arc<Area>, (f32, f32))>);
         let mut frames: Vec<Frame> = vec![];
-        let (top, bottom) = self.clip.last().map_or((0.0, self.h as f32), |c| (c.0.y, c.0.y + c.0.h));
-        let seen = |r: &R| r.y < bottom && r.y + r.h > top;
+        let c = self.clip.last().map_or(R::new(0.0, 0.0, self.w as f32, self.h as f32), |c| c.0);
+        let (top, bottom) = (c.y, c.y + c.h);
+        let seen = |r: &R| r.y < bottom && r.y + r.h > top && r.x < c.x + c.w && r.x + r.w > c.x;
         let (mut lo, mut hi) = (top, bottom);
         for i in items {
             let m = |r: &R| R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
@@ -1169,7 +1215,11 @@ impl Canvas {
                 It::Border(r, w, c, rad) => { let r = m(r); if seen(&r) { self.border(r, w.map(|v| v * k), *c, rad.map(|v| v * k)) } }
                 It::Dash(r, w, c, kd, rad) => { let r = m(r); if seen(&r) { self.dashed(r, w.map(|v| v * k), *c, *kd, rad.map(|v| v * k)) } }
                 It::Shadow(r, rad, s) => self.shadow(m(r), rad.map(|v| v * k), s, k),
-                It::Img(r, key, vis, rad, op) => { let r = m(r); if seen(&r) { self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) } }
+                It::Img(r, key, vis, rad, op) => {
+                    let r = m(r);
+                    if !seen(&r) { continue }
+                    match pics.arts.get(key) { Some(a) => self.art(a, r, m(vis), rad.map(|v| v * k), *op, k, sh), None => self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) }
+                }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
                 It::Glow { x, base, text, face, size, spacing, c, blur } => self.glow(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c, blur * k),
                 It::Clip(r, rad) => { frames.push((dx, dy, lo, hi, None)); self.push(m(r), rad.map(|v| v * k)) }

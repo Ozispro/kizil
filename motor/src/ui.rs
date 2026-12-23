@@ -1170,6 +1170,7 @@ impl App {
                 t.url = u;
             }
             Ev::Hop(d) => if here && d != 0 { self.hop(d as isize) },
+            Ev::Cursor(_) => {}
             Ev::Copy(x) => if here { self.copy(x); self.tell("Kopyalandı") },
             Ev::Need(..) if self.tabs[i].eng => {}
             Ev::Need(why, must) => {

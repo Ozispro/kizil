@@ -457,6 +457,12 @@ impl Cascade {
     }
 
     /// (öğenin stili, ::before, ::after)
+    /// Sitenin bu öğeye verdiği bildirimler, geçerlilik sırasıyla (SVG parçaları ve imleç için)
+    pub fn raw(&self, d: &Dom, n: Id) -> Vec<(Arc<str>, Arc<str>)> {
+        let m = self.matched(d, n);
+        let all = || m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter());
+        all().filter(|x| !x.2).chain(all().filter(|x| x.2)).map(|x| (x.0.clone(), x.1.clone())).collect()
+    }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
         let m = self.matched(d, n);
         let mut s = parent.child();

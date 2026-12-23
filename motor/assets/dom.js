@@ -89,13 +89,14 @@
   const CustomEvent = evc('CustomEvent', Event, { detail: null }); CustomEvent.prototype.initCustomEvent = function (t, b, c, d) { this.initEvent(t, b, c); this.detail = d; };
   const UIEvent = evc('UIEvent', Event, { view: null, detail: 0, composed: true });
   const mods = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
-  const MouseEvent = evc('MouseEvent', UIEvent, { ...mods, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0, offsetX: 0, offsetY: 0, x: 0, y: 0, button: 0, buttons: 0, which: 1, relatedTarget: null, movementX: 0, movementY: 0 });
+  const MouseEvent = evc('MouseEvent', UIEvent, { ...mods, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0, x: 0, y: 0, button: 0, buttons: 0, which: 1, relatedTarget: null, movementX: 0, movementY: 0 });
+  for (const [k, c, s] of [['offsetX', 'clientX', 'left'], ['offsetY', 'clientY', 'top']]) Object.defineProperty(MouseEvent.prototype, k, { get() { const t = this.target; return t instanceof Element ? this[c] - t.getBoundingClientRect()[s] : this[c]; }, configurable: true, enumerable: true });
   const PointerEvent = evc('PointerEvent', MouseEvent, { pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1, pressure: 0 });
   const WheelEvent = evc('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaMode: 0 });
   const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = () => false;
   const FocusEvent = evc('FocusEvent', UIEvent, { relatedTarget: null }), InputEvent = evc('InputEvent', UIEvent, { data: null, inputType: '' }), SubmitEvent = evc('SubmitEvent', Event, { submitter: null });
   const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', error: null }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
-  const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { touches: [], changedTouches: [] });
+  const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { ...mods, touches: [], targetTouches: [], changedTouches: [] });
 
   // ---- düğümler ----
   const wrap = (i) => {
@@ -105,7 +106,7 @@
     if (k === 9) return document;
     if (k === 12) return new ShadowRoot(KEY, i);
     if (k === 3) n = new Text(KEY, i); else if (k === 8) n = new Comment(KEY, i);
-    else { const t = N.tag(i), up = custom.get(t); n = up ? upgrade(up, i) : new (TAGS[t] || (N.svg(i) ? SVGElement : HTMLElement))(KEY, i); }
+    else { const t = N.tag(i), up = custom.get(t); n = up ? upgrade(up, i) : new (TAGS[t] || (N.svg(i) ? SVGS[t] || SVGElement : HTMLElement))(KEY, i); }
     W.set(i, n); return n;
   };
   const list = (a) => { const l = a.map(wrap); l.item = (i) => l[i] || null; Object.defineProperty(l, 'item', { enumerable: false }); l.namedItem = (n) => l.find((e) => e.id === n || e.getAttribute('name') === n) || null; Object.defineProperty(l, 'namedItem', { enumerable: false }); return l; };
@@ -113,7 +114,7 @@
   let sides = false;
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
   const relist = (n) => { const l = n.$cn, k = N.kids(n.$); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$ === k[i]) i++; if (i < k.length || l.length !== k.length) { l.length = 0; for (const x of k) l.push(wrap(x)); } return l; };
-  const KEY = Symbol('k'); let pending = -1;
+  const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
   const obs = new Set(); let noted = [];
   const note = (r) => { if (obs.size) { if (!noted.length) queueMicrotask(flush); noted.push(r); } };
   const flush = () => { const l = noted; noted = []; for (const o of [...obs]) { const m = l.filter((r) => o.$t.some(([n, c]) => (r.target === n || c.subtree && n.contains(r.target)) && (r.type === 'childList' ? c.childList : r.type === 'attributes' ? c.attributes || c.attributeFilter || c.attributeOldValue : c.characterData))); if (m.length) try { o.$f.call(o, m, o); } catch (e) { report(e); } } };
@@ -201,7 +202,7 @@
     };
     return new Proxy(api, { get: (t, k) => (typeof k !== 'string' ? undefined : k in t ? t[k] : k === 'cssText' ? N.attr(e.$, 'style') || '' : k === 'length' ? rd().size : /^\d+$/.test(k) ? t.item(+k) : t.getPropertyValue(k)), set: (t, k, v) => { if (k === 'cssText') e.setAttribute('style', v); else t.setProperty(k, v); return true; }, has: () => true });
   };
-  const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
+  const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
   const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) N.listen(this instanceof Node ? this.$ : -1, t); }); });
   const inline = (s) => { if (!N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
   class DOMRect { constructor(x = 0, y = 0, w = 0, h = 0) { this.x = this.left = x; this.y = this.top = y; this.width = w; this.height = h; this.right = x + w; this.bottom = y + h; } toJSON() { return { ...this }; } }
@@ -625,9 +626,14 @@
   Object.defineProperty(G, '$kizilAl', { value: (b, s) => new Promise((ok, no) => { I.set(++im, [ok, no]); N.bring(im, b, String(s)); }) });
   Object.defineProperty(G, '$kizilCoz', { value: (at) => (s) => { const u = N.locate(String(s), at); if (u === null) throw new TypeError(`Modül adresi çözülemedi: ${s}`); return u; } });
 
+  // ---- +Fire ----
+  const SKIP = Symbol('kapı değil'); let more = null;
+  { /*+FIRE*/ }
+
   // ---- Rust'ın çağırdığı kapılar ----
   const mouse = (t, o) => new (/^pointer/.test(t) ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, view: G, ...o });
   return (op, a, b, c, d) => {
+    if (more) { const r = more(op, a, b, c, d); if (r !== SKIP) return r; }
     if (op === 'brought') { const p = I.get(a); I.delete(a); if (!p) return; if (b) b.then(() => p[0](c), p[1]); else p[1](c instanceof Error ? c : new TypeError(String(c))); return; }
     if (op === 'await') { a.then(null, report); return; }
     if (op === 'timer') { const t = T.get(a); if (!t) return; if (!t.rep) T.delete(a); try { t.f.apply(G, t.a); } catch (e) { report(e); } return; }

@@ -18,6 +18,8 @@ mod page;
 mod paint;
 mod store;
 mod style;
+mod sound;
+mod svg;
 mod text;
 mod ui;
 mod vault;
@@ -66,7 +68,7 @@ fn shot(a: &[String]) {
     loop {
         let calm = done.is_some() && Instant::now() > end;
         match if calm { Err(mpsc::RecvTimeoutError::Timeout) } else { rx.recv_timeout(Duration::from_millis(if done.is_some() { calm_ms } else { 20_000 })) } {
-            Ok(page::Ev::Scene(s)) => { eprintln!("sahne {:?} öğe {} resim {} boy {} odak {:?} canlı {}", t.elapsed(), s.list.items.len(), s.pics.len(), s.h, s.focus, s.live); last = Some(s) }
+            Ok(page::Ev::Scene(s)) => { eprintln!("sahne {:?} öğe {} resim {} boy {} odak {:?} canlı {}", t.elapsed(), s.list.items.len(), s.pics.shots.len(), s.h, s.focus, s.live); last = Some(s); let _ = p.send(page::Cmd::Drawn); }
             Ok(page::Ev::Progress(p)) if p >= 1.0 => { done = Some(()); end = Instant::now() + Duration::from_millis(calm_ms.max(4000)) }
             Ok(page::Ev::Title(t)) => eprintln!("başlık {t}"),
             Ok(page::Ev::Error(_, e)) => { eprintln!("hata {e}"); return }
