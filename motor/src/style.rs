@@ -152,11 +152,9 @@ pub struct Cascade {
     pub dark: bool,
     /// Betikler çalışıyor: <noscript> gizlenir
     pub scripts: bool,
-    rules: Vec<(u8, u32, Rule)>,
-    by_id: HashMap<String, Vec<u32>>,
-    by_class: HashMap<String, Vec<u32>>,
-    by_tag: HashMap<String, Vec<u32>>,
-    any: Vec<u32>,
+    base: Arc<Set>,
+    /// Gölge kökü → kuralları
+    shades: HashMap<Id, Arc<Set>>,
     pub env: Env,
 }
 
@@ -352,14 +350,31 @@ fn unquote(s: &str) -> String {
     out
 }
 
-impl Cascade {
-    pub fn new(sheets: &[(u8, &Sheet)], env: Env) -> Self {
-        let mut c = Self { rules: vec![], by_id: HashMap::new(), by_class: HashMap::new(), by_tag: HashMap::new(), any: vec![], env, dark: false, scripts: false };
+/// Bir belgenin ya da gölge ağacının kuralları, hızlı aranacak biçimde
+#[derive(Default)]
+pub struct Set {
+    /// (köken: 0 tarayıcı, 1 site; sıra; kural)
+    rules: Vec<(u8, u32, Rule)>,
+    by_id: HashMap<String, Vec<u32>>,
+    by_class: HashMap<String, Vec<u32>>,
+    by_tag: HashMap<String, Vec<u32>>,
+    any: Vec<u32>,
+    slotted: Vec<u32>,
+    part: Vec<u32>,
+}
+type Hit<'a> = &'a (u8, u32, Rule);
+impl Set {
+    pub fn new(sheets: &[(u8, &Sheet)]) -> Self {
+        let mut c = Self::default();
         for (origin, s) in sheets {
             for r in &s.rules {
                 let i = c.rules.len() as u32;
                 let k = &r.sel.parts[0].0;
-                if let Some(id) = &k.id {
+                if !k.slotted.is_empty() {
+                    c.slotted.push(i);
+                } else if !k.part.is_empty() {
+                    c.part.push(i);
+                } else if let Some(id) = &k.id {
                     c.by_id.entry(id.clone()).or_default().push(i);
                 } else if let Some(cl) = k.classes.first() {
                     c.by_class.entry(cl.clone()).or_default().push(i);
@@ -373,8 +388,11 @@ impl Cascade {
         }
         c
     }
-
-    fn matched(&self, d: &Dom, n: Id) -> Vec<&(u8, u32, Rule)> {
+    fn sorted(mut m: Vec<Hit>) -> Vec<Hit> {
+        m.sort_by_key(|r| (r.0, r.2.sel.spec, r.1));
+        m
+    }
+    fn matched(&self, d: &Dom, n: Id, ua: bool) -> Vec<Hit<'_>> {
         let mut v: Vec<u32> = self.any.clone();
         if let Some(l) = d.attr(n, "id").and_then(|i| self.by_id.get(i)) {
             v.extend(l);
@@ -389,8 +407,40 @@ impl Cascade {
         }
         v.sort_unstable();
         v.dedup();
-        let mut m: Vec<_> = v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| r.2.sel.matches(d, n)).collect();
-        m.sort_by_key(|r| (r.0, r.2.sel.spec, r.1));
+        Self::sorted(v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| (!ua || r.0 == 0) && r.2.sel.matches(d, n)).collect())
+    }
+    fn some(&self, l: &[u32], f: impl Fn(&Rule) -> bool) -> Vec<Hit<'_>> {
+        Self::sorted(l.iter().map(|i| &self.rules[*i as usize]).filter(|r| f(&r.2)).collect())
+    }
+}
+
+impl Cascade {
+    pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
+        Self { base, shades, env, dark: false, scripts: false }
+    }
+
+    /// Öğeye uyan kurallar, zayıftan güçlüye. Gölge ağacına yalnızca kendi kuralları işler; dışarıdaki kural,
+    /// ev sahibinde ve `::part` öğelerinde içeridekini yener.
+    fn matched(&self, d: &Dom, n: Id) -> Vec<Hit<'_>> {
+        if d.shades.is_empty() { return self.base.matched(d, n, false) }
+        let scope = d.scope(n);
+        let mut m = self.base.matched(d, n, scope.is_some());
+        let at = m.iter().position(|r| r.0 > 0).unwrap_or(m.len());
+        let mut own = m.split_off(at);
+        if let Some(s) = d.shades.get(&n) {
+            if let Some(c) = self.shades.get(s) { m.extend(c.matched(d, *s, false)) }
+        }
+        if let Some(sl) = d.slot_of(n) {
+            if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)).filter(|c| !c.slotted.is_empty()) { m.extend(c.some(&c.slotted, |r| r.sel.slots(d, sl, n))) }
+        }
+        m.append(&mut own);
+        if let Some(s) = scope {
+            if let Some(c) = self.shades.get(&s) { m.extend(c.matched(d, n, false)) }
+            if let Some(h) = d.nodes[s].parent.filter(|_| d.attr(n, "part").is_some()) {
+                let c = match d.scope(h) { None => Some(&self.base), Some(o) => self.shades.get(&o) };
+                if let Some(c) = c { m.extend(c.some(&c.part, |r| r.sel.parts_of(d, h, n))) }
+            }
+        }
         m
     }
 
@@ -534,8 +584,8 @@ impl Cascade {
             if let Some(i) = at("border-", "-color") { s.bc[i] = from.bc[i] }
             if k == "all" {
                 let (d, vars) = (s.display, s.vars.clone());
-                *s = parent.child();
-                s.display = d;
+                *s = if v == "inherit" { parent.clone() } else { parent.child() };
+                if v.starts_with("revert") { s.display = d }
                 s.vars = vars;
             }
             return;
@@ -836,7 +886,16 @@ impl Cascade {
             "content" => {
                 let mut t = String::new();
                 let mut any = false;
-                for w in words(v0) {
+                // `/` sonrası ekran okuyucu içindir, çizilmez
+                let mut w0 = words(v0);
+                // Küçültülmüş yazım: `"\f06d"/""`
+                for w in &mut w0 {
+                    let Some(q) = w.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+                    let mut back = false;
+                    let end = w[1..].char_indices().find(|(_, c)| { let hit = *c == q && !back; back = *c == '\\' && !back; hit });
+                    if let Some((i, _)) = end { if w[i + 2..].starts_with('/') { *w = &w[..i + 2] } }
+                }
+                for w in w0.into_iter().take_while(|w| *w != "/") {
                     if w.starts_with(['"', '\'']) { t += &unquote(w); any = true } else if w.starts_with("url(") { any = true } else if w == "open-quote" { t.push('“'); any = true } else if w == "close-quote" { t.push('”'); any = true }
                 }
                 s.content_str = any.then(|| t.into());
@@ -977,7 +1036,7 @@ mod tests {
         let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0 };
         let mut a = Sheet::default();
         sheet(css, Media { w: 1000.0, h: 700.0, dark: false }, &mut a);
-        let c = Cascade::new(&[(0, &ua()), (1, &a)], env);
+        let c = Cascade::new(Set::new(&[(0, &ua()), (1, &a)]).into(), HashMap::new(), env);
         fn go(c: &Cascade, d: &Dom, n: Id, p: &Style, id: &str) -> Option<Style> {
             let s = if d.is_elem(n) { c.style(d, n, p).0 } else { p.clone() };
             if d.attr(n, "id") == Some(id) { return Some(s) }
@@ -1003,7 +1062,7 @@ mod tests {
     #[test]
     fn quotes() {
         let d = crate::html::parse("<q>a</q>", false);
-        let c = Cascade::new(&[(0, &ua())], Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let c = Cascade::new(Set::new(&[(0, &ua())]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }

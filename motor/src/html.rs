@@ -148,6 +148,13 @@ impl Builder {
         let n = self.dom.make(Data::Text(t.into()));
         self.dom.insert(to, n, before);
     }
+    fn comment(&mut self, t: &str) {
+        // Betik çalışmayacaksa yorum bellekte yer tutmasın
+        if !self.scripts || self.dom.full() { return }
+        let n = self.dom.make(Data::Comment(if matches!(t, ">" | "->") { String::new() } else { t.into() }));
+        let p = self.cur();
+        self.dom.append(p, n);
+    }
     fn open(&mut self, tag: &str, attrs: Vec<(String, String)>, selfclose: bool) {
         if self.dom.full() {
             return;
@@ -304,6 +311,7 @@ pub fn write(d: &Dom, n: Id, o: &mut String, depth: usize) {
             let raw = d.nodes[n].parent.is_some_and(|p| matches!(d.tag(p), "script" | "style" | "noscript" | "iframe" | "xmp"));
             if raw { o.push_str(t) } else { o.push_str(&esc(t, false)) }
         }
+        Data::Comment(t) => { o.push_str("<!--"); o.push_str(t); o.push_str("-->") }
         Data::Doc => d.nodes[n].kids.iter().for_each(|k| write(d, *k, o, depth + 1)),
         Data::Elem { tag, attrs } if depth <= crate::dom::DEEPEST => {
             let frag = tag.starts_with('#');
@@ -342,11 +350,15 @@ fn run(b: &mut Builder, src: &str) {
             // `<!-->` ve `<!--->` boş yorumdur, sonraki `-->` aranmaz
             let r = &src[i + 4..];
             let n = if r.starts_with('>') { Some(1) } else if r.starts_with("->") { Some(2) } else { r.find("-->").map(|x| x + 3) };
-            i = n.map_or(by.len(), |n| i + 4 + n);
+            let to = n.map_or(by.len(), |n| i + 4 + n);
+            b.comment(&src[(i + 4).min(to)..if n.is_some_and(|n| n > 2) { to - 3 } else { to }]);
+            i = to;
             continue;
         }
         if next == b'!' || next == b'?' {
-            i = src[i..].find('>').map_or(by.len(), |x| i + x + 1);
+            let to = src[i..].find('>').map_or(by.len(), |x| i + x + 1);
+            if next == b'?' { b.comment(src[i + 1..to].trim_end_matches('>')) }
+            i = to;
             continue;
         }
         let close = next == b'/';
@@ -452,6 +464,7 @@ mod tests {
     fn show(d: &Dom, n: Id) -> String {
         match &d.nodes[n].data {
             Data::Text(t) => t.clone(),
+            Data::Comment(_) => String::new(),
             Data::Doc => d.nodes[n].kids.iter().map(|k| show(d, *k)).collect(),
             Data::Elem { tag, .. } => format!("<{tag}>{}</{tag}>", d.nodes[n].kids.iter().map(|k| show(d, *k)).collect::<String>()),
         }

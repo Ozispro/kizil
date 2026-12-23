@@ -177,9 +177,27 @@ impl ModuleLoader for Mods {
         if let Some(f) = f { let _ = meta.create_data_property(js_string!("resolve"), f, c); }
     }
 }
+/// Boa, düzenli ifade sınıfında yan yana duran `\udbff\udc00-\udfff` yazımını tek harf sanıp "aralık ters" der
+/// (lodash gibi çok yaygın kitaplıklarda geçer). İki parçanın yeri değişince anlam aynı kalır.
+fn halves(src: &str) -> Option<String> {
+    let b = src.as_bytes();
+    let unit = |i: usize, set: &[u8]| b.get(i..i + 6).is_some_and(|u| u[0] == b'\\' && u[1] == b'u' && u[2].to_ascii_lowercase() == b'd' && set.contains(&u[3].to_ascii_lowercase()) && u[4..].iter().all(u8::is_ascii_hexdigit));
+    let (hi, lo) = (|i| unit(i, b"89ab"), |i| unit(i, b"cdef"));
+    let (mut o, mut from) = (String::new(), 0);
+    for (i, _) in src.match_indices("\\u") {
+        if i < from || !hi(i) || !lo(i + 6) || b.get(i + 12) != Some(&b'-') || !lo(i + 13) { continue }
+        let at = if i >= from + 7 && b[i - 1] == b'-' && hi(i - 7) { i - 7 } else { i };
+        o.push_str(&src[from..at]);
+        o.push_str(&src[i + 6..i + 19]);
+        o.push_str(&src[at..i + 6]);
+        from = i + 19;
+    }
+    (from > 0).then(|| o + &src[from..])
+}
 /// import() çağrılarını kendi yükleyicimize bağlar. Eklenen metinde tırnak yoktur; bir dizgenin ya da açıklamanın
 /// içine denk gelse de kodu bozmaz.
 fn bridge(src: &str, base: usize) -> std::borrow::Cow<'_, str> {
+    if let Some(s) = halves(src) { return bridge(&s, base).into_owned().into() }
     let b = src.as_bytes();
     let (mut o, mut from) = (String::new(), 0);
     for (i, _) in src.match_indices("import") {
@@ -471,7 +489,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
 macro_rules! ok { ($e:expr) => { Ok(JsValue::from($e)) }; }
 
 const NATIVE: &[(&str, NativeFunctionPointer)] = &[
-    ("kind", |_, a, _| { let i = id(a, 0); ok!(page(|p| { p.kept.insert(i); match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Doc) => 9, Some(Data::Text(_)) => 3, Some(Data::Elem { tag, .. }) if tag == FRAG => 11, _ => 1 } })?) }),
+    ("kind", |_, a, _| { let i = id(a, 0); ok!(page(|p| { p.kept.insert(i); match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Doc) => 9, Some(Data::Text(_)) => 3, Some(Data::Elem { tag, .. }) if tag == FRAG => 11, Some(Data::Elem { tag, .. }) if tag == SHADE => 12, Some(Data::Comment(_)) => 8, _ => 1 } })?) }),
     ("tag", |_, a, _| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.d().tag(i).to_string()).unwrap_or_default())?)) }),
     ("svg", |_, a, _| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().up(i, |d, x| d.tag(x) == "svg").is_some() || p.has(i) && matches!(p.d().tag(i), "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse" | "use" | "defs" | "tspan" | "linearGradient" | "stop"))?) }),
     ("up", |_, a, _| { let i = id(a, 0); Ok(n(page(|p| p.d().nodes.get(i).and_then(|x| x.parent).filter(|x| p.d().tag(*x) != FRAG || p.kept.contains(x)))?)) }),
@@ -479,11 +497,17 @@ const NATIVE: &[(&str, NativeFunctionPointer)] = &[
     ("side", |_, a, _| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |_, a, _| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
     ("before", |_, a, _| { let (x, y) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(x) && p.has(y) && p.d().path(x) < p.d().path(y))?) }),
-    ("get", |_, a, _| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.d().text(i) } else { String::new() })?)) }),
-    ("say", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) = &mut p.dm().nodes[i].data { *x = t } p.touch(st) })?; ok!(true) }),
+    ("get", |_, a, _| { let i = id(a, 0); Ok(s(&page(|p| if !p.has(i) { String::new() } else if let Data::Comment(t) = &p.d().nodes[i].data { t.clone() } else { p.d().text(i) })?)) }),
+    ("say", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.touch(st) })?; ok!(true) }),
     ("fill", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.touch(st); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
     ("text", |_, a, c| { let t = text(a, 0, c)?; new_node(Data::Text(t)) }),
+    ("remark", |_, a, c| { let t = text(a, 0, c)?; new_node(Data::Comment(t)) }),
     ("make", |_, a, c| { let t = text(a, 0, c)?; new_node(Data::Elem { tag: t.chars().take(80).collect(), attrs: vec![] }) }),
+    ("shade", |_, a, _| { let (i, make) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| { if !p.has(i) || !p.d().is_elem(i) { return None } if make && !p.d().full() { let s = p.dm().attach(i); p.touch(true); return Some(s) } p.d().shades.get(&i).copied() })?)) }),
+    ("slot", |_, a, _| { let i = id(a, 0); Ok(n(page(|p| if p.has(i) && !p.d().shades.is_empty() { p.d().slot_of(i) } else { None })?)) }),
+    ("assigned", |_, a, c| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().assigned(i) } else { vec![] })?; list(l.into_iter().map(|k| n(Some(k))), c) }),
+    ("sheet", |_, a, c| { let (i, t) = (num(a, 0) as u32, text(a, 1, c)?); page(|p| { if p.made.len() < 20_000 || p.made.contains_key(&i) { p.made.insert(i, format!("s{t}").into()); } if p.adopted.values().any(|l| l.contains(&i)) { p.touch(true) } })?; ok!(true) }),
+    ("adopt", |_, a, c| { let (i, t) = (id(a, 0), text(a, 1, c)?); page(|p| if p.has(i) { p.adopted.insert(i, t.split(',').filter_map(|x| x.parse().ok()).collect()); p.touch(true) })?; ok!(true) }),
     ("frag", |_, _, _| new_node(Data::Elem { tag: FRAG.into(), attrs: vec![] })),
     ("put", |_, a, _| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; p.ids = None; p.touch(st); true })?) }),
     ("off", |_, a, _| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); p.dm().detach(i); p.ids = None; p.touch(st) })?; ok!(true) }),

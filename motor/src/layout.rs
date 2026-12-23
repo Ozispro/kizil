@@ -67,6 +67,13 @@ impl Bx {
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
         Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, fc: false, size: None, seen: None }
     }
+    /// İçeriği aşağı kaydırır
+    fn sink(&mut self, d: f32) {
+        self.kids.iter_mut().for_each(|c| c.y += d);
+        for f in &mut self.frags {
+            match f { Frag::Text { base, .. } => *base += d, Frag::Box { y, .. } => *y += d }
+        }
+    }
     pub fn out(&self) -> bool {
         matches!(self.s.pos, Pos::Absolute | Pos::Fixed)
     }
@@ -200,8 +207,7 @@ impl Layouter<'_> {
             pseudo(self, b, &mut out);
         }
         let (mut count, step) = numbering(self.dom, n);
-        for i in 0..self.dom.nodes[n].kids.len() {
-            let k = self.dom.nodes[n].kids[i];
+        for k in self.dom.flat(n) {
             if self.budget == 0 {
                 break;
             }
@@ -271,7 +277,7 @@ impl Layouter<'_> {
                         count = count.saturating_add(step);
                     }
                 }
-                Data::Doc => {}
+                Data::Doc | Data::Comment(_) => {}
             }
         }
         if let Some(a) = after {
@@ -867,6 +873,12 @@ impl Layouter<'_> {
             Some(h) => h,
             None => (inner + py).min(maxh).max(minh),
         };
+        // Düğmenin içeriği dikeyde ortalanır
+        let d = (b.h - inner - py) / 2.0;
+        if d > 0.0 && matches!(b.k, Kind::Block) && b.node.is_some_and(|n| self.dom.tag(n) == "button") {
+            b.sink(d);
+            b.base = b.base.map(|(x, y)| (x + d, y + d));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1968,10 +1980,7 @@ impl Layouter<'_> {
                 let d = match k.s.valign { VAlign::Middle => d / 2.0, VAlign::Bottom => d, VAlign::Base => k.base.map_or(0.0, |b| (base - b.0).clamp(0.0, d)), _ => 0.0 };
                 k.h = h;
                 if d > 0.0 {
-                    k.kids.iter_mut().for_each(|c| c.y += d);
-                    for f in &mut k.frags {
-                        match f { Frag::Text { base, .. } => *base += d, Frag::Box { y, .. } => *y += d }
-                    }
+                    k.sink(d);
                 }
                 k.seen = None;
             }
@@ -1990,6 +1999,15 @@ impl Layouter<'_> {
         } else {
             cb
         };
+        // Satır içi `position:relative`
+        for f in &mut b.frags {
+            let (Frag::Text { s, .. } | Frag::Box { s, .. }) = &*f;
+            if s.pos != Pos::Relative { continue }
+            let g = |i: usize, base: f32| s.inset[i].px(s.size, Some(base), self.env);
+            let dx = g(3, mine.2).or_else(|| g(1, mine.2).map(|v| -v)).unwrap_or(0.0);
+            let dy = g(0, mine.3).or_else(|| g(2, mine.3).map(|v| -v)).unwrap_or(0.0);
+            match f { Frag::Text { x, base, .. } => { *x += dx; *base += dy } Frag::Box { x, y, .. } => { *x += dx; *y += dy } }
+        }
         for k in &mut b.kids {
             let ks = k.s.clone();
             match ks.pos {

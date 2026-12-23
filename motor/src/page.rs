@@ -5,12 +5,12 @@
 use crate::{
     canvas::{self, Board},
     css::{self, Env, Media, Rgba, Selector, Sheet},
-    dom::{Data, Dom, Id},
+    dom::{Data, Dom, Id, SHADE},
     html,
     layout::{option_value, Layouter, Natural},
     net::{self, Kind, Net, Req, Resp},
     paint::{self, Builder, It, List, Pics, R},
-    style::{self, Cascade, Style},
+    style::{self, Cascade, Set, Style},
     text::{Fonts, Shaper},
 };
 use std::{
@@ -247,6 +247,12 @@ struct Page {
     dark: bool,
     shown: bool,
     cascade: Option<Cascade>,
+    /// Aynı biçim sayfalarını kullanan gölge ağaçları kuralları paylaşır
+    sets: Sets,
+    parsed: HashMap<Arc<str>, Arc<Sheet>>,
+    /// Betiğin kurduğu biçim sayfaları (CSSStyleSheet) ve onları kullanan kökler
+    made: HashMap<u32, Arc<str>>,
+    adopted: HashMap<Id, Vec<u32>>,
     due: Option<Instant>,
     /// Yalnızca resimler değiştiyse yerleşim yeniden yapılmaz
     last: Option<(Vec<(R, Arc<str>)>, Arc<Scene>)>,
@@ -310,7 +316,9 @@ struct Page {
     swap: bool,
 }
 
-struct Slot { key: u64, node: Id, sig: String, media: String, src: String, sheet: Option<Sheet> }
+/// Bir biçim sayfası; `scope` gölge köküdür (0: belge)
+struct Slot { key: u64, node: Id, scope: Id, sig: Arc<str>, media: String, src: String, sheet: Option<Arc<Sheet>> }
+type Sets = HashMap<Vec<usize>, (Vec<Arc<Sheet>>, Arc<Set>)>;
 struct Laid { list: List, h: f32, dark: bool }
 enum Src { Wait, Got(String), Mod, Bad }
 
@@ -351,7 +359,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, cascade: None, due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false }
+        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, cascade: None, sets: HashMap::new(), parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -533,7 +541,7 @@ impl Page {
                 self.sheets_left = self.sheets_left.saturating_sub(1);
                 if let Some(n) = self.css.iter().find(|s| s.key == slot).map(|s| s.node).filter(|_| self.scripting && self.phase > 0) { self.jobs.push_back(Job::Loaded(n, t.is_some())) }
                 if let Some(t) = t {
-                    self.sheet(slot, t);
+                    self.sheet(slot, t, None);
                 }
                 self.cascade = None;
                 self.progress();
@@ -634,7 +642,7 @@ impl Page {
         let low = || { let s = src.as_bytes(); s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || src.contains("javascript:") || src.contains(" onclick=") };
         self.scripting = !own && !self.plain && self.ctx.js.load(Relaxed) && low();
         // Betik çalışmayacaksa <noscript> içeriği gösterilir
-        let dom = html::parse(src, self.scripting);
+        let mut dom = html::parse(src, self.scripting);
         self.src = if self.scripting { src.to_string() } else { String::new() };
         self.sizes = HashMap::new();
         self.bytes = HashMap::new();
@@ -643,6 +651,7 @@ impl Page {
         self.decoding = HashSet::new();
         self.values = HashMap::new();
         self.css = vec![];
+        (self.sets, self.parsed, self.made, self.adopted) = Default::default();
         (self.imports, self.sheets_left, self.busy, self.total) = (0, 0, 0, 0);
         (self.focus, self.cascade, self.last) = (None, None, None);
         self.y = 0.0;
@@ -676,6 +685,7 @@ impl Page {
             }
             true
         });
+        dom.declared();
         self.dom = Some(dom);
         self.retitle();
         // Kendi kendini yenileyen sayfa en çok beş kez izlenir
@@ -715,67 +725,85 @@ impl Page {
         self.restyle = false;
         let Some(d) = self.dom.as_ref() else { return };
         let mut l = vec![];
-        d.walk(0, &mut |d, n| {
+        let mut roots = vec![0];
+        if !d.shades.is_empty() { d.deep(0, &mut |d, n| { roots.extend(d.shades.get(&n)); d.tag(n) != "template" }) }
+        for scope in roots {
+        d.walk(scope, &mut |d, n| {
             let tag = d.tag(n);
             if tag == "style" {
-                l.push((n, format!("s{}", d.text(n)), d.attr(n, "media").unwrap_or("").to_string()));
+                l.push((n, scope, Arc::from(format!("s{}", d.text(n))), d.attr(n, "media").unwrap_or("").to_string()));
             } else if tag == "link" && d.attr(n, "disabled").is_none() {
                 let rel = d.attr(n, "rel").unwrap_or("").to_ascii_lowercase();
                 let href = d.attr(n, "href").unwrap_or("");
                 if rel.split_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && !href.is_empty() && l.len() < 200 {
-                    l.push((n, format!("l{href}"), d.attr(n, "media").unwrap_or("").to_string()));
+                    l.push((n, scope, Arc::from(format!("l{href}")), d.attr(n, "media").unwrap_or("").to_string()));
                 }
             }
             tag != "template"
         });
-        let mut old = std::mem::take(&mut self.css);
+        // Benimsenen sayfalar kökün kendi sayfalarından sonra gelir
+        if let Some(a) = self.adopted.get(&scope) { l.extend(a.iter().filter_map(|i| Some((scope, scope, self.made.get(i)?.clone(), String::new())))) }
+        }
+        let mut old: HashMap<Id, Vec<Slot>> = HashMap::new();
+        for s in std::mem::take(&mut self.css) { old.entry(s.node).or_default().push(s) }
         let mut todo = vec![];
-        for (node, sig, media) in l {
-            let (mut same, rest): (Vec<Slot>, Vec<Slot>) = old.into_iter().partition(|s| s.node == node && s.sig == sig && s.media == media);
-            old = rest;
+        for (node, scope, sig, media) in l {
+            let (mut same, rest): (Vec<Slot>, Vec<Slot>) = old.remove(&node).unwrap_or_default().into_iter().partition(|s| s.sig == sig && s.media == media && s.scope == scope);
+            if !rest.is_empty() { old.insert(node, rest); }
             if same.is_empty() {
                 self.slots += 1;
                 let m = media.to_ascii_lowercase();
                 // Yalnızca yazıcı için olan dosya indirilmez ("print"); "not print" ise ekranı da kapsar
                 if m.split(',').any(|x| !x.trim().starts_with("print")) { todo.push((self.slots, sig.clone())) }
-                same.push(Slot { key: self.slots, node, sig, media, src: String::new(), sheet: None });
+                same.push(Slot { key: self.slots, node, scope, sig, media, src: String::new(), sheet: None });
             }
             self.css.append(&mut same);
         }
         for (key, sig) in todo {
-            if let Some(h) = sig.strip_prefix('l') { self.fetch_css(key, h) } else { self.sheet(key, sig[1..].to_string()) }
+            if let Some(h) = sig.strip_prefix('l') { self.fetch_css(key, h) } else { self.sheet(key, sig[1..].to_string(), Some(&sig)) }
         }
         self.cascade = None;
     }
     /// Pencere boyu ya da tema değişince ortam sorgulu sayfalar yeniden okunur
     fn remedia(&mut self) {
         self.cascade = None;
+        self.parsed.clear();
         let m = self.media();
         for s in &mut self.css {
             if s.sheet.is_some() && !s.src.is_empty() {
                 let mut n = Sheet::default();
                 css::sheet(&s.src, m, &mut n);
-                s.sheet = Some(n);
+                s.sheet = Some(n.into());
             }
         }
     }
-    fn sheet(&mut self, slot: u64, t: String) {
-        let mut s = Sheet::default();
-        css::sheet(&t, self.media(), &mut s);
-        let imports = std::mem::take(&mut s.imports);
+    /// `same`: aynı yazıyla kurulan sayfalar (bileşen örnekleri) bir kez okunur
+    fn sheet(&mut self, slot: u64, t: String, same: Option<&Arc<str>>) {
         let Some(i) = self.css.iter().position(|x| x.key == slot) else { return };
+        let s = match same.and_then(|k| self.parsed.get(k)) {
+            Some(s) => s.clone(),
+            None => {
+                let mut s = Sheet::default();
+                css::sheet(&t, self.media(), &mut s);
+                let s = Arc::new(s);
+                if self.parsed.len() > 2000 { self.parsed.clear() }
+                if let Some(k) = same.filter(|_| s.imports.is_empty()) { self.parsed.insert(k.clone(), s.clone()); }
+                s
+            }
+        };
+        let imports = s.imports.clone();
         let keep = t.contains("@media") || t.contains("@container");
         self.css[i].sheet = Some(s);
         self.css[i].src = if keep { t } else { String::new() };
         self.cascade = None;
-        let (node, sig, media) = (self.css[i].node, self.css[i].sig.clone(), self.css[i].media.clone());
+        let (node, scope, sig, media) = (self.css[i].node, self.css[i].scope, self.css[i].sig.clone(), self.css[i].media.clone());
         for (k, u) in imports.into_iter().enumerate() {
             if self.imports < 20 {
                 // İçe aktarılan sayfa, aktaran kuraldan önce gelir
                 self.imports += 1;
                 self.slots += 1;
                 let key = self.slots;
-                self.css.insert(i + k, Slot { key, node, sig: sig.clone(), media: media.clone(), src: String::new(), sheet: None });
+                self.css.insert(i + k, Slot { key, node, scope, sig: sig.clone(), media: media.clone(), src: String::new(), sheet: None });
                 self.fetch_css(key, &u);
             }
         }
@@ -806,10 +834,28 @@ impl Page {
             self.sh.set_web(l);
         }
         let css = self.cascade.take().unwrap_or_else(|| {
-            let ua = style::ua();
-            let mut v = vec![(0u8, &ua)];
-            v.extend(self.css.iter().filter(|s| css::media(&s.media, m)).filter_map(|s| s.sheet.as_ref()).map(|s| (1, s)));
-            let mut c = Cascade::new(&v, env);
+            let mut by: HashMap<Id, Vec<Arc<Sheet>>> = HashMap::from([(0, vec![])]);
+            for s in self.css.iter().filter(|s| css::media(&s.media, m)) { if let Some(t) = &s.sheet { by.entry(s.scope).or_default().push(t.clone()) } }
+            let mut seen = Sets::new();
+            let mut set = |l: Vec<Arc<Sheet>>, ua: bool| -> Arc<Set> {
+                let mut k: Vec<usize> = l.iter().map(|s| Arc::as_ptr(s) as usize).collect();
+                k.push(ua as usize);
+                if let Some(s) = seen.get(&k) { return s.1.clone() }
+                let e = self.sets.remove(&k).unwrap_or_else(|| {
+                    let u = if ua { style::ua() } else { Sheet::default() };
+                    let mut v = vec![(0u8, &u)];
+                    v.extend(l.iter().map(|s| (1, &**s)));
+                    let s = Set::new(&v).into();
+                    (l, s)
+                });
+                let r = e.1.clone();
+                seen.insert(k, e);
+                r
+            };
+            let base = set(by.remove(&0).unwrap_or_default(), true);
+            let shades = by.into_iter().map(|(n, l)| (n, set(l, false))).collect();
+            self.sets = seen;
+            let mut c = Cascade::new(base, shades, env);
             (c.dark, c.scripts) = (self.dark && !self.own, self.scripting);
             c
         });
@@ -822,7 +868,7 @@ impl Page {
             base.join(s).ok().filter(|u| u.scheme().starts_with("http") && !own).map_or("".into(), |u| u.as_str().into())
         };
         let mut areas = vec![];
-        if self.scripting { dom.walk(0, &mut |d, n| { if d.tag(n) == "canvas" { areas.push((format!("tuval:{n}"), side(d, n, "width", 300), side(d, n, "height", 150))) } true }) }
+        if self.scripting { dom.deep(0, &mut |d, n| { if d.tag(n) == "canvas" { areas.push((format!("tuval:{n}"), side(d, n, "width", 300), side(d, n, "height", 150))) } true }) }
         for (k, w, h) in areas { self.sizes.insert(k.into(), Natural { w: w as f32, h: h as f32 }); }
         self.sizes.entry("".into()).or_insert(Natural { w: 0.0, h: 0.0 });
         let mut l = Layouter { dom: &dom, css: &css, sh: &mut self.sh, env, images: &self.sizes, key: &key, values: &self.values, dark: self.dark || own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![] };
@@ -1335,7 +1381,7 @@ impl Page {
             Key::Tab | Key::BackTab => {
                 let Some(d) = self.dom.as_ref() else { return };
                 let mut l = vec![];
-                d.walk(0, &mut |_, x| { l.push(x); true });
+                d.deep(0, &mut |_, x| { l.push(x); true });
                 let l: Vec<Id> = l.into_iter().filter(|x| self.editable(*x)).collect();
                 let i = l.iter().position(|x| *x == n).unwrap_or(0) + if k == Key::Tab { 1 } else { l.len().max(1) - 1 };
                 if let Some(t) = l.get(i % l.len().max(1)) {
@@ -1371,7 +1417,7 @@ impl Page {
     }
     fn styled(&self, n: Id) -> bool {
         let mut hit = false;
-        self.d().walk(n, &mut |d, x| { hit |= matches!(d.tag(x), "style" | "link"); !hit });
+        self.d().deep(n, &mut |d, x| { hit |= matches!(d.tag(x), "style" | "link" | SHADE); !hit });
         hit
     }
     /// Alt ağacı boşaltır; betiğin elinde olmayan düğümlerin yeri geri kazanılır
@@ -1379,13 +1425,14 @@ impl Page {
         for k in self.d().nodes[n].kids.clone() {
             self.dm().detach(k);
             let mut held = false;
-            self.d().walk(k, &mut |_, x| { held |= self.kept.contains(&x); !held });
+            self.d().deep(k, &mut |_, x| { held |= self.kept.contains(&x); !held });
             if !held {
                 let mut gone = vec![];
                 self.dm().release(k, &mut |x| gone.push(x));
                 for x in gone {
                     self.values.remove(&x);
                     self.ran.remove(&x);
+                    self.adopted.remove(&x);
                     if self.focus.is_some_and(|f| f.0 == x) { self.focus = None }
                 }
             }
@@ -1490,7 +1537,7 @@ impl Page {
         if !self.has(n) || !self.d().is_elem(n) { return None }
         self.fresh();
         let mut up = vec![n];
-        while let Some(p) = self.d().nodes[up[up.len() - 1]].parent.filter(|p| self.d().is_elem(*p)) { up.push(p) }
+        while let Some(p) = self.d().over(up[up.len() - 1]).filter(|p| self.d().is_elem(*p)) { up.push(p) }
         let mut s = Rc::new(Style::root());
         let c = self.cascade.as_ref()?;
         for x in up.into_iter().rev() {
@@ -1755,9 +1802,10 @@ impl Page {
     fn embeds(&self) -> Option<&'static str> {
         self.solid.iter().any(|n| self.rects.get(n).is_some_and(|r| r[2] * r[3] >= self.vw * self.vh * 0.3)).then_some("Sayfada 3B çizim var")
     }
-    /// Betiğin çizdiği görünür bir alan var mı (oyun, grafik, harita)?
+    /// Yazısı az ama görünür içeriği olan sayfa mı: çizim alanı, resim ya da yazı kutusu?
     fn drawn(&self) -> bool {
         self.boards.keys().any(|n| self.rects.get(n).is_some_and(|r| r[2] >= 200.0 && r[3] >= 100.0))
+            || self.last.as_ref().is_some_and(|l| l.1.list.items.iter().any(|i| matches!(i, It::Img(r, ..) if r.w * r.h >= 20_000.0)) || l.1.list.hits.iter().any(|h| self.editable(h.1)))
     }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
     fn verdict(&mut self) {
@@ -1777,12 +1825,12 @@ impl Page {
         self.src = String::new();
         let title = self.d().find("title").map(|t| self.d().text(t).to_lowercase()).unwrap_or_default();
         let any = |t: &str, l: &[&str]| l.iter().any(|x| t.contains(x));
-        let pass = { let mut hit = false; self.d().walk(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.rects.get(&x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
+        let pass = { let mut hit = false; self.d().deep(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.rects.get(&x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
         if any(&title, &["just a moment", "attention required", "bir dakika", "are you a robot", "robot check", "human verification", "security check"]) || n < 1500 && any(&low, &["verify you are human", "verify you're not a robot", "not a robot", "robot değil", "robot olmad", "insan olduğunuzu"]) {
             self.needs("Site robot denetimi yapıyor");
         } else if n < 1800 && low.contains("javascript") && any(&low, &["enable", "disabled", "requires", "required", "need", "turn on", "etkin", "gerek", "açık", "açın", "devre"]) {
             self.needs("Site tam JavaScript desteği istiyor");
-        } else if scripts && (n < 60 && !self.drawn() || n < 250 && (self.faults > 0 || !self.scripting)) {
+        } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);

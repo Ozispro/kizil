@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! CSS okuyucu: kurallar, seçiciler, ortam sorguları ve değerler.
+use crate::dom::SHADE;
 use crate::dom::{Dom, Id};
 use std::{collections::HashMap, sync::Arc};
 
@@ -325,11 +326,15 @@ pub enum Pseudo {
     Lang(Vec<String>),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
     Not(Vec<Selector>), Is(Vec<Selector>), Has(Vec<Selector>),
+    /// Gölge ağacının ev sahibi; boş liste koşulsuzdur
+    Host(Vec<Selector>), HostIn(Vec<Selector>),
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attr { name: String, op: char, val: String, nocase: bool }
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Compound { pub tag: Option<String>, pub id: Option<String>, pub classes: Vec<String>, attrs: Vec<Attr>, pseudos: Vec<Pseudo> }
+pub struct Compound { pub tag: Option<String>, pub id: Option<String>, pub classes: Vec<String>, attrs: Vec<Attr>, pseudos: Vec<Pseudo>, /// `::slotted(…)`
+    pub slotted: Vec<Selector>, /// `::part(…)`
+    pub part: Vec<String> }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum El { None, Before, After, Marker, Placeholder }
 #[derive(Debug, Clone, PartialEq)]
@@ -485,8 +490,10 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "after" => { el = El::After; continue }
                     "marker" => { el = El::Marker; continue }
                     "placeholder" => { el = El::Placeholder; continue }
+                    "slotted" if two => { c.slotted = sub(&mut spec)?; if c.slotted.is_empty() { return None } spec += 1; continue }
+                    "part" if two => { c.part = arg.split_whitespace().map(String::from).collect(); if c.part.is_empty() { return None } spec += 1; continue }
                     // Geçerli ama çizmediğimiz sözde öğeler listeyi bozmaz, yalnızca eşleşmez
-                    n if two && (n.starts_with("-webkit-") || matches!(n, "selection" | "backdrop" | "file-selector-button" | "first-line" | "first-letter" | "cue" | "part" | "slotted" | "details-content" | "highlight" | "target-text" | "spelling-error" | "grammar-error" | "view-transition" | "scroll-marker" | "scroll-button" | "checkmark" | "picker-icon")) => Pseudo::Never,
+                    n if two && (n.starts_with("-webkit-") || matches!(n, "selection" | "backdrop" | "file-selector-button" | "first-line" | "first-letter" | "cue" | "details-content" | "highlight" | "target-text" | "spelling-error" | "grammar-error" | "view-transition" | "scroll-marker" | "scroll-button" | "checkmark" | "picker-icon")) => Pseudo::Never,
                     _ if two => return None,
                     "first-child" => Pseudo::First,
                     "last-child" => Pseudo::Last,
@@ -514,7 +521,9 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "is" | "matches" | "-webkit-any" => Pseudo::Is(sub(&mut spec)?),
                     "where" => Pseudo::Is(sub(&mut 0)?),
                     "has" => Pseudo::Has(sub(&mut spec)?),
-                    "hover" | "host" | "host-context" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "fullscreen" | "popover-open" | "modal" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
+                    "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
+                    "host-context" => Pseudo::HostIn(sub(&mut spec)?),
+                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "fullscreen" | "popover-open" | "modal" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -575,6 +584,23 @@ fn editable(d: &Dom, n: Id) -> bool {
 
 impl Compound {
     fn matches(&self, d: &Dom, n: Id) -> bool {
+        self.slotted.is_empty() && self.part.is_empty() && self.bare(d, n)
+    }
+    /// Gölge kökü yalnızca `:host` ile seçilir; o da ev sahibine bakar
+    fn host(&self, d: &Dom, n: Id) -> bool {
+        let Some(h) = d.nodes[n].parent else { return false };
+        self.tag.is_none() && self.id.is_none() && self.classes.is_empty() && self.attrs.is_empty() && !self.pseudos.is_empty() && self.pseudos.iter().all(|p| match p {
+            Pseudo::Host(l) => l.is_empty() || l.iter().any(|s| s.matches(d, h)),
+            Pseudo::HostIn(l) => { let mut x = Some(h); while let Some(k) = x { if d.is_elem(k) && l.iter().any(|s| s.matches(d, k)) { return true } x = d.over(k) } false }
+            Pseudo::Is(l) => l.iter().any(|s| s.matches(d, n)),
+            Pseudo::Not(l) => !l.iter().any(|s| s.matches(d, h)),
+            Pseudo::Always => true,
+            _ => false,
+        })
+    }
+    /// `::slotted` ve `::part` dışındaki koşullar
+    fn bare(&self, d: &Dom, n: Id) -> bool {
+        if d.tag(n) == SHADE { return self.host(d, n) }
         if self.tag.as_ref().is_some_and(|t| t != d.tag(n) && !d.tag(n).eq_ignore_ascii_case(t)) || self.id.as_ref().is_some_and(|i| d.attr(n, "id") != Some(i)) {
             return false;
         }
@@ -613,7 +639,7 @@ impl Compound {
                 Pseudo::NthLastT(a, b) => hit(index(d, n, true, true), *a, *b),
                 Pseudo::Root => d.tag(n) == "html",
                 Pseudo::Link => matches!(d.tag(n), "a" | "area") && d.attr(n, "href").is_some(),
-                Pseudo::Empty => d.nodes[n].kids.is_empty(),
+                Pseudo::Empty => d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, crate::dom::Data::Comment(_)) || matches!(&d.nodes[*k].data, crate::dom::Data::Text(t) if t.is_empty())),
                 Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
                 Pseudo::Disabled => disabled(d, n),
                 Pseudo::Enabled => control(d, n) && !disabled(d, n),
@@ -626,7 +652,7 @@ impl Compound {
                     let v = v.trim().to_ascii_lowercase();
                     l.iter().any(|w| !w.is_empty() && v.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('-')))
                 }),
-                Pseudo::Never => false,
+                Pseudo::Never | Pseudo::Host(_) | Pseudo::HostIn(_) => false,
                 Pseudo::Always => true,
                 Pseudo::Not(l) => !l.iter().any(|s| s.matches(d, n)),
                 Pseudo::Is(l) => l.iter().any(|s| s.matches(d, n)),
@@ -654,6 +680,17 @@ impl Selector {
     pub fn matches(&self, d: &Dom, n: Id) -> bool {
         self.parts[0].0.matches(d, n) && self.rest(d, n, 0, None)
     }
+    /// `::slotted`: `slot` yuvasına konmuş `n`
+    pub fn slots(&self, d: &Dom, slot: Id, n: Id) -> bool {
+        let c = &self.parts[0].0;
+        c.slotted.iter().any(|s| s.matches(d, n)) && c.bare(d, slot) && self.rest(d, slot, 0, None)
+    }
+    /// `::part`: `host` öğesinin gölgesindeki `n`
+    pub fn parts_of(&self, d: &Dom, host: Id, n: Id) -> bool {
+        let c = &self.parts[0].0;
+        let l = d.attr(n, "part").unwrap_or("");
+        c.part.iter().all(|p| l.split_ascii_whitespace().any(|x| x == p)) && c.bare(d, host) && self.rest(d, host, 0, None)
+    }
     /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
     fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {
         self.parts[0].0.matches(d, n) && self.rest(d, n, 0, Some(from))
@@ -680,7 +717,7 @@ impl Selector {
             };
         };
         match self.parts[i].1 {
-            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && next.matches(d, p) && self.rest(d, p, i + 1, from)),
+            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && d.tag(n) != SHADE && next.matches(d, p) && self.rest(d, p, i + 1, from)),
             '+' => prev(n).is_some_and(|p| next.matches(d, p) && self.rest(d, p, i + 1, from)),
             '~' => {
                 let mut p = prev(n);
@@ -693,12 +730,13 @@ impl Selector {
                 false
             }
             _ => {
-                let mut p = d.nodes[n].parent;
+                let mut p = d.nodes[n].parent.filter(|_| d.tag(n) != SHADE);
                 while let Some(x) = p.filter(|x| d.is_elem(*x)) {
                     if next.matches(d, x) && self.rest(d, x, i + 1, from) {
                         return true;
                     }
-                    p = d.nodes[x].parent;
+                    // Seçici gölge sınırını aşmaz
+                    p = d.nodes[x].parent.filter(|_| d.tag(x) != SHADE);
                 }
                 false
             }
