@@ -28,7 +28,7 @@ use std::{
 use url::Url;
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key as WKey, ModifiersState, NamedKey},
     window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId},
@@ -220,6 +220,26 @@ struct Down { name: String, path: PathBuf, got: u64, size: u64, end: Option<Resu
 #[derive(Clone, Copy, PartialEq)]
 struct Pair { a: u64, b: u64, at: f32 }
 
+/// Parmak basılı tutulunca sağ tık menüsünün açılma süresi
+const HOLD: Duration = Duration::from_millis(550);
+/// Parmak bundan az oynadıysa dokunuş sayılır (tahtalarda parmak titrer)
+const SLOP: f32 = 12.0;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Use {
+    /// Dokunuş mu, kaydırma mı, basılı tutma mı henüz belli değil
+    Wait,
+    /// Sayfayı (sekme kimliği) ya da içindeki bir alanı kaydırıyor
+    Roll(u64, Option<Id>),
+    /// Açık menüyü kaydırıyor (biriken yol)
+    Menu(f32),
+    /// Kaydırma çubuğunu ya da iki sayfanın arasındaki tutamacı tutuyor
+    Grip,
+    /// Bu parmağın işi bitti
+    Done,
+}
+/// Ekrana dokunan ilk parmak
+struct Finger { id: u64, from: (f32, f32), at: (f32, f32), since: Instant, last: Instant, speed: (f32, f32), how: Use }
+
 struct App {
     ctx: Arc<page::Ctx>,
     /// Gizli sekmelerin ayrı ağı, sistem motoru ve motor seçimleri; son gizli sekme kapanınca boşaltılır
@@ -264,6 +284,7 @@ struct App {
     downs: Vec<Down>,
     say: Option<(String, Instant)>,
     press: Option<((f32, f32), bool)>,
+    finger: Option<Finger>,
     bar: Option<f32>,
     /// Tutulan iç kaydırma çubuğu ve en son çevrilen alan
     grip: Option<(Id, bool, f32)>,
@@ -433,7 +454,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        downs: vec![], say: None, press: None, finger: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     let _ = ev.run_app(&mut a);
     a.keep();
@@ -2273,6 +2294,94 @@ impl App {
         }
         self.paint();
     }
+    /// Dokunmatik ekran: dokunuş sol tık, sürükleme kaydırma, basılı tutma sağ tıktır. İlk parmak dışındakiler sayılmaz
+    fn touch(&mut self, t: Touch, at: (f32, f32)) {
+        if t.phase == TouchPhase::Started {
+            // Bırakma iletisi kaybolan parmak sonsuza dek beklenmez
+            if self.finger.as_ref().is_some_and(|f| f.last.elapsed() < Duration::from_secs(2)) { return }
+            self.mouse = at;
+            if let Some(w) = self.win.as_ref().filter(|w| !w.has_focus()) { w.focus_window() }
+            let free = self.menu.is_none() && !self.hot.iter().any(|h| h.0.has(at.0, at.1));
+            // Tutulacak yerler parmak için geniştir
+            let edge = free && at.1 > TOP && self.pane_at(at.0, at.1).is_some_and(|i| {
+                let r = self.pane(i);
+                self.tabs[i].web.is_none() && at.0 > r.x + r.w - 13.0 && self.tabs[i].scene.as_ref().is_some_and(|s| s.h * self.tabs[i].zoom > r.h + 1.0)
+            });
+            let grip = edge || free && self.on_grip(at.0, at.1);
+            if grip { self.down(MouseButton::Left) }
+            let now = Instant::now();
+            self.finger = Some(Finger { id: t.id, from: at, at, since: now, last: now, speed: (0.0, 0.0), how: if grip { Use::Grip } else { Use::Wait } });
+            return self.paint();
+        }
+        let Some(mut f) = self.finger.take_if(|f| f.id == t.id) else { return };
+        self.mouse = at;
+        if t.phase == TouchPhase::Moved {
+            let mut d = (at.0 - f.at.0, at.1 - f.at.1);
+            if f.how == Use::Wait && (at.0 - f.from.0).hypot(at.1 - f.from.1) > SLOP {
+                let (x, y) = f.from;
+                d = (at.0 - x, at.1 - y);
+                f.how = if self.menu.is_some() { Use::Menu(0.0) } else {
+                    // Parmak ağırlıklı olarak hangi yöne gidiyorsa o yönde kayan alan aranır
+                    let way = if d.0.abs() > d.1.abs() { (d.0, 0.0) } else { (0.0, d.1) };
+                    match self.pane_at(x, y).filter(|i| self.tabs[*i].web.is_none()) { Some(i) => Use::Roll(self.tabs[i].id, self.roll_at(i, x, y, way, None)), None => Use::Done }
+                };
+            }
+            if f.how != Use::Wait {
+                let s = f.last.elapsed().as_secs_f32().max(0.004);
+                f.speed = (f.speed.0 * 0.6 + d.0 / s * 0.4, f.speed.1 * 0.6 + d.1 / s * 0.4);
+                (f.at, f.last) = (at, Instant::now());
+            }
+            match &mut f.how {
+                Use::Grip => self.moved(),
+                Use::Roll(id, n) => { let (id, n) = (*id, *n); self.pull(id, n, d, true) }
+                Use::Menu(sum) => {
+                    *sum += d.1;
+                    let high = self.size().1;
+                    if let Some(m) = &mut self.menu {
+                        let max = m.items.len().saturating_sub(rows(high));
+                        while *sum <= -28.0 { *sum += 28.0; m.top = (m.top + 1).min(max) }
+                        while *sum >= 28.0 { *sum -= 28.0; m.top = m.top.saturating_sub(1) }
+                    }
+                }
+                _ => {}
+            }
+            self.finger = Some(f);
+            return self.paint();
+        }
+        match f.how {
+            Use::Wait if t.phase == TouchPhase::Ended => { self.mouse = f.from; self.down(MouseButton::Left); self.up() }
+            Use::Grip => self.up(),
+            // Hızlı bırakılan sayfa biraz daha kayar
+            Use::Roll(id, n) if f.last.elapsed() < Duration::from_millis(60) => self.pull(id, n, (f.speed.0 * 0.25, f.speed.1 * 0.25), false),
+            _ => {}
+        }
+        // Parmak kalkınca altında "üstüne gelindi" görünümü kalmasın
+        (self.left, self.mouse) = (self.mouse, (-1.0, -1.0));
+        self.paint();
+    }
+    /// Sayfayı parmakla çeker; `now`: parmağın altından ayrılmasın, yumuşatma olmasın
+    fn pull(&mut self, id: u64, n: Option<Id>, d: (f32, f32), now: bool) {
+        let Some(i) = self.index(id) else { return };
+        let z = self.tabs[i].zoom;
+        if let Some(n) = n {
+            self.roll_by(i, n, d.0 / z, d.1 / z);
+            if let Some(r) = self.tabs[i].rolls.get_mut(&n).filter(|_| now) { r.at = r.to }
+            return;
+        }
+        let vh = self.pane(i).h / z;
+        let t = &mut self.tabs[i];
+        let max = t.scene.as_ref().map_or(0.0, |s| (s.h - vh).max(0.0));
+        t.to = (t.to - d.1 / z).clamp(0.0, max);
+        t.x -= d.0 / z;
+        if now { t.y = t.to }
+    }
+    /// Basılı tutulan parmak sağ tık menüsünü açar
+    fn hold(&mut self) {
+        let Some(f) = self.finger.as_mut().filter(|f| f.how == Use::Wait && f.since.elapsed() >= HOLD) else { return };
+        f.how = Use::Done;
+        self.mouse = f.from;
+        if self.menu.is_none() { self.down(MouseButton::Right) }
+    }
     fn moved(&mut self) {
         let (x, y) = self.mouse;
         if let Some(t) = self.seam {
@@ -2731,7 +2840,7 @@ impl ApplicationHandler<Msg> for App {
     }
     fn window_event(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
         // Animasyon tıklama ya da tuşla geçilir
-        if self.intro.is_some() && matches!(&e, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::KeyboardInput { is_synthetic: false, .. }) {
+        if self.intro.is_some() && matches!(&e, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::Touch(Touch { phase: TouchPhase::Started, .. }) | WindowEvent::KeyboardInput { is_synthetic: false, .. }) {
             self.intro = None;
             return self.paint();
         }
@@ -2739,6 +2848,7 @@ impl ApplicationHandler<Msg> for App {
             // Küçük penceredeki fare, ana penceredeki yerine çevrilir
             let at = p.at;
             match e {
+                WindowEvent::Touch(t) => { (p.over, self.lost) = (true, None); let k = self.k; return self.touch(t, (at.x + t.location.x as f32 / k, at.y + t.location.y as f32 / k)) }
                 WindowEvent::CursorMoved { position, .. } => { p.over = true; self.mouse = (at.x + position.x as f32 / self.k, at.y + position.y as f32 / self.k); return self.paint() }
                 // Pencereler arası geçişte "ayrıldı" iletisi, yeni yerden sonra gelebilir
                 WindowEvent::CursorLeft { .. } => { if std::mem::take(&mut p.over) { self.left = self.mouse; self.mouse = (-1.0, -1.0); self.paint() } return }
@@ -2766,6 +2876,7 @@ impl ApplicationHandler<Msg> for App {
             WindowEvent::CursorLeft { .. } => if !self.pop.as_ref().is_some_and(|p| p.on && p.over) { self.left = self.mouse; self.mouse = (-1.0, -1.0); self.paint() },
             // Fare çıktığı noktadan geri girerse Windows yeni konum bildirmez
             WindowEvent::CursorEntered { .. } if self.mouse.0 < 0.0 => self.mouse = self.left,
+            WindowEvent::Touch(t) => { if let Some(p) = &mut self.pop { p.over = false } let k = self.k; self.touch(t, (t.location.x as f32 / k, t.location.y as f32 / k)) }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.down(button),
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => self.up(),
             WindowEvent::MouseWheel { delta, .. } => {
@@ -2815,6 +2926,7 @@ impl ApplicationHandler<Msg> for App {
             if self.webby() { (self.addr, self.menu) = (None, None); self.paint() }
             if let Some(i) = self.want.take().and_then(|id| self.index(id)).filter(|i| self.seen(*i)) { self.aim(i) }
         }
+        self.hold();
         web::pump();
         if cfg!(target_os = "linux") && self.tabs.iter().any(|t| t.web.is_some()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
@@ -2840,6 +2952,8 @@ impl ApplicationHandler<Msg> for App {
             let t = [self.dirty, self.lost.map(|t| t + Duration::from_millis(190))].into_iter().flatten().min();
             ev.set_control_flow(t.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
+        // Basılı tutma süresi dolunca uyanılmalı
+        if self.finger.as_ref().is_some_and(|f| f.how == Use::Wait) { ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8))) }
         }
     }
 }

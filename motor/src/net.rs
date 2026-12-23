@@ -452,10 +452,21 @@ fn limits(k: Kind) -> usize {
     match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch => 12 << 20 }
 }
 
+/// Güvenilen sertifika kurumları. Linux'ta sisteme eklenenler de sayılır: okul ve iş yeri ağları kendi
+/// sertifikasını oraya kurar, sistem motoru da aynı listeyi kullanır
+fn trusted() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    #[cfg(target_os = "linux")]
+    if let Ok(l) = <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::pem_file_iter("/etc/ssl/certs/ca-certificates.crt") {
+        l.flatten().for_each(|c| drop(roots.add(c)));
+    }
+    roots
+}
+
 impl Net {
     pub fn new(dns: &str) -> Arc<Self> {
         #[allow(unused_mut)]
-        let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        let mut roots = trusted();
         #[cfg(feature = "cek")]
         if let Some(l) = std::env::var_os("KOK").and_then(|p| <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::pem_file_iter(p).ok()) {
             l.flatten().for_each(|c| drop(roots.add(c)));
@@ -464,7 +475,7 @@ impl Net {
     }
     /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
     pub fn quiet(&self, dns: &str) -> Arc<Self> {
-        Self::make(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }, self.block.clone(), true)
+        Self::make(dns, trusted(), self.block.clone(), true)
     }
     /// Gizli sekmeler kapandı: gezinmeden kalan her şey silinir
     pub fn forget(&self) {
