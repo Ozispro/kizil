@@ -49,8 +49,7 @@
     if (kind === 1) {
       if (!(buttons & ~bit)) { press = at; quiet = !fire(at, PointerEvent, 'pointerdown', o); } else fire(at, PointerEvent, 'pointermove', o);
       if (quiet ? true : fire(at, MouseEvent, 'mousedown', m)) focusAt(at);
-      if (button === 2) fire(at, MouseEvent, 'contextmenu', { ...m, buttons: 0 });
-      return;
+      return button === 2 && fire(at, MouseEvent, 'contextmenu', { ...m, buttons: 0 }) ? 2 : 0;
     }
     fire(at, PointerEvent, buttons ? 'pointermove' : 'pointerup', o); if (!quiet) fire(at, MouseEvent, 'mouseup', m);
     if (buttons) return -1;
@@ -221,6 +220,11 @@
     if (op === 'frame') return void frame(a);
     if (op === 'ptr') { if ((b[0] === 1 || b[0] === 2) && desks.size) wake(); return ptr(a, b); }
     if (op === 'key' && desks.size) wake();
+    if (op === 'press') {
+      const [key, code, num, m, repeat, location] = b, e = document.$a && document.$a.isConnected ? document.$a : document.body; if (a !== 'keyup' && desks.size) wake();
+      const c = a === 'keypress' ? (key === 'Enter' ? 13 : key.charCodeAt(0)) : 0;
+      return !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
+    }
     if (op === 'heard') { const f = hears.get(a); hears.delete(a); return void (f && f(b)); }
     if (op === 'hushed') { const s = live.get(a); live.delete(a); if (s) dispatch(s, new Event('ended')); return; }
     if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; const ok = fire(e, PointerEvent, 'click', o); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }

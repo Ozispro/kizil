@@ -46,6 +46,7 @@ pub enum Job {
     Hover(Option<Id>, Option<Id>),
     /// Farenin ham hareketi
     Mouse(Mouse),
+    Press(Press),
     /// requestAnimationFrame
     Frame,
     /// decodeAudioData bitti: ses parçası (numara, kanal, uzunluk, hız)
@@ -247,7 +248,12 @@ impl Js {
                 let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } p.fresh(); (if m.kind == Act::Leave { None } else { p.under(m.x, m.y) }, p.y) };
                 let v = [m.kind as u8 as f32, m.x, m.y - sy, m.button as f32, m.held as f32, m.mods as f32, m.by.0, m.by.1, m.finger as f32].map(V::from);
                 let r = self.gate([s("ptr"), n(at), V::List(v.into())])?;
+                let out = |e| (me.borrow().out)(e);
+                if m.finger > 0 && m.kind == Act::Down && me.borrow().grips(at) { out(Ev::Mine(m.finger)) }
                 match (m.kind, r) {
+                    (Act::Down, Some(V::Num(2.0))) => out(Ev::Context),
+                    (Act::Down | Act::Move, Some(V::Bool(false))) if m.finger > 0 => out(Ev::Mine(m.finger)),
+                    (Act::Wheel, r) if r != Some(V::Bool(false)) => out(Ev::Turn(m.by.0, m.by.1)),
                     // Basılan ve bırakılan yerin ortak öğesine tıklanmış sayılır
                     (Act::Up, Some(V::Num(t))) if t >= 0.0 => self.tap(me, Some(t as Id), None, (m.x, m.y), m.mods & 9 != 0, &["click"])?,
                     (Act::Move, _) => me.borrow_mut().pointer(at),
@@ -273,6 +279,20 @@ impl Js {
                 let v = |k: &str| [s("key"), V::from(0), s(k), s(&t), V::from(code)];
                 if !one || self.ask(v("keydown"))? && self.ask(v("keypress"))? { me.borrow_mut().edited(|p| p.type_in(&t)) }
                 if one { self.gate(v("keyup"))?; }
+            }
+            Job::Press(k) => {
+                let v = |t: &str| [s("press"), s(t), V::List([s(&k.name), s(&k.code), V::from(k.num), V::from(k.mods as i32), V::from(k.again), V::from(k.side as i32)].into())];
+                if !k.down { return self.gate(v("keyup")).map(drop) }
+                if !self.ask(v("keydown"))? { return Ok(()) }
+                let typed = k.text.is_some() && k.mods & 9 == 0;
+                if (typed || k.name == "Enter") && !self.ask(v("keypress"))? { return Ok(()) }
+                let mut p = me.borrow_mut();
+                let busy = p.focus.is_some();
+                match (&k.edit, &k.text) {
+                    (Some(e), _) if busy || matches!(e, Key::Tab | Key::BackTab) => p.edited(|p| p.key(*e)),
+                    (None, Some(t)) if busy && typed => p.edited(|p| p.type_in(t)),
+                    _ => (p.out)(Ev::Spare(k.name, k.mods)),
+                }
             }
             Job::Input(i, k) => drop(self.gate([s("input"), n(Some(i)), s(k)])?),
             Job::Focus(i) => drop(self.gate([s("focus"), n(i)])?),

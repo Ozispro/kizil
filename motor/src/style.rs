@@ -49,6 +49,8 @@ pub struct Style {
     pub list: Arc<str>,
     pub list_inside: bool,
     pub visible: bool,
+    /// `pointer-events: none`: fare ve parmak altındakine geçer
+    pub ghost: bool,
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
@@ -131,7 +133,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
+            visible: true, ghost: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), mask: None, shadow: None, inner: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
@@ -144,7 +146,7 @@ impl Style {
         let r = Style::root();
         Style {
             color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, white: self.white, spacing: self.spacing, upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
@@ -576,7 +578,7 @@ impl Cascade {
         let px = |x: &str| len(x).and_then(|l| l.px(em, None, e));
         if matches!(v, "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
             let r = Style::root();
-            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "font" | "text-indent" | "border-collapse" | "text-shadow");
+            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "pointer-events" | "font" | "text-indent" | "border-collapse" | "text-shadow");
             if v.starts_with("revert") {
                 return;
             }
@@ -584,7 +586,7 @@ impl Cascade {
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align; "white-space" => white;
-                "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "font" => size, family, weight, italic, lh;
+                "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
                 "background" => bg, bg_img, grad; "background-color" => bg; "background-image" => bg_img, grad; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
                 "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift;
@@ -656,6 +658,7 @@ impl Cascade {
                 match w { "inside" => s.list_inside = true, "outside" => s.list_inside = false, w if w.starts_with("url(") => {} w => s.list = w.into() }
             },
             "visibility" => s.visible = v == "visible",
+            "pointer-events" => s.ghost = v == "none",
             "border-collapse" => s.collapse = v == "collapse",
             "text-shadow" => {
                 let l: Vec<Shadow> = commas(v).into_iter().filter_map(|x| {
@@ -1043,7 +1046,8 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "transform" => match &s.shift { Some((x, y)) => format!("matrix(1, 0, 0, 1, {}, {})", x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
         "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
         "animation-name" | "filter" | "clip-path" | "will-change" => "none".into(),
-        "pointer-events" | "cursor" => "auto".into(),
+        "pointer-events" => if s.ghost { "none" } else { "auto" }.into(),
+        "cursor" => "auto".into(),
         "direction" => "ltr".into(),
         _ => return None,
     })

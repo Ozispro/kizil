@@ -24,8 +24,10 @@
       if (!fn) return;
       const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? window, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
       if (l.some((x) => x.fn === fn && x.capture === !!c.capture)) return;
-      const x = { fn, capture: !!c.capture, once: !!c.once };
+      // Pencereye ve belgeye konan kaydırma dinleyicileri, tersi istenmedikçe kaydırmayı durduramaz
+      const x = { fn, capture: !!c.capture, once: !!c.once, calm: c.passive ?? ((type === 'wheel' || type === 'touchstart' || type === 'touchmove') && (!(t instanceof Element) || top1(t))) };
       l.push(x);
+      if (type === 'wheel' && !x.calm) N.listen(-1, '!wheel');
       if (c.signal) c.signal.addEventListener('abort', () => t.removeEventListener(type, fn, c));
       N.listen(t instanceof Node ? t.$ : -1, String(type));
     }
@@ -48,7 +50,9 @@
     if (l) for (const x of [...l]) {
       if (cap !== null && x.capture !== cap) continue;
       if (x.once) t.removeEventListener(ev.type, x.fn, x.capture);
+      ev.$calm = x.calm;
       try { typeof x.fn === 'function' ? x.fn.call(t, ev) : x.fn.handleEvent(ev); } catch (e) { report(e); }
+      ev.$calm = false;
       if (ev.$now) return;
     }
     if (cap !== true) {
@@ -77,7 +81,7 @@
   }
   class Event {
     constructor(type, o = {}) { this.type = String(type); this.bubbles = !!o.bubbles; this.cancelable = !!o.cancelable; this.composed = !!o.composed; this.defaultPrevented = false; this.target = this.currentTarget = this.srcElement = null; this.timeStamp = N.now(); this.isTrusted = false; this.eventPhase = 0; }
-    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    preventDefault() { if (this.cancelable && !this.$calm) this.defaultPrevented = true; }
     stopPropagation() { this.$stop = true; }
     stopImmediatePropagation() { this.$stop = this.$now = true; }
     composedPath() { return this.$path || []; }
@@ -93,7 +97,7 @@
   for (const [k, c, s] of [['offsetX', 'clientX', 'left'], ['offsetY', 'clientY', 'top']]) Object.defineProperty(MouseEvent.prototype, k, { get() { const t = this.target; return t instanceof Element ? this[c] - t.getBoundingClientRect()[s] : this[c]; }, configurable: true, enumerable: true });
   const PointerEvent = evc('PointerEvent', MouseEvent, { pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1, pressure: 0 });
   const WheelEvent = evc('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaMode: 0 });
-  const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = () => false;
+  const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = function (k) { return !!this[{ Control: 'ctrlKey', Shift: 'shiftKey', Alt: 'altKey', Meta: 'metaKey' }[k]]; };
   const FocusEvent = evc('FocusEvent', UIEvent, { relatedTarget: null }), InputEvent = evc('InputEvent', UIEvent, { data: null, inputType: '' }), SubmitEvent = evc('SubmitEvent', Event, { submitter: null });
   const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', error: null }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
   const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { ...mods, touches: [], targetTouches: [], changedTouches: [] });
@@ -203,7 +207,7 @@
     return new Proxy(api, { get: (t, k) => (typeof k !== 'string' ? undefined : k in t ? t[k] : k === 'cssText' ? N.attr(e.$, 'style') || '' : k === 'length' ? rd().size : /^\d+$/.test(k) ? t.item(+k) : t.getPropertyValue(k)), set: (t, k, v) => { if (k === 'cssText') e.setAttribute('style', v); else t.setProperty(k, v); return true; }, has: () => true });
   };
   const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
-  const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) N.listen(this instanceof Node ? this.$ : -1, t); }); });
+  const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) { N.listen(this instanceof Node ? this.$ : -1, t); if (t === 'wheel' && this instanceof Element) N.listen(-1, '!wheel'); } }); });
   const inline = (s) => { if (!N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
   class DOMRect { constructor(x = 0, y = 0, w = 0, h = 0) { this.x = this.left = x; this.y = this.top = y; this.width = w; this.height = h; this.right = x + w; this.bottom = y + h; } toJSON() { return { ...this }; } }
   const box = (e) => (dirty.size && settle(), N.rect(e.$)) || [0, 0, 0, 0];

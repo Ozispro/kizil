@@ -55,6 +55,22 @@ pub struct Mouse {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Act { Move, Down, Up, Wheel, Leave }
+/// Klavyenin ham hali: adlar tarayıcı ölçünlerindeki gibidir ("ArrowLeft", "KeyA")
+#[derive(Debug, Clone, Default)]
+pub struct Press {
+    pub down: bool,
+    pub name: String,
+    pub code: String,
+    pub num: u32,
+    /// `Mouse::mods` ile aynı
+    pub mods: u8,
+    pub again: bool,
+    /// 1 sol, 2 sağ, 3 sayı takımı
+    pub side: u8,
+    /// Sayfa tuşu kullanmazsa yazı alanında yapılacak iş
+    pub edit: Option<Key>,
+    pub text: Option<String>,
+}
 
 pub enum Cmd {
     Go(Req),
@@ -74,6 +90,8 @@ pub enum Cmd {
     Mouse(Mouse),
     /// Son sahne ekrana çizildi; betik bir sonraki kareyi hazırlayabilir
     Drawn,
+    /// Ham klavye: `Scene::raw` olan sayfalarda Key ve Text yerine bu gönderilir
+    Press(Press),
     /// Aynı belge içinde geri/ileri (history.pushState)
     Pop(Url),
     /// Sayfa Chromium'da açılsın mı kararı kullanıcıya kaldı; bir daha önerme
@@ -139,6 +157,13 @@ pub enum Ev {
     Need(String, bool),
     /// Farenin altındaki öğenin imleci (CSS adı)
     Cursor(&'static str),
+    /// Sayfa sağ tıkla ilgilenmedi, tarayıcının menüsü açılsın
+    Context,
+    /// Sayfa parmağın hareketini kendi kullanıyor; kaydırma yapılmasın
+    Mine(u32),
+    /// Sayfa tekerleği ya da tuşu kullanmadı: sayfa kayabilir
+    Turn(f32, f32),
+    Spare(String, u8),
     Crash,
 }
 
@@ -607,6 +632,9 @@ impl Page {
                 // Art arda gelen hareketlerin yalnızca sonuncusu işlenir
                 if let (Act::Move, Some(Job::Mouse(o))) = (m.kind, self.jobs.back_mut()) { if o.kind == Act::Move && o.finger == m.finger { *o = m; return } }
                 self.jobs.push_back(Job::Mouse(m));
+            },
+            Cmd::Press(k) => if self.scripting { if k.down { self.meet() } self.jobs.push_back(Job::Press(k)) } else if k.down {
+                match (k.edit, k.text) { (Some(e), _) => self.key(e), (_, Some(t)) => self.type_in(&t), _ => {} }
             },
             Cmd::Hover(x, y) => if self.scripting && !self.stale {
                 let n = self.under(x, y);
@@ -1078,7 +1106,7 @@ impl Page {
         // Resimlerin ekrandaki yerleri: yakın olanlar açılır
         let spots: Vec<(R, Arc<str>)> = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(r, k, ..) = i { Some((*r, k.clone())) } else { None }).collect();
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
-        let live = on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3;
+        let live = on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
         let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire };
         if self.scripting && self.phase == 0 { self.first = self.first.max(words_in(&scene.list).0) }
         self.last = Some((spots, Arc::new(scene)));
@@ -1110,13 +1138,18 @@ impl Page {
         let mut hit = None;
         for (r, n, fixed) in self.order.iter().rev() {
             if r.has(x, if *fixed { y - self.y } else { y }) && self.has(*n) {
-                if *fixed { hit = Some(*n); break }
-                hit = hit.or(Some(*n));
+                let q = Some((*n, x - r.x, y - r.y - if *fixed { self.y } else { 0.0 }));
+                if *fixed { hit = q; break }
+                hit = hit.or(q);
             }
         }
-        let d = self.dom.as_ref()?;
+        let (d, (n, x, y)) = (self.dom.as_ref()?, hit?);
+        // Canlı SVG'de noktadaki şekil hedeftir
+        if let Some(a) = self.lives.get(&n).and_then(|l| self.arts.get(&l.key)) {
+            if let Some(i) = a.hits(x, y).into_iter().find(|i| self.has(*i) && !self.written(Some(*i), "pointer-events", &|_, i| i == n).is_some_and(|v| v == "none")) { return Some(i) }
+        }
         // Metin düğümü değil, onu taşıyan öğe hedeftir
-        hit.and_then(|n| d.up(n, |d, x| d.is_elem(x)))
+        d.up(n, |d, x| d.is_elem(x))
     }
 
     fn send(&mut self) {
@@ -1341,24 +1374,34 @@ impl Page {
         if self.due.is_some() { self.due = Some(now) }
         if self.frame.is_some() { self.frame = Some(now) }
     }
-    /// Farenin altındaki öğenin imleci
-    fn pointer(&mut self, n: Option<Id>) {
-        let mut x = n;
-        let mut c = "";
-        while let (Some(i), Some(d)) = (x, self.dom.as_ref()) {
+    /// Öğenin kendisine ya da en yakın atasına yazılmış CSS değeri
+    fn written(&self, n: Option<Id>, key: &str, stop: &dyn Fn(&Dom, Id) -> bool) -> Option<String> {
+        let (mut x, d) = (n, self.dom.as_ref()?);
+        while let Some(i) = x {
             if d.is_elem(i) {
-                let own = d.attr(i, "style").filter(|s| s.contains("cursor")).map(css::declarations).unwrap_or_default().into_iter().rev().find(|v| &*v.0 == "cursor").map(|v| v.1);
-                let v = own.or_else(|| self.cascade.as_ref()?.raw(d, i).into_iter().rev().find(|v| &*v.0 == "cursor").map(|v| v.1));
-                if let Some(v) = v.filter(|v| !matches!(&**v, "inherit" | "auto" | "unset")) {
-                    let v = v.rsplit(',').next().unwrap_or("").trim().to_string();
-                    c = ["pointer", "text", "move", "grab", "grabbing", "crosshair", "none", "wait", "help", "not-allowed", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "e-resize", "w-resize", "n-resize", "s-resize", "default", "progress", "zoom-in", "zoom-out", "all-scroll"].into_iter().find(|k| *k == v || v.strip_prefix("-webkit-") == Some(k)).unwrap_or("default");
-                    break;
-                }
-                if d.tag(i) == "a" && d.attr(i, "href").is_some() || d.tag(i) == "button" && false { c = "pointer"; break }
+                let own = d.attr(i, "style").filter(|s| s.contains(key)).map(css::declarations).unwrap_or_default().into_iter().rev().find(|v| &*v.0 == key).map(|v| v.1);
+                let v = own.or_else(|| self.cascade.as_ref()?.raw(d, i).into_iter().rev().find(|v| &*v.0 == key).map(|v| v.1));
+                if let Some(v) = v.filter(|v| !matches!(&**v, "inherit" | "auto" | "unset")) { return Some(v.to_string()) }
+                if stop(d, i) { return None }
             }
             x = d.over(i);
         }
+        None
+    }
+    /// Farenin altındaki öğenin imleci
+    fn pointer(&mut self, n: Option<Id>) {
+        let link = std::cell::Cell::new(false);
+        let v = self.written(n, "cursor", &|d, i| { let a = d.tag(i) == "a" && d.attr(i, "href").is_some(); link.set(a); a });
+        let mut c = if link.get() { "pointer" } else { "" };
+        if let Some(v) = v {
+            let v = v.rsplit(',').next().unwrap_or("").trim().to_string();
+            c = ["pointer", "text", "move", "grab", "grabbing", "crosshair", "none", "wait", "help", "not-allowed", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "e-resize", "w-resize", "n-resize", "s-resize", "default", "progress", "zoom-in", "zoom-out", "all-scroll"].into_iter().find(|k| *k == v || v.strip_prefix("-webkit-") == Some(k)).unwrap_or("default");
+        }
         if c != self.cursor { self.cursor = c; (self.out)(Ev::Cursor(c)) }
+    }
+    /// Parmağın burada sürüklenmesi sayfanın mı (`touch-action: none`)
+    fn grips(&self, n: Option<Id>) -> bool {
+        self.written(n, "touch-action", &|_, _| false).is_some_and(|v| v == "none")
     }
 
     // ---- etkileşim ----
@@ -2131,6 +2174,7 @@ impl Page {
     /// Yazısı az ama görünür içeriği olan sayfa mı: çizim alanı, resim ya da yazı kutusu?
     fn drawn(&self) -> bool {
         self.boards.keys().any(|n| self.rects.get(n).is_some_and(|r| r[2] >= 200.0 && r[3] >= 100.0))
+            || self.arts.iter().any(|(_, a)| a.ops.len() > 1 && a.w * a.h >= 5_000.0)
             || self.last.as_ref().is_some_and(|l| l.1.list.items.iter().any(|i| matches!(i, It::Img(r, ..) if r.w * r.h >= 20_000.0)) || l.1.list.hits.iter().any(|h| self.editable(h.1)))
     }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
@@ -2441,6 +2485,51 @@ mod tests {
             }
         }
         (last, other)
+    }
+
+    /// Ham girdi: sürükleme, tıklama, tekerlek, klavye ve parmak; canlı SVG'nin yalnızca değişen yeri yenilenir
+    #[test]
+    fn raw_input() {
+        let html = "<body style='margin:0'><svg id=s width=400 height=300 style='touch-action:none'><rect id=r x=20 y=20 width=60 height=60 fill=red /><circle cx=300 cy=200 r=20 /></svg><button id=b style='position:absolute;left:500px;top:20px;width:80px;height:40px'>Bas</button><div style='height:2000px'></div>\
+            <script>let l=[],d=null;const w=e=>l.push(e.type+(e.pointerId>1?e.pointerId:''));r.addEventListener('pointerdown',e=>{w(e);d=[e.clientX,+r.getAttribute('x')];r.setPointerCapture(e.pointerId)});\
+            r.addEventListener('pointermove',e=>{if(d)r.setAttribute('x',d[1]+e.clientX-d[0])});r.addEventListener('pointerup',e=>{w(e);d=null});b.onclick=e=>{w(e);b.focus()};b.ondblclick=w;\
+            s.addEventListener('wheel',e=>{l.push('w'+e.deltaY);e.preventDefault()});addEventListener('keydown',e=>{l.push(e.key+e.keyCode+e.code+(e.repeat?'r':'')+(e.shiftKey?'s':''));if(e.key==='a')e.preventDefault()});addEventListener('keyup',e=>l.push('-'+e.key));\
+            s.oncontextmenu=e=>e.preventDefault();addEventListener('keydown',e=>{if(e.key==='Q')document.title=[r.getAttribute('x'),...l].join(' ')})</script>";
+        let (tx, rx) = channel();
+        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        let u = Url::parse("https://phet.colorado.edu/deneme").unwrap();
+        p.send(Cmd::Net(0, What::Page(Ok(Resp { url: u.clone(), status: 200, head: [("content-type".into(), "text/html; charset=utf-8".into())].into(), body: html.as_bytes().to_vec(), file: None }), u))).unwrap();
+        let (mut last, mut out, mut sent): (Option<Arc<Scene>>, Vec<String>, bool) = (None, vec![], false);
+        let mut hurt: Vec<(R, bool)> = vec![];
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            match rx.recv_timeout(Duration::from_millis(300)) {
+                Ok(Ev::Scene(s)) => {
+                    if let Some(o) = &last { hurt.extend(paint::changed((&o.list, &o.pics), (&s.list, &s.pics)).expect("bütünü yenileniyor")) }
+                    last = Some(s);
+                    p.send(Cmd::Drawn).unwrap();
+                }
+                Ok(Ev::Title(t)) if sent => out.push(t),
+                Ok(Ev::Context) => out.push("menü".into()),
+                Ok(Ev::Mine(n)) => out.push(format!("parmak{n}")),
+                Ok(Ev::Turn(_, y)) => out.push(format!("kay{y}")),
+                Ok(Ev::Spare(k, m)) => out.push(format!("boş{k}{m}")),
+                Ok(_) => {}
+                Err(_) if !sent && last.as_ref().is_some_and(|s| s.raw) => {
+                    (sent, hurt) = (true, vec![]);
+                    let m = |kind, x: f32, y: f32, button, held, finger| Cmd::Mouse(Mouse { kind, x, y, button, held, mods: 0, by: (0.0, 120.0), finger });
+                    let k = |name: &str, code: &str, num, down, again, mods| Cmd::Press(Press { down, name: name.into(), code: code.into(), num, mods, again, text: Some(name.into()).filter(|n: &String| n.len() == 1 && down), ..Press::default() });
+                    for c in [m(Act::Move, 40.0, 40.0, 0, 0, 0), m(Act::Down, 40.0, 40.0, 0, 1, 0), m(Act::Move, 60.0, 40.0, 0, 1, 0), m(Act::Up, 700.0, 40.0, 0, 0, 0), m(Act::Wheel, 100.0, 250.0, 0, 0, 0), m(Act::Wheel, 540.0, 300.0, 0, 0, 0)] { p.send(c).unwrap() }
+                    for _ in 0..2 { for a in [Act::Down, Act::Up] { p.send(m(a, 540.0, 40.0, 0, (a == Act::Down) as u8, 0)).unwrap() } }
+                    for (x, y) in [(100.0, 250.0), (540.0, 300.0)] { p.send(m(Act::Down, x, y, 2, 2, 0)).unwrap(); p.send(m(Act::Up, x, y, 2, 0, 0)).unwrap() }
+                    for c in [m(Act::Down, 70.0, 40.0, 0, 1, 1), m(Act::Up, 70.0, 40.0, 0, 0, 1), k("a", "KeyA", 65, true, true, 2), k("a", "KeyA", 65, false, false, 0), k("ArrowDown", "ArrowDown", 40, true, false, 0), k("Q", "KeyQ", 81, true, false, 2)] { p.send(c).unwrap() }
+                }
+                Err(_) => if out.len() > 4 { break },
+            }
+        }
+        assert_eq!(out, ["kay120", "menü", "parmak1", "boşArrowDown0", "40 pointerdown pointerup w120 click click dblclick pointerdown2 pointerup2 a65KeyAr s -a ArrowDown40ArrowDown Q81KeyQs"].map(|x| x.replace("r s", "rs")));
+        assert!(!hurt.is_empty() && hurt.iter().all(|h| h.0.w < 200.0 && h.0.h < 80.0), "{hurt:?}");
     }
 
     #[test]

@@ -31,7 +31,7 @@ impl Ink {
             _ => false,
         }
     }
-    fn paint(&self, at: Transform) -> Option<sk::Paint<'_>> {
+    fn paint(&self) -> Option<sk::Paint<'_>> {
         let mut p = sk::Paint { anti_alias: true, ..Default::default() };
         let c = |c: Rgba, k: f32| sk::Color::from_rgba8(c.0, c.1, c.2, (c.3 as f32 * k).round().clamp(0.0, 255.0) as u8);
         match self {
@@ -50,7 +50,6 @@ impl Ink {
             }
             Ink::Tile(t, m, k) => p.shader = sk::Pattern::new((**t).as_ref(), sk::SpreadMode::Repeat, sk::FilterQuality::Bilinear, *k, *m),
         }
-        let _ = at;
         Some(p)
     }
 }
@@ -140,11 +139,32 @@ impl Art {
         }
         for o in b { if !ka.contains_key(&o.id) { f(o.b) } }
     }
+    /// Noktadaki öğeler, en üstteki başta
+    pub fn hits(&self, x: f32, y: f32) -> Vec<Id> {
+        // Şekil, nokta tek bir pikselin ortasına gelecek biçimde çizilip bakılır
+        let on = |p: &Path, at: Transform, line: Option<&sk::Stroke>, even: bool| Pixmap::new(1, 1).is_some_and(|mut q| {
+            let (t, ink) = (at.post_translate(0.5 - x, 0.5 - y), sk::Paint::default());
+            match line { Some(s) => q.stroke_path(p, &ink, s, t, None), None => q.fill_path(p, &ink, rule(even), t, None) }
+            q.data()[3] > 40
+        });
+        let (mut out, mut skip) = (vec![], 0u32);
+        for o in &self.ops {
+            match &o.what {
+                What::Push(c, _) => if skip > 0 || !o.b.has(x, y) || c.as_ref().is_some_and(|c| !on(&c.0, o.at, None, c.1)) { skip += 1 },
+                What::Pop => skip = skip.saturating_sub(1),
+                _ if skip > 0 || !o.b.has(x, y) => {}
+                What::Fill(p, _, even) => if on(p, o.at, None, *even) { out.push(o.id.0) },
+                What::Line(p, _, s) => if on(p, o.at, Some(s), false) { out.push(o.id.0) },
+                _ => out.push(o.id.0),
+            }
+        }
+        out.reverse();
+        out
+    }
     /// `pm`: ekranın bir bölümü; `m`: svg alanından o bölümün piksellerine
     pub fn draw(&self, pm: &mut Pixmap, m: Transform, sh: &mut Shaper) {
         struct Layer { pm: Option<(Pixmap, i32, i32, bool)>, mask: Option<sk::Mask>, m: Transform, op: f32 }
         let mut st: Vec<Layer> = vec![];
-        let k = scale_of(&m);
         let mut skip = 0u32;
         for o in &self.ops {
             if skip > 0 { match o.what { What::Push(..) => skip += 1, What::Pop => skip -= 1, _ => {} } continue }
@@ -199,12 +219,12 @@ impl Art {
                     let mask = st.last().and_then(|l| l.mask.as_ref()).cloned();
                     let to = st.iter_mut().rev().find_map(|l| l.pm.as_mut()).map_or(&mut *pm, |p| &mut p.0);
                     match what {
-                        What::Fill(p, ink, even) => if let Some(q) = ink.paint(t) { to.fill_path(p, &q, rule(*even), t, mask.as_ref()) },
-                        What::Line(p, ink, s) => if let Some(q) = ink.paint(t) { to.stroke_path(p, &q, s, t, mask.as_ref()) },
+                        What::Fill(p, ink, even) => if let Some(q) = ink.paint() { to.fill_path(p, &q, rule(*even), t, mask.as_ref()) },
+                        What::Line(p, ink, s) => if let Some(q) = ink.paint() { to.stroke_path(p, &q, s, t, mask.as_ref()) },
                         What::Text { t: x, face, size, spacing, c } => {
                             if t.kx.abs() + t.ky.abs() < 1e-4 && t.sx > 0.0 && (t.sx - t.sy).abs() < 1e-3 * t.sx && size * t.sx < 400.0 {
                                 glyphs(to, sh, x, *face, size * t.sx, spacing * t.sx, t.tx, t.ty, *c, mask.as_ref());
-                            } else if let (Some(p), Some(q)) = (sh.outline(*face, *size, x), Ink::Flat(*c).paint(t)) { to.fill_path(&p, &q, sk::FillRule::Winding, t, mask.as_ref()) }
+                            } else if let (Some(p), Some(q)) = (sh.outline(*face, *size, x), Ink::Flat(*c).paint()) { to.fill_path(&p, &q, sk::FillRule::Winding, t, mask.as_ref()) }
                         }
                         What::Image(s, r, op, smooth) => {
                             let (kx, ky) = (r[2] / s.w, r[3] / s.h);
@@ -220,7 +240,6 @@ impl Art {
                 }
             }
         }
-        let _ = k;
     }
 }
 fn rule(even: bool) -> sk::FillRule {
@@ -768,7 +787,7 @@ impl<'a> Maker<'a> {
                 let Some(t) = (self.byid)(id) else { return other.and_then(flat) };
                 if op <= 0.001 { return None }
                 if self.dom.tag(t) == "pattern" { return self.tile(t, l).map(|(p, m)| Ink::Tile(p, m, op.min(1.0))) }
-                let (f, m, boxed) = self.fade(t, 0)?;
+                let (f, m, boxed) = self.fade(t)?;
                 if f.stops.len() == 1 { return flat(f.stops[0].1) }
                 let m = if boxed { if b.w <= 0.0 || b.h <= 0.0 { return flat(f.stops.last()?.1) } Transform::from_row(b.w, 0.0, 0.0, b.h, b.x, b.y).pre_concat(m) } else { m };
                 Some(Ink::Fade(f, m, op.min(1.0)))
@@ -776,7 +795,7 @@ impl<'a> Maker<'a> {
         }
     }
     /// Geçiş: (duraklar ve yerler, dönüşüm, kutuya göre mi)
-    fn fade(&mut self, n: Id, depth: u32) -> Option<(Arc<Fade>, Transform, bool)> {
+    fn fade(&mut self, n: Id) -> Option<(Arc<Fade>, Transform, bool)> {
         if let Some(f) = self.memo.fades.get(&n) { return f.clone() }
         let d = self.dom;
         let radial = match d.tag(n) { "radialGradient" => true, "linearGradient" => false, _ => return None };
@@ -785,7 +804,6 @@ impl<'a> Maker<'a> {
         while let Some(h) = chain.last().and_then(|n| d.attr(*n, "href").or_else(|| d.attr(*n, "xlink:href"))).and_then(|h| h.strip_prefix('#')).filter(|_| chain.len() < 8) {
             match (self.byid)(h) { Some(t) if !chain.contains(&t) => chain.push(t), _ => break }
         }
-        let _ = depth;
         let get = |k: &str| chain.iter().find_map(|n| d.attr(*n, k));
         let boxed = get("gradientUnits") != Some("userSpaceOnUse");
         let g = |k: &str, z: f32| get(k).and_then(|v| len(v, 1.0, 16.0)).unwrap_or(z);

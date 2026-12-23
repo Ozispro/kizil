@@ -184,6 +184,8 @@ impl Args for Call<'_, '_, '_, '_> {
 }
 fn native<'s>(s: &mut v8::PinScope<'s, '_>, a: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
     let (Some(st), Some(i)) = (state(s), a.data().uint32_value(s)) else { return };
+    // Durdurulan betik, yerel işlevden dönüşte bir an daha koşabilir: yeniden durdurulur
+    if st.dead.get() { s.terminate_execution(); return }
     let Some((_, f)) = st.natives.get(i as usize) else { return };
     // Rust çökmesi C++ yığınından geçemez: burada durdurulur, sayfanın betikleri kapatılır
     let r = catch_unwind(AssertUnwindSafe(|| f(&mut Call { s, a: &a }))).unwrap_or(Err(Halt::Stop));

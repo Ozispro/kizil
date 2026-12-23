@@ -319,14 +319,14 @@ impl<'a> Builder<'a> {
             self.list.anchors.entry(id.into()).or_insert(y);
         }
         let r = R::new(x, y, b.w, b.h);
-        if let Some(n) = b.node { self.place(r, n, fixed, s.visible) }
+        if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost) }
         if !s.visible || s.opacity <= 0.01 {
             return;
         }
         let rad = self.radius(b);
         if let Some(n) = b.node.filter(|_| matches!(b.k, Kind::Image(_) | Kind::Control) || s.link || matches!(s.display, Display::Block | Display::Flex | Display::InlineBlock | Display::InlineFlex)) {
             if let Some(t) = target(self.dom, n) {
-                if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed, self.stick)) }
+                if let Some(r) = self.seen(r).filter(|_| !s.ghost) { self.list.hits.push((r, t, fixed, self.stick)) }
             }
         }
         if let Some(sh) = &s.shadow {
@@ -589,7 +589,7 @@ impl<'a> Builder<'a> {
                         self.list.anchors.entry(id.into()).or_insert(y + fy);
                     }
                     let r = R::new(x + fx, y + fy, *w, *h);
-                    self.place(r, *node, fixed, true);
+                    self.place(r, *node, fixed, !s.ghost);
                     let m = r.w.min(r.h) / 2.0;
                     let g = |i: usize| s.radius[i].px(s.size, Some(r.w), self.env).unwrap_or(0.0).clamp(0.0, m.max(0.0));
                     let rad = [if *first { g(0) } else { 0.0 }, if *last { g(1) } else { 0.0 }, if *last { g(2) } else { 0.0 }, if *first { g(3) } else { 0.0 }];
@@ -599,7 +599,7 @@ impl<'a> Builder<'a> {
                         out.push(frame(s, r, bw, rad));
                     }
                     if let Some(t) = target(self.dom, *node) {
-                        if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed, self.stick)) }
+                        if let Some(r) = self.seen(r).filter(|_| !s.ghost) { self.list.hits.push((r, t, fixed, self.stick)) }
                     }
                 }
                 Frag::Text { x: fx, base, w, text, s, node } if s.visible => {
@@ -1245,6 +1245,97 @@ impl Canvas {
     }
 }
 
+/// Bir öğenin boyadığı yer; içindekileri etkileyen öğeler (`Clip`, `Stick`…) için None
+fn inked(i: &It) -> Option<R> {
+    let grow = |r: &R, d: f32| R::new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d);
+    Some(match i {
+        It::Rect(r, ..) | It::Grad(r, ..) | It::Border(r, ..) | It::Dash(r, ..) => *r,
+        It::Shadow(r, _, s) => { let q = grow(r, s.blur + s.spread.abs() + 1.0); R::new(q.x + s.x.min(0.0), q.y + s.y.min(0.0), q.w + s.x.abs(), q.h + s.y.abs()) }
+        It::Img(r, _, vis, ..) => r.and(vis),
+        It::Text { x, base, w, size, .. } => R::new(x - size * 0.3, base - size * 1.4, w + size * 0.6, size * 2.0),
+        It::Glow { x, base, text, size, spacing, blur, .. } => grow(&R::new(x - size * 0.3, base - size * 1.4, text.chars().count() as f32 * (size * 1.1 + spacing.max(0.0)) + size, size * 2.0), blur + 1.0),
+        _ => return None,
+    })
+}
+/// İki sahnenin farklı görünen yerleri: (yer, sabit katmanda mı). None: bütünü yenilenmeli
+pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec<(R, bool)>> {
+    let mut out = vec![];
+    let ((a, p), (b, q)) = (old, new);
+    // Resmi yenilenen anahtarlar
+    let mut fresh: Vec<&Arc<str>> = vec![];
+    for (k, v) in &q.shots { if !p.shots.get(k).is_some_and(|o| Arc::ptr_eq(o, v)) { fresh.push(&k.0) } }
+    for k in p.shots.keys() { if !q.shots.contains_key(k) { fresh.push(&k.0) } }
+    let still = |k: &Arc<str>| !fresh.contains(&k) && match (p.arts.get(k), q.arts.get(k)) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
+    for (l, m, fixed) in [(&a.items, &b.items, false), (&a.fixed, &b.fixed, true)] {
+        let one = Arc::ptr_eq(a, b);
+        let same = |x: &It, y: &It| (one || x == y) && if let It::Img(_, k, ..) = y { still(k) } else { true };
+        // İçinde bulunulan kırpma alanları: (görünen yer, kayan alan mı, yapışkan mı)
+        let mut open: Vec<(R, bool, bool)> = vec![];
+        let all = R::new(-1e6, -1e6, 2e7, 2e7);
+        let step = |open: &mut Vec<(R, bool, bool)>, i: &It| match i {
+            It::Clip(r, _) => { let o = open.last().copied().unwrap_or((all, false, false)); open.push((if o.1 { o.0 } else { o.0.and(r) }, o.1, o.2)) }
+            It::Roll(a) => if let Some(o) = open.last_mut() { o.0 = if o.1 { o.0 } else { o.0.and(&a.vis) }; o.1 = true },
+            It::Stick(_) => { let o = open.last().copied().unwrap_or((all, false, false)); open.push((o.0, o.1, true)) }
+            It::Unclip | It::Unstick => drop(open.pop()),
+            _ => {}
+        };
+        let head = l.iter().zip(m).take_while(|(x, y)| same(x, y)).count();
+        if head == l.len() && head == m.len() { continue }
+        let tail = l[head..].iter().rev().zip(m[head..].iter().rev()).take_while(|(x, y)| same(x, y)).count();
+        for i in &m[..head] { step(&mut open, i) }
+        let pair = l.len() == m.len();
+        let hurt = |out: &mut Vec<(R, bool)>, o: Option<&(R, bool, bool)>, i: &It| -> Option<()> {
+            let (cut, rolls, sticks) = o.copied().unwrap_or((all, false, false));
+            if sticks { return None }
+            let r = match i { It::Clip(r, _) => *r, It::Roll(a) => a.vis, It::Unclip => return Some(()), It::Stick(_) | It::Unstick => return None, i => inked(i)? };
+            // Kayan alanın içindekilerin ekrandaki yeri başkadır: alanın bütünü yenilenir
+            out.push((if rolls { cut } else { cut.and(&r) }, fixed));
+            Some(())
+        };
+        if pair {
+            for (x, y) in l[head..l.len() - tail].iter().zip(&m[head..m.len() - tail]) {
+                if !same(x, y) {
+                    match (x, y) {
+                        // Yalnızca içi değişen canlı SVG: değişen parçaları
+                        (It::Img(r, k, vis, ..), It::Img(..)) if x == y && matches!((p.arts.get(k), q.arts.get(k)), (Some(_), Some(_))) && !open.last().is_some_and(|o| o.1 || o.2) => {
+                            let (was, now) = (&p.arts[k], &q.arts[k]);
+                            let cut = open.last().map_or(all, |o| o.0).and(vis);
+                            let (sx, sy) = (r.w / now.w.max(0.01), r.h / now.h.max(0.01));
+                            now.diff(was, &mut |d| out.push((R::new(r.x + d.x * sx, r.y + d.y * sy, d.w * sx, d.h * sy).and(&cut), fixed)));
+                        }
+                        _ => { if x != y { hurt(&mut out, open.last(), x)? } hurt(&mut out, open.last(), y)? }
+                    }
+                }
+                step(&mut open, y);
+            }
+        } else {
+            let mut was = open.clone();
+            for x in &l[head..l.len() - tail] { hurt(&mut out, was.last(), x)?; step(&mut was, x) }
+            for y in &m[head..m.len() - tail] { hurt(&mut out, open.last(), y)?; step(&mut open, y) }
+        }
+    }
+    out.retain(|r| r.0.w > 0.0 && r.0.h > 0.0);
+    Some(out)
+}
+/// Üst üste gelen ya da birleşince az büyüyen yerleri birleştirir
+pub fn merged(l: impl IntoIterator<Item = R>, most: usize) -> Vec<R> {
+    let mut v: Vec<R> = vec![];
+    let both = |a: &R, b: &R| { let (x, y) = (a.x.min(b.x), a.y.min(b.y)); R::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y) };
+    let size = |r: &R| r.w * r.h;
+    for mut r in l {
+        while let Some(i) = v.iter().position(|q| { let u = both(q, &r); size(&u) <= (size(q) + size(&r)) * 1.15 + 1500.0 }) { r = both(&v.swap_remove(i), &r) }
+        v.push(r);
+        while v.len() > most {
+            let (mut best, mut at) = (f32::MAX, (0, 1));
+            for i in 0..v.len() { for j in i + 1..v.len() { let d = size(&both(&v[i], &v[j])) - size(&v[i]) - size(&v[j]); if d < best { (best, at) = (d, (i, j)) } } }
+            let b = v.swap_remove(at.1);
+            let a = v.swap_remove(at.0);
+            v.push(both(&a, &b));
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1253,6 +1344,26 @@ mod tests {
     /// Satırda renk kaç kez değişiyor
     fn turns(c: &Canvas, y: usize) -> usize { (1..c.w).filter(|x| dark(c, *x, y) != dark(c, x - 1, y)).count() }
 
+    /// Değişmeyen öğeler yeniden çizilmez; kayan ve yapışan alanlarda bütünü yenilenir
+    #[test]
+    fn damage() {
+        let r = |x: f32| It::Rect(R::new(x, 10.0, 20.0, 20.0), INK, [0.0; 4]);
+        let clip = It::Clip(R::new(0.0, 0.0, 100.0, 25.0), [0.0; 4]);
+        let stick = It::Stick(Stick { y: 0.0, h: 5.0, top: Some(0.0), bottom: None, up: 0.0, down: 9.0, area: None });
+        let l = |v: Vec<It>| Arc::new(List { items: v, ..List::default() });
+        let p = Pics::default();
+        let go = |a: Vec<It>, b: Vec<It>| changed((&l(a), &p), (&l(b), &p)).map(|v| v.into_iter().map(|x| (x.0.x, x.0.h)).collect::<Vec<_>>());
+        assert_eq!(go(vec![r(1.0), r(50.0)], vec![r(1.0), r(50.0)]), Some(vec![]));
+        assert_eq!(go(vec![r(1.0), r(50.0), r(80.0)], vec![r(1.0), r(60.0), r(80.0)]), Some(vec![(50.0, 20.0), (60.0, 20.0)]));
+        assert_eq!(go(vec![clip.clone(), r(1.0), It::Unclip], vec![clip.clone(), r(1.0), r(30.0), It::Unclip]), Some(vec![(30.0, 15.0)]));
+        assert_eq!(go(vec![stick.clone(), r(1.0), It::Unstick], vec![stick, r(2.0), It::Unstick]), None);
+        // Aynı listede yalnızca bir resmin içeriği değişti
+        let a = l(vec![It::Img(R::new(5.0, 5.0, 40.0, 30.0), "a".into(), R::new(0.0, 0.0, 30.0, 90.0), [0.0; 4], 1.0), It::Img(R::new(50.0, 5.0, 40.0, 30.0), "b".into(), R::new(0.0, 0.0, 99.0, 90.0), [0.0; 4], 1.0)]);
+        let shot = |v: u8| Pics { shots: [(("a".into(), 40, 30), Arc::new(vec![[v; 4]; 1200]))].into(), arts: HashMap::new() };
+        assert_eq!(changed((&a, &shot(1)), (&a, &shot(1))), Some(vec![(R::new(5.0, 5.0, 25.0, 30.0), false)]));
+        assert_eq!(merged([R::new(0.0, 0.0, 10.0, 10.0), R::new(12.0, 0.0, 10.0, 10.0), R::new(500.0, 500.0, 50.0, 50.0)], 6).len(), 2);
+        assert_eq!(merged((0..9).map(|i| R::new(i as f32 * 300.0, 0.0, 9.0, 90.0)), 4).len(), 4);
+    }
     #[test]
     fn blur() {
         let mut a = vec![0u8; 41 * 41];
