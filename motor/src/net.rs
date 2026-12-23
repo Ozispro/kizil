@@ -154,6 +154,9 @@ async fn race(ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
 
 // ---- engelleyici ----
 
+/// Engelleyicinin durdurduğu isteğin hata yazısı
+pub const BLOCKED: &str = "engellendi";
+
 #[derive(Default)]
 pub struct Block {
     hosts: HashSet<Box<str>>,
@@ -668,7 +671,7 @@ impl Net {
             if let (Kind::Style | Kind::Image | Kind::Script | Kind::Fetch, Some(t)) = (r.kind, &top) {
                 if self.adblock.load(Relaxed) && self.block.read().unwrap().hit(&u, t) {
                     self.blocked.fetch_add(1, Relaxed);
-                    return Err(err("engellendi"));
+                    return Err(err(BLOCKED));
                 }
             }
             let host = u.host_str().unwrap_or("").to_string();
