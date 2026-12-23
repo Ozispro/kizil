@@ -62,6 +62,7 @@ jobs:
         run: |
           sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
           mkdir -p cikti
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
           docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/dene.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
       - uses: actions/upload-artifact@v4
         if: always()

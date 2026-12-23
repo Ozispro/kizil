@@ -9,7 +9,15 @@ export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 mkdir -p "$O" /tmp/s; . /etc/os-release
 say() { echo "### $*" | tee -a "$O/sonuc.txt"; }
 say "$PRETTY_NAME, paket $(dpkg-deb -f "$DEB" Version)"
-apt-get update -q >"$O/apt.txt" 2>&1 || say "depo okunamadı"
+apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=1 update -q >"$O/apt.txt" 2>&1 || { say "Pardus deposu okunamadı"; grep -E "^(Err|E:|W:)" "$O/apt.txt" | head -8; }
+# Pardus deposu her ağa açık değil. Kapalıysa aynı sürümün Debian deposu kullanılır (Pardus'un "-deb" deposu onun kopyasıdır)
+if ! apt-cache show libgtk-3-0t64 libgtk-3-0 >/dev/null 2>&1; then
+  C=$([ "${VERSION_ID%%.*}" = 23 ] && echo bookworm || echo trixie)
+  say "Pardus deposuna ulaşılamadı, Debian $C deposu kullanılıyor"
+  K="[signed-by=$S/debian.pgp]"
+  printf 'deb %s http://deb.debian.org/debian %s main\ndeb %s http://deb.debian.org/debian %s-updates main\ndeb %s http://deb.debian.org/debian-security %s-security main\n' "$K" $C "$K" $C "$K" $C >/etc/apt/sources.list
+  apt-get update -q >>"$O/apt.txt" 2>&1 || grep -E "^(Err|E:|W:)" "$O/apt.txt" | tail -8
+fi
 # Önce yalnız paket: bağımlılıkları kendisi getirmeli
 if apt-get install -y -q "$DEB" >>"$O/apt.txt" 2>&1; then say "kurulum: tamam"; else say "kurulum: HATA"; tail -30 "$O/apt.txt"; exit 1; fi
 dpkg -l | awk '/webkit2gtk|gstreamer|bubblewrap|libc6:|gtk-3-0/{print $2,$3}' | tee "$O/paketler.txt"
@@ -130,3 +138,5 @@ stop
 W=20 run "https://phet.colorado.edu/tr/simulations/browse"; shot 16-phet-liste; say "PhET listesi: '$(name)', renk $(colors 16-phet-liste)"; stop
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -20 {} +
 echo "--- sonuç"; cat "$O/sonuc.txt"
+# Ekran görüntüleri günlükten de okunabilsin
+for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 960x -quality 50 jpg:- | base64 -w0)"; done
