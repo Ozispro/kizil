@@ -253,7 +253,7 @@
   // PhET: simülasyon açılamazsa ya da durmadan hata verirse sayfa öbür motorda yeniden açılır
   if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
     let bad = 0, was = 0, sec = 0; addEventListener('error', () => { bad++; });
-    const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value); } catch { return false; } };
+    const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
     const look = setInterval(() => {
       if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
       if (up() ? n < 20 : sec < (bad ? 12 : 60)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);

@@ -2071,11 +2071,12 @@ impl Page {
     fn needs(&mut self, why: &str) {
         if self.own || self.leaving || self.judged && !self.touched() { return }
         self.judged = true;
+        if crate::noisy() { eprintln!("motor değişiyor: {why}") }
         (self.out)(Ev::Need(why.into(), true));
     }
     fn complain(&mut self, e: &str) {
         self.faults += 1;
-        if cfg!(feature = "cek") { eprintln!("betik: {}", e.chars().take(400).collect::<String>()) }
+        if crate::noisy() { eprintln!("betik: {}", e.chars().take(600).collect::<String>()) }
     }
     fn quit(&mut self) {
         self.scripting = false;

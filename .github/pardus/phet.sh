@@ -12,7 +12,7 @@ as /usr/bin/kizil >>"$O/kizil.txt" 2>&1 & sleep 9; stop
 engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFire; }
 # AD EKRAN_SAYISI [X1 Y1 X2 Y2]...: ilk ekranın simgesine dokunur, sonra verilen sürüklemeleri yapar
 sim() {
-  local a=$1 n=$2 i=0 d; shift 2
+  local a=$1 n=$2 i=0 d; shift 2; : >"$O/kizil.txt"
   W=12 run "https://phet.colorado.edu/sims/html/$a/latest/${a}_all.html?locale=tr"
   shot $a-1
   # Açılış ekranında kaldıysa bir süre daha beklenir
@@ -23,6 +23,8 @@ sim() {
   while [ $# -ge 4 ]; do
     i=$((i + 1)); shot x-once; t s $1 $2 $3 $4; sleep 2; shot $a-3$i; s+=" $(diffpx x-once $a-3$i)"; shift 4
   done
+  # Açılmadıysa ya da öbür motora geçtiyse nedeni yazılır
+  { [ "$(colors $a-1)" -lt 300 ] || grep -q "motor değişiyor" "$O/kizil.txt"; } && grep -aE "^(betik|yakalanmayan|motor)" -A3 "$O/kizil.txt" | head -12
   say "PhET $a: $w, '$(name)', renk $(colors $a-1), ilk ekrana dokunma $d, sürükleme${s:- -}, bellek $(mem)"
   stop
 }

@@ -36,6 +36,11 @@ pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System,
 pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
 /// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
 pub const ENGINE: &str = "2.3.3";
+/// Sayfa hataları uçbirime yazılsın mı? `KIZIL_GUNLUK=1 kizil` ile açılır: bozuk açılan bir site bildirilirken işe yarar
+pub fn noisy() -> bool {
+    static N: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *N.get_or_init(|| cfg!(feature = "cek") || std::env::var_os("KIZIL_GUNLUK").is_some())
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
