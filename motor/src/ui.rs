@@ -4,12 +4,14 @@
 use crate::{
     css::Rgba,
     dom::Id,
+    intro::Intro,
     net::{self, Kind, Net, Req},
     own,
     page::{self, Cmd, Ev, Key, Scene},
     paint::{self, Canvas, It, R},
     store::{self, Store},
     text::{Fonts, Shaper},
+    update::{self, News},
     web::{self, Setup, Shared, View, WebEv},
     VERSION,
 };
@@ -55,6 +57,8 @@ pub enum Msg {
     Ready,
     /// Program yeniden açılmak istendi (boş ya da adres)
     Again(String),
+    /// Güncelleme haberi ve kullanıcının isteyip istemediği
+    News(News, bool),
 }
 
 #[derive(Clone, Default)]
@@ -166,10 +170,10 @@ impl Tab {
 
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
-    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut,
+    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Update, Later, Card,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, None }
+enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, Restart, None }
 struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize }
 /// Sistem motorunun üstünde duran küçük pencere: menü, öneriler ve arama kutusu burada görünür.
 /// Kendi çizimi yoktur; ana tuvalin `at` bölümünü gösterir, fare de ana pencereye taşınır.
@@ -226,6 +230,14 @@ struct App {
     ghosts: Vec<Ghost>,
     /// Pencere odağı kaybetti; açılır pencereye geçmediyse menüler kapanır
     lost: Option<Instant>,
+    /// Güncelleme ayarı, bekleyen haber ve "yeniden başlat" isteği
+    up: Arc<update::Switch>,
+    news: Option<News>,
+    /// Güncelleme sorusu ekranda mı
+    card: bool,
+    again: bool,
+    /// Güncellemeden sonraki ilk açılışın animasyonu
+    intro: Option<Intro>,
 }
 
 fn svg_icon(n: &str) -> &'static str {
@@ -331,10 +343,15 @@ pub fn run(first: Option<String>) {
     });
     let p3 = proxy.clone();
     store::listen(rt.handle(), move |u| drop(p3.send_event(Msg::Again(u))));
+    let up = Arc::new(update::Switch::default());
+    up.on.store(s.on("update", true), Relaxed);
+    let exe = update::exe();
+    let p4 = proxy.clone();
+    update::start(rt.handle(), ctx.net.clone(), up.clone(), move |n, asked| drop(p4.send_event(Msg::News(n, asked))));
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        downs: vec![], say: None, press: None, bar: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None,
+        downs: vec![], say: None, press: None, bar: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None,
     };
     let _ = ev.run_app(&mut a);
     a.keep();
@@ -342,6 +359,11 @@ pub fn run(first: Option<String>) {
     // Görünümler pencereden önce kapanmalı
     a.tabs.clear();
     (a.web, a.pop) = (None, None);
+    let again = a.again;
+    drop(a);
+    if let Some(x) = exe.filter(|_| again) {
+        if let Err(e) = std::process::Command::new(x).spawn() { store::log(&format!("yeniden başlatılamadı: {e}")) }
+    }
 }
 
 impl App {
@@ -764,6 +786,7 @@ impl App {
             "git" => { self.tabs[i].nav = Nav::Same; return self.load(i, &arg) }
             "tam" => { if !full(&arg) { self.tell("Açılamadı.") } return }
             "goster" => { if let Some(d) = q.get("i").and_then(|n| n.parse::<usize>().ok()).and_then(|n| self.downs.get(n)) { reveal(&d.path) } return }
+            "guncelle" => { self.up.check(); return self.tell("Yeni sürüm var mı diye bakılıyor…") }
             "yerimi-sil" => { if self.s.marked(&arg) { self.s.mark(&arg, ""); } self.tabs[i].nav = Nav::Same; ("yerimleri", list(self, "marks")) }
             "gecmisten-sil" => { if let Some(l) = self.s.v["visits"].as_array_mut() { l.retain(|x| x[0] != arg.as_str()) } self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
             "gecmisi-sil" => { self.s.v["visits"] = json!([]); self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
@@ -782,13 +805,14 @@ impl App {
                 }
                 if u.path() == "kaydet" {
                     for k in ["search", "dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
-                    for k in ["restore", "dark", "adblock", "https", "history", "js"] { self.s.v[k] = json!(q.contains_key(k)) }
+                    for k in ["restore", "dark", "adblock", "https", "history", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     let n = &self.ctx.net;
                     n.set_dns(&self.s.str("dns", "cloudflare"));
                     n.adblock.store(self.s.on("adblock", true), Relaxed);
                     n.https_only.store(self.s.on("https", false), Relaxed);
                     self.ctx.js.store(self.s.on("js", true), Relaxed);
+                    self.up.on.store(self.s.on("update", true), Relaxed);
                     for t in 0..self.tabs.len() { self.send(t, Cmd::Dark(self.s.on("dark", true))) }
                     self.tell("Ayarlar kaydedildi.");
                 }
@@ -1064,8 +1088,15 @@ impl App {
             self.draw_page(w, h);
         }
         self.draw_bars(w);
+        self.draw_card(w);
         self.draw_over(w, h);
         self.float_show();
+        // Sistem motorunun sayfası tuvalin üstünde durur, animasyon orada görünmez
+        if web { self.intro = None }
+        if let Some(i) = &mut self.intro {
+            let db = &self.ctx.fonts.db;
+            if i.draw(&mut self.cv, &mut self.sh, db, self.k) { self.live = true } else { self.intro = None; self.paint() }
+        }
         if let Some(sf) = &mut self.surf {
             if sf.resize(pw, ph).is_ok() {
                 if let Ok(mut b) = sf.buffer_mut() {
@@ -1079,7 +1110,13 @@ impl App {
 
     /// Menü, öneri ya da arama kutusunu ayrı küçük pencerede gösterir. false: açılamadı, sayfa aşağı kaydırılsın
     fn float(&mut self, ev: &ActiveEventLoop, w: f32, h: f32) -> bool {
-        let at = if let Some(m) = &self.menu { Some(menu_at(m, w, h)) } else if self.addr.is_some() && !self.sugg.is_empty() { Some(self.sugg_at(w)) } else if self.find.is_some() { Some(find_at(w)) } else { None };
+        let card = self.card_at(w);
+        // Linux ve macOS'ta küçük pencere öteki programların da üstünde kalırdı; kart uzun durduğu için orada sayfa aşağı kayar
+        if card.is_some() && !cfg!(windows) {
+            if let Some(p) = self.pop.as_mut().filter(|p| p.on) { p.on = false; p.win.set_visible(false) }
+            return false;
+        }
+        let at = if let Some(m) = &self.menu { Some(menu_at(m, w, h)) } else if self.addr.is_some() && !self.sugg.is_empty() { Some(self.sugg_at(w)) } else if self.find.is_some() { Some(find_at(w)) } else { card };
         let Some(at) = at else {
             if let Some(p) = self.pop.as_mut().filter(|p| p.on) { p.on = false; p.win.set_visible(false) }
             return true;
@@ -1115,7 +1152,7 @@ impl App {
     fn float_show(&mut self) {
         let k = self.k;
         let cv = &self.cv;
-        let need = self.tabs.get(self.cur).is_some_and(|t| t.web.is_some()) && (self.menu.is_some() || self.find.is_some() || self.addr.is_some() && !self.sugg.is_empty());
+        let need = self.tabs.get(self.cur).is_some_and(|t| t.web.is_some()) && (self.menu.is_some() || self.find.is_some() || self.addr.is_some() && !self.sugg.is_empty() || cfg!(windows) && self.card_at(cv.w as f32 / k).is_some());
         let Some(p) = self.pop.as_mut().filter(|_| need) else { return };
         let (w, h) = ((p.at.w * k).round() as u32, (p.at.h * k).round() as u32);
         let (Some(nw), Some(nh)) = (std::num::NonZeroU32::new(w), std::num::NonZeroU32::new(h)) else { return };
@@ -1142,7 +1179,40 @@ impl App {
         if self.addr.is_some() && !self.sugg.is_empty() { p = p.max(36.0 * self.sugg.len() as f32 + 18.0) }
         if self.find.is_some() { p = p.max(62.0) }
         if !self.asks.is_empty() { p = p.max(62.0) }
+        if let Some(r) = self.card_at(w) { p = p.max(r.y + r.h + 10.0 - TOP) }
         p.min(h - TOP)
+    }
+    /// Güncelleme kartının yeri. Menü, öneri ya da başka soru açıkken beklemeye geçer
+    fn card_at(&self, w: f32) -> Option<R> {
+        let busy = self.menu.is_some() || self.find.is_some() || self.addr.is_some() && !self.sugg.is_empty() || !self.asks.is_empty();
+        let film = self.tabs.get(self.cur).and_then(|t| t.web.as_ref()).is_some_and(|v| v.fullscreen);
+        let cw = (w - 24.0).min(460.0);
+        (self.card && self.news.is_some() && !busy && !film).then(|| R::new(((w - cw) / 2.0).round(), TOP + 10.0, cw, 112.0))
+    }
+    fn draw_card(&mut self, w: f32) {
+        let (Some(r), Some(n)) = (self.card_at(w), self.news.clone()) else { return };
+        let (head, text, yes) = match &n {
+            News::Offer(v) => (format!("Kızıl {v} çıktı"), "Güncellemeyi şimdi yüklemek ister misin?".to_string(), Some("Yükle")),
+            News::Load(v, p) => (format!("Kızıl {v} yükleniyor"), format!("%{p}. Bu sırada gezinmeye devam edebilirsin."), None),
+            News::Ready(v) => (format!("Kızıl {v} hazır"), "Yeniden başlatılsın mı? Sekmelerin geri açılır.".into(), Some("Yeniden başlat")),
+            News::Manual(v) => (format!("Kızıl {v} çıktı"), "İndirme sayfasını açmak ister misin?".into(), Some("Sayfayı aç")),
+            _ => return,
+        };
+        self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 13.0);
+        self.rect(r, PANEL, 12.0);
+        self.hot.push((r, Act::Card));
+        self.stamp_logo(r.x + 16.0, r.y + 16.0, 34.0);
+        self.label(R::new(r.x + 64.0, r.y + 11.0, r.w - 80.0, 24.0), &head, 15.0, 600, INK, false);
+        self.label(R::new(r.x + 64.0, r.y + 34.0, r.w - 80.0, 20.0), &text, 13.5, 400, DIM, false);
+        let y = r.y + r.h - 46.0;
+        if let News::Load(_, p) = n {
+            let bw = r.w - 144.0;
+            self.rect(R::new(r.x + 16.0, y + 15.0, bw, 4.0), FIELD, 2.0);
+            self.rect(R::new(r.x + 16.0, y + 15.0, bw * p as f32 / 100.0, 4.0), RED, 2.0);
+        }
+        let last = r.x + r.w - 16.0;
+        self.pill(R::new(last - 92.0, y, 92.0, 34.0), if yes.is_some() { "Sonra" } else { "Gizle" }, LINE, Act::Later);
+        if let Some(t) = yes { self.pill(R::new(last - 102.0 - 138.0, y, 138.0, 34.0), t, RED, Act::Update) }
     }
     fn draw_page(&mut self, w: f32, h: f32) {
         let k = self.k;
@@ -1262,6 +1332,8 @@ impl App {
         self.button(R::new(110.0, y, 32.0, 32.0), "ev", Act::Home, true);
         let web = url.starts_with("http");
         self.button(R::new(w - 40.0, y, 32.0, 32.0), "menu", Act::Menu, true);
+        // Güncelleme bekliyor
+        if self.news.is_some() { self.rect(R::new(w - 16.0, y + 3.0, 7.0, 7.0), RED, 3.5) }
         // Sayfayı hangi motorun gösterdiği; basınca değişir
         let eng = self.tabs[self.cur].eng;
         let side = if web && w > 620.0 { PILL } else { 0.0 };
@@ -1697,10 +1769,17 @@ impl App {
             Act::Menu => {
                 let (w, _) = self.size();
                 let z = self.tabs[self.cur].zoom;
-                self.menu = Some(Menu { at: (w - 250.0, TOP - 4.0), w: 240.0, top: 0, items: vec![
+                let mut items = vec![
                     ("Yeni sekme".into(), Do::Act(Act::New)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Sayfada bul".into(), Do::Find), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
                     ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), ("Kılavuz".into(), Do::Own("kizil:kilavuz")), (format!("{VERSION} hakkında"), Do::Own("kizil:hakkinda")),
-                ] });
+                ];
+                match &self.news {
+                    Some(News::Offer(v)) => items.insert(0, (format!("Güncelle: {v}"), Do::Act(Act::Update))),
+                    Some(News::Ready(v)) => items.insert(0, (format!("Yeniden başlat: {v} hazır"), Do::Restart)),
+                    Some(News::Manual(v)) => items.insert(0, (format!("Yeni sürümü indir: {v}"), Do::Act(Act::Update))),
+                    _ => {}
+                }
+                self.menu = Some(Menu { at: (w - 250.0, TOP - 4.0), w: 240.0, top: 0, items });
             }
             Act::Pick(i) => {
                 let Some(m) = self.menu.take() else { return };
@@ -1713,6 +1792,15 @@ impl App {
             Act::FindUp => self.seek(-1),
             Act::FindDown => self.seek(1),
             Act::FindShut => self.find = None,
+            // Kartın boş yeri: tıklama arkadaki sayfaya geçmesin
+            Act::Card => {}
+            Act::Later => self.card = false,
+            Act::Update => match self.news.clone() {
+                Some(News::Offer(v)) => { self.news = Some(News::Load(v, 0)); self.card = true; self.up.install() }
+                Some(News::Ready(_)) => self.run_do(Do::Restart),
+                Some(News::Manual(v)) => { self.card = false; self.open(&update::page(&v), true, None) }
+                _ => {}
+            },
         }
         self.paint();
     }
@@ -1727,6 +1815,12 @@ impl App {
             Do::Zoom(z) => self.zoom(z),
             Do::Find => { self.keys(); self.find = Some((Edit::default(), 0)); self.addr = None }
             Do::Reopen => if let Some(u) = self.closed.pop() { self.open(&u, true, None) },
+            Do::Restart => {
+                if self.downs.iter().any(|d| d.end.is_none()) { return self.tell("İndirme sürüyor. Bitince yeniden başlat.") }
+                // "Açık sekmeleri hatırla" kapalı olsa da bu kez sekmeler geri gelir
+                self.s.v["resume"] = json!(true);
+                self.again = true;
+            }
             Do::None => {}
         }
     }
@@ -1950,12 +2044,20 @@ impl ApplicationHandler<Msg> for App {
         self.k = w.scale_factor() as f32;
         self.surf = softbuffer::Context::new(w.clone()).ok().and_then(|c| softbuffer::Surface::new(&c, w.clone()).ok());
         self.win = Some(w);
-        let old = if self.s.on("restore", true) { self.s.list("tabs") } else { vec![] };
+        let resume = self.s.v["resume"].take() == true;
+        let old = if resume || self.s.on("restore", true) { self.s.list("tabs") } else { vec![] };
         for (u, t) in old.into_iter().take(60) {
             // Önceki sekmeler uyur hâlde gelir; tıklanınca yüklenir
             let id = self.next;
             self.next += 1;
             self.tabs.push(Tab::new(id, &u, &t));
+        }
+        // Bu sürümün ilk açılışı
+        if self.s.str("seen", "") != VERSION {
+            let v = env!("CARGO_PKG_VERSION");
+            self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else { format!("Hoş geldin. Sürüm {v}") }));
+            self.s.v["seen"] = json!(VERSION);
+            self.s.save();
         }
         self.cur = usize::MAX;
         let e = self.s.str("search", "ddg");
@@ -1974,6 +2076,26 @@ impl ApplicationHandler<Msg> for App {
                 self.tell(t);
             }
             Msg::Ready => {}
+            Msg::News(n, asked) => {
+                let t = match &n {
+                    News::Latest => Some(format!("En yeni sürümü kullanıyorsun: {VERSION}")),
+                    News::Failed(e) => Some(format!("Güncelleme yapılamadı: {e}")),
+                    _ => None,
+                }.filter(|_| asked);
+                match n {
+                    News::Latest => self.news = None,
+                    // İndirme yarıda kaldıysa soru menüde durur, yeniden denenebilir
+                    News::Failed(_) => if let Some(News::Load(v, _)) = self.news.take_if(|n| matches!(n, News::Load(..))) { self.news = Some(News::Offer(v)); self.card = false },
+                    n => {
+                        // Aynı haber "Sonra" dendikten sonra kendiliğinden yeniden sorulmaz
+                        let same = self.news.as_ref() == Some(&n);
+                        if !matches!(n, News::Load(..)) && (asked || !same) { self.card = true }
+                        self.news = Some(n);
+                    }
+                }
+                self.paint();
+                if let Some(t) = t { self.tell(t) }
+            }
             Msg::Again(u) => {
                 if u.starts_with("http") { let u = go_to(&u, "ddg"); self.open(&u, true, None) }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
@@ -1981,6 +2103,11 @@ impl ApplicationHandler<Msg> for App {
         }
     }
     fn window_event(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
+        // Animasyon tıklama ya da tuşla geçilir
+        if self.intro.is_some() && matches!(&e, WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::KeyboardInput { is_synthetic: false, .. }) {
+            self.intro = None;
+            return self.paint();
+        }
         if let Some(p) = self.pop.as_mut().filter(|p| p.win.id() == id) {
             // Küçük penceredeki fare, ana penceredeki yerine çevrilir
             let at = p.at;
@@ -2039,6 +2166,7 @@ impl ApplicationHandler<Msg> for App {
         }
     }
     fn about_to_wait(&mut self, ev: &ActiveEventLoop) {
+        if self.again { return ev.exit() }
         if self.dirty.is_some_and(|d| d <= Instant::now()) { self.keep() }
         if self.lost.is_some_and(|t| t.elapsed() > Duration::from_millis(180)) {
             self.lost = None;

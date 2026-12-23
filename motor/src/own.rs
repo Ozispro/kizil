@@ -58,6 +58,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte basit sayfalar KızılFire ile, ağır siteler {} ile aynı sekmede açılır</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {VERSION}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
 <h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p>
@@ -68,6 +69,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("google", "Google"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
+        chk("update", true, "Güncellemeleri denetle", if cfg!(windows) { "Yeni sürüm çıkınca üstte sorar; istersen iner, doğrulanır ve kurulur" } else { "Yeni sürüm çıkınca üstte haber verir" }),
         e(dns),
         opt(&s.str("dns", "cloudflare"), &[("cloudflare", "Cloudflare"), ("guard", "Cloudflare (zararlı site engelli)"), ("quad9", "Quad9"), ("adguard", "AdGuard (reklam engelli)"), ("google", "Google"), ("system", "Sistem DNS'i (şifresiz)")]),
         chk("adblock", true, "Reklam ve izleyici engelleyici", if cfg!(target_os = "macos") { "KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir" } else if cfg!(target_os = "linux") { "KızılFire'da ve WebKit ile açılan sitelerde çalışır" } else { "İki motorda da çalışır. Değişiklik, programı yeniden açınca tam geçerli olur" }),
@@ -115,7 +117,13 @@ pub fn guide() -> String {
     } else {
         ("KızılFire'da ve WebKit ile açılan sitelerde çalışır.", "İki motorda da geçerlidir.")
     };
-    shell("Kılavuz", &include_str!("../assets/kilavuz.html").replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns))
+    let by_hand = "<b>Sayfayı aç</b>'a basınca indirme sayfası açılır; yeni sürümü oradan indirip kendin kurarsın.";
+    let up = if cfg!(windows) {
+        format!("<li><b>Yükle:</b> Sen basmadan hiçbir şey inmez. İnip doğrulandıktan sonra yeniden başlatmak ister misin diye sorar; sekmelerin geri açılır. O zaman <b>Sonra</b> dersen yeni sürüm bir sonraki açılışta gelir. İndirme sürerken yeniden başlatılmaz.</li><li><b>Yükle yerine Sayfayı aç yazıyorsa:</b> Kızıl bulunduğu klasöre yazamıyordur. {by_hand}</li>")
+    } else {
+        format!("<li><b>Kur:</b> {by_hand}</li>")
+    };
+    shell("Kılavuz", &include_str!("../assets/kilavuz.html").replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns).replace("__GUNCELLEME__", &up))
 }
 
 /// GPL-3.0 metni ve kullanılan parçaların lisansları
@@ -144,7 +152,7 @@ mod tests {
         }
         // Kılavuzda adı geçen ayarlar gerçekten var
         let s = include_str!("own.rs").split("pub fn about").next().unwrap();
-        for n in ["Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik"] {
+        for n in ["Güncellemeleri denetle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik"] {
             assert!(g.contains(n) && s.contains(n), "{n}");
         }
     }
