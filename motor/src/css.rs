@@ -148,6 +148,11 @@ pub fn len(s: &str) -> Option<Len> {
     })
 }
 
+/// `calc(1.25 / .875)` gibi birimsiz sonuç
+pub fn number(s: &str) -> Option<f32> {
+    let s = s.trim();
+    s.parse().ok().or_else(|| match func(s) { Some(("calc", a)) => match calc(a, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }, _ => None })
+}
 /// (uzunluk, birimsiz mi). Birimsiz sayı Px içinde taşınır.
 fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if depth > 24 {
@@ -188,6 +193,8 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Some(x) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         return calc(x, depth + 1);
     }
+    // Tailwind yuvarlak köşeyi `calc(infinity * 1px)` diye yazar
+    if let "infinity" | "-infinity" = s { return Some((Len::Px(if s.starts_with('-') { -1e6 } else { 1e6 }), true)) }
     if let Ok(v) = s.parse::<f32>() {
         return Some((Len::Px(v), true));
     }
@@ -765,7 +772,8 @@ pub struct Sheet {
 pub struct Media { pub w: f32, pub h: f32, pub dark: bool }
 
 pub fn media(q: &str, m: Media) -> bool {
-    let q = q.trim().to_ascii_lowercase();
+    // Sıkıştırılmış dosyada boşluk düşebilir: (min-width:1px)and (max-width:2px)
+    let q = q.trim().to_ascii_lowercase().replace(")and", ") and").replace("and(", "and (").replace(")or", ") or");
     q.is_empty() || commas(&q).iter().any(|x| clause(x, m, 0))
 }
 fn clause(q: &str, m: Media, depth: u32) -> bool {

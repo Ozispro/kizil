@@ -120,6 +120,8 @@ enum Nav { New, To(usize), Same }
 /// Geçmiş kaydı. `doc`: aynı belge içindeki gezinmeler (history.pushState) ortak numara taşır
 struct Past { url: String, y: f32, web: bool, doc: u64 }
 
+/// Sayfanın içinde kayan alan: yer, hedef, sayfaya bildirilen yer
+struct Roll { at: [f32; 2], to: [f32; 2], sent: [f32; 2], seq: u32 }
 struct Tab {
     id: u64,
     tx: Option<page::Worker>,
@@ -135,6 +137,8 @@ struct Tab {
     to: f32,
     x: f32,
     seen: f32,
+    /// Sayfanın içindeki kayan alanlar
+    rolls: HashMap<Id, Roll>,
     hist: Vec<Past>,
     pos: usize,
     nav: Nav,
@@ -158,7 +162,7 @@ struct Tab {
 }
 impl Tab {
     fn new(id: u64, url: &str, title: &str) -> Self {
-        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false }
+        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, rolls: HashMap::new(), hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false }
     }
 }
 
@@ -205,6 +209,9 @@ struct App {
     say: Option<(String, Instant)>,
     press: Option<((f32, f32), bool)>,
     bar: Option<f32>,
+    /// Tutulan iç kaydırma çubuğu ve en son çevrilen alan
+    grip: Option<(Id, bool, f32)>,
+    wheel: Option<(Instant, Option<Id>)>,
     dbl: (Instant, (f32, f32)),
     closed: Vec<String>,
     icons: HashMap<(&'static str, u32, u32), Vec<[u8; 4]>>,
@@ -332,7 +339,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        downs: vec![], say: None, press: None, bar: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None,
+        downs: vec![], say: None, press: None, bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None,
     };
     let _ = ev.run_app(&mut a);
     a.keep();
@@ -836,6 +843,7 @@ impl App {
                 }
                 (t.url, t.own, t.scene, t.sel) = (u, own, None, None);
                 (t.y, t.to, t.x, t.offer) = (0.0, 0.0, 0.0, None);
+                t.rolls.clear();
                 t.icon = vec![];
                 self.later();
             }
@@ -892,6 +900,14 @@ impl App {
                 let t = &mut self.tabs[i];
                 t.to = t.to.min(max);
                 if t.scene.as_ref().is_some_and(|o| o.list.items.len() != s.list.items.len()) { t.sel = None }
+                // Betik kaydırdıysa yeni yer geçerli, yoksa ekrandaki yer korunur
+                t.rolls.retain(|n, _| s.list.areas.iter().any(|a| a.node == *n));
+                for a in &s.list.areas {
+                    let at = [a.at.0, a.at.1];
+                    let r = t.rolls.entry(a.node).or_insert(Roll { at, to: at, sent: at, seq: a.seq });
+                    if r.seq != a.seq { *r = Roll { at, to: at, sent: at, seq: a.seq } }
+                    r.to = [r.to[0].min(a.max.0), r.to[1].min(a.max.1)];
+                }
                 t.scene = Some(s);
             }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),
@@ -1040,10 +1056,17 @@ impl App {
                 t.x = t.x.clamp(0.0, (sc.w - w / z).max(0.0));
             }
             ease(&mut t.y, t.to, 16.0, &mut live, 0.3);
+            let mut moved = vec![];
+            for (n, r) in &mut t.rolls {
+                for i in 0..2 { ease(&mut r.at[i], r.to[i], 16.0, &mut live, 0.3) }
+                let far = (r.at[0] - r.sent[0]).abs() + (r.at[1] - r.sent[1]).abs();
+                if far > 40.0 || far > 0.0 && r.at == r.to { r.sent = r.at; moved.push((*n, r.at)) }
+            }
             let l = t.load;
             ease(&mut t.shown, l, if l >= 1.0 { 14.0 } else { 5.0 }, &mut live, 0.004);
             let live = t.scene.as_ref().is_some_and(|s| s.live & 8 != 0);
             if (t.y - t.seen).abs() > if live { 6.0 } else { (h - TOP) / z * 0.4 } { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
+            for (n, at) in moved { self.send(c, Cmd::Roll(n, at[0], at[1])) }
         }
         self.live = live;
         self.cv.resize(s.width as usize, s.height as usize);
@@ -1155,6 +1178,7 @@ impl App {
         };
         self.cv.rect(view, s.back, [0.0; 4]);
         let (dx, dy) = ((-self.tabs[c].x * z * k).round(), (TOP * k - self.tabs[c].y * z * k).round());
+        self.cv.rolls = self.tabs[c].rolls.iter().map(|(n, r)| (*n, (r.at[0], r.at[1]))).collect();
         self.cv.draw(&s.list.items, &mut self.sh, &s.pics, z * k, dx, dy);
         // Seçili metin ve bulunan sözcükler
         let mut marks: Vec<(R, Rgba)> = vec![];
@@ -1473,8 +1497,51 @@ impl App {
         if y < TOP { return None }
         let s = self.tabs[self.cur].scene.as_ref()?;
         let (a, b) = (self.spot(x, y, true), self.spot(x, y, false));
-        let find = |fx: bool, p: (f32, f32)| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(p.0, p.1)).map(|h| h.1);
+        let t = &self.tabs[self.cur];
+        let vh = (self.size().1 - TOP) / t.zoom;
+        let find = |fx: bool, p: (f32, f32)| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(p.0, p.1 - s.list.stuck(h.3, if fx { 0.0 } else { t.y }, vh))).map(|h| h.1);
         find(true, a).or_else(|| find(false, b))
+    }
+    /// Noktanın altında, verilen yönde kayabilen en içteki alan (`d`: yatay, dikey; `still`: ucuna gelmişse de olur)
+    fn roll_at(&self, x: f32, y: f32, d: (f32, f32), still: Option<Id>) -> Option<Id> {
+        if y < TOP { return None }
+        let t = &self.tabs[self.cur];
+        let s = t.scene.as_ref()?;
+        let p = [self.spot(x, y, false), self.spot(x, y, true)];
+        s.list.areas.iter().rev().filter(|a| { let q = p[a.fixed as usize]; a.vis.has(q.0, q.1) }).find(|a| {
+            let Some(r) = t.rolls.get(&a.node) else { return false };
+            let can = |on: bool, i: usize, d: f32, max: f32| on && max > 0.0 && (d < 0.0 && r.to[i] < max - 0.5 || d > 0.0 && r.to[i] > 0.5 || d != 0.0 && still == Some(a.node));
+            can(a.user.0, 0, d.0, a.max.0) || can(a.user.1, 1, d.1, a.max.1)
+        }).map(|a| a.node)
+    }
+    fn roll_by(&mut self, n: Id, dx: f32, dy: f32) {
+        let t = self.tab();
+        let Some(a) = t.scene.as_ref().and_then(|s| s.list.areas.iter().find(|a| a.node == n)).cloned() else { return };
+        if let Some(r) = t.rolls.get_mut(&n) { r.to = [(r.to[0] - if a.user.0 { dx } else { 0.0 }).clamp(0.0, a.max.0), (r.to[1] - if a.user.1 { dy } else { 0.0 }).clamp(0.0, a.max.1)] }
+    }
+    /// Alanın kaydırma çubuğuna basıldıysa (alan, yatay mı, çubuğun içindeki yer)
+    fn roll_grip(&self, x: f32, y: f32) -> Option<(Id, bool, f32)> {
+        let t = &self.tabs[self.cur];
+        let s = t.scene.as_ref()?;
+        s.list.areas.iter().rev().filter(|a| !a.bare).find_map(|a| {
+            let (px, py) = self.spot(x, y, a.fixed);
+            if !a.vis.has(px, py) { return None }
+            let r = t.rolls.get(&a.node)?;
+            let [v, h] = paint::thumbs(a, (r.at[0], r.at[1]));
+            v.filter(|_| px > a.r.x + a.r.w - 11.0).map(|q| (a.node, false, if py >= q.y && py < q.y + q.h { py - q.y } else { q.h / 2.0 }))
+                .or(h.filter(|_| py > a.r.y + a.r.h - 11.0).map(|q| (a.node, true, if px >= q.x && px < q.x + q.w { px - q.x } else { q.w / 2.0 })))
+        })
+    }
+    fn drag_roll(&mut self) {
+        let Some((n, side, g)) = self.grip else { return };
+        let Some(a) = self.tabs[self.cur].scene.as_ref().and_then(|s| s.list.areas.iter().find(|a| a.node == n)).cloned() else { return };
+        let (px, py) = self.spot(self.mouse.0, self.mouse.1, a.fixed);
+        let [v, h] = paint::thumbs(&a, (0.0, 0.0));
+        let Some(r) = self.tab().rolls.get_mut(&n) else { return };
+        let go = |p: f32, room: f32, max: f32| (p / room.max(1.0)).clamp(0.0, 1.0) * max;
+        if let (true, Some(q)) = (side, h) { r.to[0] = go(px - g - a.r.x, a.r.w - q.w, a.max.0) }
+        if let (false, Some(q)) = (side, v) { r.to[1] = go(py - g - a.r.y, a.r.h - q.h, a.max.1) }
+        r.at = r.to;
     }
     /// En yakın metin konumu (öğe, harf)
     fn caret(&mut self, x: f32, y: f32) -> Option<(usize, usize)> {
@@ -1570,6 +1637,10 @@ impl App {
                 self.bar = Some(if y >= t.0 && y <= t.0 + t.1 { y - t.0 } else { t.1 / 2.0 });
                 self.drag_bar(h);
             }
+            MouseButton::Left if self.roll_grip(x, y).is_some() => {
+                self.grip = self.roll_grip(x, y);
+                self.drag_roll();
+            }
             MouseButton::Left => {
                 let near = (self.dbl.1 .0 - x).abs() < 4.0 && (self.dbl.1 .1 - y).abs() < 4.0;
                 let twice = near && self.dbl.0.elapsed() < Duration::from_millis(400);
@@ -1620,7 +1691,7 @@ impl App {
         t.y = t.to;
     }
     fn up(&mut self) {
-        self.bar = None;
+        (self.bar, self.grip) = (None, None);
         let Some((p, moved)) = self.press.take() else { return };
         if !moved && self.tabs[self.cur].sel.is_none() {
             let n = self.hit(p.0, p.1);
@@ -1636,6 +1707,7 @@ impl App {
         let (x, y) = self.mouse;
         let (_, h) = self.size();
         if self.bar.is_some() { self.drag_bar(h) }
+        if self.grip.is_some() { self.drag_roll(); return self.paint() }
         if let Some((p, m)) = self.press {
             if m || (p.0 - x).hypot(p.1 - y) > 5.0 {
                 if let (Some(a), Some(b)) = (self.caret(p.0, p.1), self.caret(x, y.max(TOP))) {
@@ -1874,8 +1946,14 @@ impl App {
             if let Some(k) = ed { self.send(c, Cmd::Key(k)) } else if let Some(t) = typed { self.send(c, Cmd::Text(t.into())) }
             if focus { return }
         }
+        let page = (h - TOP) / self.tabs[c].zoom * 0.9;
+        // Sayfanın kendisi kaymıyorsa tuşlar en büyük kayan alanı kaydırır
+        if let Some(a) = self.tabs[c].scene.as_ref().filter(|s| s.h <= (h - TOP) / self.tabs[c].zoom + 1.0).and_then(|s| s.list.areas.iter().filter(|a| a.user.1 && a.max.1 > 0.0).max_by(|a, b| (a.vis.w * a.vis.h).total_cmp(&(b.vis.w * b.vis.h)))).cloned() {
+            let page = a.r.h * 0.9;
+            let d = match named { Some(NamedKey::ArrowDown) => 70.0, Some(NamedKey::ArrowUp) => -70.0, Some(NamedKey::PageDown) => page, Some(NamedKey::PageUp) => -page, Some(NamedKey::Space) => if shift { -page } else { page }, Some(NamedKey::Home) => -1e9, Some(NamedKey::End) => 1e9, _ => 0.0 };
+            if d != 0.0 { self.roll_by(a.node, 0.0, -d); return self.paint() }
+        }
         let t = &mut self.tabs[c];
-        let page = (h - TOP) / t.zoom * 0.9;
         match named {
             Some(NamedKey::ArrowDown) => t.to += 70.0,
             Some(NamedKey::ArrowUp) => t.to -= 70.0,
@@ -2021,6 +2099,13 @@ impl ApplicationHandler<Msg> for App {
                     self.zoom(z);
                 } else {
                     let side = self.mods.shift_key();
+                    let z = self.tabs[self.cur].zoom;
+                    let d = if side { (dy / z, 0.0) } else { (dx / z, dy / z) };
+                    // Art arda gelen çevirmeler, alanın ucuna gelinse de aynı yerde kalır
+                    let held = self.wheel.filter(|w| w.0.elapsed() < Duration::from_millis(250)).map(|w| w.1);
+                    let n = if held == Some(None) { None } else { self.roll_at(self.mouse.0, self.mouse.1, d, held.flatten()) };
+                    self.wheel = Some((Instant::now(), n));
+                    if let Some(n) = n { self.roll_by(n, d.0, d.1); return self.paint() }
                     let t = self.tab();
                     if side { t.x -= dy / t.zoom } else { t.to = (t.to - dy / t.zoom).max(0.0); t.x -= dx / t.zoom }
                 }

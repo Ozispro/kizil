@@ -17,22 +17,26 @@
   // ---- olaylar ----
   const L = new WeakMap();
   const lis = (t) => { let m = L.get(t); if (!m) L.set(t, m = new Map()); return m; };
+  // `addEventListener(…)` tek başına çağrılınca `this` yoktur: hedef penceredir
   class EventTarget {
     addEventListener(type, fn, o) {
       if (!fn) return;
-      const c = typeof o === 'boolean' ? { capture: o } : o || {}, m = lis(this), l = m.get(type) || m.set(type, []).get(type);
+      const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? window, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
       if (l.some((x) => x.fn === fn && x.capture === !!c.capture)) return;
       const x = { fn, capture: !!c.capture, once: !!c.once };
       l.push(x);
-      if (c.signal) c.signal.addEventListener('abort', () => this.removeEventListener(type, fn, c));
-      N.listen(this instanceof Node ? this.$ : -1, String(type));
+      if (c.signal) c.signal.addEventListener('abort', () => t.removeEventListener(type, fn, c));
+      N.listen(t instanceof Node ? t.$ : -1, String(type));
     }
     removeEventListener(type, fn, o) {
-      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this), l = m && m.get(type);
+      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? window), l = m && m.get(type);
       if (l) { const i = l.findIndex((x) => x.fn === fn && x.capture === cap); if (i >= 0) l.splice(i, 1); }
     }
-    dispatchEvent(ev) { return dispatch(this, ev); }
+    dispatchEvent(ev) { return dispatch(this ?? window, ev); }
   }
+  const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
+  // Belgenin kendisini kaydıran öğe
+  const top1 = (e) => e === document.documentElement || e === document.body;
   // Olay yolu: yuvaya konan düğüm yuvadan, gölge kökü ev sahibinden geçer
   const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$)); if (s) return s; } return t.parentNode; };
   // Dışarıdaki dinleyici, gölge ağacının içindeki hedefi ev sahibi olarak görür
@@ -226,10 +230,21 @@
     closest(s) { for (let e = this; e instanceof Element; e = e.parentNode) if (e.matches(s)) return e; return null; }
     get nextElementSibling() { let n = this; while ((n = n.nextSibling)) if (n instanceof Element) return n; return null; } get previousElementSibling() { let n = this; while ((n = n.previousSibling)) if (n instanceof Element) return n; return null; }
     getBoundingClientRect() { const [x, y, w, h] = box(this); return new DOMRect(x - scrollX, y - scrollY, w, h); } getClientRects() { const r = this.getBoundingClientRect(); return r.width || r.height ? [r] : []; }
-    get clientWidth() { return this === document.documentElement ? innerWidth : Math.round(box(this)[2]); } get clientHeight() { return this === document.documentElement ? innerHeight : Math.round(box(this)[3]); } get clientTop() { return 0; } get clientLeft() { return 0; }
-    get scrollWidth() { return this.clientWidth; } get scrollHeight() { return this === document.documentElement || this === document.body ? N.scroll()[1] : this.clientHeight; }
-    get scrollTop() { return this === document.documentElement || this === document.body ? scrollY : 0; } set scrollTop(v) { if (this === document.documentElement || this === document.body) N.scrollTo(+v || 0); } get scrollLeft() { return 0; } set scrollLeft(v) {}
-    scrollIntoView() { N.scrollTo(Math.max(0, box(this)[1] - 10)); } scrollTo() {} scrollBy() {} scroll() {}
+    get clientWidth() { if (this === document.documentElement) return innerWidth; const w = box(this)[2]; return w ? Math.round(Math.max(0, w - edge(this, 'borderLeftWidth', 'borderRightWidth'))) : 0; } get clientHeight() { if (this === document.documentElement) return innerHeight; const h = box(this)[3]; return h ? Math.round(Math.max(0, h - edge(this, 'borderTopWidth', 'borderBottomWidth'))) : 0; } get clientTop() { return 0; } get clientLeft() { return 0; }
+    get scrollWidth() { const r = top1(this) ? null : N.roll(this.$); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (top1(this)) return Math.max(innerHeight, Math.round(N.scroll()[1])); const r = N.roll(this.$); return r ? Math.round(r[5] + r[3]) : this.clientHeight; }
+    get scrollTop() { return top1(this) ? scrollY : (N.roll(this.$) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return top1(this) ? 0 : (N.roll(this.$) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
+    scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (top1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
+    scrollBy(x, y) { if (typeof x === 'object' && x) { y = x.top; x = x.left; } this.scrollTo(this.scrollLeft + (+x || 0), this.scrollTop + (+y || 0)); }
+    scrollIntoView(o) {
+      const how = o === false ? 'end' : (o && o.block) || 'start', put = (r, lo, hi) => (how === 'center' ? (r.top + r.bottom - lo - hi) / 2 : how === 'end' ? r.bottom - hi : how === 'nearest' ? (r.top < lo ? r.top - lo : r.bottom > hi ? r.bottom - hi : 0) : r.top - lo);
+      for (let p = parentOf(this); p instanceof Node; p = parentOf(p)) {
+        if (!(p instanceof Element) || top1(p) || !N.roll(p.$)) continue;
+        const r = this.getBoundingClientRect(), q = p.getBoundingClientRect();
+        p.scrollTo(p.scrollLeft + (r.left < q.left ? r.left - q.left : r.right > q.right ? Math.min(r.right - q.right, r.left - q.left) : 0), p.scrollTop + put(r, q.top, q.bottom));
+      }
+      const r = this.getBoundingClientRect(), d = put(r, 0, innerHeight);
+      if (d) N.scrollTo(Math.max(0, scrollY + d));
+    }
     attachShadow(o = {}) { const old = shadeOf(this.$); if (old !== null && this.$sr) throw new DOMException('Gölge kökü zaten var', 'NotSupportedError'); const s = wrap(N.shade(this.$, true)); if (!s) throw new RangeError('Belge çok büyük'); if (old !== null) s.textContent = ''; s.mode = o.mode || 'open'; s.delegatesFocus = !!o.delegatesFocus; return s; }
     get shadowRoot() { if (!this.$sr) { const s = shadeOf(this.$); if (s === null) return null; wrap(s); } return this.$sr.mode === 'closed' ? null : this.$sr; } get assignedSlot() { return wrap(N.slot(this.$)); } get slot() { return this.getAttribute('slot') || ''; } set slot(v) { this.setAttribute('slot', v); }
     animate() { const a = { finished: Promise.resolve(), play() {}, pause() {}, cancel() {}, finish() {}, addEventListener() {}, removeEventListener() {} }; setTimeout(() => { a.onfinish && a.onfinish(); }, 0); return a; } getAnimations() { return []; }
@@ -237,7 +252,7 @@
   }
   mix(Element); handlers(Element.prototype);
   const refl = (C, o) => { for (const [k, a] of Object.entries(o)) { const [n, t] = Array.isArray(a) ? a : [a || k.toLowerCase(), 's']; def(C.prototype, k, t === 'b' ? function () { return this.hasAttribute(n); } : t === 'n' ? function () { return parseInt(this.getAttribute(n), 10) || 0; } : t === 'u' ? function () { const v = this.getAttribute(n); if (v === null) return ''; const u = N.parse(v, document.baseURI); return u ? u[0] : v; } : function () { return this.getAttribute(n) || ''; }, t === 'b' ? function (v) { v ? this.setAttribute(n, '') : this.removeAttribute(n); } : function (v) { this.setAttribute(n, v); }); } };
-  class SVGElement extends Element { get style() { return this.$s ||= styleOf(this); } get dataset() { return data(this); } get className() { return { baseVal: this.getAttribute('class') || '', animVal: this.getAttribute('class') || '' }; } getBBox() { const [x, y, width, height] = box(this); return { x, y, width, height }; } focus() {} blur() {} }
+  class SVGElement extends Element { get style() { return this.$s ||= styleOf(this); } get dataset() { return data(this); } get className() { return { baseVal: this.getAttribute('class') || '', animVal: this.getAttribute('class') || '' }; } getBBox() { const [x, y, width, height] = box(this); return { x, y, width, height }; } createSVGRect() { return new DOMRect(0, 0, 0, 0); } createSVGPoint() { return { x: 0, y: 0, matrixTransform() { return this; } }; } focus() {} blur() {} }
   const data = (e) => new Proxy({}, { get: (_, k) => (typeof k === 'string' ? N.attr(e.$, 'data-' + dash(k)) ?? undefined : undefined), set: (_, k, v) => { e.setAttribute('data-' + dash(k), v); return true; }, has: (_, k) => N.attr(e.$, 'data-' + dash(String(k))) !== null, deleteProperty: (_, k) => { e.removeAttribute('data-' + dash(k)); return true; }, ownKeys: () => N.names(e.$).filter((n) => n.startsWith('data-')).map((n) => n.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())), getOwnPropertyDescriptor: (_, k) => ({ enumerable: true, configurable: true, value: N.attr(e.$, 'data-' + dash(String(k))) ?? undefined }) });
   class HTMLElement extends Element {
     get style() { return this.$s ||= styleOf(this); } set style(v) { this.setAttribute('style', v); }
@@ -505,8 +520,45 @@
   class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = 0; } }
   const storage = (w) => { const l = N.seed(w), m = new Map(); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); N.keep(w, String(k), null); }, clear: () => { m.clear(); N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
   class MutationObserver { constructor(f) { this.$f = f; this.$t = []; } observe(n, c) { this.$t.push([n, c || {}]); obs.add(this); } disconnect() { this.$t = []; obs.delete(this); } takeRecords() { return []; } }
-  class IntersectionObserver { constructor(f, o = {}) { this.$f = f; this.root = o.root || null; this.rootMargin = o.rootMargin || '0px'; this.thresholds = [0]; } observe(e) { setTimeout(() => { const r = e.getBoundingClientRect(); try { this.$f([{ target: e, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: N.now() }], this); } catch (x) { report(x); } }, 20); } unobserve() {} disconnect() {} takeRecords() { return []; } }
-  class ResizeObserver { constructor(f) { this.$f = f; } observe(e) { setTimeout(() => { const r = e.getBoundingClientRect(), s = [{ inlineSize: r.width, blockSize: r.height }]; try { this.$f([{ target: e, contentRect: r, contentBoxSize: s, borderBoxSize: s }], this); } catch (x) { report(x); } }, 20); } unobserve() {} disconnect() {} }
+  // Görünürlük gözcüsü: kaydırınca, boyut değişince ve belge yenilenince ölçer
+  const eyes = new Set(); let looking = false;
+  const looks = () => { if (looking || !eyes.size) return; looking = true; setTimeout(() => { looking = false; for (const e of [...eyes]) e.$look(); }, 30); };
+  class IntersectionObserver {
+    constructor(f, o = {}) { o = o || {}; this.$f = f; this.root = o.root || null; this.rootMargin = o.rootMargin || '0px'; const t = [].concat(o.threshold ?? 0); this.thresholds = t.length ? t.map(Number).sort((a, b) => a - b) : [0]; this.$t = new Map(); const m = String(this.rootMargin).trim().split(/\s+/), p = (i) => m[i] ?? m[i - 2] ?? m[0]; this.$m = [p(0), p(1), p(2), p(3) ?? p(1)]; }
+    observe(e) { if (!(e instanceof Element) || this.$t.has(e)) return; this.$t.set(e, -1); eyes.add(this); N.listen(-1, 'scroll'); N.listen(-1, '$bak'); looks(); }
+    unobserve(e) { this.$t.delete(e); if (!this.$t.size) eyes.delete(this); } disconnect() { this.$t.clear(); eyes.delete(this); } takeRecords() { return []; }
+    $look() {
+      const el = this.root instanceof Element ? this.root : null, b = el ? el.getBoundingClientRect() : new DOMRect(0, 0, innerWidth, innerHeight), g = (i, n) => { const v = parseFloat(this.$m[i]) || 0; return String(this.$m[i]).endsWith('%') ? (v * n) / 100 : v; };
+      const R = new DOMRect(b.left - g(3, b.width), b.top - g(0, b.height), b.width + g(3, b.width) + g(1, b.width), b.height + g(0, b.height) + g(2, b.height)), out = [];
+      for (const [e, was] of this.$t) {
+        const r = e.getBoundingClientRect(), shown = e.isConnected && (r.width > 0 || r.height > 0 || !!N.rect(e.$));
+        let x0 = Math.max(r.left, R.left), y0 = Math.max(r.top, R.top), x1 = Math.min(r.right, R.right), y1 = Math.min(r.bottom, R.bottom);
+        for (let p = e.parentElement; p && p !== el && !top1(p); p = p.parentElement) if (N.roll(p.$)) { const q = p.getBoundingClientRect(); y0 = Math.max(y0, q.top - g(0, b.height)); y1 = Math.min(y1, q.bottom + g(2, b.height)); x0 = Math.max(x0, q.left - g(3, b.width)); x1 = Math.min(x1, q.right + g(1, b.width)); }
+        const on = shown && x1 >= x0 && y1 >= y0, a = r.width * r.height, k = on ? (a ? Math.min(1, ((x1 - x0) * (y1 - y0)) / a) : 1) : 0;
+        const now = on ? 1 + this.thresholds.filter((t) => t > 0 && k >= t - 0.001).length : 0;
+        if (now === was) continue;
+        this.$t.set(e, now);
+        out.push({ target: e, isIntersecting: on && (k > 0 || !a) && (this.thresholds[0] === 0 || now > 1), intersectionRatio: k, boundingClientRect: r, intersectionRect: on ? new DOMRect(x0, y0, x1 - x0, y1 - y0) : new DOMRect(0, 0, 0, 0), rootBounds: R, time: N.now() });
+      }
+      if (out.length) try { this.$f.call(this, out, this); } catch (x) { report(x); }
+    }
+  }
+  class ResizeObserver {
+    constructor(f) { this.$f = f; this.$t = new Map(); }
+    observe(e) { if (!(e instanceof Element) || this.$t.has(e)) return; this.$t.set(e, ''); eyes.add(this); N.listen(-1, '$bak'); looks(); }
+    unobserve(e) { this.$t.delete(e); if (!this.$t.size) eyes.delete(this); } disconnect() { this.$t.clear(); eyes.delete(this); }
+    $look() {
+      const out = [];
+      for (const [e, was] of this.$t) {
+        const r = e.getBoundingClientRect(), k = r.width + 'x' + r.height;
+        if (k === was || (was === '' && !e.isConnected)) continue;
+        this.$t.set(e, k);
+        const c = getComputedStyle(e), n = (p) => parseFloat(c[p]) || 0, l = n('paddingLeft'), t = n('paddingTop'), w = Math.max(0, r.width - l - n('paddingRight') - n('borderLeftWidth') - n('borderRightWidth')), h = Math.max(0, r.height - t - n('paddingBottom') - n('borderTopWidth') - n('borderBottomWidth'));
+        out.push({ target: e, contentRect: new DOMRect(l, t, w, h), contentBoxSize: [{ inlineSize: w, blockSize: h }], borderBoxSize: [{ inlineSize: r.width, blockSize: r.height }], devicePixelContentBoxSize: [{ inlineSize: w * devicePixelRatio, blockSize: h * devicePixelRatio }] });
+      }
+      if (out.length) try { this.$f.call(this, out, this); } catch (x) { report(x); }
+    }
+  }
   class PerformanceObserver { observe() {} disconnect() {} static get supportedEntryTypes() { return []; } }
   class AbortSignal extends EventTarget { constructor() { super(); this.aborted = false; this.reason = undefined; } throwIfAborted() { if (this.aborted) throw this.reason; } static timeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; } static abort() { const c = new AbortController(); c.abort(); return c.signal; } }
   class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { if (this.signal.aborted) return; this.signal.aborted = true; this.signal.reason = r ?? new DOMException('İptal', 'AbortError'); dispatch(this.signal, new Event('abort')); } }
@@ -589,7 +641,9 @@
     if (op === 'input') { const e = wrap(a); if (e) { const v = new (b === 'input' ? InputEvent : Event)(b, { bubbles: true }); if (b === 'click') v.composed = true; v.isTrusted = true; dispatch(e, v); } return; }
     if (op === 'focus') { const o = document.$a, e = a < 0 ? null : wrap(a); if (o === e) return; document.$a = e; if (o) { dispatch(o, new FocusEvent('blur')); dispatch(o, new FocusEvent('focusout', { bubbles: true })); } if (e) { dispatch(e, new FocusEvent('focus')); dispatch(e, new FocusEvent('focusin', { bubbles: true })); } return; }
     if (op === 'submit') return dispatch(wrap(a), new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b < 0 ? null : wrap(b) }));
-    if (op === 'win') { const v = new Event(a); dispatch(a === 'scroll' ? document : G, a === 'scroll' ? new Event('scroll', { bubbles: true }) : v); return; }
+    if (a === '$bak') return looks();
+    if (op === 'win') { const v = new Event(a); dispatch(a === 'scroll' ? document : G, a === 'scroll' ? new Event('scroll', { bubbles: true }) : v); looks(); return; }
+    if (op === 'roll') { dispatch(wrap(a), new Event('scroll')); looks(); return; }
     if (op === 'hash') { dispatch(G, new HashChangeEvent('hashchange', { oldURL: a, newURL: b })); return; }
     if (op === 'pop') { hstate = states.get(N.url()) ?? null; dispatch(G, new PopStateEvent('popstate', { state: hstate })); return; }
   };

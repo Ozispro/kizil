@@ -37,6 +37,8 @@ pub enum Job {
     /// import() çağrısı: (söz, adres)
     Bring(u32, Option<String>),
     Loaded(Id, bool),
+    /// Sayfanın içindeki alan kaydı
+    Roll(Id),
     Ready,
     Load,
     Timer(u32),
@@ -446,6 +448,7 @@ impl Js {
             Job::Focus(i) => drop(self.gate(&[e("focus"), n(i)])?),
             Job::Submit(f, by) => if self.ask(&[e("submit"), n(Some(f)), n(by)])? { me.borrow_mut().send_form(by, f) },
             Job::Hover(a, b) => drop(self.gate(&[e("hover"), n(a), n(b)])?),
+            Job::Roll(i) => drop(self.gate(&[e("roll"), n(Some(i))])?),
             Job::Win(t) => drop(self.gate(&[e("win"), e(t)])?),
             Job::Hash(a, b) => drop(self.gate(&[e("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate(&[e("pop")])?),
@@ -598,6 +601,8 @@ const NATIVE: &[(&str, NativeFunctionPointer)] = &[
     ("inlineOk", |_, _, _| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_, _, c| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| JsValue::from(v as f64)), c) }),
     ("scroll", |_, _, c| { let v = page(|p| { let h = p.last.as_ref().map_or(p.vh, |l| l.1.h); [p.y, h] })?; list(v.map(|v| JsValue::from(v as f64)), c) }),
+    ("roll", |_, a, c| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| JsValue::from(v as f64)), c), None => Ok(JsValue::null()) } }),
+    ("rollTo", |_, a, _| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.fresh(); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
     ("scrollTo", |_, a, _| { let y = num(a, 0).max(0.0) as f32; page(|p| if (p.y - y).abs() > 0.5 { p.y = y; (p.out)(Ev::Scroll(y + 8.0)) })?; ok!(true) }),
     ("media", |_, a, c| { let q = text(a, 0, c)?; ok!(page(|p| css::media(&q, p.media()))?) }),
     ("supports", |_, a, c| ok!(css::supports(&text(a, 0, c)?))),

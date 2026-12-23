@@ -37,6 +37,8 @@ pub struct Face {
     units: f32,
     pub asc: f32,
     pub desc: f32,
+    /// Satırlar arasına eklenen boşluk (yazı tipinin kendi önerisi)
+    pub gap: f32,
     /// Kalın kesimi olmayan yazı tipinde harfler bir piksel kalınlaştırılır
     pub fake: bool,
     /// Harf bu yüzde yoksa sırayla bakılacak yüzler (web yazı tiplerinin alfabe parçaları)
@@ -99,9 +101,9 @@ impl Fonts {
         let own = self.db.face(id).map_or(400, |f| f.weight.0);
         // Tek dosyada bütün kalınlıkları taşıyan (değişken) yazı tipleri
         let var = f.set_variation(b"wght", weight as f32);
-        let (units, a, d) = metrics(&f)?;
+        let (units, a, d, gap) = metrics(&f)?;
         let mut v = self.faces.write().unwrap();
-        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None })));
+        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None })));
         let i = (v.len() - 1) as u16;
         self.byid.lock().unwrap().insert((id, weight), i);
         Some(i)
@@ -153,10 +155,10 @@ impl Fonts {
     }
 }
 
-fn metrics(f: &FontVec) -> Option<(f32, f32, f32)> {
+fn metrics(f: &FontVec) -> Option<(f32, f32, f32, f32)> {
     let units = f.units_per_em().filter(|u| *u > 0.0)?;
     let (a, d) = (f.ascent_unscaled() / units, -f.descent_unscaled() / units);
-    Some(if !(a + d).is_finite() || a + d <= 0.1 || a + d > 4.0 { (units, 0.93, 0.25) } else { (units, a, d) })
+    Some(if !(a + d).is_finite() || a + d <= 0.1 || a + d > 4.0 { (units, 0.93, 0.25, 0.0) } else { (units, a, d, (f.line_gap_unscaled() / units).clamp(0.0, 1.0)) })
 }
 
 /// Stil sayfasındaki @font-face
@@ -298,8 +300,8 @@ impl Shaper {
         if let Some(m) = made.iter().find(|m| m.0 == key) { return Some(m.1.id) }
         let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
         f.set_variation(b"wght", at as f32);
-        let (units, asc, desc) = metrics(&f)?;
-        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, fake, more: vec![], icons: icons.clone() })?;
+        let (units, asc, desc, gap) = metrics(&f)?;
+        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone() })?;
         made.push((key, m.clone()));
         Some(m.id)
     }
@@ -324,7 +326,7 @@ impl Shaper {
         }
         chain.extend(self.fonts.pick(&rest.join(",").into(), weight, italic));
         let f = self.fonts.face(*chain.first()?);
-        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone() })?;
+        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone() })?;
         let id = m.id;
         self.made.push(m);
         if !wish.is_empty() { self.wish.insert(id, wish); }
@@ -369,8 +371,8 @@ impl Shaper {
             let due = self.wish.get(&face).and_then(|l| l.iter().copied().find(|i| { let r = &self.web[*i].rule.ranges; r.is_empty() || r.iter().any(|r| (r.0..=r.1).contains(&(look as u32))) }));
             if let Some(i) = due.filter(|i| !self.wanted.contains(i)) { self.wanted.push(i) }
             let found = take(face, self) || { let more = self.face(face).more.clone(); more.into_iter().any(|i| take(i, self)) };
-            // Simge harfinin yazı tipi yoldayken yerine başka bir şekil konmaz
-            if !found && due.is_some() && matches!(look, '\u{e000}'..='\u{f8ff}') { g = Glyph { face, id: 0, adv: 1.0 } }
+            // Simge harfinin yazı tipi yoksa ya da yoldaysa yerine başka bir şekil konmaz
+            if !found && matches!(look, '\u{e000}'..='\u{f8ff}') { g = Glyph { face, id: 0, adv: 1.0 } }
             else if !found {
                 match self.fonts.cover(look, 400) {
                     Some(i) => drop(take(i, self)),

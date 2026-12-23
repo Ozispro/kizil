@@ -72,7 +72,13 @@ fn shot(a: &[String]) {
             Err(_) => match (todo.pop_front(), &last) {
                 (Some(c), Some(s)) => {
                     end = Instant::now() + Duration::from_secs(3);
-                    if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else {
+                    if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
+                        // ~x,y,uzaklık: noktanın altındaki alanı kaydırır
+                        let v: Vec<f32> = x.split(',').map(|v| v.parse().unwrap()).collect();
+                        let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
+                        eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
+                        if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
+                    } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else {
                         let (x, y) = c.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())).unwrap();
                         let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
                         eprintln!("tık {x},{y} → {node:?}");

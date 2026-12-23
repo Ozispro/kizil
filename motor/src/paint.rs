@@ -37,14 +37,50 @@ pub enum It {
     Glow { x: f32, base: f32, text: Arc<str>, face: u16, size: f32, spacing: f32, c: Rgba, blur: f32 },
     Clip(R, Rad),
     Unclip,
+    /// Bundan önceki kırpma alanının içi kaydırılmış; `Unclip` ile biter
+    Roll(Arc<Area>),
+    /// Kaydırınca kenara yapışan öğe; `Unstick` ile biter
+    Stick(Stick),
+    Unstick,
 }
 
-#[derive(Default, Debug)]
+/// Sayfanın içinde kendi kendine kayan alan
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    pub node: Id,
+    pub r: R,
+    /// Kırpmalardan sonra ekranda kalan bölüm
+    pub vis: R,
+    pub fixed: bool,
+    /// Listenin çizildiği andaki yer ve gidilebilecek en uzak yer
+    pub at: (f32, f32),
+    pub max: (f32, f32),
+    /// Kullanıcı bu eksende kaydırabilir mi
+    pub user: (bool, bool),
+    pub bare: bool,
+    /// Betik yeri her değiştirdiğinde artar
+    pub seq: u32,
+}
+/// `position:sticky`: doğal yeri, yapışacağı kenarlar ve oynayabileceği pay
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stick { y: f32, h: f32, top: Option<f32>, bottom: Option<f32>, up: f32, down: f32, area: Option<usize> }
+impl Stick {
+    /// Görünen aralık `lo..hi` iken ne kadar kayar
+    fn shift(&self, y: f32, k: f32, lo: f32, hi: f32) -> f32 {
+        let d = self.top.map_or(0.0, |t| (lo + t * k - y).clamp(0.0, self.down * k));
+        if d > 0.0 { d } else { self.bottom.map_or(0.0, |b| -(y + self.h * k - hi + b * k).clamp(0.0, self.up * k)) }
+    }
+}
+
+#[derive(Default, Debug, Clone)]
 pub struct List {
     pub items: Vec<It>,
     /// Kaydırmayla oynamayan öğeler
     pub fixed: Vec<It>,
-    pub hits: Vec<(R, Id, bool)>,
+    /// (yer, düğüm, sabit mi, yapışkan mı)
+    pub hits: Vec<(R, Id, bool, Option<usize>)>,
+    pub areas: Vec<Arc<Area>>,
+    pub sticks: Vec<Stick>,
     pub canvas: Option<Rgba>,
     /// id → sayfadaki yeri (#bölüm bağlantıları için)
     pub anchors: HashMap<String, f32>,
@@ -144,15 +180,38 @@ pub struct Builder<'a> {
     pub list: List,
     /// Betikler için her öğenin yeri: (kutu, düğüm, sabit mi, tıklanabilir bölümü)
     pub all: Option<Vec<Place>>,
-    clips: Vec<(R, Rad)>,
+    /// Kaydırılmış alanların yeri ve sıra sayısı
+    pub rolls: HashMap<Id, (f32, f32, u32)>,
+    area: Option<usize>,
+    stick: Option<usize>,
+    clips: Vec<Cut>,
     /// Üstteki katmanların kırpma alanı
     outer: Option<R>,
     /// Akıştan çıkarılmış bir kutunun içinde
     away: bool,
 }
-pub type Place = (R, Id, bool, Option<R>);
+pub type Place = (R, Id, bool, Option<R>, Option<usize>);
+/// Kırpma alanı; içi kaydırılmışsa kaçıncı alan olduğu
+type Cut = (R, Rad, Option<usize>);
 
-type Later<'b> = Vec<(i32, usize, &'b Bx, f32, f32, Vec<(R, Rad)>)>;
+struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Option<usize>, stick: Option<usize> }
+type Later<'b> = Vec<Late<'b>>;
+
+/// İçeriğin kutunun köşesine göre ulaştığı en uzak yer
+fn reach(b: &Bx) -> (f32, f32) {
+    let (mut w, mut h) = (0f32, 0f32);
+    for k in b.kids.iter().filter(|k| k.s.pos != Pos::Fixed && k.s.visible) {
+        let r = if k.s.clip || k.rolls() { (0.0, 0.0) } else { reach(k) };
+        (w, h) = (w.max(k.x + k.w.max(r.0)), h.max(k.y + k.h.max(r.1)));
+    }
+    for f in &b.frags {
+        match f {
+            Frag::Text { x, base, w: fw, s, .. } => (w, h) = (w.max(x + fw), h.max(base + s.size * 0.25)),
+            Frag::Box { x, y, w: fw, h: fh, .. } => (w, h) = (w.max(x + fw), h.max(y + fh)),
+        }
+    }
+    (w, h)
+}
 
 fn fade(c: Rgba, o: f32) -> Rgba {
     Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8)
@@ -165,7 +224,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, clips: vec![], outer: None, away: false }
+        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, away: false }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -187,7 +246,7 @@ impl<'a> Builder<'a> {
     }
     fn place(&mut self, r: R, n: Id, fixed: bool, on: bool) {
         let s = if on { self.seen(r) } else { None };
-        if let Some(l) = &mut self.all { l.push((r, n, fixed, s)) }
+        if let Some(l) = &mut self.all { l.push((r, n, fixed, s, self.stick)) }
     }
 
     fn stack(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
@@ -195,10 +254,12 @@ impl<'a> Builder<'a> {
         self.own(b, ox, oy, out, fixed);
         let mut inner = vec![];
         self.inside(b, ox, oy, &mut inner, &mut later, fixed);
-        later.sort_by_key(|l| (l.0, l.1));
+        later.sort_by_key(|l| l.z);
         let mut done = false;
         let away = self.away;
-        for (z, _, k, x, y, clips) in later {
+        let (area, held) = (self.area, self.stick);
+        for Late { z, k, x, y, clips, area, stick } in later {
+            (self.area, self.stick) = (area, stick.or(held));
             self.away = away || matches!(k.s.pos, Pos::Absolute | Pos::Fixed);
             if z >= 0 && !done {
                 out.append(&mut inner);
@@ -213,15 +274,21 @@ impl<'a> Builder<'a> {
                 self.list.fixed.append(&mut f);
                 continue;
             }
-            clips.iter().for_each(|c| out.push(It::Clip(c.0, c.1)));
+            for c in &clips {
+                out.push(It::Clip(c.0, c.1));
+                if let Some(i) = c.2 { out.push(It::Roll(self.list.areas[i].clone())) }
+            }
+            if let Some(i) = stick { out.push(It::Stick(self.list.sticks[i])) }
             let n = clips.len();
             let keep = std::mem::replace(&mut self.clips, vec![]);
             let o = self.outer;
             self.outer = clips.iter().fold(o, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0))));
             self.stack(k, x, y, out, fixed);
             (self.clips, self.outer) = (keep, o);
+            if stick.is_some() { out.push(It::Unstick) }
             (0..n).for_each(|_| out.push(It::Unclip));
         }
+        (self.area, self.stick) = (area, held);
         self.away = away;
         out.append(&mut inner);
     }
@@ -250,7 +317,7 @@ impl<'a> Builder<'a> {
         let rad = self.radius(b);
         if let Some(n) = b.node.filter(|_| matches!(b.k, Kind::Image(_) | Kind::Control) || s.link || matches!(s.display, Display::Block | Display::Flex | Display::InlineBlock | Display::InlineFlex)) {
             if let Some(t) = target(self.dom, n) {
-                if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed)) }
+                if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed, self.stick)) }
             }
         }
         if let Some(sh) = &s.shadow {
@@ -329,7 +396,10 @@ impl<'a> Builder<'a> {
             }
             return;
         }
-        if s.bg.3 > 0 && !skip {
+        if s.blur > 2.0 && s.bg.3 > 0 && !skip {
+            // Bulanık zemin, aynı biçimde bir gölge gibi çizilir
+            out.push(It::Shadow(r, rad, Arc::new(Shadow { x: 0.0, y: 0.0, blur: s.blur * 2.0, spread: 0.0, color: fade(s.bg, s.opacity), inset: false, under: true })));
+        } else if s.bg.3 > 0 && !skip {
             out.push(It::Rect(r, fade(s.bg, s.opacity), rad));
         }
         if let Some(g) = &s.grad {
@@ -449,10 +519,30 @@ impl<'a> Builder<'a> {
             x += dx.px(s.size, Some(b.w), self.env).unwrap_or(0.0);
             y += dy.px(s.size, Some(b.h), self.env).unwrap_or(0.0);
         }
-        let clip = s.clip && !b.node.is_some_and(|n| matches!(self.dom.tag(n), "html" | "body"));
+        let held = self.area;
+        // Yapışkan öğenin gezebileceği boy: kayan alanda içeriğin tamamı
+        let mut tall = b.h;
+        let clip = (s.clip || b.rolls()) && !b.node.is_some_and(|n| matches!(self.dom.tag(n), "html" | "body"));
         if clip {
-            let c = (R::new(x + s.border(3), y + s.border(0), b.w - s.border(1) - s.border(3), b.h - s.border(0) - s.border(2)), self.radius(b));
+            let c = (R::new(x + s.border(3), y + s.border(0), b.w - s.border(1) - s.border(3), b.h - s.border(0) - s.border(2)), self.radius(b), None);
+            let mut c: Cut = c;
             out.push(It::Clip(c.0, c.1));
+            let (w, mut h) = reach(b);
+            if let Some(k) = b.kids.iter().rev().find(|k| !k.out() && k.s.float == 0) { h = h.max(k.y + k.h + k.s.m[2].px(k.s.size, Some(b.w), self.env).unwrap_or(0.0)) }
+            let pad = |i: usize| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0);
+            let far = |v: f32| if v > 0.9 { v.ceil() } else { 0.0 };
+            let max = (far(w - s.border(3) - c.0.w), far(h - s.border(0) + if s.roll.1 { pad(2) } else { 0.0 } - c.0.h));
+            if let Some(node) = b.node.filter(|_| max.0 > 0.0 || max.1 > 0.0) {
+                let (ax, ay, seq) = self.rolls.get(&node).copied().unwrap_or_default();
+                let at = (ax.clamp(0.0, max.0), ay.clamp(0.0, max.1));
+                let a = Arc::new(Area { node, r: c.0, vis: self.seen(c.0).unwrap_or(R::new(0.0, 0.0, 0.0, 0.0)), fixed, at, max, user: s.roll, bare: s.bare, seq });
+                out.push(It::Roll(a.clone()));
+                c.2 = Some(self.list.areas.len());
+                self.area = c.2;
+                self.list.areas.push(a);
+                (x, y) = (x - at.0, y - at.1);
+                tall += max.1;
+            }
             self.clips.push(c);
         }
         // Önce bloklar, sonra float'lar, en üstte metin
@@ -460,7 +550,13 @@ impl<'a> Builder<'a> {
         for pass in 0..2 {
             for k in b.kids.iter().filter(|k| order(k) == pass) {
                 if k.s.pos != Pos::Static || (k.s.z.is_some() && matches!(b.k, Kind::Flex | Kind::Grid)) || k.s.opacity < 1.0 && s.opacity == 1.0 {
-                    later.push((k.s.z.unwrap_or(0), later.len(), k, x, y, self.clips.clone()));
+                    let stick = (k.s.pos == Pos::Sticky).then(|| {
+                        let at = |i: usize| k.s.inset[i].px(k.s.size, Some(self.env.vh), self.env);
+                        let e = |i: usize| s.border(i) + s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0);
+                        Stick { y: y + k.y, h: k.h, top: at(0), bottom: at(2), up: (k.y - e(0)).max(0.0), down: (tall - e(2) - k.y - k.h).max(0.0), area: self.area }
+                    }).filter(|s| s.top.is_some() || s.bottom.is_some());
+                    let stick = stick.map(|s| { self.list.sticks.push(s); self.list.sticks.len() - 1 });
+                    later.push(Late { z: k.s.z.unwrap_or(0), k, x, y, clips: self.clips.clone(), area: self.area, stick });
                     continue;
                 }
                 self.own(k, x, y, out, fixed);
@@ -490,11 +586,11 @@ impl<'a> Builder<'a> {
                         out.push(frame(s, r, bw, rad));
                     }
                     if let Some(t) = target(self.dom, *node) {
-                        if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed)) }
+                        if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed, self.stick)) }
                     }
                 }
                 Frag::Text { x: fx, base, w, text, s, node } if s.visible => {
-                    let c = fade(s.color, s.opacity);
+                    let c = fade(s.fill.unwrap_or(s.color), s.opacity);
                     let f = self.sh.pick(&s.family, s.weight, s.italic);
                     let (tx, ty) = (x + fx, y + base);
                     let dc = fade(s.deco_color.unwrap_or(s.color), s.opacity);
@@ -509,7 +605,21 @@ impl<'a> Builder<'a> {
                     if s.deco & 4 != 0 {
                         out.push(It::Rect(R::new(tx, ty - s.size * 0.95, *w, t), dc, [0.0; 4]));
                     }
-                    out.push(It::Text { x: tx, base: ty, w: *w, text: text.as_str().into(), face: f, size: s.size, spacing: s.spacing, c, node: *node });
+                    if let Some(g) = s.ink.as_ref().filter(|_| c.3 < 128) {
+                        // Geçişli yazı: her harf, kutudaki yerinin rengini alır
+                        let a = g.angle.to_radians();
+                        let (l, py, mut dx) = ((a.sin().abs() * b.w + a.cos().abs() * b.h).max(1.0), base - s.size * 0.35 - b.h / 2.0, 0.0);
+                        for ch in text.chars() {
+                            let mut one = [0; 4];
+                            let one = &*ch.encode_utf8(&mut one);
+                            let cw = self.sh.width(f, s.size, s.spacing, one);
+                            let t = if g.radial || g.conic { 0.5 } else { ((fx + dx + cw / 2.0 - b.w / 2.0) * a.sin() - py * a.cos()) / l + 0.5 };
+                            out.push(It::Text { x: tx + dx, base: ty, w: cw, text: one.into(), face: f, size: s.size, spacing: s.spacing, c: fade(along(g, t), s.opacity), node: *node });
+                            dx += cw;
+                        }
+                    } else {
+                        out.push(It::Text { x: tx, base: ty, w: *w, text: text.as_str().into(), face: f, size: s.size, spacing: s.spacing, c, node: *node });
+                    }
                     if s.deco & 2 != 0 {
                         out.push(It::Rect(R::new(tx, ty - s.size * 0.3, *w, t), dc, [0.0; 4]));
                     }
@@ -520,8 +630,37 @@ impl<'a> Builder<'a> {
         if clip {
             out.push(It::Unclip);
             self.clips.pop();
+            self.area = held;
         }
     }
+}
+
+/// Kayan alanın çubukları (dikey, yatay)
+pub fn thumbs(a: &Area, at: (f32, f32)) -> [Option<R>; 2] {
+    let r = &a.r;
+    let len = |view: f32, max: f32| (view * view / (view + max)).max(24.0).min(view);
+    let v = (a.user.1 && a.max.1 > 0.0 && r.h > 30.0).then(|| { let l = len(r.h, a.max.1); R::new(r.x + r.w - 6.0, r.y + (r.h - l) * at.1 / a.max.1, 4.0, l) });
+    let h = (a.user.0 && a.max.0 > 0.0 && r.w > 30.0).then(|| { let l = len(r.w, a.max.0); R::new(r.x + (r.w - l) * at.0 / a.max.0, r.y + r.h - 6.0, l, 4.0) });
+    [v, h]
+}
+impl List {
+    /// Yapışkan öğenin, görünen aralık `y..y+vh` iken kayması
+    pub fn stuck(&self, i: Option<usize>, y: f32, vh: f32) -> f32 {
+        let Some(s) = i.and_then(|i| self.sticks.get(i)) else { return 0.0 };
+        let (lo, hi) = s.area.and_then(|a| self.areas.get(a)).map_or((y, y + vh), |a| (a.r.y, a.r.y + a.r.h));
+        s.shift(s.y, 1.0, lo, hi)
+    }
+}
+
+/// Geçişin `t` (0-1) konumundaki rengi
+fn along(g: &Grad, t: f32) -> Rgba {
+    let n = (g.stops.len() - 1).max(1) as f32;
+    let at = |i: usize| match &g.stops[i].1 { Some(Len::Pct(p)) => p / 100.0, _ => i as f32 / n };
+    let Some(i) = (1..g.stops.len()).find(|i| t <= at(*i)) else { return g.stops[g.stops.len() - 1].0 };
+    let (a, b) = (g.stops[i - 1].0, g.stops[i].0);
+    let k = ((t - at(i - 1)) / (at(i) - at(i - 1)).max(0.001)).clamp(0.0, 1.0);
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k) as u8;
+    Rgba(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2), m(a.3, b.3))
 }
 
 /// Tıklanabilir en yakın ata
@@ -538,6 +677,8 @@ pub fn target(d: &Dom, n: Id) -> Option<Id> {
 // ---- pikseller ----
 
 pub struct Canvas {
+    /// Kayan alanların şu anki yeri; liste bundan farklı bir yerde çizilmişse fark uygulanır
+    pub rolls: HashMap<Id, (f32, f32)>,
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
@@ -597,7 +738,7 @@ fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { w, h, px: vec![0xffffff; w * h], clip: vec![] }
+        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![] }
     }
     pub fn resize(&mut self, w: usize, h: usize) {
         if (w, h) != (self.w, self.h) {
@@ -811,18 +952,21 @@ impl Canvas {
             return;
         }
         let q = R::new(r.x + s.x * k - sp, r.y + s.y * k - sp, r.w + 2.0 * sp, r.h + 2.0 * sp);
-        let rad = rad.map(|v| (v + sp.max(0.0) + b * 0.3).min(q.w.min(q.h) / 2.0));
+        let rad = rad.map(|v| (v + sp.max(0.0) + if s.under { 0.0 } else { b * 0.3 }).min(q.w.min(q.h) / 2.0));
         let big = R::new(q.x - b, q.y - b, q.w + 2.0 * b, q.h + 2.0 * b);
         let Some((x0, y0, x1, y1)) = self.bounds(&big) else { return };
         for y in y0..y1 {
-            // Kutunun altı görünmez
-            let (i0, i1) = core(&r, 1.0, &[0.0; 4], y);
+            // Kutunun altı görünmez; bulanık zeminde (`under`) içi de boyanır
+            let (i0, i1) = if s.under { (0, 0) } else { core(&r, 1.0, &[0.0; 4], y) };
             let (i0, i1) = (i0.clamp(x0, x1), i1.clamp(x0, x1));
             let edge = if i0 < i1 { (x0..i0).chain(i1..x1) } else { (x0..x1).chain(0..0) };
             for x in edge {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let t = (0.5 - sdf(&q, &rad, fx, fy) / (2.0 * b.max(0.5))).clamp(0.0, 1.0);
-                let a = t * t * (3.0 - 2.0 * t);
+                let soft = |d: f32| { let t = (0.5 - d / (2.0 * b.max(0.5))).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+                let a = if s.under && rad[0] < q.w.min(q.h) * 0.3 {
+                    // Bulanık dikdörtgen iki yönde ayrı ayrı yumuşar
+                    soft(q.x - fx) * soft(fx - q.x - q.w) * soft(q.y - fy) * soft(fy - q.y - q.h)
+                } else { soft(sdf(&q, &rad, fx, fy)) };
                 let k = (a * self.cover(x, y) as f32) as u32;
                 mix(&mut self.px[y * self.w + x], s.color, k);
             }
@@ -868,6 +1012,8 @@ impl Canvas {
         let at = |t: f32| at(if rep { from + t * span } else { t });
         let lut: Vec<Rgba> = (0..=N).map(|i| at(i as f32 / N as f32)).collect();
         let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let flat = plain && !g.radial && !g.conic && lut.iter().all(|c| c.3 == 255);
+        let solid: Vec<u32> = lut.iter().map(|c| (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32).collect();
         for y in y0..y1 {
             let fy = y as f32 + 0.5 - r.y - r.h / 2.0;
             let row = fy * dy / len + 0.5;
@@ -876,6 +1022,12 @@ impl Canvas {
                 let c = at(fold(row));
                 let px = &mut self.px[y * self.w + x0..y * self.w + x1];
                 if c.3 == 255 { px.fill((c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32) } else { px.iter_mut().for_each(|d| mix(d, c, 255)) }
+                continue;
+            }
+            if let (true, false) = (flat, rep) {
+                // Eğik ama saydamsız geçiş: karıştırma ve köşe hesabı gerekmez
+                let (step, start) = (dx / len * N as f32, ((x0 as f32 + 0.5 - r.x - r.w / 2.0) * dx / len + row) * N as f32);
+                for (i, d) in self.px[y * self.w + x0..y * self.w + x1].iter_mut().enumerate() { *d = solid[(start + i as f32 * step).clamp(0.0, N as f32) as usize] }
                 continue;
             }
             for x in x0..x1 {
@@ -999,11 +1151,16 @@ impl Canvas {
 
     /// `k`: ekran ölçeği, (dx, dy): sayfanın ekrandaki konumu (piksel)
     pub fn draw(&mut self, items: &[It], sh: &mut Shaper, pics: &Pics, k: f32, dx: f32, dy: f32) {
-        let m = |r: &R| R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
         let depth = self.clip.len();
+        let (mut dx, mut dy) = (dx, dy);
+        // İç içe kaydırma ve yapışma: (dx, dy, görünen üst, alt, kapanınca çubuğu çizilecek alan)
+        type Frame = (f32, f32, f32, f32, Option<(Arc<Area>, (f32, f32))>);
+        let mut frames: Vec<Frame> = vec![];
         let (top, bottom) = self.clip.last().map_or((0.0, self.h as f32), |c| (c.0.y, c.0.y + c.0.h));
         let seen = |r: &R| r.y < bottom && r.y + r.h > top;
+        let (mut lo, mut hi) = (top, bottom);
         for i in items {
+            let m = |r: &R| R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
             match i {
                 It::Rect(r, c, rad) => { let r = m(r); if seen(&r) { self.rect(r, *c, rad.map(|v| v * k)) } }
                 It::Grad(r, g, rad) => { let r = m(r); if seen(&r) { self.grad(r, g, rad.map(|v| v * k), k) } }
@@ -1013,8 +1170,23 @@ impl Canvas {
                 It::Img(r, key, vis, rad, op) => { let r = m(r); if seen(&r) { self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) } }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
                 It::Glow { x, base, text, face, size, spacing, c, blur } => self.glow(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c, blur * k),
-                It::Clip(r, rad) => self.push(m(r), rad.map(|v| v * k)),
-                It::Unclip => if self.clip.len() > depth { self.pop() },
+                It::Clip(r, rad) => { frames.push((dx, dy, lo, hi, None)); self.push(m(r), rad.map(|v| v * k)) }
+                It::Unclip => if self.clip.len() > depth {
+                    let f = frames.pop();
+                    if let Some((x, y, a, b, bar)) = f {
+                        (dx, dy, lo, hi) = (x, y, a, b);
+                        if let Some((a, at)) = bar { for r in thumbs(&a, at).into_iter().flatten() { self.rect(R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k), Rgba(130, 130, 150, 150), [2.0 * k; 4]) } }
+                    }
+                    self.pop();
+                },
+                It::Roll(a) => {
+                    let r = m(&a.r);
+                    let at = self.rolls.get(&a.node).copied().unwrap_or(a.at);
+                    (dx, dy, lo, hi) = ((dx + (a.at.0 - at.0) * k).round(), (dy + (a.at.1 - at.1) * k).round(), r.y, r.y + r.h);
+                    if let Some(f) = frames.last_mut().filter(|_| !a.bare) { f.4 = Some((a.clone(), at)) }
+                }
+                It::Stick(s) => { frames.push((dx, dy, lo, hi, None)); dy += s.shift(s.y * k + dy, k, lo, hi).round() }
+                It::Unstick => if let Some(f) = frames.pop() { (dx, dy, lo, hi) = (f.0, f.1, f.2, f.3) },
             }
         }
         self.clip.truncate(depth);
