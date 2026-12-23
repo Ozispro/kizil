@@ -373,6 +373,8 @@ pub struct Set {
     any: Vec<u32>,
     slotted: Vec<u32>,
     part: Vec<u32>,
+    /// Kural sırasıyla: seçicinin atalarda aradıkları
+    needs: Vec<Bloom>,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
 impl Set {
@@ -395,6 +397,7 @@ impl Set {
                 } else {
                     c.any.push(i);
                 }
+                c.needs.push(r.sel.needs());
                 c.rules.push((*origin, i, r.clone()));
             }
         }
@@ -419,7 +422,8 @@ impl Set {
         }
         v.sort_unstable();
         v.dedup();
-        Self::sorted(v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| (!ua || r.0 == 0) && r.2.sel.matches(d, n)).collect())
+        let above = Bloom::above(d, n);
+        Self::sorted(v.into_iter().map(|i| (&self.rules[i as usize], &self.needs[i as usize])).filter(|(r, needs)| (!ua || r.0 == 0) && r.2.sel.matches_under(d, n, &above, needs)).map(|x| x.0).collect())
     }
     fn some(&self, l: &[u32], f: impl Fn(&Rule) -> bool) -> Vec<Hit<'_>> {
         Self::sorted(l.iter().map(|i| &self.rules[*i as usize]).filter(|r| f(&r.2)).collect())

@@ -705,7 +705,8 @@ fn sdf(r: &R, rad: &Rad, x: f32, y: f32) -> f32 {
     let (cx, cy) = (x - r.x - r.w / 2.0, y - r.y - r.h / 2.0);
     let q = match (cx < 0.0, cy < 0.0) { (true, true) => rad[0], (false, true) => rad[1], (false, false) => rad[2], _ => rad[3] };
     let (dx, dy) = (cx.abs() - r.w / 2.0 + q, cy.abs() - r.h / 2.0 + q);
-    dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - q
+    // Köşe bölgesinin dışında uzaklık tek eksendedir; karekök yalnızca köşede gerekir
+    if dx > 0.0 && dy > 0.0 { dx.hypot(dy) - q } else { dx.max(dy) - q }
 }
 
 /// Yuvarlak köşeli kutunun `y` satırında köşe hesabı gerektirmeyen iç aralık
@@ -1093,17 +1094,26 @@ impl Canvas {
                 let b = sh.bitmap(g, px, q.rem_euclid(4) as u8);
                 let gx = q.div_euclid(4) + b.x as i64;
                 let gy = by + b.y as i64;
-                for row in 0..b.h as i64 {
-                    let y = gy + row;
-                    if y < cy0 || y >= cy1 {
-                        continue;
-                    }
-                    for col in 0..b.w as i64 {
-                        let xx = gx + col;
-                        let a = b.a[(row * b.w as i64 + col) as usize];
-                        if a > 0 && xx >= cx0 && xx < cx1 {
-                            let k = if round { a as u32 * self.cover(xx as usize, y as usize) / 255 } else { a as u32 };
-                            mix(&mut self.px[y as usize * self.w + xx as usize], c, k);
+                // Kırpma sınırı satır satır değil, harf başına bir kez hesaplanır
+                let (r0, r1) = ((cy0 - gy).max(0), (cy1 - gy).min(b.h as i64));
+                let (k0, k1) = ((cx0 - gx).max(0), (cx1 - gx).min(b.w as i64));
+                if r0 < r1 && k0 < k1 {
+                    for row in r0..r1 {
+                        let y = (gy + row) as usize;
+                        let from = (row * b.w as i64 + k0) as usize;
+                        let at = y * self.w + (gx + k0) as usize;
+                        let n = (k1 - k0) as usize;
+                        if round {
+                            for (i, a) in b.a[from..from + n].iter().enumerate() {
+                                let k = *a as u32 * self.cover((gx + k0) as usize + i, y) / 255;
+                                mix(&mut self.px[at + i], c, k);
+                            }
+                        } else {
+                            for (d, a) in self.px[at..at + n].iter_mut().zip(&b.a[from..from + n]) {
+                                if *a > 0 {
+                                    mix(d, c, *a as u32);
+                                }
+                            }
                         }
                     }
                 }

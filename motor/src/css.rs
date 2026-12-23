@@ -246,7 +246,8 @@ fn blend(a: &str) -> Option<Rgba> {
     Some(Rgba(g(c1.0, c2.0), g(c1.1, c2.1), g(c1.2, c2.2), out))
 }
 pub fn color(s: &str) -> Option<Rgba> {
-    let s = s.trim().to_ascii_lowercase();
+    let s = s.trim();
+    let s = if s.bytes().any(|b| b.is_ascii_uppercase()) { std::borrow::Cow::Owned(s.to_ascii_lowercase()) } else { std::borrow::Cow::Borrowed(s) };
     if let Some(h) = s.strip_prefix('#') {
         if !h.is_ascii() {
             return None;
@@ -315,14 +316,26 @@ pub fn color(s: &str) -> Option<Rgba> {
     if s == "transparent" {
         return Some(CLEAR);
     }
+    named(&s)
+}
+
+/// Adıyla yazılan renkler; tablo bir kez kurulur, arama her seferinde baştan taramaz
+fn named(s: &str) -> Option<Rgba> {
     const N: &str = "black 000000 silver c0c0c0 gray 808080 grey 808080 white ffffff maroon 800000 red ff0000 purple 800080 fuchsia ff00ff magenta ff00ff green 008000 lime 00ff00 olive 808000 yellow ffff00 navy 000080 blue 0000ff teal 008080 aqua 00ffff cyan 00ffff orange ffa500 aliceblue f0f8ff antiquewhite faebd7 aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 blanchedalmond ffebcd blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgrey a9a9a9 darkgreen 006400 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 greenyellow adff2f honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff lightgray d3d3d3 lightgrey d3d3d3 lightgreen 90ee90 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightsteelblue b0c4de lightyellow ffffe0 limegreen 32cd32 linen faf0e6 mediumblue 0000cd mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumvioletred c71585 midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead oldlace fdf5e6 olivedrab 6b8e23 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 rebeccapurple 663399 rosybrown bc8f8f royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 whitesmoke f5f5f5 yellowgreen 9acd32 canvas ffffff canvastext 000000 buttonface efefef buttontext 000000 linktext 0000ee field ffffff fieldtext 000000 graytext 808080";
-    let mut it = N.split(' ');
-    while let (Some(n), Some(h)) = (it.next(), it.next()) {
-        if n == s {
-            return color(&format!("#{h}"));
-        }
+    static T: std::sync::OnceLock<HashMap<&str, Rgba>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        let mut it = N.split(' ');
+        std::iter::from_fn(|| {
+            let (n, h) = (it.next()?, u32::from_str_radix(it.next()?, 16).ok()?);
+            Some((n, Rgba((h >> 16) as u8, (h >> 8) as u8, h as u8, 255)))
+        })
+        .collect()
+    });
+    // Renk adı kısadır ve yalnızca harftir; "1px" ya da "solid" gibi sözcükler burada ucuza elenir
+    if s.len() > 20 || !s.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
     }
-    None
+    t.get(s).copied()
 }
 
 // ---- seçiciler ----
@@ -558,8 +571,78 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
     Some(Selector { parts, spec: spec + (el != El::None) as u32, el })
 }
 
+/// Bir öğenin atalarında geçen etiket, id ve sınıfların küçük özeti (Bloom süzgeci).
+/// Ata isteyen seçicilerin çoğu, ağaçta yukarı hiç yürümeden elenir.
+#[derive(Clone, Copy, Default)]
+pub struct Bloom([u64; 4]);
+impl Bloom {
+    fn add(&mut self, kind: u8, s: &str) {
+        // Etiketler büyük-küçük harf ayırmaz; özet de ayırmaz (fazladan "olabilir" demek zararsızdır)
+        let h = s.bytes().fold(0x811c_9dc5u32 ^ kind as u32, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193));
+        for i in [h & 255, (h >> 16) & 255] {
+            self.0[(i >> 6) as usize] |= 1 << (i & 63);
+        }
+    }
+    fn has(&self, need: &Bloom) -> bool {
+        (0..4).all(|i| self.0[i] & need.0[i] == need.0[i])
+    }
+    pub fn above(d: &Dom, mut n: Id) -> Bloom {
+        let mut b = Bloom::default();
+        while let Some(p) = d.nodes[n].parent {
+            b.add(0, d.tag(p));
+            if let Some(i) = d.attr(p, "id") {
+                b.add(1, i);
+            }
+            for c in d.attr(p, "class").unwrap_or("").split_ascii_whitespace() {
+                b.add(2, c);
+            }
+            n = p;
+        }
+        b
+    }
+}
+
+type Places = HashMap<(Id, bool, bool), i32>;
+thread_local! {
+    /// Kardeş sıraları. Yalnızca belge değişmezken (`Steady` yaşarken) tutulur.
+    static PLACES: std::cell::RefCell<Option<Places>> = const { std::cell::RefCell::new(None) };
+}
+/// Yaşadığı sürece belge değişmeyecek demektir: `:nth-child` sıraları bir kez sayılır.
+/// Bu olmadan uzun listelerde her öğe için bütün kardeşler baştan sayılır.
+pub struct Steady(());
+impl Steady {
+    pub fn new() -> Self {
+        PLACES.with(|p| *p.borrow_mut() = Some(HashMap::new()));
+        Steady(())
+    }
+}
+impl Drop for Steady {
+    fn drop(&mut self) {
+        PLACES.with(|p| *p.borrow_mut() = None);
+    }
+}
+
 fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let Some(p) = d.nodes[n].parent else { return 1 };
+    let cached = PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        if let Some(i) = m.get(&(n, same, last)) {
+            return Some(*i);
+        }
+        // Bir kardeş sorulunca hepsi birden sayılır
+        let mut seen: HashMap<&str, i32> = HashMap::new();
+        let mut put = |k: Id| {
+            let c = seen.entry(if same { d.tag(k) } else { "" }).or_insert(0);
+            *c += 1;
+            m.insert((k, same, last), *c);
+        };
+        if last { d.elem_kids(p).rev().for_each(&mut put) } else { d.elem_kids(p).for_each(&mut put) }
+        m.get(&(n, same, last)).copied()
+    });
+    if let Some(i) = cached {
+        return i;
+    }
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
     let c = if last { d.elem_kids(p).rev().filter(ok).position(|k| k == n) } else { d.elem_kids(p).filter(ok).position(|k| k == n) };
     c.map_or(1, |x| x as i32 + 1)
@@ -686,6 +769,29 @@ impl Compound {
 impl Selector {
     pub fn matches(&self, d: &Dom, n: Id) -> bool {
         self.parts[0].0.matches(d, n) && self.rest(d, n, 0, None)
+    }
+    /// Eşleşmek için atalarda mutlaka bulunması gerekenler
+    pub fn needs(&self) -> Bloom {
+        let mut b = Bloom::default();
+        for i in 1..self.parts.len() {
+            // Yalnızca boşluk ve `>` ile varılan parçalar kesinlikle atadır
+            if matches!(self.parts[i - 1].1, '+' | '~') {
+                continue;
+            }
+            let c = &self.parts[i].0;
+            if let Some(t) = &c.tag {
+                b.add(0, t);
+            }
+            if let Some(x) = &c.id {
+                b.add(1, x);
+            }
+            c.classes.iter().for_each(|x| b.add(2, x));
+        }
+        b
+    }
+    /// `matches` ile aynı sonucu verir; `above` = `Bloom::above(d, n)`
+    pub fn matches_under(&self, d: &Dom, n: Id, above: &Bloom, needs: &Bloom) -> bool {
+        above.has(needs) && self.matches(d, n)
     }
     /// `::slotted`: `slot` yuvasına konmuş `n`
     pub fn slots(&self, d: &Dom, slot: Id, n: Id) -> bool {
