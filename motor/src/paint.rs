@@ -904,9 +904,11 @@ impl Canvas {
         }
     }
     pub fn stamp(&mut self, p: &[[u8; 4]], w: usize, x: i64, y: i64) {
+        // Simge de kırpma alanının dışına taşmaz
+        let Some((x0, y0, x1, y1)) = self.bounds(&R::new(x as f32, y as f32, w as f32, p.len().div_ceil(w.max(1)) as f32)) else { return };
         for (i, c) in p.iter().enumerate() {
             let (a, b) = (x + (i % w) as i64, y + (i / w) as i64);
-            if a >= 0 && b >= 0 && (a as usize) < self.w && (b as usize) < self.h {
+            if a >= x0 as i64 && b >= y0 as i64 && a < x1 as i64 && b < y1 as i64 {
                 mix(&mut self.px[b as usize * self.w + a as usize], Rgba(c[0], c[1], c[2], c[3]), 255);
             }
         }
