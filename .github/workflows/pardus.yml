@@ -40,6 +40,10 @@ jobs:
       matrix:
         sistem: [yirmiuc, yirmibes]
         paket: [yayindaki, yeni]
+        deneme: [dene]
+        include:
+          - { sistem: yirmiuc, paket: yeni, deneme: phet }
+          - { sistem: yirmibes, paket: yeni, deneme: phet }
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -56,14 +60,14 @@ jobs:
           done
           exit 1
       - name: Dene
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
           mkdir -p cikti
           docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
-          docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/dene.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
+          docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/${{ matrix.deneme }}.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}
+          name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti

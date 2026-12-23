@@ -96,6 +96,9 @@ mem() { ps -eo rss,comm | awk '/kizil|WebKit/{s+=$1}END{printf "%d MB",s/1024}';
 name() { xdotool getwindowname "$ID"; }
 loud() { timeout 8 sudo -u okul env XDG_RUNTIME_DIR=/run/user/$U parec -d k.monitor --file-format=wav >/tmp/ses.wav 2>/dev/null; ffmpeg -hide_banner -i /tmp/ses.wav -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: //p'; }
 
+# Ekran görüntüleri günlükten de okunabilsin
+images() { for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 960x -quality 50 jpg:- | base64 -w0)"; done; }
+
 T0=$(date +%s%N); as /usr/bin/kizil >>"$O/kizil.txt" 2>&1 &
 ID=
 for _ in $(seq 100); do ID=$(xdotool search --onlyvisible --class kizil 2>/dev/null | head -1); [ -n "$ID" ] && break; sleep 0.1; done
@@ -172,5 +175,4 @@ stop
 W=20 run "https://phet.colorado.edu/tr/simulations/browse"; shot 16-phet-liste; say "PhET listesi: '$(name)', renk $(colors 16-phet-liste)"; stop
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
-# Ekran görüntüleri günlükten de okunabilsin
-for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 960x -quality 50 jpg:- | base64 -w0)"; done
+images

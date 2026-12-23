@@ -87,6 +87,12 @@ pub fn prepare() {
         if std::env::var_os("WEBKIT_FORCE_SANDBOX").is_none() && kutu.status().is_ok_and(|s| s.success()) {
             std::env::set_var("WEBKIT_FORCE_SANDBOX", "1");
         }
+        // Debian 12 ve Pardus 23: WebKit, GStreamer 1.22'nin PulseAudio çıkışında sesi (ve sesli videoyu) yavaş oynatıyor.
+        // ALSA çıkışı yine masaüstünün ses sunucusuna gider; açılamazsa GStreamer öteki çıkışı kendisi seçer
+        let old = std::fs::read_link("/usr/lib/x86_64-linux-gnu/libgstreamer-1.0.so.0").is_ok_and(|p| p.to_string_lossy().contains(".so.0.22"));
+        if old && std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
+            std::env::set_var("GST_PLUGIN_FEATURE_RANK", "alsasink:MAX");
+        }
         let _ = gtk::init();
     }
 }
