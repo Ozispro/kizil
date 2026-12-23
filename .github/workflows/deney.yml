@@ -13,3 +13,12 @@ jobs:
           mkdir p cikti; gh run download 51451772391 -n paket -D p; sudo modprobe uinput || true
           docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
           docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/yirmibes bash /k/.github/pardus/phet.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
+  ses:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir p cikti; gh release download -p '*Pardus.deb' -D p; sudo modprobe uinput || true
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
+          docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/yirmiuc bash /k/.github/pardus/deney.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
