@@ -131,6 +131,7 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             }
             s.v["marks"] = json!(out);
         }
+        s.renew();
         s
     }
     pub fn save(&self) {
@@ -156,6 +157,24 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             match e { Some(e) if m.len() < 1000 => { m.insert(site.into(), json!(e)); } _ => { m.remove(site); } }
         }
     }
+    /// KızılFire bu sürümde açamadığı siteyi sistem motoruna bırakır; yeni sürümde yeniden denenir
+    pub fn learn(&mut self, site: &str) {
+        if !self.v["ogrenilen"].is_object() { self.v["ogrenilen"] = json!({}) }
+        if let Some(m) = self.v["ogrenilen"].as_object_mut() {
+            m.retain(|_, v| v == crate::VERSION);
+            if m.len() < 1000 { m.insert(site.into(), json!(crate::VERSION)); }
+        }
+    }
+    pub fn learned(&self, site: &str) -> bool {
+        self.v["ogrenilen"][site] == crate::VERSION
+    }
+    /// 0.4.0, kendiliğinden geçtiği siteleri kullanıcının seçimi gibi kalıcı yazıyordu; motor artık daha çok siteyi
+    /// açtığı için o kayıtlar bir kez silinir
+    fn renew(&mut self) {
+        if self.v["motor_kaydi"] == 2 { return }
+        if let Some(m) = self.v["sites"].as_object_mut() { m.retain(|_, v| v != "web") }
+        self.v["motor_kaydi"] = json!(2);
+    }
     /// (adres, ad)
     pub fn list(&self, k: &str) -> Vec<(String, String)> {
         self.v[k].as_array().into_iter().flatten().filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_str().unwrap_or("").to_string()))).collect()
@@ -170,6 +189,16 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         }
         self.save();
         on
+    }
+    /// Başka tarayıcıdan gelenleri var olanların arkasına ekler; kaç yeni kayıt geldiğini döndürür
+    pub fn merge(&mut self, k: &str, l: Vec<(String, String)>, max: usize) -> usize {
+        let old = self.list(k);
+        let mut seen: std::collections::HashSet<&str> = old.iter().map(|x| x.0.as_str()).collect();
+        let new: Vec<Value> = l.iter().filter(|x| seen.insert(&x.0)).take(max.saturating_sub(old.len())).map(|(u, n)| json!([u, n])).collect();
+        if !self.v[k].is_array() { self.v[k] = json!([]) }
+        let n = new.len();
+        if let Some(a) = self.v[k].as_array_mut() { a.extend(new) }
+        n
     }
     pub fn visit(&mut self, u: &str, name: &str) {
         if !self.on("history", true) || !u.starts_with("http") {

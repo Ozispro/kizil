@@ -2,6 +2,36 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.1
+
+KızılFire artık çok daha fazla siteyi kendisi açıyor; Chromium ve WebKit son çareye indi.
+
+**Yeni**
+
+- **KızılFire modern siteleri açıyor:** JavaScript modülleri, web yazı tipleri, Canvas 2D çizimi, web bileşenleri (gölge ağacı) ve sayfa içinde ayrı kayan bölümler geldi. NuGet, pub.dev, RubyGems, Node.js, PyPI, Packagist ve Hex'in ana sayfaları Chrome ile yan yana karşılaştırılarak düzeltildi.
+- **Öteki motor son çare:** Sayfada video ya da gömülü çerçeve olması artık motor değiştirmiyor. Site ancak KızılFire'da gerçekten açılamıyorsa öteki motora geçiyor; giriş sayfalarında yalnızca öneriliyor. YouTube, WhatsApp, Instagram, alışveriş ve banka gibi siteler hâlâ doğrudan öteki motorla açılır; GitHub, Stack Overflow, Ekşi Sözlük ve haber siteleri artık önce KızılFire'da denenir. 0.4.0'ın kendiliğinden kaydettiği motor seçimleri bir kez sıfırlanır; istediğin siteyi araç çubuğundaki düğmeyle yeniden seçebilirsin.
+- **Otomatik güncelleme:** Yeni sürüm çıkınca Kızıl üstte sorar: Windows'ta onaylarsan iner, doğrulanır ve kurulur; macOS ve Linux'ta indirme sayfası açılır. Yeni sürümün ilk açılışında kısa bir animasyon oynar.
+- **Kullanım kılavuzu:** Menüdeki Kılavuz, özelliklerin nasıl kullanıldığını ve klavye kısayollarını internetsiz de gösterir.
+- **Yan yana iki sayfa** (Ctrl+Shift+Y): tek pencerede iki site.
+- **Gizli sekmeler** (Ctrl+Shift+N): geçmişe yazılmaz, çerezleri kapanınca silinir.
+- **Kayıtlı şifreler:** şifreli saklama, CSV'den aktarma, tek tıkla doldurma. Başka tarayıcıdan yer imi, geçmiş ve açık sekme aktarma.
+- Adres çubuğunda ve aramada yazarken harfler yumuşak belirir, imleç kayar.
+- Kaydırınca üstte kalan başlıklar, sayaçlı listeler, geçiş renkli yazılar ve dosyadan gelen simgeler KızılFire'da görünür.
+
+**Düzeltilen**
+
+- Gizlenen reklamın yerindeki boşluk kalkar, yanlışlıkla tıklanmaz.
+- Bir sayfanın adres çubuğunda başka site göstermesi engellendi.
+- Satır aralığı, tablo, düğme ve arama kutusu yerleşimleri Chrome'a yaklaştı.
+- Bir siteyi bozan betik hataları: `addEventListener`, belge sıralaması, görünürlük ve boyut gözcüleri.
+
+**Eksik**
+
+- KızılFire'da video ve ses, WebGL (3B çizim), WebSocket, dosya yükleme ve fare üzerine gelince değişen biçimler (`:hover`) yok. Gömülü çerçeveler yerinde değil, yeni sekmede açılır.
+- KızılFire'daki oturumlar program kapanınca silinir.
+- 0.4.0'da güncelleyici olmadığı için bu sürümü bir kez elle indirmek gerekir. Sonrakiler programın içinden gelir.
+- macOS sürümü gerçek bir bilgisayarda denenmedi. Sorun görürsen Issues sayfasına yaz.
+
 ## Kizil V.0.4.0
 
 Artık günlük kullanıma uygun: YouTube, Google, Instagram, WhatsApp Web, alışveriş ve banka siteleri açılıyor.
