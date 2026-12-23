@@ -8,15 +8,16 @@ Rust ile yazılmış, Yavaş, Eski Bilgisayarlar için ideal, yeni bilgisayarlar
 
 | Sürüm | Kimin için | Motor |
 |---|---|---|
-| **Kizil V.0.3.x** ([kaynak: `motor/`](motor)) | Okuma, arama, haber, belge | Kendi motorumuz, sıfırdan Rust |
-| **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Günlük kullanım, YouTube, uygulama siteleri | Windows'ta Chromium (WebView2), macOS'ta WebKit |
+| **Kizil V.0.4.x** ([kaynak: `motor/`](motor)) | Günlük kullanım | İkisi birlikte: basit sayfalarda kendi motorumuz **KızılFire** (Rust), YouTube ve uygulama sitelerinde Windows'ta Chromium (WebView2), macOS ve Linux'ta WebKit |
+| **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Kenar çubuğu, uzantılar ve veri aktarımı isteyenler | Windows'ta Chromium (WebView2), macOS'ta WebKit |
 | **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
 
-0.3 deneysel bir motordur; JavaScript çalıştırmaz. İki sürümü yan yana kullanabilirsin, verileri ayrı durur.
+V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski sürümlerle yan yana kullanılabilir.
 
 ## Hangi dosyayı indireyim?
 
-- **Windows:** `Kizil-V.0.3.0-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
+- **Windows:** `Kizil-V.0.4.0-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
+- **Pardus, Debian, Ubuntu:** `Kizil-V.0.4.0-Pardus.deb` dosyasına çift tıklayıp kur ya da `sudo apt install ./Kizil-V.0.4.0-Pardus.deb` yaz. Pardus 23+, Debian 12+ ve Ubuntu 24.04+, 64 bit. Diğer Linux'lar için `-Linux.tar.gz` (webkit2gtk-4.1 gerekir).
 - **macOS:** `-Mac.zip`. Uygulama Apple'a onaylatılmadı; ilk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver.
 - **iPhone / iPad:** `-iOS.ipa` imzasızdır. Windows'ta [Sideloadly](https://sideloadly.io) ile kendi Apple hesabınla kurulur. Ücretsiz hesapta 7 günde bir yenilemek gerekir.
 
@@ -30,6 +31,8 @@ Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bü
 
 - **[Ozispro](https://github.com/Ozispro)**: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma.
 - **Claude**: Motorun Mimarisi, kodun yazımı.
+
+Katkıda bulunan: **[z00mggwp](https://github.com/z00mggwp)** (KızılFire'ın CSS ve HTML desteği, [#1](https://github.com/Ozispro/kizil/pull/1)).
 
 ## Lisans
 

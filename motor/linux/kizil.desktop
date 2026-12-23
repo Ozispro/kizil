@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Kızıl
+GenericName=Web Browser
+GenericName[tr]=Web Tarayıcı
+Comment=Browse the web
+Comment[tr]=Kendi motoru olan hafif tarayıcı
+Exec=kizil %u
+Icon=kizil
+Terminal=false
+StartupNotify=true
+StartupWMClass=kizil
+Categories=Network;WebBrowser;
+Keywords=web;browser;internet;tarayıcı;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

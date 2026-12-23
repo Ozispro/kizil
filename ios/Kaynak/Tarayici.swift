@@ -20,6 +20,22 @@ final class Tab {
     }
 }
 
+/// Sitelere gönderilen tarayıcı kimliği. WKWebView kendi başına "Safari" ve sürüm yazmaz;
+/// birçok site bunu eski tarayıcı sanıp açılmıyordu.
+enum Kimlik {
+    static let surum = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
+    static var ek: String {
+        // iPad, iOS 13'ten beri kendini masaüstü Safari olarak tanıtır
+        if #available(iOS 13.0, *), UIDevice.current.userInterfaceIdiom == .pad { return "Version/\(surum) Safari/605.1.15" }
+        return "Version/\(surum) Mobile/15E148 Safari/604.1"
+    }
+    /// iOS 16.4'ten önce eksik olan web özelliklerini tamamlayan betik
+    static let onarim: String? = {
+        if #available(iOS 16.4, *) { return nil }
+        return Bundle.main.url(forResource: "onarim", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }()
+}
+
 typealias Secim = (String, UIAlertAction.Style, () -> Void)
 
 final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
@@ -154,14 +170,14 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         pin(toast, [toast.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -12), toast.centerXAnchor.constraint(equalTo: view.centerXAnchor), toast.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -40), toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
     }
 
-    private func say(_ t: String) {
+    private func say(_ t: String, _ sure: Double = 2.8) {
         toast.text = t
         toast.transform = CGAffineTransform(translationX: 0, y: 16)
         UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [], animations: {
             self.toast.alpha = 1
             self.toast.transform = .identity
         })
-        UIView.animate(withDuration: 0.3, delay: 2.8, options: [], animations: { self.toast.alpha = 0 })
+        UIView.animate(withDuration: 0.3, delay: sure, options: [], animations: { self.toast.alpha = 0 })
     }
 
     // MARK: Sekmeler
@@ -170,7 +186,11 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         let c = WKWebViewConfiguration()
         c.websiteDataStore = t.isPrivate ? privateStore : .default()
         c.allowsInlineMediaPlayback = true
+        c.applicationNameForUserAgent = Kimlik.ek
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if let s = Kimlik.onarim {
+            c.userContentController.addUserScript(WKUserScript(source: s, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         if store.s.block {
             c.userContentController.addUserScript(WKUserScript(source: Engelleyici.youtube, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
@@ -180,7 +200,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         w.allowsBackForwardNavigationGestures = true
         w.allowsLinkPreview = true
         if store.s.desktop {
-            w.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+            w.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(Kimlik.surum) Safari/605.1.15"
         }
         // Temsilciler KVC ile bağlanır: yöntem imzaları Xcode sürümleri arasında değiştiği için
         // Swift protokolü yerine Objective-C adları kullanılır (dosyanın sonundaki bölüm).
@@ -617,6 +637,18 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         if !t.isPrivate, let u = w.url, u.scheme == "http" || u.scheme == "https" { store.visit(w.title ?? "", u.absoluteString) }
         saveTabs()
         sync()
+        if #available(iOS 16.4, *) { return }
+        // Eski iOS: yeni kod kullanan siteler boş kalabilir ya da kendileri uyarı gösterir. Nedenini söyle.
+        let at = w.url
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak w] in
+            guard let w = w, w.url == at else { return }
+            w.evaluateJavaScript(#"(function(){var t=((document.body||{}).innerText||'').trim();return t.length<30&&!document.querySelector('video,canvas,img,iframe')||t.length<1500&&/(outdated|unsupported|not supported|no longer support|update your) ?(browser|ios|safari)|(browser|software).{0,60}(outdated|out of date|unsupported|not supported|update)|taray\u0131c\u0131.{0,40}(eski|desteklen|g\u00fcncel)/i.test(t)})()"#) { r, _ in
+                guard let self = self, r as? Bool == true, let u = w.url, u == at else { return }
+                if w === self.aktif.web {
+                    self.say("Bu site iOS \(UIDevice.current.systemVersion) sürümünden yenisini istiyor. iPhone'da bütün tarayıcılar iOS'un kendi motorunu kullandığı için burada açılamıyor.", 7)
+                }
+            }
+        }
     }
 
     @objc(webView:didFailProvisionalNavigation:withError:)

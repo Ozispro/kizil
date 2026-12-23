@@ -296,6 +296,31 @@ pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
     copy(&frag, body, dom, into, 0);
 }
 
+/// innerHTML / outerHTML
+pub fn write(d: &Dom, n: Id, o: &mut String, depth: usize) {
+    let esc = |s: &str, q: bool| { let s = s.replace('&', "&amp;").replace('\u{a0}', "&nbsp;"); if q { s.replace('"', "&quot;") } else { s.replace('<', "&lt;").replace('>', "&gt;") } };
+    match &d.nodes[n].data {
+        Data::Text(t) => {
+            let raw = d.nodes[n].parent.is_some_and(|p| matches!(d.tag(p), "script" | "style" | "noscript" | "iframe" | "xmp"));
+            if raw { o.push_str(t) } else { o.push_str(&esc(t, false)) }
+        }
+        Data::Doc => d.nodes[n].kids.iter().for_each(|k| write(d, *k, o, depth + 1)),
+        Data::Elem { tag, attrs } if depth <= crate::dom::DEEPEST => {
+            let frag = tag.starts_with('#');
+            if !frag {
+                o.push('<');
+                o.push_str(tag);
+                for (k, v) in attrs { o.push_str(&format!(" {k}=\"{}\"", esc(v, true))) }
+                o.push('>');
+            }
+            if VOID.contains(&tag.as_str()) { return }
+            d.nodes[n].kids.iter().for_each(|k| write(d, *k, o, depth + 1));
+            if !frag { o.push_str(&format!("</{tag}>")) }
+        }
+        _ => {}
+    }
+}
+
 fn run(b: &mut Builder, src: &str) {
     let by = src.as_bytes();
     let mut i = 0;

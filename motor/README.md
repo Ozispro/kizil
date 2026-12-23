@@ -1,45 +1,55 @@
-# Kızıl 0.3: kendi motorumuz
+# Kızıl 0.4: iki motor, tek pencere
 
-Bu sürümde Chromium, WebView2, WebKit ya da Servo yoktur. HTML ve CSS okuyucusu, yerleşim, çizim, ağ katmanı ve pencere Rust ile sıfırdan yazıldı. Tek dosyadır, kurulum istemez.
+Basit sayfaları kendi motorumuz **KızılFire** açar: HTML ve CSS okuyucusu, belge, yerleşim, çizim, ağ katmanı ve pencere Rust ile sıfırdan yazıldı. Ağır siteler aynı sekmede işletim sisteminin motoruyla açılır (Windows'ta Chromium tabanlı WebView2, macOS ve Linux'ta WebKit). Tek dosyadır, kurulum istemez.
 
-Kendi yazmadığımız parçalar: yazı tipi okuma (`fontdb`, `ab_glyph`), resim açma (`image`, `resvg`), şifreleme (`rustls`), pencere açma (`winit`, `softbuffer`).
+Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`), yazı tipi okuma (`fontdb`, `ab_glyph`), resim açma (`image`, `resvg`), şifreleme (`rustls`), pencere açma (`winit`, `softbuffer`) ve sistem motorunun penceresi (`wry`).
 
-## Neler çalışır, neler çalışmaz
+## Hangi site hangi motorla açılır?
+
+- **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, basit JavaScript kullanan siteler.
+- **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri; giriş sayfaları; KızılFire'a ağır gelen her sayfa.
+
+Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir.
+
+## KızılFire'da neler çalışır, neler çalışmaz
 
 | Çalışır | Çalışmaz |
 |---|---|
-| Haber, blog, vikipedi, belge sayfaları, forumlar | JavaScript isteyen siteler: YouTube, WhatsApp Web, Instagram, internet bankacılığı |
-| Flex, grid, tablo, float, renk geçişi, gölge, SVG | Video, ses, WebGL, canvas |
-| Formlar, girişler, arama | Dosya yükleme |
-| Sekmeler, yer imleri, geçmiş, sayfada bulma, indirme | Uzantılar, web yazı tipleri, animasyonlu CSS |
+| Flex, grid, tablo, float, renk geçişi, gölge, SVG, tek renkli simgeler | Web yazı tipleri, animasyonlu CSS |
+| JavaScript: jQuery, React, Vue, Alpine ve Bootstrap denendi | Modüller (`type=module`), canvas, WebGL, iframe |
+| Formlar, girişler, `fetch`, `localStorage`, `history` | Video, ses, dosya yükleme |
+| Sekmeler, yer imleri, geçmiş, sayfada bulma, indirme | Uzantılar |
 
-Açılmayan site için araç çubuğundaki **Tam sürümde aç** düğmesi var. Aynı klasörde `Kizil V.0.2.x.exe` varsa onu, yoksa varsayılan tarayıcını açar.
+Çalışmayan bir şey gerekince site sistem motoruna geçer.
 
 ## Güvenlik
 
-- Motorun kendi kodunda `unsafe` yasaktır (`#![forbid(unsafe_code)]`).
-- JavaScript çalıştırılmaz.
+- Yazdığımız kodda `unsafe` yasaktır (`#![forbid(unsafe_code)]`).
+- Betikler süre, komut, bellek ve belge boyutu sınırıyla çalışır. Takılan betik yalnızca kendi sayfasında kapanır.
+- Betik başka kaynağın yanıtını ancak o site izin verirse okur (CORS), HttpOnly çerezleri göremez, istek başlıklarına satır sonu sokamaz, kullanıcı dokunmadan yeni sekme açamaz. Sitenin betik kuralı (CSP) ve dosya bütünlüğü (`integrity`) uygulanır.
 - Her sekme ayrı iş parçacığıdır. Bir sayfa motoru çökertirse yalnızca o sekme hata gösterir.
-- Geçersiz sertifika hiçbir koşulda kabul edilmez; "yine de devam et" düğmesi yoktur.
-- Önce HTTPS denenir. Güvenli sayfa içinden şifresiz istek ya da form gönderilmez.
-- Üçüncü taraf çerezi gönderilmez. Çerezler diske yazılmaz, program kapanınca silinir.
-- İnternetteki bir sayfa bilgisayarındaki dosyalara, modeme ya da ev ağındaki cihazlara kendiliğinden istek gönderemez.
-- Site adları şifreli DNS ile sorulur. 103 bin reklam ve izleme sunucusu engellenir.
-- İndirme sorulmadan başlamaz. Çalıştırılabilir dosyada ayrıca uyarılır ve Windows'a dosyanın internetten geldiği bildirilir.
-- Sayfa boyutu, resim boyutu, iç içe öğe sayısı ve yerleşim süresi sınırlıdır.
+- KızılFire'da geçersiz sertifika hiçbir koşulda kabul edilmez. Önce HTTPS denenir; güvenli sayfa içinden şifresiz istek ya da form gönderilmez.
+- Üçüncü taraf çerezi gönderilmez. KızılFire'ın çerezleri diske yazılmaz.
+- İnternetteki bir sayfa bilgisayarındaki dosyalara, modeme ya da ev ağındaki cihazlara istek gönderemez.
+- Site adları şifreli DNS ile sorulur; Windows ve Linux'ta sistem motoru da aynı DNS'i kullanır. 103 bin reklam ve izleme sunucusu engellenir. Windows'ta sistem motoruna ayrıca 21 bin reklam kuralı yüklenir.
+- Linux'ta WebKit'in site süreçleri `bubblewrap` ile yalıtılır (sistem kullanıcı ad alanlarına izin veriyorsa).
+- Program açıkken gelen bağlantılar yalnızca bu bilgisayardan ve `acik.txt` dosyasındaki, her açılışta değişen anahtarla kabul edilir.
+- Sistem motorundaki sayfa programa yalnızca sınırlı birkaç ileti gönderebilir (adres, simge, kısayol, tam ekran, ses).
 
-**Bilmen gereken:** Motor yenidir, bağımsız bir güvenlik denetiminden geçmedi ve sekmeler ayrı süreçte, korumalı alanda (sandbox) çalışmaz. Önemli hesapların için güncel bir Chromium tarayıcısı daha güvenlidir.
+**Bilmen gereken:** KızılFire yenidir, bağımsız bir güvenlik denetiminden geçmedi ve ayrı süreçte, korumalı alanda (sandbox) çalışmaz. Çok kötü niyetli bir sayfa programı kapatabilir; sekmeler sonraki açılışta geri gelir. Banka ve alışveriş siteleri bu yüzden sistem motoruyla açılır.
 
 ## Derleme
 
     cargo build --release
     cargo test --release
 
-Testlerin arasında bozuk ve kötü niyetli sayfalar, rastgele bozulmuş 150 sayfa, sahte sertifika ve çerez kuralları da var.
+Windows'ta MSVC araçları önerilir; exe tek başına çalışır. Pardus ve Debian'da önce `sudo apt install build-essential libgtk-3-dev libwebkit2gtk-4.1-dev`; `linux/paketle.sh` .deb paketini hazırlar. Wayland oturumunda XWayland üzerinden çalışır.
+
+Testlerin arasında bozuk ve kötü niyetli sayfalar, sonsuz döngülü ve bellek dolduran betikler, sahte sertifika, çerez ve kaynaklar arası istek kuralları da var.
 
 ## Veriler
 
-`%LOCALAPPDATA%\Kizil-Motor\kizil.json`. Hatalar aynı klasördeki `hata.txt` dosyasına yazılır, hiçbir yere gönderilmez.
+Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. Ayarlar, yer imleri ve geçmiş `kizil.json` dosyasında; sistem motorunun oturumları `web` klasöründe. Hatalar `hata.txt` dosyasına yazılır, hiçbir yere gönderilmez.
 
 ## Kod düzeni
 
@@ -49,9 +59,13 @@ Testlerin arasında bozuk ve kötü niyetli sayfalar, rastgele bozulmuş 150 say
 | `css.rs`, `style.rs` | CSS okuyucu, seçiciler, stil hesabı |
 | `layout.rs` | Blok, satır, flex, grid, tablo, float, konumlandırma |
 | `paint.rs`, `text.rs` | Piksel çizimi ve yazı |
+| `js.rs`, `assets/dom.js` | Betiklerin gördüğü belge, olay, zamanlayıcı ve ağ nesneleri |
 | `net.rs` | HTTP, TLS, DNS, çerez, engelleyici |
-| `page.rs` | Sekme işçisi: yükleme, form, tıklama |
+| `page.rs` | Sekme işçisi: yükleme, form, tıklama, betik sırası |
+| `web.rs`, `assets/web.js` | Sistem motoru |
 | `ui.rs`, `own.rs`, `store.rs` | Pencere, kendi sayfalarımız, kayıtlar |
+| `linux/` | Pardus/Debian paketi |
+| `yama/` | Küçük değişiklikle kullanılan `boa_string` |
 
 ## Lisans
 

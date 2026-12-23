@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Programın kendi sayfaları (başlangıç, yer imleri, geçmiş, ayarlar…). Hepsi kendi motorumuzla çizilir.
-use crate::{page::html_escape as e, store::Store, VERSION};
+use crate::{page::html_escape as e, store::Store, web, VERSION};
 
 pub const LOGO: &str = include_str!("../assets/logo.svg");
 
@@ -34,7 +34,7 @@ form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;bord
 .g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
-<div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION} · kendi motoru</span></div><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form><div class=\"g\">{tiles}</div>
+<div class=\"top\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span></div><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"Ara ya da adres yaz\"><button>Ara</button></form><div class=\"g\">{tiles}</div>
 <div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>"))
 }
 
@@ -53,28 +53,37 @@ pub fn downloads(l: &[(String, String, bool)]) -> String {
 pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     let opt = |cur: &str, l: &[(&str, &str)]| l.iter().map(|(v, n)| format!("<option value=\"{v}\"{}>{n}</option>", if *v == cur { " selected" } else { "" })).collect::<String>();
     let chk = |k: &str, d: bool, t: &str, p: &str| format!("<label class=\"set\"><div>{t}<p>{p}</p></div><input type=\"checkbox\" name=\"{k}\"{}></label>", if s.on(k, d) { " checked" } else { "" });
+    let enc = |u: &str| url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>();
+    let sites: String = s.v["sites"].as_object().into_iter().flatten().take(400).map(|(h, k)| format!("<div class=\"row\"><a class=\"t\">{}</a><small>{}</small><a class=\"x\" href=\"kizil:motor-sil?u={}\">Unut</a></div>", e(h), if k == "web" { web::NAME } else { web::OWN }, enc(h))).collect();
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
-<h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Betiksiz çalışan arama sayfaları</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte basit sayfalar KızılFire ile, ağır siteler {} ile aynı sekmede açılır</p></div><select name=\"engine\">{}</select></div>{}
+<h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
-<h2>Bu oturum</h2><p>{blocked} reklam ya da izleyici engellendi. {cookies} çerez bellekte; program kapanınca silinir. <a href=\"kizil:cerez-sil\">Şimdi sil</a></p></div>",
-        opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
+<h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p>
+<h2>Motoru seçilmiş siteler</h2>{}</div>",
+        web::NAME,
+        opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
+        chk("js", true, "JavaScript (KızılFire'da)", "Kapatırsan sayfalar daha hızlı ve güvenli açılır, ama düğmelerin bir bölümü çalışmaz"),
+        opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("google", "Google"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
         e(dns),
         opt(&s.str("dns", "cloudflare"), &[("cloudflare", "Cloudflare"), ("guard", "Cloudflare (zararlı site engelli)"), ("quad9", "Quad9"), ("adguard", "AdGuard (reklam engelli)"), ("google", "Google"), ("system", "Sistem DNS'i (şifresiz)")]),
-        chk("adblock", true, "Reklam ve izleyici engelleyici", "103 bin sunucu ve 13 bin kalıp"),
+        chk("adblock", true, "Reklam ve izleyici engelleyici", if cfg!(target_os = "macos") { "KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir" } else if cfg!(target_os = "linux") { "KızılFire'da ve WebKit ile açılan sitelerde çalışır" } else { "İki motorda da çalışır. Değişiklik, programı yeniden açınca tam geçerli olur" }),
         chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
-        chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler kaydedilmez")))
+        chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler kaydedilmez"),
+        web::NAME,
+        if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesine basınca ya da bir site KızılFire'a ağır gelince burada görünür.</p>".to_string() } else { sites }))
 }
 
 pub fn about() -> String {
     shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span>
-<p>Bu sürümde Chromium, WebView ya da başka bir tarayıcı motoru yoktur. HTML ve CSS okuyucusu, yerleşim, çizim ve ağ katmanı Rust ile sıfırdan yazıldı.</p>
-<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, motorun kendi kodunda yasaktır.</li><li>JavaScript çalıştırılmaz; tarayıcı saldırılarının büyük bölümü betikle başlar.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez, çerezler diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li><li>İndirmeler sorulmadan başlamaz.</li></ul>
-<h2>Bilmen gerekenler</h2><ul><li>JavaScript olmadığı için YouTube, WhatsApp Web, Instagram, internet bankacılığı gibi uygulama siteleri açılmaz. Onlar için araç çubuğundaki <b>Tam sürümde aç</b> düğmesini kullan.</li><li>Motor çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. İşletim sistemi düzeyinde ayrı bir korumalı alanı (sandbox) yok.</li></ul>
-<h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, tasarım kararları, deneme ve yayın</li><li><b>Claude</b> (Anthropic'in yapay zekâsı): kodun yazımı</li></ul>
-<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>"))
+<p>Kızıl'ın iki motoru var. Basit sayfaları kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. YouTube, sohbet uygulamaları, alışveriş ve banka gibi ağır siteler aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır.</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; KızılFire'ın çerezleri diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
+<h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi; ayrı bir korumalı alanı (sandbox) yok. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
+<h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>
+<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME))
 }
 
 /// GPL-3.0 metni ve kullanılan parçaların lisansları
@@ -86,5 +95,5 @@ pub fn licenses() -> String {
 
 pub fn error(url: &str, msg: &str) -> String {
     let u: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
-    shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:tam?u={u}\">Tam sürümde aç</a></p></div>", e(msg), e(url)))
+    shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
 }

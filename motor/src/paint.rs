@@ -48,6 +48,8 @@ pub struct List {
     pub canvas: Option<Rgba>,
     /// id → sayfadaki yeri (#bölüm bağlantıları için)
     pub anchors: HashMap<String, f32>,
+    /// İlk iki ekrandaki yazının (gizli, görünen) uzunluğu; açılır menüler sayılmaz
+    pub veil: (usize, usize),
 }
 
 /// (anahtar, en, boy) → ekrana hazır pikseller
@@ -111,6 +113,25 @@ pub fn decode(d: &[u8], w: u32, h: u32, db: &Arc<fontdb::Database>) -> Option<Ve
     Some(i.pixels().map(|p| p.0).collect())
 }
 
+/// Tek renge boyanmış simge anahtarı: "boya:rrggbb:adres"
+pub const TINT: &str = "boya:";
+/// Boyalı anahtarı (renk, asıl adres) olarak ayırır
+pub fn tint(k: &str) -> (Option<[u8; 3]>, &str) {
+    let Some((c, u)) = k.strip_prefix(TINT).and_then(|x| x.split_once(':')) else { return (None, k) };
+    let h = |i: usize| c.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).unwrap_or(0);
+    (Some([h(0), h(2), h(4)]), u)
+}
+/// Zemin resminin ölçüsü
+fn sized(z: &BgSize, n: &Natural, r: &R, em: f32, env: Env) -> (f32, f32) {
+    let px = |l: &Len, b: f32| l.px(em, Some(b), env);
+    match z {
+        BgSize::Auto => (n.w, n.h),
+        BgSize::Cover => { let f = (r.w / n.w).max(r.h / n.h); (n.w * f, n.h * f) }
+        BgSize::Contain => { let f = (r.w / n.w).min(r.h / n.h); (n.w * f, n.h * f) }
+        BgSize::Fixed(a, b) => match (px(a, r.w), px(b, r.h)) { (Some(a), Some(b)) => (a, b), (Some(a), None) => (a, a * n.h / n.w), (None, Some(b)) => (b * n.w / n.h, b), _ => (n.w, n.h) },
+    }
+}
+
 pub struct Builder<'a> {
     pub dom: &'a Dom,
     pub sh: &'a mut Shaper,
@@ -121,8 +142,15 @@ pub struct Builder<'a> {
     pub key: &'a dyn Fn(&str) -> Arc<str>,
     pub wanted: Vec<Arc<str>>,
     pub list: List,
+    /// Betikler için her öğenin yeri: (kutu, düğüm, sabit mi, tıklanabilir bölümü)
+    pub all: Option<Vec<Place>>,
     clips: Vec<(R, Rad)>,
+    /// Üstteki katmanların kırpma alanı
+    outer: Option<R>,
+    /// Akıştan çıkarılmış bir kutunun içinde
+    away: bool,
 }
+pub type Place = (R, Id, bool, Option<R>);
 
 type Later<'b> = Vec<(i32, usize, &'b Bx, f32, f32, Vec<(R, Rad)>)>;
 
@@ -137,10 +165,10 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), clips: vec![] }
+        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, clips: vec![], outer: None, away: false }
     }
 
-    pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>) {
+    pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
         // Kök ya da body arka planı bütün pencereyi kaplar
         let body = root.kids.iter().find(|k| k.node.is_some_and(|n| self.dom.tag(n) == "body"));
         let src = if root.s.bg.3 > 0 || root.s.bg_img.is_some() || root.s.grad.is_some() { Some(root) } else { body };
@@ -150,7 +178,16 @@ impl<'a> Builder<'a> {
         let mut items = vec![];
         self.stack(root, 0.0, 0.0, &mut items, false);
         self.list.items = items;
-        (self.list, self.wanted)
+        (self.list, self.wanted, self.all)
+    }
+    /// Kırpma alanlarından sonra görünen bölüm
+    fn seen(&self, r: R) -> Option<R> {
+        let q = self.clips.iter().fold(self.outer.map_or(r, |o| r.and(&o)), |a, c| a.and(&c.0));
+        (q.w > 0.0 && q.h > 0.0).then_some(q)
+    }
+    fn place(&mut self, r: R, n: Id, fixed: bool, on: bool) {
+        let s = if on { self.seen(r) } else { None };
+        if let Some(l) = &mut self.all { l.push((r, n, fixed, s)) }
     }
 
     fn stack(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
@@ -160,7 +197,9 @@ impl<'a> Builder<'a> {
         self.inside(b, ox, oy, &mut inner, &mut later, fixed);
         later.sort_by_key(|l| (l.0, l.1));
         let mut done = false;
+        let away = self.away;
         for (z, _, k, x, y, clips) in later {
+            self.away = away || matches!(k.s.pos, Pos::Absolute | Pos::Fixed);
             if z >= 0 && !done {
                 out.append(&mut inner);
                 done = true;
@@ -168,18 +207,22 @@ impl<'a> Builder<'a> {
             if k.s.pos == Pos::Fixed && !fixed {
                 let mut f = vec![];
                 let keep = std::mem::take(&mut self.clips);
+                let o = self.outer.take();
                 self.stack(k, 0.0, 0.0, &mut f, true);
-                self.clips = keep;
+                (self.clips, self.outer) = (keep, o);
                 self.list.fixed.append(&mut f);
                 continue;
             }
             clips.iter().for_each(|c| out.push(It::Clip(c.0, c.1)));
             let n = clips.len();
             let keep = std::mem::replace(&mut self.clips, vec![]);
+            let o = self.outer;
+            self.outer = clips.iter().fold(o, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0))));
             self.stack(k, x, y, out, fixed);
-            self.clips = keep;
+            (self.clips, self.outer) = (keep, o);
             (0..n).for_each(|_| out.push(It::Unclip));
         }
+        self.away = away;
         out.append(&mut inner);
     }
 
@@ -199,14 +242,15 @@ impl<'a> Builder<'a> {
         if let Some(id) = b.node.and_then(|n| self.dom.attr(n, "id").or_else(|| self.dom.attr(n, "name"))) {
             self.list.anchors.entry(id.into()).or_insert(y);
         }
+        let r = R::new(x, y, b.w, b.h);
+        if let Some(n) = b.node { self.place(r, n, fixed, s.visible) }
         if !s.visible || s.opacity <= 0.01 {
             return;
         }
-        let r = R::new(x, y, b.w, b.h);
         let rad = self.radius(b);
         if let Some(n) = b.node.filter(|_| matches!(b.k, Kind::Image(_) | Kind::Control) || s.link || matches!(s.display, Display::Block | Display::Flex | Display::InlineBlock | Display::InlineFlex)) {
             if let Some(t) = target(self.dom, n) {
-                self.list.hits.push((r, t, fixed));
+                if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed)) }
             }
         }
         if let Some(sh) = &s.shadow {
@@ -265,6 +309,19 @@ impl<'a> Builder<'a> {
     }
 
     fn ground(&mut self, s: &Style, r: R, rad: Rad, out: &mut Vec<It>, skip: bool) {
+        if let Some(m) = s.mask.as_ref().filter(|m| !m.0.is_empty()) {
+            // Zemin rengi, simgenin biçiminde boyanır
+            let k = (self.key)(&m.0);
+            let Some(n) = self.sizes.get(&k) else { self.wanted.push(k); return };
+            if n.w > 0.0 && n.h > 0.0 && r.w > 0.0 && r.h > 0.0 && s.bg.3 > 0 && !k.is_empty() {
+                let (w, h) = sized(&m.1, n, &r, s.size, self.env);
+                let at = |l: &Len, room: f32| l.px(s.size, Some(room), self.env).unwrap_or(0.0);
+                let q = R::new(r.x + at(&m.2 .0, r.w - w), r.y + at(&m.2 .1, r.h - h), w, h);
+                let c = s.bg;
+                out.push(It::Img(q, format!("{TINT}{:02x}{:02x}{:02x}:{k}", c.0, c.1, c.2).into(), r, rad, s.opacity * c.3 as f32 / 255.0));
+            }
+            return;
+        }
         if s.bg.3 > 0 && !skip {
             out.push(It::Rect(r, fade(s.bg, s.opacity), rad));
         }
@@ -282,12 +339,7 @@ impl<'a> Builder<'a> {
             return;
         }
         let px = |l: &Len, b: f32| l.px(s.size, Some(b), self.env);
-        let (w, h) = match &s.bg_size {
-            BgSize::Auto => (n.w, n.h),
-            BgSize::Cover => { let f = (r.w / n.w).max(r.h / n.h); (n.w * f, n.h * f) }
-            BgSize::Contain => { let f = (r.w / n.w).min(r.h / n.h); (n.w * f, n.h * f) }
-            BgSize::Fixed(a, b) => match (px(a, r.w), px(b, r.h)) { (Some(a), Some(b)) => (a, b), (Some(a), None) => (a, a * n.h / n.w), (None, Some(b)) => (b * n.w / n.h, b), _ => (n.w, n.h) },
-        };
+        let (w, h) = sized(&s.bg_size, n, &r, s.size, self.env);
         if w < 0.5 || h < 0.5 {
             return;
         }
@@ -409,12 +461,19 @@ impl<'a> Builder<'a> {
             }
         }
         for f in &b.frags {
+            if let (Frag::Text { base, text, s, .. }, false) = (f, self.away) {
+                if y + base < self.env.vh * 2.0 {
+                    let v = &mut self.list.veil;
+                    *(if !s.visible || s.opacity < 0.05 { &mut v.0 } else { &mut v.1 }) += text.trim().len();
+                }
+            }
             match f {
                 Frag::Box { x: fx, y: fy, w, h, s, node, first, last } if s.visible => {
                     if let Some(id) = self.dom.attr(*node, "id").or_else(|| self.dom.attr(*node, "name")).filter(|_| *first) {
                         self.list.anchors.entry(id.into()).or_insert(y + fy);
                     }
                     let r = R::new(x + fx, y + fy, *w, *h);
+                    self.place(r, *node, fixed, true);
                     let m = r.w.min(r.h) / 2.0;
                     let g = |i: usize| s.radius[i].px(s.size, Some(r.w), self.env).unwrap_or(0.0).clamp(0.0, m.max(0.0));
                     let rad = [if *first { g(0) } else { 0.0 }, if *last { g(1) } else { 0.0 }, if *last { g(2) } else { 0.0 }, if *first { g(3) } else { 0.0 }];
@@ -424,7 +483,7 @@ impl<'a> Builder<'a> {
                         out.push(frame(s, r, bw, rad));
                     }
                     if let Some(t) = target(self.dom, *node) {
-                        self.list.hits.push((r, t, fixed));
+                        if let Some(r) = self.seen(r) { self.list.hits.push((r, t, fixed)) }
                     }
                 }
                 Frag::Text { x: fx, base, w, text, s, node } if s.visible => {

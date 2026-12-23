@@ -790,12 +790,12 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
         "color" | "min-color" | "grid" => k != "grid",
         "-webkit-min-device-pixel-ratio" | "min-resolution" => dots().is_some_and(|x| x <= 1.0),
         "-webkit-max-device-pixel-ratio" | "max-resolution" => dots().is_some_and(|x| x >= 1.0),
-        "scripting" => v == "none",
+        "scripting" => v != "none",
         _ => false,
     }
 }
 
-fn supports(q: &str) -> bool {
+pub fn supports(q: &str) -> bool {
     let q = q.trim();
     if let Some(r) = q.strip_prefix("not ") {
         return !supports(r);
@@ -803,7 +803,7 @@ fn supports(q: &str) -> bool {
     if q.contains(" or ") {
         return q.split(" or ").any(supports);
     }
-    !["selector(", "backdrop-filter", "subgrid", "container-type", "animation-timeline", "mask", "position:sticky", "-moz-appearance", "text-box"].iter().any(|x| q.contains(x))
+    !["selector(", "backdrop-filter", "subgrid", "container-type", "animation-timeline", "position:sticky", "-moz-appearance", "text-box"].iter().any(|x| q.contains(x))
 }
 
 pub fn strip_comments(s: &str) -> String {

@@ -4,6 +4,9 @@
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
+/// Açık programın kapı numarası ve anahtarı
+const OPEN: &str = "acik.txt";
+
 pub struct Store {
     dir: PathBuf,
     pub v: Value,
@@ -15,8 +18,31 @@ fn base() -> PathBuf {
     let b = if cfg!(windows) { std::env::var_os("LOCALAPPDATA").map(PathBuf::from) } else if cfg!(target_os = "macos") { Some(home().join("Library/Application Support")) } else { Some(home().join(".local/share")) };
     b.unwrap_or_else(std::env::temp_dir)
 }
-fn data() -> PathBuf {
+pub fn data() -> PathBuf {
     std::env::var_os("KIZIL_DATA").map_or_else(|| base().join("Kizil-Motor"), PathBuf::from)
+}
+/// İndirme klasörü. Linux'ta adı dile göre değişir (Pardus'ta "İndirilenler"), ayar dosyasından okunur.
+pub fn downloads() -> PathBuf {
+    if cfg!(target_os = "linux") {
+        let conf = std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home().join(".config"), PathBuf::from).join("user-dirs.dirs");
+        let t = fs::read_to_string(conf).unwrap_or_default();
+        if let Some(p) = t.lines().find_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR=")) {
+            let p = p.trim_matches('"');
+            let p = p.strip_prefix("$HOME/").map_or_else(|| PathBuf::from(p), |r| home().join(r));
+            if p.is_absolute() && p != home() { return p }
+        }
+    }
+    home().join("Downloads")
+}
+/// Klasörde kullanılmayan bir ad: "dosya (1).pdf"
+pub fn unused(dir: &std::path::Path, name: &str) -> PathBuf {
+    let (stem, ext) = name.rsplit_once('.').map_or((name.to_string(), String::new()), |(s, e)| (s.into(), format!(".{e}")));
+    let mut path = dir.join(name);
+    for n in 1..1000 {
+        if !path.exists() { break }
+        path = dir.join(format!("{stem} ({n}){ext}"));
+    }
+    path
 }
 /// Hata kaydı (`hata.txt`); 200 KB'ı geçince baştan başlar
 pub fn log(m: &str) {
@@ -26,6 +52,57 @@ pub fn log(m: &str) {
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(!big).write(true).truncate(big).open(p) {
         let _ = writeln!(f, "{} {m}", crate::VERSION);
     }
+}
+/// Program zaten açıksa adresi ona iletir; ikinci bir pencere aynı veri dosyasını bozardı.
+pub fn pass(url: &str) -> bool {
+    use std::{io::{Read, Write}, net::{SocketAddr, TcpStream}, time::Duration};
+    let go = || {
+        let t = fs::read_to_string(data().join(OPEN)).ok()?;
+        let (port, key) = t.split_once(' ')?;
+        let mut c = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port.parse().ok()?)), Duration::from_millis(300)).ok()?;
+        c.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+        c.write_all(format!("{key} {}\n", url.replace('\n', "")).as_bytes()).ok()?;
+        let mut b = [0; 2];
+        c.read_exact(&mut b).ok()?;
+        (&b == b"ok").then_some(())
+    };
+    go().is_some()
+}
+/// Sonradan açılan Kızıl'ların adreslerini dinler. Yalnızca bu bilgisayardan ve dosyadaki anahtarla konuşulur.
+pub fn listen(rt: &tokio::runtime::Handle, f: impl Fn(String) + Send + 'static) {
+    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, time::{sleep, timeout, Duration}};
+    let mut k = [0u8; 16];
+    if ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut k).is_err() { return }
+    let key: String = k.iter().map(|b| format!("{b:02x}")).collect();
+    rt.spawn(async move {
+        let Ok(l) = TcpListener::bind(("127.0.0.1", 0)).await else { return };
+        let Ok(at) = l.local_addr() else { return };
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let p = data().join(OPEN);
+        let _ = fs::remove_file(&p);
+        if o.open(p).and_then(|mut f| std::io::Write::write_all(&mut f, format!("{} {key}", at.port()).as_bytes())).is_err() { return }
+        loop {
+            let Ok((mut c, _)) = l.accept().await else { sleep(Duration::from_secs(1)).await; continue };
+            let mut b = vec![];
+            let _ = timeout(Duration::from_secs(1), async {
+                let mut t = [0u8; 2048];
+                while b.len() < 20_000 && !b.ends_with(b"\n") {
+                    match c.read(&mut t).await { Ok(n) if n > 0 => b.extend_from_slice(&t[..n]), _ => break }
+                }
+            }).await;
+            if let Some(u) = String::from_utf8_lossy(&b).strip_prefix(&key) {
+                let _ = c.write_all(b"ok").await;
+                f(u.trim().to_string());
+            }
+        }
+    });
+}
+/// Kapanırken dinleme adresi silinir
+pub fn closed() {
+    let _ = fs::remove_file(data().join(OPEN));
 }
 impl Store {
     pub fn open() -> Self {
@@ -50,7 +127,7 @@ impl Store {
             walk(&lib["dial"], &mut out);
             walk(&lib["marks"], &mut out);
             if out.is_empty() {
-                out = [["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://text.npr.org/", "NPR"], ["https://news.ycombinator.com/", "Hacker News"], ["https://lite.cnn.com/", "CNN Lite"], ["https://www.gutenberg.org/", "Gutenberg"], ["https://docs.python.org/tr/3/", "Python"], ["https://www.gnu.org/", "GNU"]].iter().map(|x| json!(x)).collect();
+out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
             }
             s.v["marks"] = json!(out);
         }
@@ -68,6 +145,16 @@ impl Store {
     }
     pub fn on(&self, k: &str, d: bool) -> bool {
         self.v[k].as_bool().unwrap_or(d)
+    }
+    /// Site için seçilen motor: "own" ya da "web"
+    pub fn engine(&self, site: &str) -> Option<&str> {
+        self.v["sites"][site].as_str()
+    }
+    pub fn set_engine(&mut self, site: &str, e: Option<&str>) {
+        if !self.v["sites"].is_object() { self.v["sites"] = json!({}) }
+        if let Some(m) = self.v["sites"].as_object_mut() {
+            match e { Some(e) if m.len() < 1000 => { m.insert(site.into(), json!(e)); } _ => { m.remove(site); } }
+        }
     }
     /// (adres, ad)
     pub fn list(&self, k: &str) -> Vec<(String, String)> {

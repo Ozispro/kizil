@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
+//! İkinci motor: ağır siteler (YouTube, bankalar, sohbet uygulamaları…) işletim sisteminin kendi motorunda,
+//! aynı sekmenin içinde açılır. Windows'ta bu Chromium'dur (WebView2), Mac'te ve Linux'ta WebKit.
+//! Reklam engelleyici ve şifreli DNS burada da çalışır; sayfa programa yalnızca aşağıdaki sınırlı iletileri gönderebilir.
+use crate::{net, paint::R, store};
+use serde_json::json;
+use std::{cell::Cell, path::PathBuf, rc::Rc};
+use wry::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
+};
+
+pub const NAME: &str = if cfg!(windows) { "Chromium" } else { "WebKit" };
+/// Kendi motorumuzun adı
+pub const OWN: &str = "KızılFire";
+
+pub enum WebEv {
+    Title(String),
+    /// Yükleme başladı / bitti
+    Load(bool, String),
+    /// Adres değişti (tarayıcı geçmişindeki sıra, biliniyorsa)
+    At(String, i32),
+    Icon(String),
+    /// Yalnızca izin verilen kısayollar: harf, Shift
+    Key(char, bool),
+    New(String),
+    /// Yalnızca HTTPS açıkken şifresiz adres
+    Up(String),
+    Full(bool),
+    Sound(bool),
+    /// Kullanıcı sayfaya tıkladı (yalnızca Linux'ta gönderilir)
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Focus,
+    Down(PathBuf),
+    Saved(PathBuf, bool),
+}
+
+pub struct Shared {
+    ctx: WebContext,
+    dir: PathBuf,
+    port: u16,
+    /// Reklam kuralları bu oturumda yüklendi mi
+    ready: bool,
+    pub wipe: bool,
+}
+
+pub struct View {
+    v: WebView,
+    last: Cell<(i32, i32, u32, u32)>,
+    shown: Cell<bool>,
+    pub fullscreen: bool,
+    pub sound: bool,
+    #[cfg(target_os = "linux")]
+    x: Option<u32>,
+}
+
+pub struct Setup<'a> {
+    pub url: &'a str,
+    pub at: R,
+    pub adblock: bool,
+    pub https: bool,
+    pub dark: bool,
+    pub downloads: PathBuf,
+}
+
+/// Pencere açılmadan önce yapılması gereken hazırlık
+pub fn prepare() {
+    #[cfg(target_os = "linux")]
+    {
+        // Sistem motoru pencereye yalnızca X11 üzerinden yerleşebilir; Wayland'da XWayland kullanılır
+        std::env::set_var("GDK_BACKEND", "x11");
+        // NVIDIA'nın kapalı sürücüsünde sayfalar boş kalabiliyor
+        if std::path::Path::new("/proc/driver/nvidia").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        // Site süreçleri yalıtılmış kutuda çalışır: ev klasörünü göremezler. Kutu kurulamıyorsa siteler yine açılır
+        let mut kutu = std::process::Command::new("bwrap");
+        kutu.args(["--ro-bind", "/", "/", "--unshare-user", "--unshare-pid", "--proc", "/proc", "true"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        if std::env::var_os("WEBKIT_FORCE_SANDBOX").is_none() && kutu.status().is_ok_and(|s| s.success()) {
+            std::env::set_var("WEBKIT_FORCE_SANDBOX", "1");
+        }
+        let _ = gtk::init();
+    }
+}
+/// Klavye girişini pencerenin kendisine verir.
+/// X11, fare bir alt pencerenin üstündeyken tuşları oraya yollar; bu yüzden `View::blur` görünümün
+/// tuş dinlemesini de kapatır, tuşlar böylece ana pencereye çıkar.
+pub fn grab<W: wry::raw_window_handle::HasWindowHandle>(_win: &W) {
+    #[cfg(target_os = "linux")]
+    x11::with(_win, |x, main| x.focus(main));
+}
+#[cfg(target_os = "linux")]
+mod x11 {
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{connection::Connection, protocol::xproto::{ConnectionExt, InputFocus}, rust_connection::RustConnection};
+
+    pub struct X { c: RustConnection }
+    impl X {
+        pub fn focus(&self, w: u32) {
+            if let Ok(c) = self.c.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME) { c.ignore_error() }
+            let _ = self.c.flush();
+        }
+        /// En son eklenen alt pencere
+        pub fn newest(&self, main: u32) -> Option<u32> {
+            self.c.query_tree(main).ok()?.reply().ok()?.children.pop()
+        }
+    }
+    thread_local! { static X: std::cell::RefCell<Option<X>> = const { std::cell::RefCell::new(None) }; }
+    pub fn with<W: HasWindowHandle, R>(win: &W, f: impl FnOnce(&X, u32) -> R) -> Option<R> {
+        let Ok(RawWindowHandle::Xlib(h)) = win.window_handle().map(|h| h.as_raw()) else { return None };
+        let main = h.window as u32;
+        X.with(|x| {
+            let mut x = x.borrow_mut();
+            if x.is_none() {
+                let (c, _) = x11rb::connect(None).ok()?;
+                *x = Some(X { c });
+            }
+            x.as_ref().map(|x| f(x, main))
+        })
+    }
+    pub fn focus(w: u32) {
+        // GTK, kabın değil içindeki asıl görünümün olaylarını işler
+        X.with(|x| if let Some(x) = x.borrow().as_ref() { x.focus(x.newest(w).unwrap_or(w)) });
+    }
+}
+/// Linux'ta görünümler GTK döngüsüyle çalışır; pencere döngüsünün arasında çağrılır
+pub fn pump() {
+    #[cfg(target_os = "linux")]
+    for _ in 0..200 {
+        if !gtk::events_pending() { break }
+        gtk::main_iteration_do(false);
+    }
+}
+/// Sistemde motor kurulu mu? (Windows 10 ve 11'de hazır gelir.)
+pub fn available() -> bool {
+    wry::webview_version().is_ok()
+}
+
+fn bounds(r: R) -> (Rect, (i32, i32, u32, u32)) {
+    let q = (r.x.round() as i32, r.y.round() as i32, r.w.round().max(1.0) as u32, r.h.round().max(1.0) as u32);
+    (Rect { position: PhysicalPosition::new(q.0, q.1).into(), size: PhysicalSize::new(q.2, q.3).into() }, q)
+}
+
+#[cfg(any(windows, test))]
+/// Reklam kurallarını eklenti klasörü olarak diske yazar. İçerik değişmediyse dokunmaz.
+fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
+    let root = dir.join("eklenti");
+    let d = root.join("engelleyici");
+    let mark = format!("{} {on}", env!("CARGO_PKG_VERSION"));
+    if std::fs::read_to_string(dir.join("eklenti.txt")).is_ok_and(|m| m == mark) && d.join("rules.json").is_file() {
+        return Ok(root);
+    }
+    let mut t = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&include_bytes!("../assets/kurallar.gz")[..]), &mut t)?;
+    let v: serde_json::Value = serde_json::from_str(&t)?;
+    std::fs::create_dir_all(&d)?;
+    let part = |k: &str| if on { v[k].as_str().unwrap_or("[]") } else { "[]" };
+    std::fs::write(d.join("rules.json"), part("rules.json"))?;
+    std::fs::write(d.join("clean.json"), part("clean.json"))?;
+    let set = |id: &str, p: &str| json!({"id": id, "enabled": true, "path": p});
+    std::fs::write(d.join("manifest.json"), json!({"manifest_version": 3, "name": "Kızıl engelleyici", "version": env!("CARGO_PKG_VERSION"), "description": "Kızıl tarayıcının yerleşik reklam engelleyicisi", "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"], "declarative_net_request": {"rule_resources": [set("ana", "rules.json"), set("temizle", "clean.json")]}}).to_string())?;
+    std::fs::write(dir.join("eklenti.txt"), mark)?;
+    Ok(root)
+}
+
+impl Shared {
+    /// `port`: şifreli DNS aktarıcısının kapısı (0: kullanma)
+    pub fn new(port: u16) -> Self {
+        let dir = store::data().join("web");
+        let _ = std::fs::create_dir_all(&dir);
+        Self { ctx: WebContext::new(Some(dir.clone())), dir, port, ready: false, wipe: false }
+    }
+
+    pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
+        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows))});
+        let script = include_str!("../assets/web.js").replace("__AYAR__", &cfg.to_string());
+        let (r, q) = bounds(s.at);
+        #[cfg(target_os = "linux")]
+        let f8 = f.clone();
+        let (f1, f2, f3, f4, f5, f6, f7) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f);
+        let (https, dir) = (s.https, s.downloads);
+        // Sayfa hızlı hızlı ileti göndererek pencereyi meşgul edemez
+        let quota = Rc::new(Cell::new((std::time::Instant::now(), 0u32)));
+        let b = WebViewBuilder::new_with_web_context(&mut self.ctx)
+            .with_bounds(r)
+            .with_url(s.url)
+            // Zemin rengi vermeyen sayfalar beyaz zemin bekler
+            .with_background_color((255, 255, 255, 255))
+            .with_devtools(true)
+            .with_clipboard(true)
+            .with_hotkeys_zoom(true)
+            .with_back_forward_navigation_gestures(true)
+            .with_initialization_script_for_main_only(script, true)
+            .with_document_title_changed_handler(move |t| f1(WebEv::Title(t)))
+            .with_on_page_load_handler(move |e, u| f2(WebEv::Load(matches!(e, PageLoadEvent::Finished), u)))
+            .with_navigation_handler(move |u| {
+                let Ok(p) = url::Url::parse(&u) else { return true };
+                match p.scheme() {
+                    "http" if https && !net::is_local(&p) => { f3(WebEv::Up(u)); false }
+                    // Bilgisayardaki dosyalar ve programın iç adresleri internet sayfasından açılamaz
+                    "file" | "kizil" | "edge" | "chrome" | "view-source" => false,
+                    _ => true,
+                }
+            })
+            .with_new_window_req_handler(move |u, k| {
+                // Boyut isteyenler gerçek açılır penceredir (ör. "Google ile giriş"); açan sayfayla bağı kopmamalı
+                if k.size.is_some() { return NewWindowResponse::Allow }
+                f4(WebEv::New(u));
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(move |_, p| {
+                let n = net::clean_name(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                let _ = std::fs::create_dir_all(&dir);
+                *p = store::unused(&dir, &n);
+                f5(WebEv::Down(p.clone()));
+                true
+            })
+            .with_download_completed_handler(move |_, p, ok| if let Some(p) = p { f6(WebEv::Saved(p, ok)) })
+            .with_ipc_handler(move |m| {
+                let (t, n) = quota.get();
+                let fresh = t.elapsed().as_secs() >= 1;
+                quota.set(if fresh { (std::time::Instant::now(), 1) } else { (t, n + 1) });
+                if !fresh && n > 40 || m.body().len() > 70_000 { return }
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(m.body()) else { return };
+                let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                match v["t"].as_str() {
+                    Some("yer") => f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)),
+                    Some("simge") => f7(WebEv::Icon(text("u"))),
+                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBD\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
+                    Some("tam") => f7(WebEv::Full(v["v"] == true)),
+                    Some("ses") => f7(WebEv::Sound(v["v"] == true)),
+                    _ => {}
+                }
+            });
+        #[cfg(windows)]
+        let b = {
+            use wry::WebViewBuilderExtWindows;
+            // Bütün görünümler aynı seçeneklerle açılmalıdır; farklı olursa WebView2 açılmayı reddeder
+            let mut a = String::from("--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess --process-per-site --enable-smooth-scrolling --no-pings --force-webrtc-ip-handling-policy=default_public_interface_only");
+            if self.port != 0 { a += &format!(" --proxy-server=socks5://127.0.0.1:{}", self.port) }
+            let b = b.with_additional_browser_args(a).with_browser_extensions_enabled(true).with_theme(if s.dark { wry::Theme::Dark } else { wry::Theme::Light });
+            match (self.ready, rules(&self.dir, s.adblock)) {
+                (false, Ok(p)) => { self.ready = true; b.with_extensions_path(p) }
+                (false, Err(e)) => { store::log(&format!("engelleyici: {e}")); b }
+                _ => b,
+            }
+        };
+        #[cfg(target_os = "linux")]
+        let b = {
+            let _ = (&self.dir, self.ready, s.dark);
+            if self.port != 0 { b.with_proxy_config(wry::ProxyConfig::Socks5(wry::ProxyEndpoint { host: "127.0.0.1".into(), port: self.port.to_string() })) } else { b }
+        };
+        #[cfg(target_os = "macos")]
+        let _ = (&self.dir, self.ready, self.port, s.dark);
+        #[cfg(target_os = "linux")]
+        {
+            let _ = x11::with(win, |_, _| ());
+            // Siteler koyu görünüm tercihini GTK ayarından öğrenir
+            if let Some(g) = gtk::Settings::default() { gtk::prelude::GtkSettingsExt::set_gtk_application_prefer_dark_theme(&g, s.dark) }
+        }
+        let v = b.build_as_child(win)?;
+        #[cfg(target_os = "linux")]
+        let x = {
+            use gtk::prelude::WidgetExt;
+            use wry::WebViewExtUnix;
+            v.webview().connect_button_press_event(move |_, _| { f8(WebEv::Focus); gtk::glib::Propagation::Proceed });
+            x11::with(win, |x, main| x.newest(main)).flatten()
+        };
+        if std::mem::take(&mut self.wipe) {
+            let _ = v.clear_all_browsing_data();
+            let _ = v.load_url(s.url);
+        }
+        Ok(View { v, last: Cell::new(q), shown: Cell::new(true), fullscreen: false, sound: false, #[cfg(target_os = "linux")] x })
+    }
+}
+
+impl View {
+    /// Yer ve görünürlük yalnızca değiştiyse iletilir
+    pub fn place(&self, r: R, show: bool) {
+        if show {
+            let (b, q) = bounds(r);
+            if self.last.replace(q) != q { let _ = self.v.set_bounds(b); }
+        }
+        if self.shown.replace(show) != show { let _ = self.v.set_visible(show); }
+    }
+    pub fn load(&self, u: &str) {
+        let _ = self.v.load_url(u);
+    }
+    pub fn run(&self, js: &str) {
+        let _ = self.v.evaluate_script(js);
+    }
+    pub fn hop(&self, d: i32) {
+        self.run(&format!("history.go({d})"));
+    }
+    pub fn stop(&self) {
+        self.run("window.stop()");
+    }
+    pub fn reload(&self) {
+        let _ = self.v.reload();
+    }
+    pub fn zoom(&self, z: f32) {
+        let _ = self.v.zoom(z as f64);
+    }
+    /// Görünümün pencereleri tuşları dinlesin mi?
+    #[cfg(target_os = "linux")]
+    fn listen(&self, on: bool) {
+        use gtk::{gdk::EventMask, prelude::WidgetExt};
+        use wry::WebViewExtUnix;
+        let keys = EventMask::KEY_PRESS_MASK | EventMask::KEY_RELEASE_MASK;
+        let v = self.v.webview();
+        let mut all: Vec<_> = v.toplevel().and_then(|w| w.window()).into_iter().chain(v.window()).collect();
+        while let Some(w) = all.pop() {
+            // GDK boş maskeyi sunucuya hiç yollamaz; odak olayları maskeyi dolu tutar
+            let rest = (w.events() | EventMask::FOCUS_CHANGE_MASK) - keys;
+            w.set_events(if on { rest | keys } else { rest });
+            all.extend(w.children());
+        }
+    }
+    pub fn focus(&self) {
+        #[cfg(target_os = "linux")]
+        { self.listen(true); if let Some(x) = self.x { x11::focus(x) } }
+        let _ = self.v.focus();
+    }
+    /// Klavye araç çubuğuna geçsin
+    pub fn blur(&self) {
+        // GTK'de `focus_parent` klavyeyi yine görünümün kabına verir; orada `grab` ile birlikte bu yeterlidir
+        #[cfg(target_os = "linux")]
+        self.listen(false);
+        #[cfg(not(target_os = "linux"))]
+        let _ = self.v.focus_parent();
+    }
+    pub fn find(&self, t: &str, back: bool) {
+        self.run(&format!("window.find({},false,{back},true,false,true,false)", json!(t)));
+    }
+    pub fn wipe(&self) {
+        let _ = self.v.clear_all_browsing_data();
+    }
+}
+
+/// Bizim motorun henüz kaldıramadığı bilinen uygulama siteleri; doğrudan sistem motorunda açılır.
+/// Listede olmayanlar sorun çıkınca kendiliğinden öğrenilir.
+pub fn heavy(u: &url::Url) -> bool {
+    const SITES: &str = " youtube.com youtu.be google.com google.com.tr gmail.com instagram.com facebook.com messenger.com whatsapp.com threads.net x.com twitter.com t.co tiktok.com telegram.org discord.com discord.gg snapchat.com reddit.com pinterest.com linkedin.com twitch.tv kick.com netflix.com disneyplus.com primevideo.com blutv.com exxen.com gain.tv puhutv.com tabii.com hbomax.com max.com mubi.com spotify.com soundcloud.com deezer.com apple.com icloud.com microsoft.com live.com office.com outlook.com sharepoint.com teams.com bing.com skype.com zoom.us notion.so notion.com trello.com slack.com figma.com canva.com chatgpt.com openai.com claude.ai claude.com anthropic.com copilot.com perplexity.ai deepl.com amazon.com amazon.com.tr trendyol.com hepsiburada.com n11.com ciceksepeti.com gittigidiyor.com sahibinden.com letgo.com dolap.com aliexpress.com temu.com shein.com ebay.com ebay.co.uk etsy.com booking.com airbnb.com airbnb.com.tr skyscanner.com.tr trivago.com.tr obilet.com enuygun.com biletix.com passo.com.tr thy.com turkishairlines.com flypgs.com yemeksepeti.com getir.com migros.com.tr a101.com.tr sokmarket.com.tr mediamarkt.com.tr teknosa.com vatanbilgisayar.com turkiye.gov.tr eba.gov.tr meb.gov.tr osym.gov.tr pardus.org.tr ziraatbank.com.tr isbank.com.tr garantibbva.com.tr yapikredi.com.tr akbank.com vakifbank.com.tr halkbank.com.tr qnb.com.tr denizbank.com teb.com.tr enpara.com papara.com paypal.com binance.com tradingview.com roblox.com minecraft.net epicgames.com steampowered.com steamcommunity.com ea.com riotgames.com chess.com lichess.org duolingo.com kahoot.it kahoot.com quizlet.com khanacademy.org udemy.com coursera.org scratch.mit.edu replit.com codepen.io stackblitz.com dropbox.com mega.nz wetransfer.com box.com turkcell.com.tr vodafone.com.tr turktelekom.com.tr cloudflare.com openstreetmap.org waze.com yandex.com yandex.com.tr maps.me speedtest.net imdb.com ntv.com.tr hurriyet.com.tr milliyet.com.tr sabah.com.tr sozcu.com.tr haberturk.com cnnturk.com cumhuriyet.com.tr trthaber.com trt.net.tr fanatik.com.tr mackolik.com beinsports.com.tr donanimhaber.com webtekno.com shiftdelete.net mynet.com ensonhaber.com haberler.com eksisozluk.com onedio.com nasa.gov w3schools.com stackoverflow.com github.com ";
+    let Some(h) = u.host_str() else { return false };
+    let s = net::site(h);
+    // Betiksiz de çalışan özel sürümler bizim motorda kalır
+    if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
+    SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice() {
+        let u = |s: &str| url::Url::parse(s).unwrap();
+        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/"] { assert!(heavy(&u(s)), "{s}") }
+        for s in ["https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/"] { assert!(!heavy(&u(s)), "{s}") }
+    }
+    #[test]
+    fn blocker_files() {
+        let d = std::env::temp_dir().join(format!("kizil-kural-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let r = rules(&d, true).unwrap().join("engelleyici");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(r.join("rules.json")).unwrap()).unwrap();
+        let l = v.as_array().unwrap();
+        assert!(l.len() > 15_000);
+        // Kimlikler benzersiz olmalı, yoksa eklenti hiç yüklenmez
+        let ids: std::collections::HashSet<_> = l.iter().map(|x| x["id"].as_u64().unwrap()).collect();
+        assert_eq!(ids.len(), l.len());
+        assert_eq!(std::fs::read_to_string(rules(&d, false).unwrap().join("engelleyici/rules.json")).unwrap(), "[]");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

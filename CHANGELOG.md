@@ -2,6 +2,40 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.0
+
+Artık günlük kullanıma uygun: YouTube, Google, Instagram, WhatsApp Web, alışveriş ve banka siteleri açılıyor.
+
+**Yeni**
+
+- Kendi motorumuzun adı artık **KızılFire**.
+- İki motor aynı sekmede: basit sayfalar KızılFire ile, ağır siteler Windows'ta Chromium (WebView2), macOS ve Linux'ta WebKit ile açılır. Seçim kendiliğindendir ve site başına hatırlanır. Araç çubuğundaki düğmeyle değiştirilebilir.
+- KızılFire'a JavaScript geldi. Menüler, düğmeler, formlar ve sayfa içi veri istekleri çalışıyor; jQuery, React, Vue, Alpine ve Bootstrap ile denendi. Dili açık kaynaklı Boa yorumluyor, belge ve ağ nesneleri bizim kodumuz.
+- KızılFire'ın kaldıramadığı sayfalar (robot denetimi, video, modüllü ya da çok büyük JavaScript, giriş sayfaları) kendiliğinden öteki motora geçer.
+- **Linux sürümü:** Pardus 23 ve üstü, Debian 12+ ve Ubuntu 24.04+ için `.deb` paketi (64 bit).
+- Sekme kapatınca da animasyon oynar: sekme küçülerek kaybolur, ötekiler yerine kayar.
+- PDF, video ve ses dosyaları indirmeden sekmede açılır.
+- Program açıkken yeniden başlatılırsa ya da başka programdan bağlantı gelirse aynı pencerede açılır.
+- YouTube'da video öncesi reklamlar kesilir. Reklam engelleyici ve şifreli DNS Windows ve Linux'ta iki motorda da çalışır.
+- Arka planda en çok üç ağır sekme açık kalır, ötekiler uyur ve tıklanınca geri gelir. Ses çalan sekme uyutulmaz.
+
+**Düzeltilen**
+
+- iPhone ve iPad: sitelere doğru tarayıcı kimliği gönderiliyor. iOS 16.4'ten eski cihazlarda eksik web özelliklerini tamamlayan bir ek var; yine de daha yeni iOS isteyen siteler (örneğin Claude) açılamaz, program bunu ekranda söyler.
+- Kapatılan sekmelerin belleği artık gerçekten geri veriliyor (0.3.0'da geri verilmiyordu).
+- Pencere boyutu değişince sayfa düzeni yeniden uyarlanıyor; tek renkli simgeler, bazı biçim dosyaları ve menüler düzeltildi.
+- [z00mggwp](https://github.com/z00mggwp) katkısı: yazı gölgesi, kesikli ve çift kenarlıklar, yeni renk geçişleri, `:has()` ve form seçicileri, geriye sayan listeler, Türkçe ı/İ büyük-küçük harf dönüşümü, HTML okuyucu düzeltmeleri.
+
+**Güvenlik**
+
+- KızılFire'da betikler süre, bellek ve iş sınırıyla çalışır; CORS, HttpOnly çerez, CSP ve dosya bütünlüğü kuralları uygulanır.
+- Linux'ta WebKit sayfaları, sistem izin veriyorsa yalıtılmış kutuda (sandbox) çalışır.
+
+**Eksik**
+
+- KızılFire'da video, web yazı tipleri, dosya yükleme, modüller ve canvas yok; gerektiğinde site öteki motorla açılır.
+- Linux sürümü Debian 12 ve 13'te sanal ortamda denendi, Pardus kurulu bir bilgisayarda denenmedi. macOS sürümü hiç denenmedi. Sorun görürsen Issues sayfasına yaz.
+
 ## Kizil V.0.3.0
 
 İlk kez kendi motorumuzla. Chromium, WebView2 ve WebKit kullanılmaz.

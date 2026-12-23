@@ -323,7 +323,7 @@ impl Layouter<'_> {
         match b.k {
             Kind::Flex | Kind::Grid => {
                 let mut run = vec![];
-                let mut flush = |me: &mut Self, run: &mut Vec<Node>, b: &mut Bx| {
+                let flush = |me: &mut Self, run: &mut Vec<Node>, b: &mut Bx| {
                     if run.iter().any(|k| !blank(k)) {
                         let mut a = Bx::new(None, anon(&b.s, Display::Block), Kind::Block);
                         me.fill(&mut a, std::mem::take(run));
@@ -385,7 +385,7 @@ impl Layouter<'_> {
                     return;
                 }
                 let mut run: Vec<Node> = vec![];
-                let mut flush = |run: &mut Vec<Node>, b: &mut Bx| {
+                let flush = |run: &mut Vec<Node>, b: &mut Bx| {
                     if run.iter().any(|k| !blank(k)) {
                         let mut a = Bx::new(None, anon(&b.s, Display::Block), Kind::Block);
                         run.drain(..).for_each(|k| flat(k, &mut a));
@@ -411,7 +411,7 @@ impl Layouter<'_> {
     /// Resim, form öğesi gibi kendi içeriğini kendisi çizen öğeler
     fn special(&mut self, n: Id, tag: &str, s: &Arc<Style>) -> Option<Bx> {
         let d = self.dom;
-        let mut image = |me: &mut Self, src: &str| {
+        let image = |me: &mut Self, src: &str| {
             let k = (me.key)(src);
             if !me.images.contains_key(&k) {
                 me.wanted.push(k.clone());
@@ -1611,7 +1611,7 @@ impl Layouter<'_> {
         for w in &wants {
             width = width.max(w.0 .0.map_or(0, |c| c + w.0 .1).min(500));
         }
-        let mark = |used: &mut std::collections::HashSet<(usize, usize)>, p: (usize, usize, usize, usize)| (0..p.2).for_each(|x| (0..p.3).for_each(|y| drop(used.insert((p.0 + x, p.1 + y)))));
+        let mark = |used: &mut std::collections::HashSet<(usize, usize)>, p: (usize, usize, usize, usize)| (0..p.2).for_each(|x| (0..p.3).for_each(|y| { used.insert((p.0 + x, p.1 + y)); }));
         for (i, k) in kids.iter().enumerate() {
             if let ((Some(c), cs), (Some(r), rs), false) = (wants[i].0, wants[i].1, k.out()) {
                 let p = (c.min(499), r.min(2000), cs.min(500), rs.min(500));

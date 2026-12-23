@@ -30,6 +30,27 @@ jobs:
           name: windows-${{ matrix.klasor }}
           path: ${{ matrix.klasor }}/target/release/kizil*.exe
           if-no-files-found: error
+      - name: Dağıtım dosyalarını hazırla
+        if: matrix.klasor == 'motor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' motor/Cargo.toml | head -1)
+          mkdir -p cikti "Kizil V.$V"
+          cp motor/target/release/kizil-motor.exe "cikti/Kizil-V.$V-Windows.exe"
+          cp motor/target/release/kizil-motor.exe "Kizil V.$V/Kizil V.$V.exe"
+          cp LICENSE "Kizil V.$V/LICENSE.txt"
+          cp motor/UCUNCU-TARAF-LISANSLARI.txt "Kizil V.$V/"
+          printf 'Kizil V.%s\r\nCopyright (C) 2026 Ozispro\r\nLisans: GPL-3.0 (LICENSE.txt)\r\nKaynak kod: https://github.com/Ozispro/kizil (etiket: v%s)\r\n\r\nTek dosyadir, exe dosyasina cift tikla.\r\n' "$V" "$V" > "Kizil V.$V/OKU.txt"
+          7z a -tzip -mx=9 "cikti/Kizil-V.$V-Windows.zip" "./Kizil V.$V" >/dev/null
+          git archive --format=zip --prefix="Kizil V.$V kaynak/" -o "cikti/Kizil-V.$V-Kaynak.zip" HEAD:motor
+          (cd cikti && sha256sum *)
+      - uses: actions/upload-artifact@v4
+        if: matrix.klasor == 'motor'
+        with:
+          name: yayin-windows
+          path: cikti/*
+          if-no-files-found: error
 
   mac:
     runs-on: macos-15
@@ -78,6 +99,35 @@ jobs:
           path: ${{ matrix.klasor }}/Kizil-V.*-Mac.zip
           if-no-files-found: error
 
+  linux:
+    # En eski desteklenen sistem: Pardus 23 (Debian 12). Burada derlenen paket yenilerinde de çalışır
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl desktop-file-utils dpkg-dev fonts-dejavu-core fonts-liberation git imagemagick libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xz-utils
+      - uses: actions/checkout@v4
+      - name: Rust kur
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cargo test --release
+        working-directory: motor
+      - run: cargo build --release
+        working-directory: motor
+      - name: Paketleri hazırla
+        working-directory: motor
+        run: |
+          bash linux/paketle.sh
+          desktop-file-validate linux/kizil.desktop
+          dpkg-deb -I cikti/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yayin-linux
+          path: motor/cikti/*
+          if-no-files-found: error
+
   ios:
     runs-on: macos-15
     steps:
@@ -104,7 +154,7 @@ jobs:
   yayinla:
     # Bir platform derlenemese de ötekiler yayınlansın
     if: ${{ !cancelled() }}
-    needs: [windows, mac, ios]
+    needs: [windows, mac, linux, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
