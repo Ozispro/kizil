@@ -53,6 +53,11 @@ fn sweep() {
 }
 impl Kid {
     pub fn stop(&mut self) { unsafe { TerminateProcess(self.process.as_raw_handle(), 1); } }
+    /// Süreç kapandıysa neyle kapandığı
+    pub fn code(&self) -> Option<u32> {
+        let mut c = 0;
+        unsafe { (WaitForSingleObject(self.process.as_raw_handle(), 2000) == 0 && GetExitCodeProcess(self.process.as_raw_handle(), &mut c) != 0).then_some(c) }
+    }
     pub fn end(&mut self) {
         self.stop();
         unsafe { WaitForSingleObject(self.process.as_raw_handle(), 5000); }
@@ -113,7 +118,7 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     ok(unsafe { CreatePipe(&mut r, &mut w, null(), 1 << 16) })?;
     Ok(unsafe { (OwnedHandle::from_raw_handle(r), OwnedHandle::from_raw_handle(w)) })
 }
-fn job() -> io::Result<OwnedHandle> {
+fn job(ui: bool) -> io::Result<OwnedHandle> {
     unsafe {
         let j = CreateJobObjectW(null(), null());
         if j.is_null() { return Err(last()) }
@@ -126,7 +131,7 @@ fn job() -> io::Result<OwnedHandle> {
             UIRestrictionsClass: JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
                 | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS,
         };
-        ok(SetInformationJobObject(j.as_raw_handle(), JobObjectBasicUIRestrictions, (&raw const u).cast(), size_of_val(&u) as u32))?;
+        if ui { ok(SetInformationJobObject(j.as_raw_handle(), JobObjectBasicUIRestrictions, (&raw const u).cast(), size_of_val(&u) as u32))?; }
         Ok(j)
     }
 }
@@ -153,7 +158,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
     for (k, v) in &vars { let mut l = OsString::from(k); l.push("="); l.push(v); block.extend(wide(l)) }
     block.push(0);
 
-    let ((in_r, in_w), (out_r, out_w), job) = (pipe()?, pipe()?, job()?);
+    let ((in_r, in_w), (out_r, out_w), job) = (pipe()?, pipe()?, job(!probe.contains('j'))?);
     unsafe {
         // Yalnızca bu uçlar geçer; pencerenin öteki tutamaçları listede olmadığından geçmez
         let mut pass: Vec<HANDLE> = vec![in_r.as_raw_handle(), out_w.as_raw_handle()];
@@ -178,7 +183,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         t.put(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps)?;
         t.put(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass.as_slice())?;
         t.put(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
-        t.put(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &1u32)?; // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
+        if !probe.contains('p') { t.put(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &1u32)?; } // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
         // "Bütün uygulama kapları"na açık olanlar da kapanır (LPAC): kullanıcının kayıt defteri, yazıcılar …
         if !probe.contains('d') { t.put(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &1u32)?; } // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         let mut si: STARTUPINFOEXW = zeroed();
@@ -188,7 +193,8 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         si.StartupInfo.hStdError = pass.get(2).copied().unwrap_or(null_mut());
         si.lpAttributeList = t.list();
         let mut pi: PROCESS_INFORMATION = zeroed();
-        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+        // Konsolsuz: gizli de olsa konsol ikinci bir süreç (conhost) ister, kutu onu açtırmaz ve süreç doğarken ölürdü
+        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | if probe.contains('c') { CREATE_NO_WINDOW } else { DETACHED_PROCESS };
         ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block.as_ptr().cast(), wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
         drop(OwnedHandle::from_raw_handle(pi.hThread));
         Ok((Kid { process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job, _home: home }, in_w.into(), out_r.into()))

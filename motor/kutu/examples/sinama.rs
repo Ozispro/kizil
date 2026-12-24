@@ -92,6 +92,8 @@ fn main() {
     let mut out = String::new();
     let _ = r.read_to_string(&mut out);
     println!("{out}süre: {:?}", at.elapsed());
+    #[cfg(windows)]
+    println!("süreç neyle kapandı: {:x?}", kid.code());
     kid.end();
     let _ = std::fs::remove_file(file);
     let want = ["kilit: Ok(())", "kaçış: []", "eski iş parçacığından kaçış: []", "yeni iş parçacığından kaçış: []", "üretilen kod: Ok(42)", "dosya: Some(256)", "saat: true", "rastgele: true", "bitti: true"];

@@ -45,6 +45,9 @@ impl Kid {
     pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(Kid, File, File)> { os::open(args, env, loud).map(|(k, w, r)| (Kid(k), w, r)) }
     /// Dosyayı kutuya yalnızca okunur olarak verir; kutu, dönen adı `map` ile açar
     pub fn lend(&self, path: &str) -> String { self.0.lend(path) }
+    /// Süreç kapandıysa neyle kapandığı
+    #[cfg(windows)]
+    pub fn code(&self) -> Option<u32> { self.0.code() }
     /// Süreci bitirir, bittiğini beklemez
     pub fn stop(&mut self) { self.0.stop() }
     /// Süreci bitirir ve ondan kalanları toplar
