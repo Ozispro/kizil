@@ -2,9 +2,9 @@
 # Copyright (C) 2026 Ozispro
 # Linux paketini Pardus 23 (ETAP 23) ve Pardus 25'te (MEB 25) kurup dener. Hiçbir şey yayınlamaz
 name: Pardus
+# Elle başlar: gizli depoda her çalışma aylık bedava kullanımdan düşer
 on:
-  pull_request:
-    paths: ['motor/**', '.github/pardus/**', '.github/workflows/pardus.yml']
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -56,7 +56,7 @@ jobs:
       - name: Paketi al
         run: |
           mkdir p
-          if [ ${{ matrix.paket }} = yayindaki ]; then gh release download -p '*Pardus.deb' -D p; exit; fi
+          if [ ${{ matrix.paket }} = yayindaki ]; then gh release download -R Ozispro/kizil -p '*Pardus.deb' -D p; exit; fi
           for _ in $(seq 100); do
             gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
             sleep 15
@@ -110,7 +110,7 @@ jobs:
       - name: Paketi al
         run: |
           mkdir p
-          case "${{ matrix.is }}" in yenile*) gh release download -p '*Pardus.deb' -D p; exit;; esac
+          case "${{ matrix.is }}" in yenile*) gh release download -R Ozispro/kizil -p '*Pardus.deb' -D p; exit;; esac
           for _ in $(seq 100); do
             gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
             sleep 15
