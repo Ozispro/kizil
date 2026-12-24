@@ -48,6 +48,8 @@
   // Belgenin kendisini kaydıran öğe
   const top1 = (e) => e === document.documentElement || e === document.body;
   // Gövde kendi içinde kaydırılıyorsa kaydırma sayfanın değil onundur
+  // Yazılan işaretlemeyi, konacağı öğenin içindeymiş gibi okur
+  const shell = (p, h) => { const k = p instanceof Element ? p.localName : 'div', svg = p instanceof SVGElement && k !== 'foreignObject'; const t = svg ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(/^(table|tbody|thead|tfoot|tr|colgroup|select)$/.test(k) ? k : 'div'); t.innerHTML = h; return [...t.childNodes]; };
   const page1 = (e) => e === document.documentElement || e === document.body && !N.roll(e.$kz);
   // Olay yolu: yuvaya konan düğüm yuvadan, gölge kökü ev sahibinden geçer
   const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
@@ -206,7 +208,7 @@
     removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); N.off(n.$kz); if (this.$cn) { const i = this.$cn.indexOf(n); if (i >= 0) this.$cn.splice(i, 1); } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [], removedNodes: [n] }); return n; }
     replaceChild(n, o) { this.insertBefore(n, o); this.removeChild(o); return o; }
     cloneNode(deep) { return wrap(N.copy(this.$kz, !!deep)); }
-    normalize() {} isSameNode(o) { return o === this; } isEqualNode(o) { return !!o && N.outer(this.$kz) === N.outer(o.$kz); }
+    normalize() { let t = null; for (const c of [...this.childNodes]) { if (c.nodeType !== 3) { t = null; c.normalize(); } else if (!c.data) c.remove(); else if (t) { t.data += c.data; c.remove(); } else t = c; } } isSameNode(o) { return o === this; } isEqualNode(o) { return !!o && N.outer(this.$kz) === N.outer(o.$kz); }
     compareDocumentPosition(o) { if (o === this) return 0; if (this.contains(o)) return 20; if (o.contains(this)) return 10; return N.before(this.$kz, o.$kz) ? 4 : 2; }
     before(...a) { const p = this.parentNode; a.forEach((x) => p && p.insertBefore(toNode(x), this)); }
     after(...a) { const p = this.parentNode, n = this.nextSibling; a.forEach((x) => p && p.insertBefore(toNode(x), n)); }
@@ -286,16 +288,16 @@
     get className() { return this.getAttribute('class') || ''; } set className(v) { this.setAttribute('class', v); }
     get classList() { return this.$_c ||= new DOMTokenList(this, 'class'); } set classList(v) { this.className = v; }
     get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (custom.size) for (const e of kin(this)) born(e); if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
-    get outerHTML() { return N.outer(this.$kz); } set outerHTML(v) { const t = document.createElement('div'); t.innerHTML = v; this.replaceWith(...t.childNodes); }
-    insertAdjacentHTML(p, h) { const t = document.createElement('div'); t.innerHTML = h; this.insertAdjacent(p, [...t.childNodes]); }
+    get outerHTML() { return N.outer(this.$kz); } set outerHTML(v) { this.replaceWith(...shell(this.parentNode, v)); }
+    insertAdjacentHTML(p, h) { this.insertAdjacent(p, shell(/^(before|after)begin$|^beforeend$/i.test(p) && !/^beforebegin$/i.test(p) ? this : this.parentNode, h)); }
     insertAdjacentElement(p, e) { this.insertAdjacent(p, [e]); return e; } insertAdjacentText(p, s) { this.insertAdjacent(p, [document.createTextNode(s)]); }
     insertAdjacent(p, l) { p = String(p).toLowerCase(); if (p === 'beforebegin') this.before(...l); else if (p === 'afterbegin') this.prepend(...l); else if (p === 'beforeend') this.append(...l); else this.after(...l); }
     matches(s) { return sel(this, s, N.is); } webkitMatchesSelector(s) { return this.matches(s); } msMatchesSelector(s) { return this.matches(s); }
     closest(s) { for (let e = this; e instanceof Element; e = e.parentNode) if (e.matches(s)) return e; return null; }
     get nextElementSibling() { let n = this; while ((n = n.nextSibling)) if (n instanceof Element) return n; return null; } get previousElementSibling() { let n = this; while ((n = n.previousSibling)) if (n instanceof Element) return n; return null; }
     getBoundingClientRect() { const [x, y, w, h] = box(this); return new DOMRect(x - scrollX, y - scrollY, w, h); } getClientRects() { const r = this.getBoundingClientRect(), l = new DOMRectList(); if (r.width || r.height) l.push(r); return l; }
-    get clientWidth() { if (this === document.documentElement) return innerWidth; const w = wide(this); return w ? Math.round(Math.max(0, w - edge(this, 'borderLeftWidth', 'borderRightWidth'))) : 0; } get clientHeight() { if (this === document.documentElement) return innerHeight; const h = tall(this); return h ? Math.round(Math.max(0, h - edge(this, 'borderTopWidth', 'borderBottomWidth'))) : 0; } get clientTop() { return 0; } get clientLeft() { return 0; }
-    get scrollWidth() { const r = page1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (page1(this)) return Math.max(innerHeight, Math.round(N.scroll(true)[1])); const r = N.roll(this.$kz); return r ? Math.round(r[5] + r[3]) : this.clientHeight; }
+    get clientWidth() { if (this === document.documentElement) return innerWidth; const w = wide(this); return w ? Math.round(Math.max(0, w - edge(this, 'borderLeftWidth', 'borderRightWidth'))) : 0; } get clientHeight() { if (this === document.documentElement) return innerHeight; const h = tall(this); return h ? Math.round(Math.max(0, h - edge(this, 'borderTopWidth', 'borderBottomWidth'))) : 0; } get clientTop() { return wide(this) ? Math.round(edge(this, 'borderTopWidth')) : 0; } get clientLeft() { return wide(this) ? Math.round(edge(this, 'borderLeftWidth')) : 0; }
+    get scrollWidth() { const r = page1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (page1(this)) return Math.max(innerHeight, Math.round(N.scroll(true)[1])); const r = N.roll(this.$kz); if (r) return Math.round(r[5] + r[3]); const d = this.localName === 'textarea' ? N.depth(this.$kz) : null; return d === null ? this.clientHeight : Math.max(Math.round(d), this.clientHeight); }
     get scrollTop() { return page1(this) ? scrollY : (N.roll(this.$kz) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return page1(this) ? 0 : (N.roll(this.$kz) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
     scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (page1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$kz, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
     scrollBy(x, y) { if (typeof x === 'object' && x) { y = x.top; x = x.left; } this.scrollTo(this.scrollLeft + (+x || 0), this.scrollTop + (+y || 0)); }
@@ -600,7 +602,7 @@
   class Document extends Node {
     get nodeType() { return 9; } get nodeName() { return '#document'; } get documentElement() { return this.querySelector('html'); } get head() { return this.querySelector('head'); } get body() { return this.querySelector('body'); } set body(v) {} get scrollingElement() { return this.documentElement; } get parentNode() { return null; } get ownerDocument() { return null; }
     get title() { return (this.querySelector('title')?.textContent || '').trim(); } set title(v) { let t = this.querySelector('title'); if (!t && this.head) this.head.appendChild(t = this.createElement('title')); if (t) t.textContent = v; N.title(str(v)); }
-    createElement(t, o, calm) { t = String(t).toLowerCase(); if (!/^[a-z][^\s/>]*$/i.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); const i = N.make(t, false); if (calm === KEY) return plain(i, t); const n = wrap(i); if (t === 'script') n.$_as = true; return n; } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
+    createElement(t, o, calm) { t = String(t).toLowerCase(); if (!/^([a-z][^\s/>\0]*|[:_\u0080-\u{10ffff}][-.:\w\u0080-\u{10ffff}]*)$/iu.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); const i = N.make(t, false); if (calm === KEY) return plain(i, t); const n = wrap(i); if (t === 'script') n.$_as = true; return n; } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
     createTextNode(s) { return new Text(str(s)); } createComment(s) { return new Comment(s); } createDocumentFragment() { return new DocumentFragment(); } createEvent(t) { return new (({ customevent: CustomEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, uievents: UIEvent, keyboardevent: KeyboardEvent })[String(t).toLowerCase()] || Event)(''); } createAttribute(n) { return new Attr(null, String(n)); }
     createRange() { return new Range(); } createTreeWalker(r, w, f) { return new TreeWalker(r, w, f); } createNodeIterator(...a) { return new NodeIterator(...a); }
     importNode(n, d) { return n.cloneNode(d); } adoptNode(n) { n.remove && n.remove(); return n; }
@@ -680,7 +682,7 @@
     surroundContents(n) { const f = this.extractContents(); n.textContent = ''; this.insertNode(n); n.appendChild(f); this.selectNode(n); }
     getClientRects() { const o = new DOMRectList(), go = (l) => { for (const [c, whole, , , l2] of l) { if (l2) { go(l2); continue; } const e = c instanceof Element ? c : c.parentElement; if (e) for (const r of e.getClientRects()) o.push(r); } }; go(this.$list()); return o; }
     getBoundingClientRect() { const l = this.getClientRects(); if (!l.length) return new DOMRect(); const x = Math.min(...l.map((r) => r.left)), y = Math.min(...l.map((r) => r.top)); return new DOMRect(x, y, Math.max(...l.map((r) => r.right)) - x, Math.max(...l.map((r) => r.bottom)) - y); }
-    createContextualFragment(h) { const f = document.createDocumentFragment(); f.innerHTML = h; return f; }
+    createContextualFragment(h) { const f = document.createDocumentFragment(), c = this.startContainer; f.append(...shell(c instanceof Element ? c : c?.parentNode, h)); N.writes(true, f.$kz); N.writes(false, -1); return f; }
   }
   Object.entries({ START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 }).forEach(([k, v]) => { Range[k] = Range.prototype[k] = v; });
 

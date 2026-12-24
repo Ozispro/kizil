@@ -19,7 +19,7 @@ table{display:table;border-spacing:2px;text-indent:0;box-sizing:border-box}capti
 img,svg,video,canvas,iframe,object,embed{display:inline-block}video,iframe,embed{width:300px;height:150px}iframe{border:2px inset #767676}
 input,button,select,textarea{display:inline-block;font-size:13.333px;font-family:Arial,sans-serif;font-weight:normal;color:black;text-align:left;line-height:normal;letter-spacing:0;white-space:nowrap;margin:0;box-sizing:border-box;text-transform:none}
 input,textarea,select{background:white;border:1px solid #8f8f9d;border-radius:3px;padding:2px 3px}
-input{width:11.475em}textarea{width:180px;height:44px;white-space:pre-wrap;font-family:monospace}select{padding:2px 18px 2px 4px;background:#efefef}
+input{width:11.475em}textarea{white-space:pre-wrap;font-family:monospace}select{padding:2px 18px 2px 4px;background:#efefef}
 button,input[type=submit],input[type=button],input[type=reset],input[type=file]{width:auto;text-align:center;background:#efefef;padding:2px 7px;border:1px solid #8f8f9d;border-radius:3px}
 input[type=checkbox],input[type=radio]{width:13px;height:13px;padding:0;margin:3px 3px 3px 4px;border-radius:2px}input[type=radio]{border-radius:50%}
 input[type=image]{width:auto;border:0;background:none;padding:0}input[type=range],progress,meter{width:130px;height:14px;display:inline-block;background:#d0d0d8;border:0;border-radius:7px}

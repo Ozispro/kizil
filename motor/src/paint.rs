@@ -405,8 +405,10 @@ impl<'a> Builder<'a> {
     }
 
     fn radius(&self, b: &Bx) -> Rad {
-        let m = b.w.min(b.h) / 2.0;
-        std::array::from_fn(|i| b.s.radius[i].px(b.s.size, Some(b.w), self.env).unwrap_or(0.0).clamp(0.0, m.max(0.0)))
+        let r: Rad = std::array::from_fn(|i| b.s.radius[i].px(b.s.size, Some(b.w), self.env).unwrap_or(0.0).max(0.0));
+        // Komşu iki köşe kenara sığmıyorsa hepsi aynı oranda küçülür
+        let f = [(b.w, r[0] + r[1]), (b.h, r[1] + r[2]), (b.w, r[2] + r[3]), (b.h, r[3] + r[0])].into_iter().filter(|x| x.1 > x.0).map(|x| x.0 / x.1).fold(1.0, f32::min);
+        r.map(|v| v * f.max(0.0))
     }
 
     /// Kutunun kendi zemini, kenarlığı, resmi ve işareti
@@ -439,6 +441,12 @@ impl<'a> Builder<'a> {
         let bw: [f32; 4] = std::array::from_fn(|i| s.border(i));
         if bw.iter().any(|w| *w > 0.0) {
             out.push(frame(s, r, bw, rad));
+        }
+        if let Some((w, gap, c)) = s.ring {
+            // `outline`: kutunun dışında, yer kaplamadan
+            let d = (w + gap).max(0.0);
+            let q = R::new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d);
+            out.push(It::Border(q, [w; 4], [fade(c, s.opacity); 4], rad.map(|v| if v > 0.0 { v + d } else { 0.0 })));
         }
         let e: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0) + bw[i]);
         let inn = R::new(x + e[3], y + e[0], (b.w - e[1] - e[3]).max(0.0), (b.h - e[0] - e[2]).max(0.0));
@@ -618,15 +626,16 @@ impl<'a> Builder<'a> {
                 let lh = s.line_height();
                 let mut y = r.y + fc.asc * s.size;
                 let mut left = focus.map(|f| f.1);
-                for l in t.split('\n') {
+                let rows = self.sh.rows(f, s.size, s.spacing, t, if self.dom.attr(n, "wrap").is_some_and(|w| w.eq_ignore_ascii_case("off")) || matches!(s.white, White::Pre | White::Nowrap) { f32::MAX } else { r.w });
+                for (l, soft) in rows {
                     if let Some(p) = left {
                         let len = l.chars().count();
-                        if p <= len && !hint {
+                        if (p < len || p == len && !soft) && !hint {
                             let x = self.sh.width(f, s.size, s.spacing, &l.chars().take(p).collect::<String>());
                             out.push(It::Rect(R::new(r.x + x, y - fc.asc * s.size, 1.2, lh), ink, [0.0; 4]));
                             left = None;
                         } else {
-                            left = p.checked_sub(len + 1);
+                            left = p.checked_sub(len + !soft as usize);
                         }
                     }
                     out.push(It::Text { x: r.x, base: y, w: r.w, text: l.into(), face: f, size: s.size, spacing: s.spacing, c, node: 0 });
@@ -854,7 +863,16 @@ fn mix(d: &mut u32, c: Rgba, cov: u32) {
 /// Yuvarlatılmış dikdörtgene işaretli uzaklık (içeride eksi)
 fn sdf(r: &R, rad: &Rad, x: f32, y: f32) -> f32 {
     let (cx, cy) = (x - r.x - r.w / 2.0, y - r.y - r.h / 2.0);
-    let q = match (cx < 0.0, cy < 0.0) { (true, true) => rad[0], (false, true) => rad[1], (false, false) => rad[2], _ => rad[3] };
+    let mut q = match (cx < 0.0, cy < 0.0) { (true, true) => rad[0], (false, true) => rad[1], (false, false) => rad[2], _ => rad[3] };
+    // Kutunun yarısını geçen köşe (dilim, yaprak) ortadan öteye taşar
+    let half = (r.w.min(r.h) / 2.0) + 0.01;
+    if rad.iter().any(|v| *v > half) {
+        let (a, b, c, d) = (x - r.x, y - r.y, r.x + r.w - x, r.y + r.h - y);
+        q = 0.0;
+        for (v, dx, dy) in [(rad[0], a, b), (rad[1], c, b), (rad[2], c, d), (rad[3], a, d)] {
+            if dx < v && dy < v { return (v - dx).hypot(v - dy) - v }
+        }
+    }
     let (dx, dy) = (cx.abs() - r.w / 2.0 + q, cy.abs() - r.h / 2.0 + q);
     dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - q
 }
@@ -1113,12 +1131,14 @@ impl Canvas {
         let q = R::new(r.x + s.x * k - sp, r.y + s.y * k - sp, r.w + 2.0 * sp, r.h + 2.0 * sp);
         // Yayılan gölgenin köşesi de büyür; sivri köşe sivri kalır
         let turn = |v: f32| if sp <= 0.0 || v <= 0.0 { (v + sp).max(0.0).min(v) } else if v < sp { v + sp * (1.0 + (v / sp - 1.0).powi(3)) } else { v + sp };
+        let own = rad;
         let rad = rad.map(|v| (turn(v) + if s.under { 0.0 } else { b * 0.3 }).min(q.w.min(q.h) / 2.0));
         let big = R::new(q.x - b, q.y - b, q.w + 2.0 * b, q.h + 2.0 * b);
+        let round = own.iter().fold(0f32, |a, b| a.max(*b)) + 1.0;
         let Some((x0, y0, x1, y1)) = self.bounds(&big) else { return };
         for y in y0..y1 {
             // Kutunun altı görünmez; bulanık zeminde (`under`) içi de boyanır
-            let (i0, i1) = if s.under { (0, 0) } else { core(&r, 1.0, &[0.0; 4], y) };
+            let (i0, i1) = if s.under { (0, 0) } else { core(&r, round, &[0.0; 4], y) };
             let (i0, i1) = (i0.clamp(x0, x1), i1.clamp(x0, x1));
             let edge = if i0 < i1 { (x0..i0).chain(i1..x1) } else { (x0..x1).chain(0..0) };
             for x in edge {
@@ -1127,7 +1147,10 @@ impl Canvas {
                 let a = if s.under && rad[0] < q.w.min(q.h) * 0.3 {
                     // Bulanık dikdörtgen iki yönde ayrı ayrı yumuşar
                     soft(q.x - fx) * soft(fx - q.x - q.w) * soft(q.y - fy) * soft(fy - q.y - q.h)
-                } else { soft(sdf(&q, &rad, fx, fy)) };
+                } else if s.under { soft(sdf(&q, &rad, fx, fy)) } else {
+                    // Saydam kutunun içinden gölgesi görünmez
+                    soft(sdf(&q, &rad, fx, fy)) * (0.5 + sdf(&r, &own, fx, fy)).clamp(0.0, 1.0)
+                };
                 let k = (a * self.cover(x, y) as f32) as u32;
                 mix(&mut self.px[y * self.w + x], s.color, k);
             }

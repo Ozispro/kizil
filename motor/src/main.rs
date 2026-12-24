@@ -106,7 +106,10 @@ fn shot(a: &[String]) {
             Err(_) => match (todo.pop_front(), &last) {
                 (Some(c), Some(s)) => {
                     end = Instant::now() + Duration::from_secs(3);
-                    if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
+                    if let Some(x) = c.strip_prefix('?') {
+                        // ?dosya: dosyadaki kodu sayfada çalıştırır, console.log yazdıkları görünür
+                        p.send(page::Cmd::Text(format!("\u{1}{}", std::fs::read_to_string(x).unwrap()))).unwrap()
+                    } else if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
                         // ~x,y,uzaklık: noktanın altındaki alanı kaydırır
                         let v: Vec<f32> = x.split(',').map(|v| v.parse().unwrap()).collect();
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);

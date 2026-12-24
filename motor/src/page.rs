@@ -1843,6 +1843,19 @@ impl Page {
         let b = self.maker(root, |mut m| { let b = m.bbox(n); let t = m.matrix(n, root, w, h); svg::moved(&b, &t) })?;
         Some([r[0] + b.x, r[1] + b.y, b.w, b.h])
     }
+    /// Yazı kutusundaki metnin iç boşluklarla birlikte boyu; `w` kutunun genişliği
+    fn depth(&mut self, n: Id, w: f32) -> Option<f32> {
+        if self.tag(n) != "textarea" { return None }
+        let s = self.worn(n)?;
+        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh };
+        let p: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(w), env).unwrap_or(0.0));
+        let t = self.current(n);
+        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let off = self.attr(n, "wrap").is_some_and(|v| v.eq_ignore_ascii_case("off")) || matches!(s.white, style::White::Pre | style::White::Nowrap);
+        let w = if off { f32::MAX } else { (w - p[1] - p[3] - s.border(1) - s.border(3)).max(1.0) };
+        let k = self.sh.rows(f, s.size, s.spacing, &t, w).len();
+        Some(k as f32 * s.line_height() + p[0] + p[2])
+    }
     /// Sayfa noktasındaki en üst öğe
     fn under(&self, x: f32, y: f32) -> Option<Id> {
         let mut hit = None;
@@ -2651,6 +2664,12 @@ impl Page {
         if !self.has(n) || !self.d().is_elem(n) { return None }
         let big = style::sized(k);
         if big { self.fresh() } else if self.unread { self.catch_up(false) }
+        let s = self.worn(n)?;
+        let r = if big { self.find(n); self.full.get(&n).copied().or(self.rects.get(&n).map(|p| (p.r[2], p.r[3]))) } else { None };
+        style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
+    }
+    /// Öğenin hesaplanmış biçemi
+    fn worn(&mut self, n: Id) -> Option<Arc<style::Style>> {
         let night = self.tree.as_ref().is_some_and(|t| t.2);
         let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
         let mut up = vec![n];
@@ -2666,8 +2685,7 @@ impl Page {
         // Esnek kutunun çocuğu, yüzen ve yeri verilmiş öğe satır içi kalmaz
         let to = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, Display::InlineGrid => Display::Grid, d => d };
         if to != s.display && (item || s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed)) { let mut b = (*s).clone(); b.display = to; s = b.into() }
-        let r = if big { self.find(n); self.full.get(&n).copied().or(self.rects.get(&n).map(|p| (p.r[2], p.r[3]))) } else { None };
-        style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
+        Some(s)
     }
     fn fetch(&mut self, i: u32, method: String, u: String, heads: String, ctype: String, body: Option<String>) {
         let url = self.url.join(&u).map_err(|_| "adres geçersiz".to_string());

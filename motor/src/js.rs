@@ -361,6 +361,8 @@ impl Js {
                 if self.ask(v("keydown"))? { me.borrow_mut().edited(|p| p.key(k)) }
                 self.gate(v("keyup"))?;
             }
+            #[cfg(feature = "cek")]
+            Job::Text(t) if t.starts_with('\u{1}') => self.d.eval(&t[1..], "")?,
             Job::Text(t) => {
                 let one = t.chars().count() == 1;
                 let code = t.chars().next().map_or(0, |c| c.to_ascii_uppercase() as u32);
@@ -585,6 +587,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
+    // Yazı kutusundaki metnin, kaydırmadan görünmesi için gereken boyu
+    ("depth", |a| { let i = id(a, 0); page(|p| { let r = p.rect(i)?; p.depth(i, r[2]) }).map(|v| v.map_or(V::Null, |v| V::Num(v as f64))) }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),

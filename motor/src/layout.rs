@@ -943,7 +943,13 @@ impl Layouter<'_> {
                 let n = b.node.unwrap_or(0);
                 // Metin kutusunun boyu içindekine bağlı değildir
                 let box_ = self.dom.tag(n) == "input" && !matches!(self.dom.attr(n, "type").unwrap_or(""), "submit" | "button" | "reset" | "file" | "checkbox" | "radio");
-                (if box_ { s.size * 11.0 } else { self.width(&s, &t) }, s.line_height())
+                if self.dom.tag(n) == "textarea" {
+                    let g = |a: &str, d: f32| self.dom.attr(n, a).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(d);
+                    let (cols, rows) = (g("cols", 20.0), g("rows", 2.0));
+                    let nw = w.unwrap_or_else(|| self.width(&s, "0") * cols);
+                    let rows = if s.snug { let f = self.sh.pick(&s.family, s.weight, s.italic); self.sh.rows(f, s.size, s.spacing, &t, nw).len() as f32 } else { rows };
+                    (nw, s.line_height() * rows)
+                } else { (if box_ { s.size * 11.0 } else { self.width(&s, &t) }, s.line_height()) }
             }
         };
         let ratio = s.aspect.or((nw > 0.0 && nh > 0.0 && matches!(b.k, Kind::Image(_))).then(|| nw / nh));

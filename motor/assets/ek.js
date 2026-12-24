@@ -9,6 +9,22 @@
   class CompressionStream extends TransformStream { constructor(k) { super(squeeze(k, true)); } }
   class DecompressionStream extends TransformStream { constructor(k) { super(squeeze(k, false)); } }
 
+  // ---- çerezler ve bildirimler ----
+  if (G.isSecureContext !== false) {
+    const list = () => document.cookie.split('; ').filter(Boolean).map((c) => { const i = c.indexOf('='); return { name: i < 0 ? '' : c.slice(0, i), value: c.slice(i + 1) }; });
+    const pick = (o) => (typeof o === 'string' ? o : o?.name);
+    const told = (changed, deleted) => { const e = new Event('change'); e.changed = changed; e.deleted = deleted; queueMicrotask(() => { store.dispatchEvent(e); if (typeof store.onchange === 'function') store.onchange(e); }); };
+    class CookieStore extends EventTarget {
+      async get(o) { const n = pick(o); return list().find((c) => n === undefined || c.name === n) || null; }
+      async getAll(o) { const n = pick(o); return list().filter((c) => n === undefined || c.name === n); }
+      async set(o, v) { if (typeof o === 'string') o = { name: o, value: v }; const { name, value, expires, domain, path = '/', sameSite = 'strict' } = o; document.cookie = `${name}=${value}; path=${path}; SameSite=${sameSite}; Secure${domain ? '; domain=' + domain : ''}${expires != null ? '; expires=' + new Date(+expires).toUTCString() : ''}`; told([{ name, value }], []); }
+      async delete(o) { const n = pick(o); document.cookie = `${n}=; path=${o?.path || '/'}; expires=Thu, 01 Jan 1970 00:00:00 GMT${o?.domain ? '; domain=' + o.domain : ''}`; told([], [{ name: n }]); }
+    }
+    const store = new CookieStore(); store.onchange = null;
+    Object.assign(G, { CookieStore }); Object.defineProperty(G, 'cookieStore', { value: store, configurable: true, enumerable: true });
+  }
+  G.ReportingObserver ||= class ReportingObserver { constructor(f) { if (typeof f !== 'function') throw new TypeError('İşlev bekleniyordu'); } observe() {} disconnect() {} takeRecords() { return []; } };
+
   // ---- resimler ----
   class ImageBitmap { constructor() { throw new TypeError('Illegal constructor'); } get width() { return this.$_c ? this.$_c.width : 0; } get height() { return this.$_c ? this.$_c.height : 0; } get naturalWidth() { return this.width; } get naturalHeight() { return this.height; } get $kz() { return this.$_c ? this.$_c.$kz : undefined; } close() { this.$_c = null; } }
   const createImageBitmap = async (src, ...a) => {

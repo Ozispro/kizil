@@ -103,8 +103,14 @@ pub struct Style {
     pub mask: Option<Arc<(Arc<str>, BgSize, (Len, Len))>>,
     /// İlk yazılan en üsttedir
     pub shadow: Option<Arc<[Shadow]>>,
+    /// outline: kalınlık, kutudan uzaklık, renk
+    pub ring: Option<(f32, f32, Rgba)>,
+    /// `field-sizing: content`: yazı kutusu içindeki kadar büyür
+    pub snug: bool,
     pub opacity: f32,
     pub clip: bool,
+    /// overflow'un yazılan değerleri (yatay, dikey): 0 visible, 1 hidden, 2 clip, 3 scroll, 4 auto
+    pub over: [u8; 2],
     /// overflow görünür değil
     pub scroll: bool,
     /// Yatay kaydırılan bir kutunun içinde: satırlar kesilmek yerine kırılır
@@ -162,7 +168,7 @@ impl Style {
             visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
-            bg: CLEAR, back: None, mask: None, shadow: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
+            bg: CLEAR, back: None, mask: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
             shift: None, stretch: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
             cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
@@ -825,7 +831,7 @@ impl Cascade {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
                 "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
                 "background" => bg, back; "background-color" => bg; "background-image" => back; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
-                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
+                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip, over;
                 "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch; "transform-origin" => pin;
                 "flex-wrap" => wrap; "flex-direction" => column, reverse; "justify-content" => justify; "align-items" => items; "align-content" => content; "align-self" => selfa; "gap" => gap; "flex-grow" => grow; "flex-shrink" => shrink; "flex-basis" => basis; "order" => order;
                 "background-size" => back; "background-position" => back; "background-repeat" => back; "object-fit" => fit; "aspect-ratio" => aspect; "grid-template-columns" => cols; "grid-template-rows" => rows; "text-overflow" => ellipsis; "border-width" => bw; "border-style" => bs, bk;
@@ -950,6 +956,18 @@ impl Cascade {
                     (s.bw[*i], s.bs[*i], s.bk[*i], s.bc[*i]) = (w.max(0.0), st, kd, c);
                 }
             }
+            // Rengi yazılmamış ya da `auto` olan çizgi: tarayıcının odak çizgisi, onu biz çizmeyiz
+            "outline" => {
+                let (mut w, mut st, mut c) = (3.0, false, None);
+                for x in words(v) { if is_style(x) { st = true } else if matches!(x, "none" | "hidden" | "auto") { st = false } else if let Some(y) = color(x) { c = Some(y) } else if let Some(y) = px(x) { w = y } }
+                let gap = s.ring.map_or(0.0, |r| r.1);
+                s.ring = (st && w > 0.0).then_some((w, gap, c.unwrap_or(s.color)));
+            }
+            "outline-offset" => if let (Some(r), Some(x)) = (&mut s.ring, px(v)) { r.1 = x },
+            "outline-color" => if let (Some(r), Some(x)) = (&mut s.ring, color(v)) { r.2 = x },
+            "outline-width" => if let Some(x) = px(v) { if x <= 0.0 { s.ring = None } else if let Some(r) = &mut s.ring { r.0 = x } },
+            "outline-style" => if is_style(v) { s.ring.get_or_insert((3.0, 0.0, s.color)); } else { s.ring = None },
+            "field-sizing" => s.snug = v == "content",
             "border-width" => if let Some(x) = words(v).into_iter().map(px).collect::<Option<Vec<_>>>().and_then(four) { s.bw = x },
             "border-style" => if let Some(x) = four(words(v).into_iter().map(is_style).collect()) { s.bs = x; s.bk = four(words(v).into_iter().map(line_kind).collect()).unwrap_or_default() },
             "border-color" => if let Some(x) = four(words(v).into_iter().map(color).collect()) { s.bc = x },
@@ -1029,6 +1047,12 @@ impl Cascade {
                 s.shadow = (!l.is_empty()).then(|| l.into());
             }
             "opacity" => s.opacity = v.strip_suffix('%').map_or_else(|| v.parse().ok(), |p| p.parse::<f32>().ok().map(|p| p / 100.0)).unwrap_or(1.0f32).clamp(0.0, 1.0),
+            "overflow" | "overflow-x" | "overflow-y" if {
+                let w = words(v);
+                let to = |i: usize| w.get(i).or(w.first()).map_or(0, |x| match *x { "hidden" => 1, "clip" => 2, "scroll" => 3, "auto" | "overlay" => 4, _ => 0 });
+                match k { "overflow" => s.over = [to(0), to(1)], "overflow-x" => s.over[0] = to(0), _ => s.over[1] = to(0) }
+                false
+            } => {}
             "overflow" | "overflow-x" | "overflow-y" if { s.scroll = !matches!(v, "visible" | "unset"); let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
             "overflow" | "overflow-x" | "overflow-y" => if matches!(v, "hidden" | "clip") { s.clip = true } else if k == "overflow" { s.clip = v.split(' ').any(|x| x == "hidden") },
             "scrollbar-width" => s.bare = v == "none",
@@ -1234,8 +1258,6 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
             "hspace" => { put("margin-left", size(v)); put("margin-right", size(v)) }
             "vspace" => { put("margin-top", size(v)); put("margin-bottom", size(v)) }
             "type" if matches!(t, "ol" | "li") => put("list-style-type", match v.as_str() { "a" => "lower-alpha", "A" => "upper-alpha", "i" => "lower-roman", "I" => "upper-roman", _ => "decimal" }.into()),
-            "cols" if t == "textarea" => put("width", format!("{}ch", v.parse::<f32>().unwrap_or(20.0) * 1.2 + 2.0)),
-            "rows" if t == "textarea" => put("height", format!("{}em", v.parse::<f32>().unwrap_or(2.0) * 1.2 + 0.6)),
             "size" if t == "input" => put("width", format!("{}ch", v.parse::<f32>().unwrap_or(20.0).clamp(1.0, 300.0) * 1.1 + 1.5)),
             _ => {}
         }
@@ -1292,7 +1314,12 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "min-width" => len(&s.minw, "0px"), "min-height" => len(&s.minh, "0px"), "max-width" => len(&s.maxw, "none"), "max-height" => len(&s.maxh, "none"),
         "z-index" => s.z.map_or("auto".into(), |z| z.to_string()),
         "float" | "css-float" => match s.float { 0 => "none", x if x < 0 => "left", _ => "right" }.into(),
-        "overflow" | "overflow-x" | "overflow-y" => if s.scroll { "auto" } else if s.clip { "hidden" } else { "visible" }.into(),
+        "overflow" | "overflow-x" | "overflow-y" => {
+            // Bir yönü kesilen kutunun öteki yönü de görünür kalamaz
+            let cut = s.over.iter().any(|v| matches!(v, 1 | 3 | 4));
+            let name = |i: usize| match s.over[i] { 1 => "hidden", 2 if cut => "hidden", 2 => "clip", 3 => "scroll", 4 => "auto", _ if cut => "auto", _ => "visible" };
+            match k { "overflow-x" => name(0).into(), "overflow-y" => name(1).into(), _ if name(0) == name(1) => name(0).into(), _ => format!("{} {}", name(0), name(1)) }
+        }
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
         "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
         "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
