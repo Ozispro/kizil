@@ -106,6 +106,7 @@
   const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { ...mods, touches: [], targetTouches: [], changedTouches: [] });
 
   // ---- düğümler ----
+  const plain = (i, t) => { const n = new (TAGS[t] || (N.svg(i) ? SVGS[t] || SVGElement : HTMLElement))(KEY, i); if (t.includes('-')) Object.defineProperty(n, '$raw', { value: t, writable: true }); W.set(i, n); return n; };
   const wrap = (i) => {
     if (!(i >= 0) || i === null || i === undefined) return null;
     let n = W.get(i); if (n) return n;
@@ -113,12 +114,16 @@
     if (k === 9) return document;
     if (k === 12) return new ShadowRoot(KEY, i);
     if (k === 3) n = new Text(KEY, i); else if (k === 8) n = new Comment(KEY, i);
-    else { const t = N.tag(i), up = custom.get(t); n = up ? upgrade(up, i) : new (TAGS[t] || (N.svg(i) ? SVGS[t] || SVGElement : HTMLElement))(KEY, i); }
+    else {
+      // Özel öğe tanımlıysa kurulur; <template> içindekiler belgeye girene ya da kopyalanana kadar bekler
+      const t = N.tag(i), up = custom.get(t);
+      n = up && !N.inert(i) ? upgrade(up, i) : plain(i, t);
+    }
     W.set(i, n); return n;
   };
   const list = (a) => { const l = a.map(wrap); l.item = (i) => l[i] || null; Object.defineProperty(l, 'item', { enumerable: false }); l.namedItem = (n) => l.find((e) => e.id === n || e.getAttribute('name') === n) || null; Object.defineProperty(l, 'namedItem', { enumerable: false }); return l; };
   const shadeOf = (i) => { const s = N.shade(i, false); return s >= 0 && s !== null ? s : null; };
-  let sides = false;
+  let idle = null;
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
   const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { l.length = 0; for (const x of k) l.push(wrap(x)); } return l; };
   const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
@@ -127,16 +132,27 @@
   const flush = () => { const l = noted; noted = []; for (const o of [...obs]) { const m = l.filter((r) => o.$_t.some(([n, c]) => (r.target === n || c.subtree && n.contains(r.target)) && (r.type === 'childList' ? c.childList : r.type === 'attributes' ? c.attributes || c.attributeFilter || c.attributeOldValue : c.characterData))); if (m.length) try { o.$_f.call(o, m, o); } catch (e) { report(e); } } };
   const toNode = (x) => (x instanceof Node ? x : document.createTextNode(str(x)));
   class Node extends EventTarget {
-    constructor(k, i) { super(); if (k !== KEY) { if (pending < 0) throw new TypeError('Illegal constructor'); i = pending; pending = -1; W.set(i, this); } Object.defineProperty(this, '$kz', { value: i }); }
+    // Özel öğe yerinde kurulur: sayfanın elindeki nesne aynı kalır, üstüne yazılanlar ve dinleyiciler durur
+    constructor(k, i) {
+      super();
+      if (k !== KEY) {
+        const C = new.target;
+        if (pending < 0) { if (!Object.hasOwn(C, '$_n') || custom.get(C.$_n) !== C) throw new TypeError('Illegal constructor'); pending = N.make(C.$_n, false); }
+        i = pending; pending = -1; const old = W.get(i);
+        if (old) { Object.setPrototypeOf(old, C.prototype); return old; }
+        W.set(i, this);
+      }
+      Object.defineProperty(this, '$kz', { value: i });
+    }
     // DOMPurify gibi kitaplıklar okuyucuları doğrudan Node.prototype'tan alıp başka düğümlere uygular
-    get nodeType() { return this instanceof Element ? 1 : this.nodeType; } get nodeName() { return this.nodeName; } get ownerDocument() { if (sides) { const r = this.getRootNode(); if (r instanceof SideDocument) return r; } return document; }
+    get nodeType() { return this instanceof Element ? 1 : this.nodeType; } get nodeName() { return this.nodeName; } get ownerDocument() { if (!N.inert(this.$kz)) return document; const r = this.getRootNode(); return r instanceof SideDocument ? r : idle ||= side('', false); }
     get parentNode() { return wrap(N.up(this.$kz)); }
     get parentElement() { const p = this.parentNode; return p instanceof Element ? p : null; }
     get childNodes() { if (!this.$cn) Object.defineProperty(this, '$cn', { value: list([]) }); return relist(this); }
     get firstChild() { return wrap(N.kids(this.$kz)[0]); } get lastChild() { const k = N.kids(this.$kz); return wrap(k[k.length - 1]); }
     get nextSibling() { return wrap(N.side(this.$kz, 1)); } get previousSibling() { return wrap(N.side(this.$kz, -1)); }
     get isConnected() { return N.live(this.$kz); }
-    get textContent() { return N.get(this.$kz); } set textContent(v) { if (this instanceof CharacterData) { this.data = v; return; } N.fill(this.$kz, v === null || v === undefined ? '' : String(v)); if (this.$cn) relist(this); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [], removedNodes: [] }); }
+    get textContent() { return N.get(this.$kz); } set textContent(v) { if (this instanceof CharacterData) { this.data = v; return; } const was = leaving(this); N.fill(this.$kz, v === null || v === undefined ? '' : String(v)); if (this.$cn) relist(this); was.forEach(gone); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [], removedNodes: [] }); }
     get nodeValue() { return this instanceof CharacterData ? this.data : null; } set nodeValue(v) { if (this instanceof CharacterData) this.data = v; }
     get baseURI() { return location.href; }
     hasChildNodes() { return N.kids(this.$kz).length > 0; }
@@ -169,7 +185,9 @@
   Object.entries({ ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16 }).forEach(([k, v]) => { Node[k] = Node.prototype[k] = v; });
   // Belgeye giren betikler çalıştırılır, özel öğeler uyandırılır
   const born = (x) => { if (!(x instanceof Element) || !N.live(x.$kz)) return; N.scripts(x.$kz); wake(x); };
-  const wake = (x) => { if (custom.size || roots.size) for (const e of [x, ...list(N.all(x.$kz, '*'))]) { if (e.connectedCallback && !e.$on) { e.$on = true; try { e.connectedCallback(); } catch (r) { report(r); } } const s = roots.size ? shadeOf(e.$kz) : null; if (s !== null) for (const c of wrap(s).children) wake(c); } };
+  const raise = (e) => { const C = e.$raw && custom.get(e.$raw); if (C) upgrade(C, e.$kz); };
+  const wake = (x) => { if (custom.size || roots.size) for (const e of [x, ...list(N.all(x.$kz, '*'))]) { if (e.$raw) raise(e); if (e.connectedCallback && !e.$on) { e.$on = true; try { e.connectedCallback(); } catch (r) { report(r); } } const s = roots.size ? shadeOf(e.$kz) : null; if (s !== null) for (const c of wrap(s).children) wake(c); } };
+  const leaving = (n) => (custom.size && n.children ? [...n.children] : []);
   const gone = (x) => { if (custom.size && x instanceof Element) for (const e of [x, ...list(N.all(x.$kz, '*'))]) if (e.$on) { e.$on = false; try { e.disconnectedCallback && e.disconnectedCallback(); } catch (r) { report(r); } if (e.$sr) for (const c of e.$sr.children) gone(c); } };
   class CharacterData extends Node {
     get data() { return N.get(this.$kz); } set data(v) { N.say(this.$kz, str(v)); note({ type: 'characterData', target: this }); }
@@ -232,7 +250,7 @@
     get id() { return this.getAttribute('id') || ''; } set id(v) { this.setAttribute('id', v); }
     get className() { return this.getAttribute('class') || ''; } set className(v) { this.setAttribute('class', v); }
     get classList() { return this.$_c ||= new DOMTokenList(this, 'class'); } set classList(v) { this.className = v; }
-    get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); if (custom.size) for (const e of this.children) born(e); if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
+    get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (custom.size) for (const e of this.children) born(e); if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
     get outerHTML() { return N.outer(this.$kz); } set outerHTML(v) { const t = document.createElement('div'); t.innerHTML = v; this.replaceWith(...t.childNodes); }
     insertAdjacentHTML(p, h) { const t = document.createElement('div'); t.innerHTML = h; this.insertAdjacent(p, [...t.childNodes]); }
     insertAdjacentElement(p, e) { this.insertAdjacent(p, [e]); return e; } insertAdjacentText(p, s) { this.insertAdjacent(p, [document.createTextNode(s)]); }
@@ -375,7 +393,7 @@
   }
   [['width', 300], ['height', 150]].forEach(([k, d]) => def(HTMLCanvasElement.prototype, k, function () { const v = parseInt(this.getAttribute(k), 10); return v >= 0 ? v : d; }, function (v) { this.setAttribute(k, Math.max(0, v | 0)); }));
   const OffscreenCanvas = function (w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.convertToBlob = () => new Promise((r) => c.toBlob(r)); return c; };
-  class HTMLTemplateElement extends HTMLElement { get content() { if (!this.$_t) { this.$_t = document.createDocumentFragment(); N.kids(this.$kz).forEach((i) => N.put(this.$_t.$kz, i, -1)); } return this.$_t; } set innerHTML(v) { this.$_t = document.createDocumentFragment(); N.html(this.$_t.$kz, str(v)); } get innerHTML() { return N.inner(this.content.$kz); } cloneNode(d) { const t = document.createElement('template'); if (d) t.content.appendChild(this.content.cloneNode(true)); return t; } }
+  class HTMLTemplateElement extends HTMLElement { get content() { if (!this.$_t) { this.$_t = document.createDocumentFragment(); N.fold(this.$kz, this.$_t.$kz); N.kids(this.$kz).forEach((i) => N.put(this.$_t.$kz, i, -1)); } return this.$_t; } set innerHTML(v) { const c = this.content; N.html(c.$kz, str(v)); if (c.$cn) relist(c); } get innerHTML() { return N.inner(this.content.$kz); } }
   const HTMLDetailsElement = el('HTMLDetailsElement', HTMLElement, { open: ['open', 'b'] });
   class HTMLDialogElement extends HTMLElement { show() { this.setAttribute('open', ''); } showModal() { this.show(); } close(v) { this.returnValue = v; this.removeAttribute('open'); dispatch(this, new Event('close')); } } refl(HTMLDialogElement, { open: ['open', 'b'] });
   const HTMLLabelElement = el('HTMLLabelElement', HTMLElement, { htmlFor: 'for' }), HTMLMetaElement = el('HTMLMetaElement', HTMLElement, { name: '', content: '', httpEquiv: 'http-equiv' });
@@ -393,7 +411,7 @@
   // ---- gölge ağaçları ve biçim sayfaları ----
   class ShadowRoot extends DocumentFragment {
     constructor(k, i) { super(k, i); this.mode = 'open'; this.host.$sr = this; roots.add(this); }
-    get host() { return wrap(N.up(this.$kz)); } get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); if (this.isConnected) for (const c of this.children) wake(c); slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
+    get host() { return wrap(N.up(this.$kz)); } get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (this.isConnected) for (const c of this.children) wake(c); slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
     get activeElement() { let a = document.$_a; while (a) { const r = a.getRootNode(); if (r === this) return a; a = r instanceof ShadowRoot ? r.host : null; } return null; } elementFromPoint(x, y) { return wrap(N.at(x, y)); } elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); return e ? [e] : []; } getSelection() { return window.getSelection(); } get styleSheets() { return [...this.querySelectorAll('style,link[rel~=stylesheet]')].map((e) => e.sheet).filter(Boolean); }
     cloneNode() { throw new DOMException('Gölge kökü kopyalanamaz', 'NotSupportedError'); }
   }
@@ -436,7 +454,7 @@
   class Document extends Node {
     get nodeType() { return 9; } get nodeName() { return '#document'; } get documentElement() { return this.querySelector('html'); } get head() { return this.querySelector('head'); } get body() { return this.querySelector('body'); } set body(v) {} get scrollingElement() { return this.documentElement; } get parentNode() { return null; } get ownerDocument() { return null; }
     get title() { return (this.querySelector('title')?.textContent || '').trim(); } set title(v) { let t = this.querySelector('title'); if (!t && this.head) this.head.appendChild(t = this.createElement('title')); if (t) t.textContent = v; N.title(str(v)); }
-    createElement(t) { t = String(t).toLowerCase(); if (!/^[a-z][^\s/>]*$/i.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); return wrap(N.make(t, false)); } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
+    createElement(t, o, calm) { t = String(t).toLowerCase(); if (!/^[a-z][^\s/>]*$/i.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); const i = N.make(t, false); return calm === KEY ? plain(i, t) : wrap(i); } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
     createTextNode(s) { return new Text(str(s)); } createComment(s) { return new Comment(s); } createDocumentFragment() { return new DocumentFragment(); } createEvent(t) { return new (({ customevent: CustomEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, uievents: UIEvent, keyboardevent: KeyboardEvent })[String(t).toLowerCase()] || Event)(''); } createAttribute(n) { return new Attr(null, String(n)); }
     createRange() { return new Range(); } createTreeWalker(r, w, f) { return new TreeWalker(r, w, f); } createNodeIterator(...a) { return new NodeIterator(...a); }
     importNode(n, d) { return n.cloneNode(d); } adoptNode(n) { n.remove && n.remove(); return n; }
@@ -454,9 +472,10 @@
   Object.defineProperties(SideDocument.prototype, { nodeType: { get: () => 9 }, nodeName: { get: () => '#document' }, readyState: { get: () => 'complete' }, defaultView: { get: () => null }, cookie: { get: () => '', set() {} }, implementation: { get: () => document.implementation }, ownerDocument: { get: () => null }, location: { get: () => null }, URL: { get: () => location.href }, styleSheets: { get: () => [] }, contentType: { get() { return this.$_x ? 'application/xml' : 'text/html'; } }, characterSet: { get: () => 'UTF-8' } });
   for (const k of ['title', 'forms', 'images', 'links', 'scripts', 'all']) Object.defineProperty(SideDocument.prototype, k, Object.getOwnPropertyDescriptor(Document.prototype, k));
   for (const k of ['head', 'body']) def(SideDocument.prototype, k, function () { return this.querySelector(k); }); def(SideDocument.prototype, 'documentElement', function () { return this.firstElementChild; });
+  SideDocument.prototype.createElement = function (t) { return Document.prototype.createElement.call(this, t, null, KEY); };
   def(SideDocument.prototype, 'title', function () { return (this.querySelector('title')?.textContent || '').trim(); }, function (v) { let t = this.querySelector('title'); if (!t && this.head) this.head.append(t = document.createElement('title')); if (t) t.textContent = str(v); });
-  const side = (s, xml) => { sides = true;
-    const d = new SideDocument(); if (xml) { d.$_x = true; d.innerHTML = s.replace(/^\s*<\?xml[^>]*\?>/, '').trim(); return d; }
+  const side = (s, xml) => {
+    const d = new SideDocument(); N.fold(d.$kz, d.$kz); if (xml) { d.$_x = true; d.innerHTML = s.replace(/^\s*<\?xml[^>]*\?>/, '').trim(); return d; }
     const h = document.createElement('html'), a = document.createElement('head'), b = document.createElement('body'); d.append(h); h.append(a, b); b.innerHTML = s;
     for (let n = b.firstChild; n; n = b.firstChild) { if (n.nodeType === 3 ? n.data.trim() : n.nodeType === 1 && !/^(TITLE|META|LINK|BASE|STYLE|SCRIPT|TEMPLATE)$/.test(n.tagName)) break; if (n.nodeType === 3 && !/<head|<title|<meta/i.test(s)) break; a.append(n); }
     return d;
@@ -574,8 +593,8 @@
   class AbortSignal extends EventTarget { constructor() { super(); this.aborted = false; this.reason = undefined; } throwIfAborted() { if (this.aborted) throw this.reason; } static timeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; } static abort() { const c = new AbortController(); c.abort(); return c.signal; } }
   class AbortController { constructor() { this.signal = new AbortSignal(); } abort(r) { if (this.signal.aborted) return; this.signal.aborted = true; this.signal.reason = r ?? new DOMException('İptal', 'AbortError'); dispatch(this.signal, new Event('abort')); } }
   const waits = new Map();
-  const upgrade = (C, i) => { pending = i; let e; try { e = new C(); } catch (x) { report(x); pending = -1; e = new HTMLElement(KEY, i); } W.set(i, e); (C.$_o || []).forEach((a) => { const v = N.attr(i, a); if (v !== null && e.attributeChangedCallback) try { e.attributeChangedCallback(a, null, v, null); } catch (x) { report(x); } }); return e; };
-  const customElements = { define(n, C) { if (custom.has(n)) throw new DOMException('Zaten tanımlı', 'NotSupportedError'); custom.set(n, C); C.$_n = n; C.$_o = [...(C.observedAttributes || [])].map((x) => String(x).toLowerCase()); for (const i of [...(N.all(0, n) || []), ...[...roots].filter((r) => r.isConnected).flatMap((r) => N.all(r.$kz, n) || [])]) { W.delete(i); const e = wrap(i); born(e); } waits.get(n)?.forEach((f) => f(C)); }, get: (n) => custom.get(n), whenDefined: (n) => new Promise((r) => (custom.has(n) ? r(custom.get(n)) : waits.set(n, [...(waits.get(n) || []), r]))), upgrade() {}, getName: (C) => C.$_n || null };
+  const upgrade = (C, i) => { const was = W.get(i); if (was) was.$raw = ''; pending = i; let e; try { e = new C(); } catch (x) { report(x); pending = -1; e = was || new HTMLElement(KEY, i); } W.set(i, e); (C.$_o || []).forEach((a) => { const v = N.attr(i, a); if (v !== null && e.attributeChangedCallback) try { e.attributeChangedCallback(a, null, v, null); } catch (x) { report(x); } }); return e; };
+  const customElements = { define(n, C) { if (custom.has(n)) throw new DOMException('Zaten tanımlı', 'NotSupportedError'); custom.set(n, C); C.$_n = n; C.$_o = [...(C.observedAttributes || [])].map((x) => String(x).toLowerCase()); for (const i of [...(N.all(0, n) || []), ...[...roots].filter((r) => r.isConnected).flatMap((r) => N.all(r.$kz, n) || [])]) { const e = W.get(i); if (e) raise(e); born(wrap(i)); } waits.get(n)?.forEach((f) => f(C)); }, get: (n) => custom.get(n), whenDefined: (n) => new Promise((r) => (custom.has(n) ? r(custom.get(n)) : waits.set(n, [...(waits.get(n) || []), r]))), upgrade(r) { for (const e of [r, ...list(N.all(r.$kz, '*'))]) if (e.$raw) raise(e); }, getName: (C) => C.$_n || null };
   const B = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const btoa = (s) => { s = String(s); let o = ''; for (let i = 0; i < s.length; i += 3) { const [a, b, c] = [s.charCodeAt(i), s.charCodeAt(i + 1), s.charCodeAt(i + 2)]; if (a > 255 || b > 255 || c > 255) throw new DOMException('Latin1 dışı', 'InvalidCharacterError'); o += B[a >> 2] + B[(a & 3) << 4 | b >> 4] + (i + 1 < s.length ? B[(b & 15) << 2 | c >> 6] : '=') + (i + 2 < s.length ? B[c & 63] : '='); } return o; };
   const atob = (s) => { s = String(s).replace(/[\s=]/g, ''); let o = '', a = 0, n = 0; for (const c of s) { const v = B.indexOf(c); if (v < 0) throw new DOMException('Bozuk base64', 'InvalidCharacterError'); a = (a << 6 | v) & 0xffffff; n += 6; if (n >= 8) { n -= 8; o += String.fromCharCode(a >> n & 255); } } return o; };

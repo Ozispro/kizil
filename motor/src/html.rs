@@ -322,7 +322,7 @@ pub fn write(d: &Dom, n: Id, o: &mut String, depth: usize) {
                 o.push('>');
             }
             if VOID.contains(&tag.as_str()) { return }
-            d.nodes[n].kids.iter().for_each(|k| write(d, *k, o, depth + 1));
+            d.nodes[d.inside.get(&n).copied().unwrap_or(n)].kids.iter().for_each(|k| write(d, *k, o, depth + 1));
             if !frag { o.push_str(&format!("</{tag}>")) }
         }
         _ => {}

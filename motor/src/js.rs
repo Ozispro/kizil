@@ -371,6 +371,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("kids", |a| { let i = id(a, 0); let l = page(|p| p.d().nodes.get(i).map(|x| x.kids.clone()).unwrap_or_default())?; list(l.into_iter().map(|k| n(Some(k)))) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
+    // <template> içeriği betiğin aldığı parçada durur; oradaki özel öğeler kurulmaz
+    ("fold", |a| { let (t, f) = (id(a, 0), id(a, 1)); page(|p| { if t != f { p.dm().inside.insert(t, f); } p.dm().calm.insert(f); })?; ok!(true) }),
+    ("inert", |a| { let mut i = id(a, 0); ok!(page(|p| !p.d().calm.is_empty() && { while let Some(q) = p.d().nodes.get(i).and_then(|x| x.parent) { i = q } p.d().calm.contains(&i) })?) }),
     ("before", |a| { let (x, y) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(x) && p.has(y) && p.d().path(x) < p.d().path(y))?) }),
     ("get", |a| { let i = id(a, 0); Ok(s(&page(|p| if !p.has(i) { String::new() } else if let Data::Comment(t) = &p.d().nodes[i].data { t.clone() } else { p.d().text(i) })?)) }),
     ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.altered(i, st, None) })?; ok!(true) }),

@@ -1879,7 +1879,7 @@ impl Page {
         let mut o = vec![];
         self.d().walk(root, &mut |d, n| {
             if n != root && d.is_elem(n) && !(one && !o.is_empty()) && l.iter().any(|s| s.matches(d, n)) { o.push(n) }
-            !(one && !o.is_empty()) && (n == root || d.tag(n) != "template")
+            !(one && !o.is_empty()) && d.tag(n) != "template"
         });
         if scoped { self.dm().set_attr(root, "kizil-kapsam", None) }
         Some(o)
@@ -2661,6 +2661,22 @@ mod tests {
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
             let (t, l) = play(u, &[], html, &[], "Olcu", 10);
             assert!(t.contains("Olcu 100/25/200/50 0/0/200/50 200/50/200/50 100/25/200/50 1,2,3,4,5,a,true") && t.contains("Buyudu"), "{u}: {t} {l:?}");
+        }
+    }
+
+    /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
+    #[test]
+    fn custom_elements() {
+        let html = "<x-gec id=g></x-gec><template id=t><x-ic a='[[bag]]'><b>ic</b></x-ic><template><x-ic a=2></x-ic></template></template><p id=o></p><script>const L=[],w=(...a)=>L.push(a.join(' '));\
+            class T extends HTMLElement{constructor(){super();w('kur',this.localName)}connectedCallback(){w('bag',this.localName,this.getAttribute('a'))}disconnectedCallback(){w('kop',this.localName,this.isConnected)}attributeChangedCallback(a,b,c){w('oz',a,b,c)}static get observedAttributes(){return ['a']}}\
+            g.ozel=4;const once=g;customElements.define('x-gec',class extends T{get veri(){return this.ozel}});w('ayni',once===document.querySelector('x-gec'),g.veri);customElements.define('x-ic',class extends T{});\
+            const c=t.content.firstChild;w('sablon',c instanceof T,c.ownerDocument===document,document.querySelectorAll('x-ic').length);w('sahip',c.ownerDocument.createElement('x-ic') instanceof T);c.removeAttribute('a');const k=document.importNode(t.content,true);w('kopya',k.firstChild instanceof T,k.lastChild.innerHTML);document.body.append(k);\
+            const y=new (customElements.get('x-ic'))();y.setAttribute('a',3);document.body.append(y);y.remove();const f=document.createElement('x-uzak');customElements.define('x-uzak',class extends T{});w('uzak',f instanceof T);customElements.upgrade(f);w('uzak',f instanceof T);\
+            const d=document.createElement('div');document.body.append(d);d.innerHTML='<x-ic></x-ic>';d.innerHTML='';o.textContent='Oge '+L.join(', ')</script>";
+        let want = "Oge kur x-gec, bag x-gec , ayni true 4, sablon false false 0, sahip false, kur x-ic, kopya true <x-ic a=\"2\"></x-ic>, bag x-ic , kur x-ic, oz a 3, bag x-ic 3, kop x-ic false, uzak false, kur x-uzak, uzak true, kur x-ic, bag x-ic , kop x-ic false".split_whitespace().collect::<Vec<_>>().join(" ");
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Oge", 10);
+            assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains(&want), "{u}: {t} {l:?}");
         }
     }
 
