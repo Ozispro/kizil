@@ -22,6 +22,7 @@ pub fn call(a: &mut dyn Args) -> Result<V, Halt> {
     let side = |v: f64| v.clamp(1.0, 16384.0) as u32;
     match op.as_str() {
         "can" => Ok(V::Bool(page(|p| p.rich() && p.sim() || cfg!(feature = "cek") && std::env::var_os("ATES").is_some())?)),
+        "solid" => Ok(V::Bool(page(|p| crate::web::solid(&p.addr))?)),
         "table" => Ok(s(::gl::TABLE)),
         // Açılan alanın eni, boyu ve işlemciyle mi çizildiği; açılamazsa null
         "new" => {

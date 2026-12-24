@@ -386,13 +386,17 @@ pub fn heavy(u: &url::Url) -> bool {
     if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
     // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları sistem motorunda.
     // 3B çizim (motor/gl) macOS'ta yok: oradaki 3B simülasyonlar da sistem motorunda
-    if phet(h) { return sim(u).is_none_or(|s| cfg!(target_os = "macos") && matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics")) }
+    if phet(h) { return sim(u).is_none() || cfg!(target_os = "macos") && solid(u) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
 const PHET: &str = "phet.colorado.edu";
 fn phet(h: &str) -> bool {
     h == PHET || cfg!(feature = "cek") && std::env::var("PHET").is_ok_and(|x| x == h)
+}
+/// Bilinen 3B simülasyonlar
+pub fn solid(u: &url::Url) -> bool {
+    sim(u).is_some_and(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics"))
 }
 /// Adres bir PhET simülasyonuysa adı
 pub fn sim(u: &url::Url) -> Option<&str> {

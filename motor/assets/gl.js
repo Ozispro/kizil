@@ -239,13 +239,15 @@
     for (const F of [WebGLRenderingContext, WebGL2RenderingContext]) Object.defineProperty(F.prototype, Symbol.toStringTag, { value: F.name, configurable: true });
     const WebGLContextEvent = evc('WebGLContextEvent', Event, { statusMessage: '' }); give({ WebGLRenderingContext, WebGL2RenderingContext, WebGLContextEvent });
 
-    const flat = HTMLCanvasElement.prototype.getContext;
+    // Bilinen 3B simülasyonlar WebGL'i üç boyutlu kitaplıklarını yüklemeden önce de yoklar
+    const solid = N.gl('solid'), flat = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (t, o) {
       t = String(t); const two = t === 'webgl2'; const old = CTX.get(this); if (!two && t !== 'webgl' && t !== 'experimental-webgl') return old instanceof Base ? null : flat.call(this, t, o);
-      if (old) return old instanceof (two ? WebGL2RenderingContext : WebGLRenderingContext) ? old : null; if (!G.THREE) return flat.call(this, t, o);
+      if (old) return old instanceof (two ? WebGL2RenderingContext : WebGLRenderingContext) ? old : null; if (!G.THREE && !solid) return flat.call(this, t, o);
       const on = (k, d) => (o && o[k] !== undefined ? !!o[k] : d), w = { alpha: on('alpha', true), antialias: on('antialias', true), depth: on('depth', true), desynchronized: false, failIfMajorPerformanceCaveat: on('failIfMajorPerformanceCaveat', false), powerPreference: o && o.powerPreference || 'default', premultipliedAlpha: on('premultipliedAlpha', true), preserveDrawingBuffer: on('preserveDrawingBuffer', false), stencil: on('stencil', false), xrCompatible: false };
       const v = N.gl('new', this.$kz, [two, w.alpha, w.depth, w.stencil, w.antialias, w.premultipliedAlpha, w.preserveDrawingBuffer].reduce((n, b, i) => n | (b ? 1 << i : 0), 0), this.width, this.height);
-      if (!v || v[2] && w.failIfMajorPerformanceCaveat) return flat.call(this, t, o);
+      // İşlemciyle çizildiği söylenmez (failIfMajorPerformanceCaveat): PhET o zaman hiç açılmıyor, yavaş çizim hatadan iyidir
+      if (N.noisy()) N.log(v ? `WebGL açıldı ${v}` : 'WebGL AÇILAMADI'); if (!v) return flat.call(this, t, o);
       const c = new (two ? WebGL2RenderingContext : WebGLRenderingContext)(secret, this, two, w); c.$size = v.slice(0, 2); CTX.set(this, c); c.$op(OPS.viewport, 0, 0, v[0], v[1]); c.$op(OPS.scissor, 0, 0, v[0], v[1]); return c;
     };
   }

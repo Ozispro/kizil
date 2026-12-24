@@ -279,6 +279,7 @@
     const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
     const look = setInterval(() => {
       if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
+      if (sec === 15 && !up() && N.noisy()) try { const l = G.phet?.phetCore?.asyncLoader?.pendingLocks; N.log('takılan simülasyon bekliyor: ' + (l ? [...l].slice(0, 5).map((x) => x && x.src !== undefined ? `resim ${String(x.src).slice(0, 60)} ${x.complete} ${x.naturalWidth}` : String(x && (x.name || x.stack) || x).slice(0, 200)).join(' | ') + ' toplam ' + [...l].length : 'liste yok') + ' sim ' + typeof G.phet?.joist?.sim); } catch (e) { N.log('takılan simülasyon: ' + e); }
       if (up() ? n < 20 : sec < (bad ? 8 : 45)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
     }, 1000);
   }
