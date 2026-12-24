@@ -8,8 +8,8 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 
 **Yeni**
 
-- **KızılFire v2.3.3 +Fire:** PhET simülasyonlarının betiklerini artık V8 çalıştırıyor. Gerçek sitedeki __HEPSI__ simülasyonun hepsi Pardus 25'te tek tek açıldı: __FIRE__ tanesi KızılFire'da, çoğu 5-6 saniyede. "Kuvvet ve Hareket" 290 MB bellek kullandı, öteki motorda 1150 MB kullanıyordu. Parçalar fareyle ya da parmakla sürüklenir, ses çalışır, menüdeki Ekran görüntüsü dosyaya kaydedilir.
-- **Yedek plan:** __YEDEK__ KızılFire'da açılamayan simülasyon da birkaç saniyede kendiliğinden ona geçer.
+- **KızılFire v2.3.3 +Fire:** PhET simülasyonlarının betiklerini artık V8 çalıştırıyor. Gerçek sitedeki 123 simülasyonun hepsi Pardus 25'te tek tek açıldı: 117 tanesi KızılFire'da, çoğu 5-6 saniyede. "Kuvvet ve Hareket" 290 MB bellek kullandı, öteki motorda 1150 MB kullanıyordu. Parçalar fareyle ya da parmakla sürüklenir, ses çalışır, menüdeki Ekran görüntüsü dosyaya kaydedilir.
+- **Yedek plan:** Üç boyutlu altı simülasyon (Molekül Şekilleri, Molekül Şekilleri: Temel, Molekül Oluştur, Özkütle, Kaldırma Kuvveti, Kaldırma Kuvveti: Basit) doğrudan öteki motorla açılır. KızılFire'da açılamayan simülasyon da birkaç saniyede kendiliğinden ona geçer.
 - **Video ve ses:** KızılFire, YouTube ve PhET sayfalarında H.264 video ve AAC ses oynatıyor, tam ekranı destekliyor.
 - **YouTube (deneysel):** YouTube yine Chromium ya da WebKit ile açılır. Açıkken motor düğmesine basarsan KızılFire'da deneyebilirsin.
 - **Akıllı tahta:** Parmakla dokunma, kaydırma ve basılı tutma araç çubuğunda, menülerde ve KızılFire sayfalarında da çalışır.
@@ -19,6 +19,8 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 **Düzeltilen**
 
 - Pardus 23'te sesli videolar yavaş oynuyordu.
+- Pardus 23'te öteki motorla açılan sayfalarda parçalar parmakla sürüklenemiyordu.
+- Yavaş internette bir dakikadan uzun süren sayfalar yarıda kesiliyordu. Artık veri geldiği sürece beklenir.
 - Pardus paketi, ses ve video eklentilerini kendisi kurar.
 - Linux'ta internet kesilince WebKit sayfalarında İngilizce tek satır yerine açıklama ve Yeniden dene düğmesi çıkar.
 - Büyütülmüş ya da kaydırılmış sayfa parçaları (`transform: scale`, `matrix`) doğru yerde çizilir.
