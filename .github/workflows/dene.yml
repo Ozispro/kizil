@@ -48,7 +48,8 @@ jobs:
       - name: Sayfa denemeleri, bu kez kutunun içinde
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         shell: bash
-        run: KUTULU=1 cargo test --release page::
+        run: |
+          KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
