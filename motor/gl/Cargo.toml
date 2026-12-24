@@ -1,0 +1,12 @@
+[package]
+name = "gl"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+description = "KızılFire'ın WebGL'i: çizim komutlarını denetleyip ekran kartına ya da işlemciye yaptırır"
+
+[dependencies]
+libloading = "0.8"
+serde_json = "1"

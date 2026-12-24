@@ -10,10 +10,12 @@ use std::rc::Weak;
 
 #[path = "boa.rs"]
 mod boa;
+#[path = "webgl.rs"]
+mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/adlar.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -205,6 +207,9 @@ pub struct Js {
     ready: HashMap<Id, usize>,
 }
 
+impl Drop for Js {
+    fn drop(&mut self) { webgl::clear() }
+}
 impl Js {
     fn new(fire: bool) -> Result<Self, String> {
         // Geliştirirken dom.js yeniden derlemeden denenebilsin
@@ -213,7 +218,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("adlar.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("adlar.js")? + &f("gl.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -522,6 +527,7 @@ pub const NATIVE: &[(&str, Native)] = &[
         page(|p| { if let Some(b) = p.board(i) { b.write(&d, w, x, y) } if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) } })?;
         ok!(true)
     }),
+    ("gl", webgl::call),
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
     // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir

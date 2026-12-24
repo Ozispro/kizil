@@ -6,7 +6,7 @@ Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`; YouTube ve PhET
 
 ## Hangi site hangi motorla açılır?
 
-- **KızılFire +Fire:** PhET simülasyonları (phet.colorado.edu/sims/html/...). Betiklerini V8 çalıştırır. 3B olanlar ve sitenin tanıtım sayfaları sistem motorundadır; açılamayan simülasyon kendiliğinden ona geçer ve yalnızca o simülasyon hatırlanır.
+- **KızılFire +Fire:** PhET simülasyonları (phet.colorado.edu/sims/html/...). Betiklerini V8 çalıştırır. 3B olanların çizimini (WebGL) `gl` klasöründeki kitaplık ekran kartına, o çalışmazsa işlemciye yaptırır; macOS'ta 3B olanlar sistem motorundadır. Sitenin tanıtım sayfaları da sistem motorundadır; açılamayan simülasyon kendiliğinden ona geçer ve yalnızca o simülasyon hatırlanır.
 - **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, paket ve kod siteleri, modern JavaScript kullanan siteler. Listede olmayan her site önce burada denenir.
 - **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) ve son çare olarak KızılFire'da açılamayan sayfa: WebGL, robot denetimi, boş kalan sayfa. Giriş sayfasında öteki motor yalnızca önerilir.
 

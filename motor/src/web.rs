@@ -384,8 +384,9 @@ pub fn heavy(u: &url::Url) -> bool {
     let s = net::site(h);
     // Betiksiz de çalışan özel sürümler bizim motorda kalır
     if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
-    // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları ve 3B simülasyonlar sistem motorunda
-    if phet(h) { return sim(u).is_none_or(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics")) }
+    // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları sistem motorunda.
+    // 3B çizim (motor/gl) macOS'ta yok: oradaki 3B simülasyonlar da sistem motorunda
+    if phet(h) { return sim(u).is_none_or(|s| cfg!(target_os = "macos") && matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics")) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
@@ -419,7 +420,8 @@ mod tests {
     #[test]
     fn choice() {
         let u = |s: &str| url::Url::parse(s).unwrap();
-        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/", "https://phet.colorado.edu/tr/", "https://phet.colorado.edu/sims/html/density/latest/density_tr.html"] { assert!(heavy(&u(s)), "{s}") }
+        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/", "https://phet.colorado.edu/tr/"] { assert!(heavy(&u(s)), "{s}") }
+        assert_eq!(heavy(&u("https://phet.colorado.edu/sims/html/density/latest/density_tr.html")), cfg!(target_os = "macos"));
         for s in ["https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
         assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
         assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");

@@ -2158,6 +2158,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gl"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "serde_json",
+]
+
+[[package]]
 name = "glib"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2793,6 +2801,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "fontdb",
+ "gl",
  "gtk",
  "image",
  "keyring",
