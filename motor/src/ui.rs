@@ -11,6 +11,7 @@ use crate::{
     page::{self, Cmd, Ev, Key, Press, Scene},
     paint::{self, Canvas, It, R},
     store::{self, Store},
+    surum,
     text::{Fonts, Shaper},
     vault::{self, Vault},
     update::{self, News},
@@ -493,13 +494,14 @@ pub fn run(first: Option<String>) {
     let exe = update::exe();
     let p4 = proxy.clone();
     update::start(rt.handle(), ctx.net.clone(), up.clone(), move |n, asked| drop(p4.send_event(Msg::News(n, asked))));
-    let logo = paint::decode(own::LOGO.as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
+    let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
         wide: None, downs: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
     let _ = ev.run_app(&mut a);
+    update::settled();
     a.keep();
     store::closed();
     // Görünümler pencereden önce kapanmalı
@@ -887,7 +889,7 @@ impl App {
         self.learn(c, &site, to);
         self.tabs[c].nav = Nav::Same;
         if to { self.to_web(c, &u) } else { self.worker(c); self.load_own(c, u.as_str()) }
-        self.tell(format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { web::OWN }));
+        self.tell(format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { surum::own() }));
     }
     /// PhET'in tanıtım sayfasından açılan simülasyon aynı sekmede KızılFire'a geçer; Geri düğmesi tanıtım sayfasına döner.
     /// Sekmede bilerek sistem motoruyla açılan simülasyona dokunulmaz.
@@ -1054,7 +1056,7 @@ impl App {
     }
     fn name(&self) {
         if let (Some(w), Some(t)) = (&self.win, self.tabs.get(self.cur)) {
-            w.set_title(&format!("{} - {VERSION}", t.title));
+            w.set_title(&format!("{} - {}", t.title, surum::version()));
         }
     }
 
@@ -1779,6 +1781,8 @@ impl App {
             News::Offer(v) => (format!("Kızıl {v} çıktı"), "Güncellemeyi şimdi yüklemek ister misin?".to_string(), Some("Yükle")),
             News::Load(v, p) => (format!("Kızıl {v} yükleniyor"), format!("%{p}. Bu sırada gezinmeye devam edebilirsin."), None),
             News::Ready(v) => (format!("Kızıl {v} hazır"), "Yeniden başlatılsın mı? Sekmelerin geri açılır.".into(), Some("Yeniden başlat")),
+            // Yayın sayfasında yalnızca sıradan Kızıl durur
+            News::Manual(v) if surum::special() => (format!("Kızıl {v} çıktı"), "Kendiliğinden kurulamadı. Bu sürüme yeni dosyası gerekiyor.".into(), None),
             News::Manual(v) => (format!("Kızıl {v} çıktı"), "İndirme sayfasını açmak ister misin?".into(), Some("Sayfayı aç")),
             _ => return,
         };
@@ -1841,7 +1845,7 @@ impl App {
             self.rect(r, FIELD, r.h / 2.0);
             if matches!(t.place, Some(Place::Star | Place::Pin)) { self.icon(if t.place == Some(Place::Pin) { "igne" } else { "yildiz" }, r.x + 14.0, r.y + 14.0, 18.0, INK, false) } else {
                 self.rect(R::new(r.x + 12.0, r.y + 10.5, 7.0, 7.0), RED, 3.5);
-                self.label(R::new(r.x + 25.0, r.y, r.w - 32.0, r.h), web::OWN, 12.5, 600, INK, false);
+                self.label(R::new(r.x + 25.0, r.y, r.w - 32.0, r.h), surum::own(), 12.5, 600, INK, false);
             }
         }
         // Menünün hangi düğmeden açıldığı da görünsün
@@ -2024,7 +2028,7 @@ impl App {
             let over = q.has(mx, my) && self.menu.is_none();
             self.rect(q, if over { LINE } else { FIELD }, 14.0);
             self.rect(R::new(q.x + 12.0, q.y + 10.5, 7.0, 7.0), if eng { Rgba(90, 150, 255, 255) } else { RED }, 3.5);
-            self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { web::OWN }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
+            self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { surum::own() }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
             self.hot.push((q, Act::Engine));
         }
         let bar = R::new(150.0, y - 1.0, (w - 150.0 - self.right(w) - side).max(80.0), 34.0);
@@ -2041,7 +2045,7 @@ impl App {
         if web && !own { self.icon(if tls && !risk { "kilit" } else { "uyari" }, bar.x + 18.0, bar.y + 17.0, 17.0, if tls { Rgba(60, 200, 130, 255) } else { Rgba(255, 170, 60, 255) }, false) } else { self.stamp_logo(bar.x + 9.0, bar.y + 8.0, 18.0) }
         let inner = R::new(x, bar.y, bar.w - 32.0 - 44.0, bar.h);
         if let Some(e) = edit {
-            self.field(&e, inner, "Ara ya da adres yaz");
+            self.field(&e, inner, surum::hint());
         } else if web && !own || web {
             if !tls || risk { x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), if risk { "Parola yazma, bağlantı şifresiz" } else { "Şifresiz" }, 13.0, 600, Rgba(255, 170, 60, 255), false) }
             // Alan adı parlak, adresin kalanı soluk: sahte adresler kolay görülür
@@ -2051,7 +2055,7 @@ impl App {
             let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
             self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
         } else {
-            self.label(inner, "Ara ya da adres yaz", 14.0, 400, DIM, false);
+            self.label(inner, surum::hint(), 14.0, 400, DIM, false);
         }
         if web {
             let m = self.s.marked(&url);
@@ -2179,7 +2183,7 @@ impl App {
                 let r = self.pane(self.cur);
                 let w = r.x + r.w;
                 self.panel(R::new(r.x, y, r.w, 54.0), PANEL);
-                self.label(R::new(r.x + 18.0, y, (r.w - 330.0).max(0.0), 54.0), &format!("{m}. KızılFire bu sayfaya yetmeyebilir."), 14.0, 400, INK, false);
+                self.label(R::new(r.x + 18.0, y, (r.w - 330.0).max(0.0), 54.0), &format!("{m}. {} bu sayfaya yetmeyebilir.", surum::own()), 14.0, 400, INK, false);
                 self.pill(R::new(w - 288.0, y + 10.0, 168.0, 34.0), &format!("{} ile aç", web::NAME), RED, Act::Hint(true));
                 self.pill(R::new(w - 112.0, y + 10.0, 94.0, 34.0), "Kapat", LINE, Act::Hint(false));
             }
@@ -2858,7 +2862,7 @@ impl App {
             Act::Update => match self.news.clone() {
                 Some(News::Offer(v)) => { self.news = Some(News::Load(v, 0)); self.card = true; self.up.install() }
                 Some(News::Ready(_)) => self.run_do(Do::Restart),
-                Some(News::Manual(v)) => { self.card = false; self.open(&update::page(&v), true, None) }
+                Some(News::Manual(v)) => { self.card = false; if surum::special() { self.card = true } else { self.open(&update::page(&v), true, None) } }
                 _ => {}
             },
         }
@@ -3181,10 +3185,10 @@ fn shrink(p: &[[u8; 4]], n: u32, d: u32) -> Vec<[u8; 4]> {
 impl ApplicationHandler<Msg> for App {
     fn resumed(&mut self, ev: &ActiveEventLoop) {
         if self.win.is_some() { return }
-        let icon = paint::decode(own::LOGO.as_bytes(), 64, 64, &self.ctx.fonts.db).and_then(|p| Icon::from_rgba(p.into_flattened(), 64, 64).ok());
-        let a = Window::default_attributes().with_title(VERSION).with_inner_size(winit::dpi::LogicalSize::new(1240.0, 800.0)).with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0)).with_theme(Some(Theme::Dark)).with_window_icon(icon);
+        let icon = paint::decode(surum::logo().as_bytes(), 64, 64, &self.ctx.fonts.db).and_then(|p| Icon::from_rgba(p.into_flattened(), 64, 64).ok());
+        let a = Window::default_attributes().with_title(surum::version()).with_inner_size(winit::dpi::LogicalSize::new(1240.0, 800.0)).with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0)).with_theme(Some(Theme::Dark)).with_window_icon(icon);
         #[cfg(target_os = "linux")]
-        let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, "kizil", "kizil");
+        let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, surum::class(), surum::class());
         let w = match ev.create_window(a) { Ok(w) => w, Err(e) => { store::log(&format!("pencere açılamadı: {e}")); return ev.exit() } };
         let w = Rc::new(w);
         w.set_ime_allowed(true);
@@ -3209,7 +3213,7 @@ impl ApplicationHandler<Msg> for App {
         // Bu sürümün ilk açılışı
         if self.s.str("seen", "") != VERSION {
             let v = env!("CARGO_PKG_VERSION");
-            self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else { format!("Hoş geldin. Sürüm {v}") }));
+            self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else if surum::special() { surum::hint().into() } else { format!("Hoş geldin. Sürüm {v}") }));
             self.s.v["seen"] = json!(VERSION);
             self.s.save();
         }
@@ -3230,12 +3234,14 @@ impl ApplicationHandler<Msg> for App {
             Msg::Took(t) => self.took(*t),
             Msg::News(n, asked) => {
                 let t = match &n {
-                    News::Latest => Some(format!("En yeni sürümü kullanıyorsun: {VERSION}")),
+                    News::Latest => Some(format!("En yeni sürümü kullanıyorsun: {}", surum::version())),
                     News::Failed(e) => Some(format!("Güncelleme yapılamadı: {e}")),
                     _ => None,
                 }.filter(|_| asked);
                 match n {
                     News::Latest => self.news = None,
+                    // Kendiliğinden inerken ses çıkarılmaz; hazır olunca sorulur
+                    News::Load(..) if !asked => {}
                     // İndirme yarıda kaldıysa soru menüde durur, yeniden denenebilir
                     News::Failed(_) => if let Some(News::Load(v, _)) = self.news.take_if(|n| matches!(n, News::Load(..))) { self.news = Some(News::Offer(v)); self.card = false },
                     n => {

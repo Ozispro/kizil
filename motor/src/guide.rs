@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Kullanım kılavuzu (`kizil:kilavuz`): konu listesi, arama, resimli kısa adımlar ve "Yerini göster".
-use crate::{own::shell, page::html_escape as e, ui::svg_icon, web};
+use crate::{own::shell, page::html_escape as e, surum, ui::svg_icon, web};
 
 /// Özelliğin penceredeki yeri
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -77,8 +77,8 @@ pub const TOPICS: &[Topic] = &[
         steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Güvenlik ve gizlilik</b> bölümünden seç.", "Alttaki <b>Kaydet</b>'e bas."],
         tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
     Topic { id: "guncelle", icon: "yukari", title: "Kızıl'ı güncelle", words: "yeni sürüm versiyon update yükle animasyon", place: Some(SETTINGS), say: "Şimdi denetle düğmesi Ayarlar'ın içinde",
-        steps: &["Yeni sürüm çıkınca üstte bir pencere açılır.", "__YUKLE__"],
-        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Güncellemeleri denetle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
+        steps: &["__YUKLE__"],
+        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Kendiliğinden güncelle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
     Topic { id: "kisayol", icon: "klavye", title: "Klavye kısayolları", words: "tuş ctrl alt hızlı tam ekran f11", place: None, say: "", steps: &[], tips: &[] },
 ];
 
@@ -122,7 +122,7 @@ fn picture(p: Place) -> String {
     let menu = row.map_or(String::new(), |r| format!("<div class=\"mn\"><i></i><i></i><b>{}</b><i></i></div>", e(r)));
     format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1{}\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span><span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
         if p == Place::Tab { " on" } else { "" }, b("arti", p == Place::New), b("geri", false), b("ileri", false), b("yenile", false), b("ev", false),
-        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { "Ara ya da adres yaz" } else { "ornek.com" }, format!("{}{}", b("igne", p == Place::Pin), b("yildiz", p == Place::Star)),
+        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { surum::hint() } else { "ornek.com" }, format!("{}{}", b("igne", p == Place::Pin), b("yildiz", p == Place::Star)),
         if p == Place::Engine { " on" } else { "" }, format!("<span class=\"yn{}\">{}Yan yana</span>", if p == Place::Split { " on" } else { "" }, icon("yan", 18, if p == Place::Split { "#ffffff" } else { "#77778a" })), format!("{}{}", b("indir", p == Place::Down), b("menu", row.is_some())))
 }
 
@@ -142,7 +142,7 @@ pub fn page(k: &str, q: &str) -> String {
     let (note, l): (String, Vec<&Topic>) = if q.trim().is_empty() { ("Ne yapmak istiyorsun? Yaz ya da aşağıdan seç.".into(), TOPICS.iter().collect()) }
         else if hits.is_empty() { (format!("\"{}\" için bir şey bulunamadı. Bütün konular aşağıda.", e(q)), TOPICS.iter().collect()) }
         else { (format!("\"{}\" için bulunanlar. <a href=\"kizil:kilavuz\">Bütün konuları göster</a>", e(q)), hits) };
-    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title)).collect();
+    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title, surum::small(t.id))).collect();
     shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><h1>Kılavuz</h1><p>{note}</p><form action=\"kizil:kilavuz\"><input type=\"text\" name=\"q\" value=\"{}\" placeholder=\"Örnek: ekranı ikiye böl\"><button>Bul</button></form><div class=\"g\">{tiles}</div></div>", e(q)))
 }
 
@@ -152,7 +152,7 @@ fn topic(t: &Topic) -> String {
     let tips: String = t.tips.iter().map(|s| fill(s)).filter(|s| !s.is_empty()).map(|s| format!("<li>{s}</li>")).collect();
     let tips = if tips.is_empty() { tips } else { format!("<div class=\"tp\"><h2>Bilmen iyi olur</h2><ul>{tips}</ul></div>") };
     let keys = if t.id == "kisayol" { format!("<table>{}</table>", keys()) } else { String::new() };
-    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}</div>", t.title, fill(&steps), fill(&keys)))
+    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}{}</div>", t.title, fill(&steps), fill(&keys), surum::lesson(t.id)))
 }
 
 /// Sisteme göre değişen yerler
@@ -163,7 +163,7 @@ fn fill(s: &str) -> String {
         .replace("__KASA__", if win { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık yoksa şifre kaydedilemez." })
         .replace("__REKLAM__", if win { "Kapatıp açtıysan Kızıl'ı yeniden başlat." } else if mac { "WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir." } else { "" })
         .replace("__DNS__", if mac { "WebKit, Mac'in kendi DNS'ini kullanır." } else { "" })
-        .replace("__YUKLE__", if win { "<b>Yükle</b>'ye bas. İnince <b>Yeniden başlat</b> de; sekmelerin geri açılır." } else { "<b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." })
+        .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar ve indirir. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
 }
 
 fn keys() -> String {
@@ -206,7 +206,7 @@ mod tests {
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Güncellemeleri denetle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
     }
