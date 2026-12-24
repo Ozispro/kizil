@@ -142,8 +142,9 @@ jobs:
       - name: Derle ve imzasız IPA hazırla
         working-directory: ios
         run: |
+          rustup update stable --no-self-update
           bash derle.sh
-          V=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' ../motor/Cargo.toml | head -1)
           mv Kizil.ipa "Kizil-V.$V-iOS.ipa"
       - uses: actions/upload-artifact@v4
         with:

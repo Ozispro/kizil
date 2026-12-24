@@ -29,6 +29,11 @@ struct SavedState: Codable {
     var off: [String] = []
     var httpsFirst = true
     var desktop = false
+    // Sonradan eklenenler isteğe bağlı olmalı: yoksa eski sürümün kayıtları okunamaz
+    /// "fire", "webkit" ya da boş (otomatik)
+    var motor: String?
+    /// Motoru seçilmiş siteler: WebKit mi?
+    var motorlar: [String: Bool]?
 }
 
 final class Store {

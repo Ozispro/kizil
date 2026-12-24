@@ -18,6 +18,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if #available(iOS 13.0, *) { w.overrideUserInterfaceStyle = .dark }
         window = w
         Engelleyici.shared.start()
+        // Deneme: simctl launch … -ac https://ornek.com. Telefonda dışarıdan verilemez
+        if let u = UserDefaults.standard.string(forKey: "ac").flatMap(URL.init(string:)) { browser.newTab(u) }
         return true
     }
 

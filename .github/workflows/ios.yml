@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ozispro
+# iOS sürümünü derler ve sanal iPhone'da açar. Hiçbir şey yayınlamaz
+name: iOS
+on:
+  pull_request:
+    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cekirdek:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      - run: rustup update stable --no-self-update
+      - run: cargo test sekme::
+        working-directory: ios/cekirdek
+  telefon:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        tur: [gercek, sanal]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode 16 seç
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)" && xcodebuild -version && rustup update stable --no-self-update
+      - name: Derle
+        run: bash ios/derle.sh ${{ matrix.tur }}
+      - name: Sanal iPhone'da aç
+        if: matrix.tur == 'sanal'
+        timeout-minutes: 15
+        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.tur == 'sanal'
+        with:
+          name: goruntu
+          path: goruntu
+      - uses: actions/upload-artifact@v4
+        if: matrix.tur == 'gercek'
+        with:
+          name: ipa
+          path: ios/Kizil.ipa
+          if-no-files-found: error
