@@ -279,6 +279,8 @@ impl Layouter<'_> {
         let flex = matches!(kind, Kind::Flex | Kind::Grid);
         let mut b = Bx::new(Some(html), s.clone(), kind);
         b.made = Some(look);
+        // Sayfanın kökü: içindekilerin dikey boşluğu dışına taşmaz
+        b.fc = true;
         let kids = self.children(html, &s, None, None, 0, flex);
         self.fill(&mut b, kids);
         // <html> kendi taşmasını belirtmemişse gövdenin kaydırması da sayfanındır (YouTube: `body{overflow-y:scroll}`); belirtmişse gövde içinde kaydırılan bir kutudur
@@ -1010,6 +1012,10 @@ impl Layouter<'_> {
         let mut f = Floats::default();
         self.block(b, vw, Some(vh), None, None, &mut f, 0.0, 0.0);
         b.y = self.mtop(b, vw).max(0.0);
+        // <html> kendi kenar boşluğu kadar içeridedir; `margin: auto` ile ortalanır
+        let hs = b.s.clone();
+        let side = |me: &Self, i: usize| me.px(&hs, &hs.m[i], Some(vw));
+        b.x = match (side(self, 3), side(self, 1)) { (None, None) => (vw - b.w) / 2.0, (None, Some(r)) => vw - b.w - r, (Some(l), _) => l };
         self.place(b, (0.0, 0.0, vw, vh));
         b.y + b.h.max(b.deep)
     }
@@ -1641,8 +1647,10 @@ impl Layouter<'_> {
                 let mm = m[1] + m[3];
                 (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)) })
             };
-            let min = self.px(&ks, lo, main).map_or(auto_min, side).max(pm);
-            let max = self.px(&ks, hi, main).map_or(f32::INFINITY, side).max(min);
+            // Kendiliğinden en az boy, yazılmış en çok boyu geçemez (`max-width: 70%` sütunun içi geniş olsa da)
+            let cap = self.px(&ks, hi, main).map_or(f32::INFINITY, side);
+            let min = self.px(&ks, lo, main).map_or(auto_min.min(cap), side).max(pm);
+            let max = cap.max(min);
             items.push(It { i, base, min, max, size: base.clamp(min, max), m, done: false, tall, firm: col && set.is_some() && !ks.scroll && matches!(lo, Len::Auto) });
         }
         let mm = |m: &[f32; 4]| if col { m[0] + m[2] } else { m[1] + m[3] };

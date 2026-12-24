@@ -1095,8 +1095,8 @@ impl Cascade {
                 match k { "overflow" => s.over = [to(0), to(1)], "overflow-x" => s.over[0] = to(0), _ => s.over[1] = to(0) }
                 false
             } => {}
-            "overflow" | "overflow-x" | "overflow-y" if { s.scroll = !matches!(v, "visible" | "unset"); let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
-            "overflow" | "overflow-x" | "overflow-y" => if matches!(v, "hidden" | "clip") { s.clip = true } else if k == "overflow" { s.clip = v.split(' ').any(|x| x == "hidden") },
+            "overflow" | "overflow-x" | "overflow-y" if { s.scroll = s.over != [0, 0]; let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
+            "overflow" | "overflow-x" | "overflow-y" => s.clip = s.over.iter().any(|o| matches!(o, 1 | 2)),
             "scrollbar-width" => s.bare = v == "none",
             "clip" => if v0.contains("rect(0") || v0.contains("rect(1px") { s.clip = true },
             "z-index" => s.z = number(v).map(|n| n as i32),

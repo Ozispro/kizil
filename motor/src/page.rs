@@ -3599,6 +3599,14 @@ pub(crate) mod tests {
         assert!(t.contains("Yük 1 2"), "{t} {l:?}");
     }
 
+    /// `attributes` canlı listedir: React 19 gövdenin özniteliklerini `while (l.length)` ile siler
+    #[test]
+    fn live_attributes() {
+        let html = "<body class=a data-x=1><p id=o></p><script>const b=document.body,l=b.attributes,h=l[0];let n=0;for(;l.length&&n<9;n++)b.removeAttributeNode(l[0]);const k=l.length;b.setAttribute('k','v');\
+            const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0');s.removeAttribute('viewBox');setTimeout(()=>o.textContent='Liste '+[n,k,h.ownerElement,h.value,l.length,l.k.value,s.attributes.length].join(),20)</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Liste", 10); assert!(t.contains("Liste 2,0,,a,1,v,0"), "{u}: {t} {l:?}") }
+    }
+
     /// max-height taşan içeriği görünür kutuda da geçerlidir; boyu yazılmış esnek öğe küçülür; ekran boyundaki gövdeden taşan içerik sayfayı uzatır
     #[test]
     fn capped_heights() {

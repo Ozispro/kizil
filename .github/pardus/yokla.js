@@ -21,6 +21,8 @@
     }
   });
   function G(n) { return window[n]; }
+  // Öğeye uyan kuralların yalnız ölçüyle ilgili bölümü
+  function inside(e) { const o = []; const walk = (r) => { for (const x of r || []) { try { if (x.selectorText && e.matches(x.selectorText)) { const t = x.style.cssText.match(/(?:^|; ?)((?:display|grid|min-|max-|width|overflow|flex)[^;]*)/g); if (t) o.push(t.join('')); } } catch (_) {} if (x.cssRules && (!x.media || matchMedia(x.media.mediaText).matches)) walk(x.cssRules); } }; for (const s of document.styleSheets) { try { walk(s.cssRules); } catch (_) {} } return o.join(' | ').slice(0, 400); }
   T('resim', () => {
     const l = [...document.images].filter((i) => { const r = i.getBoundingClientRect(); return r.width > 30 && r.height > 30 && r.top + scrollY < 2500 && r.left < innerWidth && !i.naturalWidth; });
     w('resim', document.images.length, 'boş', l.length); l.slice(0, 8).forEach((i) => w('boş resim', name(i), rect(i), i.complete, 'src=' + String(i.src).slice(0, 90), 'srcset=' + String(i.srcset).slice(0, 60), 'loading=' + i.loading, i.closest('picture') ? 'picture ' + [...i.closest('picture').querySelectorAll('source')].map((s) => s.type + ' ' + s.media).join('|').slice(0, 90) : ''));
@@ -35,7 +37,7 @@
   T('zincir', () => {
     // Ekrandan çok geniş kalan öğenin üstündekiler
     const e = [...document.querySelectorAll('body *')].find((x) => x.offsetWidth > 20000); if (!e) return;
-    for (let k = e, i = 0; k && i < 14; k = k.parentElement, i++) w('geniş', name(k), rect(k), css(k, 'display', 'width', 'minWidth', 'maxWidth', 'flex', 'overflowX', 'float', 'position'), k.children.length);
+    for (let k = e, i = 0; k && i < 14; k = k.parentElement, i++) w('geniş', name(k), rect(k), css(k, 'display', 'width', 'minWidth', 'maxWidth', 'flex', 'overflowX', 'gridTemplateColumns', 'gridTemplateAreas', 'position'), k.children.length, 'kural', inside(k));
   });
   T('sütun', () => {
     // Izgara sütunlarının eni ve onu veren kurallar
