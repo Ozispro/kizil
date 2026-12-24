@@ -1,0 +1,18 @@
+[package]
+name = "gl"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+description = "KızılFire'ın WebGL'i: çizim komutlarını denetleyip ekran kartına ya da işlemciye yaptırır"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(not(windows))'.dependencies]
+libloading = "0.8"
+
+# Direct3D 11 üstünde çalışan ANGLE, kaynağından derlenir
+[target.'cfg(windows)'.dependencies]
+mozangle = { version = "0.7", features = ["egl"] }

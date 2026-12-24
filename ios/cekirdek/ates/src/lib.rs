@@ -16,6 +16,8 @@ pub enum V {
     List(Vec<V>),
     /// Betikte ArrayBuffer olur
     Bytes(Vec<u8>),
+    /// İşçilerle değiş tokuş edilen paketlenmiş değer; Boa'da yok
+    Packed(Vec<u8>),
 }
 impl From<bool> for V { fn from(v: bool) -> Self { V::Bool(v) } }
 impl From<f64> for V { fn from(v: f64) -> Self { V::Num(v) } }
@@ -40,6 +42,8 @@ pub trait Args {
     fn text(&mut self, i: usize) -> Result<String, Halt>;
     fn bytes(&mut self, i: usize) -> Option<Vec<u8>>;
     fn run(&mut self, src: &str, at: &str) -> Result<(), Halt>;
+    fn load(&mut self, src: &str, at: &str) -> Result<(), Halt> { self.run(src, at) }
+    fn pack(&mut self, _: usize) -> Result<Vec<u8>, Halt> { Ok(vec![]) }
     fn near(&mut self, _: usize) -> String { String::new() }
 }
 pub type Native = fn(&mut dyn Args) -> Result<V, Halt>;
@@ -61,6 +65,7 @@ pub fn chrome() -> String { "158".into() }
 /// Hiç oluşturulamayan motor
 pub enum Vm {}
 impl Vm {
+    pub fn leash(&mut self, _: std::sync::Arc<std::sync::atomic::AtomicBool>) {}
     pub fn new(_: &'static [(&'static str, Native)], _: &str, _: Hooks, _: usize, _: Duration) -> Result<Self, String> { Err("bu sürümde V8 yok".into()) }
     pub fn gate(&mut self, _: Vec<V>) -> Result<Option<V>, Dead> { match *self {} }
     pub fn eval(&mut self, _: &str, _: &str) -> Result<(), Dead> { match *self {} }

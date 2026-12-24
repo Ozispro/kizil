@@ -60,7 +60,7 @@ pub fn noisy() -> bool { chatty() > 0 }
 
 mod web {
     use url::Url;
-    pub use crate::siteler::sim;
+    pub use crate::siteler::{sim, solid};
     /// V8 yok: hiçbir site "+Fire" değildir
     pub fn fire(_: &Url) -> bool { false }
 }

@@ -87,13 +87,13 @@
   class XHR extends EventTarget {
     constructor() { super(); Object.defineProperty(this, '$kz', { value: { st: 0, h: new Headers(), r: null, l: [], n: 0, total: 0, id: 0, text: '', d: null, out: undefined, tick: 0, on: false } }); this.status = 0; this.statusText = this.responseURL = ''; this.responseType = ''; this.timeout = 0; this.withCredentials = false; this.upload = new EventTarget(); }
     get readyState() { return this.$kz.st; }
-    open(m, u, a = true) { if (!a) throw new DOMException('Eşzamanlı istek desteklenmiyor', 'InvalidAccessError'); this.abort(); const s = this.$kz; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
+    open(m, u, a = true) { if (!a && !(WHO && /^get$/i.test(m))) throw new DOMException('Eşzamanlı istek desteklenmiyor', 'InvalidAccessError'); this.abort(); const s = this.$kz; s.now = !a; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
     $go(n) { this.$kz.st = n; dispatch(this, new Event('readystatechange')); } $ev(t) { const s = this.$kz; dispatch(this, new ProgressEvent(t, { loaded: s.n, total: s.total, lengthComputable: s.total > 0 })); }
     setRequestHeader(k, v) { if (this.$kz.st !== 1 || this.$kz.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); this.$kz.h.append(k, v); } getResponseHeader(k) { return this.$kz.r?.get(k) ?? null; } getAllResponseHeaders() { return this.$kz.r ? [...this.$kz.r].map(([k, v]) => `${k}: ${v}\r\n`).join('') : ''; } overrideMimeType() {}
     abort() { const s = this.$kz; if (s.id) { stopFlow(s.id); s.id = 0; } if (s.on) { s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; s.n = 0; this.$go(4); this.$ev('abort'); this.$ev('loadend'); s.st = 0; } }
     $fail(t) { const s = this.$kz; s.id = 0; s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; this.$go(4); this.$ev(t); this.$ev('loadend'); }
     send(b) {
-      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
+      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); if (s.now) return this.$wait(); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
       if (this.timeout > 0) s.late = setTimeout(() => { stopFlow(s.id); this.$fail('timeout'); }, this.timeout);
       s.id = flow(s.m, s.u, s.h, /^(GET|HEAD)$/.test(s.m) ? null : b, (k, a, url, h) => {
         if (k === 'head') { this.status = a; this.responseURL = url; s.r = new Headers(heads(h)); s.total = s.r.has('content-encoding') ? 0 : +s.r.get('content-length') || 0; s.d = new TextDecoder2(/charset=["']?([\w-]+)/i.exec(s.r.get('content-type') || '')?.[1] || 'utf-8'); this.$go(2); }
@@ -101,6 +101,12 @@
         else if (k === 'end') { s.id = 0; s.on = false; clear(s.late); if (texty()) s.text += s.d.decode(); if (s.st !== 3) this.$go(3); this.$ev('progress'); this.$go(4); this.$ev('load'); this.$ev('loadend'); }
         else this.$fail('error');
       });
+    }
+    // Beklemeli istek: yalnızca arka plan işçisinde
+    $wait() {
+      const s = this.$kz, r = N.crew('ask', s.u); if (!r) { s.st = 4; throw new DOMException('İstek yapılamadı', 'NetworkError'); }
+      const v = new Uint8Array(r[3]); this.status = r[0]; this.responseURL = r[1]; s.r = new Headers({ 'content-type': r[2] }); s.n = s.total = v.length; if (/^(|text|json)$/.test(this.responseType)) s.text = plain.decode(v); else s.l = [v];
+      this.$go(4); this.$ev('load'); this.$ev('loadend');
     }
     get responseText() { if (!/^(|text)$/.test(this.responseType)) throw new DOMException('Yanıt metin değil', 'InvalidStateError'); return this.$kz.text; }
     get response() { const s = this.$kz, t = this.responseType; if (t === '' || t === 'text') return s.text; if (s.st !== 4 || !this.status) return null; if (s.out !== undefined) return s.out; if (t === 'json') { try { s.out = JSON.parse(s.text); } catch { s.out = null; } return s.out; } const b = join(s.l); s.l = []; return s.out = t === 'blob' ? new Blob([b], { type: s.r.get('content-type') || '' }) : t === 'document' ? new DOMParser().parseFromString(plain.decode(b), 'text/html') : b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer; }
@@ -113,9 +119,56 @@
     const u = a.href, o = /^blob:/i.test(u) || /^data:/i.test(u) && a.hasAttribute('download') ? near(u) : null; if (!(o instanceof Blob)) return /^blob:/i.test(u);
     N.offer(a.download || o.name || 'dosya' + ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'text/csv': '.csv', 'application/json': '.json', 'text/plain': '.txt' }[o.type.split(';')[0]] || ''), o.$_b.slice().buffer); return true;
   };
-  tell(URL, { createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; stores.set(u, o); return u; }, revokeObjectURL(u) { stores.delete(String(u)); } });
+  tell(URL, { createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; stores.set(u, o); if (o instanceof Blob && o.size < 1 << 25) N.hold(u, o.type, o.$_b); return u; }, revokeObjectURL(u) { u = String(u); if (stores.delete(u)) N.revoke(u); } });
   give({ TextEncoder: TextEncoder2, TextDecoder: TextDecoder2, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, Request: Request2, Response: Response2, fetch: fetch2, XMLHttpRequest: XHR });
   tell(Blob.prototype, { stream() { const b = this.$_b; return new ReadableStream({ start: (c) => { if (b.length) c.enqueue(b); c.close(); } }); }, get $_t() { return plain.decode(this.$_b); } });
+
+  // ---- canlı bağlantı ----
+  const named = (o, l) => { for (const x of [o, o.prototype]) l.forEach((k, i) => Object.defineProperty(x, k, { value: i, enumerable: true })); for (const t of ['open', 'message', 'error', ...(o.name === 'WebSocket' ? ['close'] : [])]) o.prototype['on' + t] = null; };
+  class WebSocket extends EventTarget {
+    constructor(u, p = []) {
+      super(); let a; try { a = new URL(str(u), document.baseURI); } catch { throw new DOMException('Adres geçersiz', 'SyntaxError'); }
+      if (a.protocol === 'http:' || a.protocol === 'https:') a.protocol = a.protocol === 'https:' ? 'wss:' : 'ws:'; if (!/^wss?:$/.test(a.protocol) || a.hash) throw new DOMException('Adres geçersiz', 'SyntaxError');
+      p = typeof p === 'string' ? [p] : [...p].map(String); if (new Set(p).size !== p.length || p.some((x) => !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(x))) throw new DOMException('Alt protokol geçersiz', 'SyntaxError');
+      const s = { st: 0, id: 0, proto: '', kind: 'blob', left: new Uint8Array(0), code: 1006, why: '', clean: false, sent: 0 }; Object.defineProperty(this, '$kz', { value: s }); Object.defineProperty(this, 'url', { value: a.href, enumerable: true });
+      const h = new Headers(); if (p.length) h.set('sec-websocket-protocol', p.join(', '));
+      const end = (bad) => { if (s.st === 3) return; s.st = 3; if (bad) dispatch(this, new Event('error')); dispatch(this, new CloseEvent('close', { code: s.code, reason: s.why, wasClean: s.clean })); };
+      s.id = flow('GET', a.href, h, null, (k, x, _, hs) => {
+        if (k === 'head') { if (s.st) return; s.proto = new Headers(heads(hs)).get('sec-websocket-protocol') || ''; s.st = 1; dispatch(this, new Event('open')); return; }
+        if (k !== 'data') return end(!s.clean);
+        let b = join([s.left, new Uint8Array(x)]); for (;;) {
+          if (b.length < 5) break; const n = new DataView(b.buffer, b.byteOffset).getUint32(1, true); if (b.length < 5 + n) break; const d = b.slice(5, 5 + n), op = b[0]; b = b.subarray(5 + n);
+          if (op === 8) { s.clean = true; s.code = n >= 2 ? d[0] << 8 | d[1] : 1005; s.why = plain.decode(d.subarray(2)); if (s.st < 2) s.st = 2; } else if (s.st === 1) { try { dispatch(this, new MessageEvent('message', { data: op === 1 ? plain.decode(d) : s.kind === 'blob' ? new Blob([d]) : d.buffer, origin: a.origin })); } catch (e) { report(e); } }
+        } s.left = b.slice();
+      });
+    }
+    get readyState() { return this.$kz.st; } get protocol() { return this.$kz.proto; } get extensions() { return ''; } get bufferedAmount() { return this.$kz.st > 1 ? this.$kz.sent : 0; } get binaryType() { return this.$kz.kind; } set binaryType(v) { if (v === 'blob' || v === 'arraybuffer') this.$kz.kind = v; }
+    send(d) { const s = this.$kz; if (s.st === 0) throw new DOMException('Bağlantı henüz açılmadı', 'InvalidStateError'); const v = d instanceof Blob ? d.$_b : view(d), b = v || utf8.encode(String(d)); if (s.st > 1) { s.sent += b.length; return; } N.wire(s.id, v ? 2 : 1, b); }
+    close(c, r = '') {
+      const s = this.$kz; if (c !== undefined && c !== 1000 && !(c >= 3000 && c < 5000)) throw new DOMException('Kapanış kodu geçersiz', 'InvalidAccessError'); const w = utf8.encode(String(r)); if (w.length > 123) throw new DOMException('Neden çok uzun', 'SyntaxError');
+      if (s.st > 1) return; if (s.st === 0) { stopFlow(s.id); s.st = 2; setTimeout(() => { s.st = 3; dispatch(this, new Event('error')); dispatch(this, new CloseEvent('close', { code: 1006, reason: '', wasClean: false })); }, 0); return; }
+      s.st = 2; N.wire(s.id, 8, c === undefined ? new Uint8Array(0) : join([new Uint8Array([c >> 8, c & 255]), w]));
+    }
+  } named(WebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']);
+  class EventSource extends EventTarget {
+    constructor(u, o = {}) { super(); let a; try { a = new URL(str(u), document.baseURI).href; } catch { throw new DOMException('Adres geçersiz', 'SyntaxError'); } Object.defineProperty(this, '$kz', { value: { st: 0, id: 0, last: '', wait: 3000, late: 0 } }); this.url = a; this.withCredentials = !!(o && o.withCredentials); this.$go(); }
+    get readyState() { return this.$kz.st; }
+    $go() {
+      const s = this.$kz, h = new Headers({ accept: 'text/event-stream' }); if (s.last) h.set('last-event-id', s.last); const d = new TextDecoder2(); let left = '', data = [], type = '', from = this.url;
+      const line = (l) => {
+        if (l === '') { if (data.length && s.st !== 2) { const e = new MessageEvent(type || 'message', { data: data.join('\n'), origin: new URL(from).origin, lastEventId: s.last }); try { Object.defineProperty(e, 'lastEventId', { value: s.last }); dispatch(this, e); } catch (x) { report(x); } } data = []; type = ''; return; }
+        const i = l.indexOf(':'), k = i < 0 ? l : l.slice(0, i); let v = i < 0 ? '' : l.slice(i + 1); if (v[0] === ' ') v = v.slice(1); if (k === 'data') data.push(v); else if (k === 'event') type = v; else if (k === 'id' && !v.includes('\0')) s.last = v; else if (k === 'retry' && /^\d+$/.test(v)) s.wait = +v;
+      };
+      s.id = flow('GET', this.url, h, null, (k, a, b, c) => {
+        if (s.st === 2) return; if (k === 'head') { from = b; if (a !== 200 || !/^text\/event-stream/i.test(new Headers(heads(c)).get('content-type') || '')) { this.close(); dispatch(this, new Event('error')); return; } s.st = 1; dispatch(this, new Event('open')); }
+        else if (k === 'data') { left += d.decode(new Uint8Array(a), { stream: true }); const more = left.endsWith('\r'), l = (more ? left.slice(0, -1) : left).split(/\r\n|\n|\r/); left = l.pop() + (more ? '\r' : ''); l.forEach(line); }
+        else { s.st = 0; dispatch(this, new Event('error')); if (s.st !== 2) s.late = setTimeout(() => this.$go(), s.wait); }
+      });
+    }
+    close() { const s = this.$kz; s.st = 2; clear(s.late); stopFlow(s.id); }
+  } named(EventSource, ['CONNECTING', 'OPEN', 'CLOSED']);
+  if (!G.CloseEvent) { class CloseEvent extends Event { constructor(t, o = {}) { super(t, o); this.code = o.code || 0; this.reason = o.reason || ''; this.wasClean = !!o.wasClean; } } give({ CloseEvent }); } const { CloseEvent } = G;
+  give({ WebSocket, EventSource });
 
   // ---- video ve ses ----
   // Yalnızca MP4 içinde H.264 ve AAC-LC; en çok 1080p (saniyede 30 kareden fazlasında 720p)

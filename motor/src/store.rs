@@ -19,7 +19,7 @@ fn base() -> PathBuf {
     b.unwrap_or_else(std::env::temp_dir)
 }
 pub fn data() -> PathBuf {
-    std::env::var_os("KIZIL_DATA").map_or_else(|| base().join("Kizil-Motor"), PathBuf::from)
+    std::env::var_os("KIZIL_DATA").map_or_else(|| base().join(crate::surum::data()), PathBuf::from)
 }
 /// İndirme klasörü. Linux'ta adı dile göre değişir (Pardus'ta "İndirilenler"), ayar dosyasından okunur.
 pub fn downloads() -> PathBuf {

@@ -29,7 +29,7 @@
   class EventTarget {
     addEventListener(type, fn, o) {
       if (!fn) return;
-      const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? window, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
+      const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? G, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
       if (l.some((x) => x.fn === fn && x.capture === !!c.capture)) return;
       // Pencereye ve belgeye konan kaydırma dinleyicileri, tersi istenmedikçe kaydırmayı durduramaz
       const x = { fn, capture: !!c.capture, once: !!c.once, calm: c.passive ?? ((type === 'wheel' || type === 'touchstart' || type === 'touchmove') && (!(t instanceof Element) || top1(t))) };
@@ -39,10 +39,10 @@
       N.listen(t instanceof Node ? t.$kz : -1, String(type));
     }
     removeEventListener(type, fn, o) {
-      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? window), l = m && m.get(type);
+      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? G), l = m && m.get(type);
       if (l) { const i = l.findIndex((x) => x.fn === fn && x.capture === cap); if (i >= 0) l.splice(i, 1); }
     }
-    dispatchEvent(ev) { const t = this ?? window, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
+    dispatchEvent(ev) { const t = this ?? G, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
   }
   const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
   // Belgenin kendisini kaydıran öğe
@@ -697,7 +697,7 @@
     constructor(u, b) { const p = N.parse(str(u), b === undefined ? '' : str(b)); if (!p) throw new TypeError(`Geçersiz adres: ${u}`); this.$_v = p; }
     get searchParams() { if (!this.$_q) { this.$_q = new URLSearchParams(this.search); this.$_q.$_u = (s) => { this.$_v = N.parse(this.$_v[0].replace(/[?#].*$/, '') + (s ? '?' + s : '') + this.hash, '') || this.$_v; }; } return this.$_q; }
     get username() { return ''; } get password() { return ''; } toString() { return this.$_v[0]; } toJSON() { return this.$_v[0]; }
-    static canParse(u, b) { return !!N.parse(str(u), b === undefined ? '' : str(b)); } static parse(u, b) { try { return new URL(u, b); } catch { return null; } } static createObjectURL() { return 'blob:kizil'; } static revokeObjectURL() {}
+    static canParse(u, b) { return !!N.parse(str(u), b === undefined ? '' : str(b)); } static parse(u, b) { try { return new URL(u, b); } catch { return null; } } static createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; if (o instanceof Blob && o.size < 1 << 25) N.hold(u, o.type, o.$_b); return u; } static revokeObjectURL(u) { N.revoke(str(u)); }
   }
   const setPart = (v, k, x) => { const [, pr, , hn, po, pa, se, ha] = v, o = { protocol: pr, hostname: hn, port: po, pathname: pa, search: se, hash: ha }; x = String(x); if (k === 'href') return N.parse(x, ''); if (k === 'host') { const [a, b] = x.split(':'); o.hostname = a; o.port = b || ''; } else o[k] = x; if (o.search && o.search[0] !== '?') o.search = '?' + o.search; if (o.hash && o.hash[0] !== '#') o.hash = '#' + o.hash; if (!o.protocol.endsWith(':')) o.protocol += ':'; return N.parse(`${o.protocol}//${o.hostname}${o.port ? ':' + o.port : ''}${o.pathname[0] === '/' ? '' : '/'}${o.pathname}${o.search}${o.hash}`, ''); };
   PARTS.forEach((k, i) => def(URL.prototype, k, function () { return this.$_v[i]; }, i === 8 ? undefined : function (x) { this.$_v = setPart(this.$_v, k, x) || this.$_v; this.$_q = null; }));
@@ -748,7 +748,7 @@
   EVS.concat('loadend', 'loadstart', 'progress', 'timeout', 'abort').forEach((t) => { if (!('on' + t in XMLHttpRequest.prototype)) XMLHttpRequest.prototype['on' + t] = null; });
 
   // ---- çeşitli ----
-  class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = 0; } }
+  class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 }[n] || 0; } }
   const storage = (w) => { const l = N.seed(w), m = new Map(); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); N.keep(w, String(k), null); }, clear: () => { m.clear(); N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
   class MutationObserver { constructor(f) { this.$_f = f; this.$_t = []; } observe(n, c) { this.$_t.push([n, c || {}]); obs.add(this); } disconnect() { this.$_t = []; obs.delete(this); } takeRecords() { return []; } }
   // Görünürlük gözcüsü: kaydırınca, boyut değişince ve belge yenilenince ölçer
@@ -837,7 +837,7 @@
   if (location.hostname !== 'phet.colorado.edu') Object.assign(add, { speechSynthesis: speech, SpeechSynthesisUtterance });
   for (const k in add) Object.defineProperty(G, k, { value: add[k], writable: true, configurable: true, enumerable: false });
   def(G, 'event', () => nowEv);
-  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: false });
+  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: !!N.crew('who') });
   // Tarayıcı nesnelerinin üyeleri sayılabilir: zone.js (Angular) ve benzerleri sarmalayacakları yöntemleri `for in` ile bulur
   const PLAIN = new Set(['constructor', 'prototype', 'name', 'length']);
   for (const C of new Set(Object.values(add))) if (typeof C === 'function' && C.prototype) for (const o of [C.prototype, C]) for (const k of Object.getOwnPropertyNames(o)) {

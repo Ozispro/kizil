@@ -570,6 +570,60 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
     Some(Selector { parts, spec: spec + (el != El::None) as u32, el })
 }
 
+/// Adın hızlı karşılaştırılan özeti. `k`: `.` sınıf, `#` kimlik, `<` etiket, `[` öznitelik. Sıfır "yok" demektir
+pub fn hash(k: u8, s: &str) -> u32 {
+    let low = matches!(k, b'<' | b'[');
+    s.bytes().fold(0x811c_9dc5 ^ k as u32 * 0x0101_0101, |h, b| (h ^ if low { b.to_ascii_lowercase() } else { b } as u32).wrapping_mul(0x0100_0193)).max(1)
+}
+/// Öğenin adları: etiketi, kimliği, sınıfları; istenirse öznitelikleri
+pub fn names(d: &Dom, n: Id, attrs: bool, f: &mut dyn FnMut(u32)) {
+    let crate::dom::Data::Elem { tag, attrs: l } = &d.nodes[n].data else { return };
+    f(hash(b'<', tag));
+    for (k, v) in l {
+        match k.as_str() { "class" => v.split_ascii_whitespace().for_each(|c| f(hash(b'.', c))), "id" => f(hash(b'#', v)), _ => {} }
+        if attrs { f(hash(b'[', k)) }
+    }
+}
+/// Bir öğenin üstünde bulunabilecek adlar (Bloom süzgeci): "yok" cevabı kesindir, "var" cevabına ayrıca bakılır
+#[derive(Clone, Default)]
+pub struct Sieve([u64; 16]);
+impl Sieve {
+    pub fn add(&mut self, h: u32) { for b in [h & 1023, h >> 11 & 1023] { self.0[b as usize / 64] |= 1 << (b % 64) } }
+    pub fn has(&self, h: u32) -> bool { [h & 1023, h >> 11 & 1023].iter().all(|b| self.0[*b as usize / 64] >> (b % 64) & 1 == 1) }
+}
+
+/// Seçici aranırken düğümlere bırakılan izler: çocuklar değişince kuralların nerede yeniden aranacağını söyler
+#[derive(Default)]
+pub struct Marks(std::cell::RefCell<Vec<u8>>);
+impl Marks {
+    /// Çocukların kaçıncı olduğuna ya da kardeşine bakıldı: yalnızca kendileri, içlerindekiler de
+    pub const ROW: u8 = 1;
+    pub const ROWS: u8 = 2;
+    /// `:empty`: kendisi, içindekiler
+    pub const VOID: u8 = 4;
+    pub const VOIDS: u8 = 8;
+    /// `:has()`: içinde ne değişse kendisine, içindekilere yeniden bakılır
+    pub const HAS: u8 = 16;
+    pub const HASS: u8 = 32;
+    /// `:empty + p`: içi değişince sonraki kardeşlere ve içlerindekilere yeniden bakılır
+    pub const WIDE: u8 = 64;
+    pub fn get(&self, n: Id) -> u8 { self.0.borrow().get(n).copied().unwrap_or(0) }
+    fn put(&self, n: Id, m: u8) {
+        let mut l = self.0.borrow_mut();
+        if l.len() <= n { l.resize(n + n / 4 + 16, 0) }
+        l[n] |= m;
+    }
+}
+/// Aramanın yeri: iz bırakılacak mı ve bakılan öğe, kuralın uygulanacağı öğenin kendisi mi, üstü mü (`over`) yoksa
+/// onun ya da bir üstünün kardeşi mi (`side`)
+#[derive(Clone, Copy, Default)]
+pub struct Ctx<'a> { pub marks: Option<&'a Marks>, pub over: bool, pub side: bool }
+impl Ctx<'_> {
+    fn up(self) -> Self { Ctx { over: true, side: false, ..self } }
+    fn beside(self) -> Self { Ctx { side: true, ..self } }
+    fn put(&self, n: Option<Id>, own: u8) { if let (Some(m), Some(n)) = (self.marks, n) { m.put(n, if self.over { own << 1 } else { own }) } }
+}
+
 fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let Some(p) = d.nodes[n].parent else { return 1 };
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
@@ -602,30 +656,30 @@ fn editable(d: &Dom, n: Id) -> bool {
 }
 
 impl Compound {
-    fn matches(&self, d: &Dom, n: Id) -> bool {
-        self.slotted.is_empty() && self.part.is_empty() && self.bare(d, n)
+    fn matches(&self, d: &Dom, n: Id, c: Ctx) -> bool {
+        self.slotted.is_empty() && self.part.is_empty() && self.bare(d, n, c)
     }
     /// Gölge kökü yalnızca `:host` ile seçilir; o da ev sahibine bakar
-    fn host(&self, d: &Dom, n: Id) -> bool {
+    fn host(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         let Some(h) = d.nodes[n].parent else { return false };
         self.tag.is_none() && self.id.is_none() && self.classes.is_empty() && self.attrs.is_empty() && !self.pseudos.is_empty() && self.pseudos.iter().all(|p| match p {
-            Pseudo::Host(l) => l.is_empty() || l.iter().any(|s| s.matches(d, h)),
-            Pseudo::HostIn(l) => { let mut x = Some(h); while let Some(k) = x { if d.is_elem(k) && l.iter().any(|s| s.matches(d, k)) { return true } x = d.over(k) } false }
-            Pseudo::Is(l) => l.iter().any(|s| s.matches(d, n)),
-            Pseudo::Not(l) => !l.iter().any(|s| s.matches(d, h)),
+            Pseudo::Host(l) => l.is_empty() || l.iter().any(|s| s.fits(d, h, c.up())),
+            Pseudo::HostIn(l) => { let mut x = Some(h); while let Some(k) = x { if d.is_elem(k) && l.iter().any(|s| s.fits(d, k, c.up())) { return true } x = d.over(k) } false }
+            Pseudo::Is(l) => l.iter().any(|s| s.fits(d, n, c.up())),
+            Pseudo::Not(l) => !l.iter().any(|s| s.fits(d, h, c.up())),
             Pseudo::Always => true,
             _ => false,
         })
     }
     /// `::slotted` ve `::part` dışındaki koşullar
-    fn bare(&self, d: &Dom, n: Id) -> bool {
-        if d.tag(n) == SHADE { return self.host(d, n) }
+    fn bare(&self, d: &Dom, n: Id, c: Ctx) -> bool {
+        if d.tag(n) == SHADE { return self.host(d, n, c) }
         if self.tag.as_ref().is_some_and(|t| t != d.tag(n) && !d.tag(n).eq_ignore_ascii_case(t)) || self.id.as_ref().is_some_and(|i| d.attr(n, "id") != Some(i)) {
             return false;
         }
         if !self.classes.is_empty() {
-            let Some(c) = d.attr(n, "class") else { return false };
-            if !self.classes.iter().all(|x| c.split_ascii_whitespace().any(|y| x == y)) {
+            let Some(l) = d.attr(n, "class") else { return false };
+            if !self.classes.iter().all(|x| l.split_ascii_whitespace().any(|y| x == y)) {
                 return false;
             }
         }
@@ -644,6 +698,7 @@ impl Compound {
             }
         };
         let hit = |i: i32, a: i32, b: i32| if a == 0 { i == b } else { (i - b) % a == 0 && (i - b) / a >= 0 };
+        let index = |d: &Dom, n: Id, same: bool, last: bool| { c.put(d.nodes[n].parent, Marks::ROW); index(d, n, same, last) };
         self.attrs.iter().all(at)
             && self.pseudos.iter().all(|p| match p {
                 Pseudo::First => index(d, n, false, false) == 1,
@@ -658,7 +713,7 @@ impl Compound {
                 Pseudo::NthLastT(a, b) => hit(index(d, n, true, true), *a, *b),
                 Pseudo::Root => d.tag(n) == "html",
                 Pseudo::Link => matches!(d.tag(n), "a" | "area") && d.attr(n, "href").is_some(),
-                Pseudo::Empty => d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, crate::dom::Data::Comment(_)) || matches!(&d.nodes[*k].data, crate::dom::Data::Text(t) if t.is_empty())),
+                Pseudo::Empty => ({ if c.side { Ctx { over: false, ..c }.put(Some(n), Marks::WIDE) } else { c.put(Some(n), Marks::VOID) } true }) && d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, crate::dom::Data::Comment(_)) || matches!(&d.nodes[*k].data, crate::dom::Data::Text(t) if t.is_empty())),
                 Pseudo::Full => d.full == Some(n),
                 Pseudo::Popped => d.tops.contains(&(n, false)),
                 Pseudo::Modal => d.tops.contains(&(n, true)) || d.full == Some(n),
@@ -677,9 +732,10 @@ impl Compound {
                 }),
                 Pseudo::Never | Pseudo::Host(_) | Pseudo::HostIn(_) => false,
                 Pseudo::Always => true,
-                Pseudo::Not(l) => !l.iter().any(|s| s.matches(d, n)),
-                Pseudo::Is(l) => l.iter().any(|s| s.matches(d, n)),
+                Pseudo::Not(l) => !l.iter().any(|s| s.fits(d, n, c)),
+                Pseudo::Is(l) => l.iter().any(|s| s.fits(d, n, c)),
                 Pseudo::Has(l) => {
+                    if c.side { c.up().put(d.nodes[n].parent, Marks::HAS) } else { c.put(Some(n), Marks::HAS) }
                     let (mut found, mut left) = (false, 400);
                     let mut look = |at: Id| d.walk(at, &mut |d, x| {
                         left -= 1;
@@ -690,6 +746,8 @@ impl Compound {
                     // `:has(+ p)` ve `:has(~ p)` sonraki kardeşlere bakar
                     if l.iter().any(|s| matches!(s.parts.last(), Some((_, '+' | '~')))) {
                         if let Some(p) = d.nodes[n].parent {
+                            c.up().put(Some(p), Marks::ROW);
+                            c.up().put(Some(p), Marks::HAS);
                             d.elem_kids(p).skip_while(|k| *k != n).skip(1).for_each(look);
                         }
                     }
@@ -700,25 +758,103 @@ impl Compound {
 }
 
 impl Selector {
-    pub fn matches(&self, d: &Dom, n: Id) -> bool {
-        self.parts[0].0.matches(d, n) && self.rest(d, n, 0, None)
+    pub fn matches(&self, d: &Dom, n: Id) -> bool { self.fits(d, n, Ctx::default()) }
+    /// `matches`, izleriyle
+    pub fn fits(&self, d: &Dom, n: Id, c: Ctx) -> bool {
+        self.parts[0].0.matches(d, n, c) && self.rest(d, n, 0, None, c)
     }
+    /// Bu seçici hiçbir zaman tutmaz (`:hover`, `::selection` …)
+    pub fn never(&self) -> bool { self.parts.iter().any(|(c, _)| c.pseudos.contains(&Pseudo::Never)) }
+    /// Kuralın aranacağı ad: kimliği, ilk sınıfı, etiketi ya da ilk özniteliği; hiçbiri yoksa 0
+    pub fn key(&self) -> u32 {
+        let c = &self.parts[0].0;
+        if let Some(i) = &c.id { hash(b'#', i) } else if let Some(k) = c.classes.first() { hash(b'.', k) } else if let Some(t) = &c.tag { hash(b'<', t) } else { c.attrs.first().map_or(0, |a| hash(b'[', &a.name)) }
+    }
+    /// Öğenin üstünde bulunması gereken adlar; boş kalan yerler 0
+    pub fn needs(&self) -> [u32; 4] {
+        let (mut out, mut n) = ([0; 4], 0);
+        for i in 1..self.parts.len() {
+            // Kardeşin üstündekiler öğenin de üstündedir, kardeşin kendisi değildir
+            if matches!(self.parts[i - 1].1, '+' | '~') { continue }
+            let c = &self.parts[i].0;
+            for h in c.classes.iter().map(|k| hash(b'.', k)).chain(c.id.iter().map(|k| hash(b'#', k))).chain(c.tag.iter().map(|k| hash(b'<', k))) {
+                if n < 4 { out[n] = h; n += 1 }
+            }
+        }
+        out
+    }
+    /// Seçicide geçen her ad, değişince kime dokunduğuyla
+    pub fn uses(&self, f: &mut dyn FnMut(u32, Reach)) { self.spread(Reach::Own, f) }
+    fn spread(&self, from: Reach, f: &mut dyn FnMut(u32, Reach)) {
+        let mut r = from;
+        for (i, (c, _)) in self.parts.iter().enumerate() {
+            if i > 0 {
+                let beside = matches!(self.parts[i - 1].1, '+' | '~');
+                r = match r { Reach::Own | Reach::Down if !beside => Reach::Down, Reach::Has | Reach::All => r, _ => Reach::Beside };
+            }
+            c.spread(r, f);
+        }
+    }
+}
+
+/// Bir ad değişince kuralı yeniden aranacak öğeler: kendisi, içindekiler, sonraki kardeşler ve içindekiler,
+/// içinde bu ada bakan (`:has`) üst öğeler, bütün belge
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach { Own, Down, Beside, Has, All }
+
+impl Compound {
+    fn spread(&self, r: Reach, f: &mut dyn FnMut(u32, Reach)) {
+        // Gölge sınırını aşan seçicilerde kimin etkileneceği aranmaz
+        let r = if self.slotted.is_empty() && self.part.is_empty() { r } else { Reach::All };
+        if let Some(i) = &self.id { f(hash(b'#', i), r) }
+        for c in &self.classes { f(hash(b'.', c), r) }
+        for a in &self.attrs { f(hash(b'[', &a.name), r) }
+        for s in &self.slotted { s.spread(Reach::All, f) }
+        if !self.part.is_empty() { f(hash(b'[', "part"), Reach::Own) }
+        let mut say = |l: &[&str], r: Reach| l.iter().for_each(|a| f(hash(b'[', a), r));
+        // Durumu üst öğesinden de gelebilen sözde sınıflar içindekilere de dokunur
+        let down = if r == Reach::Own { Reach::Down } else { r };
+        for p in &self.pseudos {
+            match p {
+                Pseudo::Checked => say(&["checked", "selected"], r),
+                Pseudo::Link => say(&["href"], r),
+                Pseudo::Open => say(&["open"], r),
+                Pseudo::Required | Pseudo::Optional => say(&["required"], r),
+                Pseudo::Disabled | Pseudo::Enabled => { say(&["disabled"], r); say(&["disabled"], down) }
+                Pseudo::Editable | Pseudo::ReadOnly => { say(&["readonly", "type", "disabled"], r); say(&["disabled"], down) }
+                Pseudo::Lang(_) => { say(&["lang"], r); say(&["lang"], down) }
+                _ => {}
+            }
+        }
+        for p in &self.pseudos {
+            match p {
+                Pseudo::Not(l) | Pseudo::Is(l) => l.iter().for_each(|s| s.spread(r, f)),
+                // Ev sahibi hem kendisidir hem de gölge ağacındaki her şeyin üstündedir
+                Pseudo::Host(l) | Pseudo::HostIn(l) => l.iter().for_each(|s| { s.spread(r, f); if r == Reach::Own { s.spread(Reach::Down, f) } }),
+                Pseudo::Has(l) => l.iter().for_each(|s| s.spread(if r == Reach::Beside || s.parts.iter().any(|p| matches!(p.1, '+' | '~')) { Reach::All } else { Reach::Has }, f)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Selector {
     /// `::slotted`: `slot` yuvasına konmuş `n`
     pub fn slots(&self, d: &Dom, slot: Id, n: Id) -> bool {
-        let c = &self.parts[0].0;
-        c.slotted.iter().any(|s| s.matches(d, n)) && c.bare(d, slot) && self.rest(d, slot, 0, None)
+        let (c, x) = (&self.parts[0].0, Ctx::default());
+        c.slotted.iter().any(|s| s.matches(d, n)) && c.bare(d, slot, x) && self.rest(d, slot, 0, None, x)
     }
     /// `::part`: `host` öğesinin gölgesindeki `n`
     pub fn parts_of(&self, d: &Dom, host: Id, n: Id) -> bool {
-        let c = &self.parts[0].0;
+        let (c, z) = (&self.parts[0].0, Ctx::default());
         let l = d.attr(n, "part").unwrap_or("");
-        c.part.iter().all(|p| l.split_ascii_whitespace().any(|x| x == p)) && c.bare(d, host) && self.rest(d, host, 0, None)
+        c.part.iter().all(|p| l.split_ascii_whitespace().any(|x| x == p)) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
     }
     /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
     fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {
-        self.parts[0].0.matches(d, n) && self.rest(d, n, 0, Some(from))
+        self.parts[0].0.matches(d, n, Ctx::default()) && self.rest(d, n, 0, Some(from), Ctx::default())
     }
-    fn rest(&self, d: &Dom, n: Id, i: usize, from: Option<Id>) -> bool {
+    fn rest(&self, d: &Dom, n: Id, i: usize, from: Option<Id>, c: Ctx) -> bool {
         let prev = |n: Id| -> Option<Id> {
             let p = d.nodes[n].parent?;
             let mut last = None;
@@ -740,22 +876,19 @@ impl Selector {
             };
         };
         match self.parts[i].1 {
-            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && d.tag(n) != SHADE && next.matches(d, p) && self.rest(d, p, i + 1, from)),
-            '+' => prev(n).is_some_and(|p| next.matches(d, p) && self.rest(d, p, i + 1, from)),
+            '>' => d.nodes[n].parent.is_some_and(|p| d.is_elem(p) && d.tag(n) != SHADE && next.matches(d, p, c.up()) && self.rest(d, p, i + 1, from, c.up())),
+            '+' => {
+                c.put(d.nodes[n].parent, Marks::ROW);
+                prev(n).is_some_and(|p| next.matches(d, p, c.beside()) && self.rest(d, p, i + 1, from, c))
+            }
             '~' => {
-                let mut p = prev(n);
-                while let Some(x) = p {
-                    if next.matches(d, x) && self.rest(d, x, i + 1, from) {
-                        return true;
-                    }
-                    p = prev(x);
-                }
-                false
+                c.put(d.nodes[n].parent, Marks::ROW);
+                d.nodes[n].parent.is_some_and(|p| d.elem_kids(p).take_while(|k| *k != n).any(|x| next.matches(d, x, c.beside()) && self.rest(d, x, i + 1, from, c)))
             }
             _ => {
                 let mut p = d.nodes[n].parent.filter(|_| d.tag(n) != SHADE);
                 while let Some(x) = p.filter(|x| d.is_elem(*x)) {
-                    if next.matches(d, x) && self.rest(d, x, i + 1, from) {
+                    if next.matches(d, x, c.up()) && self.rest(d, x, i + 1, from, c.up()) {
                         return true;
                     }
                     // Seçici gölge sınırını aşmaz

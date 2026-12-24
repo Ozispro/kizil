@@ -204,6 +204,14 @@ impl Board {
             if a >= 0 && b >= 0 && a < pw && b < ph { px[(b * pw + a) as usize] = sk::ColorU8::from_rgba(c[0], c[1], c[2], c[3]).premultiply() }
         }
     }
+    /// Bütün alanı hazır görüntüyle değiştirir (WebGL): önçarpımlı RGBA, `w` görüntünün eni
+    pub fn fill(&mut self, d: &[u8], w: u32) {
+        self.dirty = true;
+        let (pw, w) = (self.pix.width() as usize * 4, w as usize * 4);
+        if w == 0 { return }
+        let n = pw.min(w);
+        for (a, b) in self.pix.data_mut().chunks_exact_mut(pw).zip(d.chunks_exact(w)) { a[..n].copy_from_slice(&b[..n]) }
+    }
     /// Ekrandaki boyutta, çizime hazır pikseller
     pub fn shot(&self, w: u32, h: u32) -> Option<Vec<[u8; 4]>> {
         let flat = |p: &Pixmap| p.pixels().iter().map(|p| if p.alpha() == 255 { [p.red(), p.green(), p.blue(), 255] } else { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();

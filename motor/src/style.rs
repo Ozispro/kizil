@@ -3,9 +3,9 @@
 //! Hangi öğe nasıl görünecek: kuralların öncelik sırası, miras ve hesaplanmış değerler.
 use crate::{
     css::*,
-    dom::{Data, Dom, Id},
+    dom::{Data, Dom, Id, Log, SHADE},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display { None, Block, Inline, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, ListItem, Table, RowGroup, Row, Cell, Caption, Contents, FlowRoot }
@@ -52,7 +52,7 @@ pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …)
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line { pub at: Option<i32>, pub span: i32, pub name: Option<String> }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     // miras alınanlar
     pub color: Rgba,
@@ -149,6 +149,8 @@ pub struct Style {
     pub scheme: u8,
     /// SVG: dolgu, çizgi, yazı hizası
     pub svg: [Option<Arc<str>>; 3],
+    /// Miras alınmayan bir özelliği üstünden açıkça istedi (`width:inherit`)
+    pub tied: bool,
 }
 
 impl Style {
@@ -163,7 +165,7 @@ impl Style {
             bg: CLEAR, back: None, mask: None, shadow: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
             shift: None, stretch: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
-            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None],
+            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
     }
     pub fn child(&self) -> Self {
@@ -173,6 +175,19 @@ impl Style {
             list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
+    }
+    /// İçindekilere `o` ile aynı şeyi mi aktarır?
+    pub fn passes(&self, o: &Style) -> bool {
+        macro_rules! same { ($($f:ident)*) => { $(self.$f == o.$f)&&* } }
+        same!(color size weight italic lh align mid white spacing upper list_inside visible ghost inert indent collapse bspace breaks link soft fill deco deco_color opacity family list glow svg ink vars)
+    }
+    /// Üstün yazısına çekilen çizgi satır içindekilere de çizilir, saydamlığı içindekilerle çarpılır. `free`: üst katmandaki öğe
+    fn drawn(&mut self, up: &Style, free: bool) {
+        if up.deco != 0 && self.float == 0 && !matches!(self.pos, Pos::Absolute | Pos::Fixed) && !matches!(self.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid) {
+            self.deco |= up.deco;
+            self.deco_color = self.deco_color.or(up.deco_color).or(Some(up.color));
+        }
+        if up.opacity < 1.0 && !free { self.opacity *= up.opacity }
     }
     pub fn line_height(&self) -> f32 {
         match self.lh {
@@ -193,11 +208,18 @@ pub struct Cascade {
     pub dark: bool,
     /// Belge betikler açıkken ayrıştırıldı: <noscript> gizlenir
     pub scripts: bool,
-    base: Arc<Set>,
-    /// Gölge kökü → kuralları
-    shades: HashMap<Id, Arc<Set>>,
+    /// Kural takımları; ilki belgenin kendisinindir
+    sets: Vec<Arc<Set>>,
+    /// Gölge kökü → takımının sırası
+    shades: HashMap<Id, u32>,
     pub env: Env,
+    /// Seçicilerin düğümlere bıraktığı izler
+    pub marks: Marks,
+    /// Son bakılan öğenin üstündekiler ve adları; belge değişince düşer
+    chain: RefCell<(u64, Vec<(Id, Sieve)>)>,
 }
+/// Kuralın yeri: takımı ve sırası
+type At = (u32, u32);
 
 fn align(v: &str) -> Option<Align> {
     let v = v.trim_start_matches("safe ").trim_start_matches("unsafe ").trim_start_matches("first ");
@@ -444,17 +466,45 @@ fn unquote(s: &str) -> String {
     out
 }
 
+/// Anahtarı zaten özet olan tablo
+#[derive(Default, Clone, Copy)]
+pub struct Plain(u64);
+impl std::hash::Hasher for Plain {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, b: &[u8]) { for x in b { self.0 = (self.0 ^ *x as u64).wrapping_mul(0x100_0000_01b3) } }
+    fn write_u32(&mut self, v: u32) { self.0 = (v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    fn write_u64(&mut self, v: u64) { self.0 = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    fn write_usize(&mut self, v: usize) { self.write_u64(v as u64) }
+}
+type By<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Plain>>;
+
+/// Bir adın geçtiği kurallar, ad değişince kime dokunduklarına göre. Listeler dokunulan kuralların anahtarlarıdır;
+/// içinde 0 varsa anahtar aranmaz, oradaki her öğeye bakılır
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Uses { pub own: bool, pub has: bool, pub all: bool, pub down: Vec<u32>, pub beside: Vec<u32> }
+impl Uses {
+    fn join(&mut self, o: &Uses) {
+        (self.own, self.has, self.all) = (self.own | o.own, self.has | o.has, self.all | o.all);
+        self.down.extend(&o.down);
+        self.beside.extend(&o.beside);
+    }
+}
+
 /// Bir belgenin ya da gölge ağacının kuralları, hızlı aranacak biçimde
 #[derive(Default)]
 pub struct Set {
-    /// (köken: 0 tarayıcı, 1 site; sıra; kural)
+    /// (köken: 0 tarayıcı, 1 site; sıra; kural). Geçerlilik sırasıyla dizilidir: sonraki öncekini yener
     rules: Vec<(u8, u32, Rule)>,
-    by_id: HashMap<String, Vec<u32>>,
-    by_class: HashMap<String, Vec<u32>>,
-    by_tag: HashMap<String, Vec<u32>>,
+    /// Her kuralın üst öğelerde aradığı adlar
+    needs: Vec<[u32; 4]>,
+    /// Kuralın anahtarı (kimlik, sınıf, etiket ya da öznitelik) → kurallar
+    by: By<u32, Vec<u32>>,
     any: Vec<u32>,
     slotted: Vec<u32>,
     part: Vec<u32>,
+    uses: By<u32, Uses>,
+    /// `:has()` kullanılıyor
+    has: bool,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
 /// Kuralların katmanları (@layer): sonra adı geçen güçlüdür, içteki katman dıştakinin kendi kurallarından zayıftır
@@ -495,57 +545,49 @@ impl Set {
         }).collect();
         let force = l.force();
         for ((origin, s, ..), (top, own)) in sheets.iter().zip(own) {
-            for r in &s.rules {
-                let i = c.rules.len() as u32;
-                let k = &r.sel.parts[0].0;
-                if !k.slotted.is_empty() {
-                    c.slotted.push(i);
-                } else if !k.part.is_empty() {
-                    c.part.push(i);
-                } else if let Some(id) = &k.id {
-                    c.by_id.entry(id.clone()).or_default().push(i);
-                } else if let Some(cl) = k.classes.first() {
-                    c.by_class.entry(cl.clone()).or_default().push(i);
-                } else if let Some(t) = &k.tag {
-                    c.by_tag.entry(t.clone()).or_default().push(i);
-                } else {
-                    c.any.push(i);
-                }
-                c.rules.push((*origin, i, Rule { layer: force[own.get(r.layer as usize).copied().unwrap_or(top)], ..r.clone() }));
+            for r in s.rules.iter().filter(|r| !r.sel.never()) {
+                c.rules.push((*origin, c.rules.len() as u32, Rule { layer: force[own.get(r.layer as usize).copied().unwrap_or(top)], ..r.clone() }));
             }
         }
+        c.rules.sort_by_key(|r| (r.0, r.2.layer, r.2.sel.spec, r.1));
+        for (i, (.., r)) in c.rules.iter().enumerate() {
+            let (i, k) = (i as u32, &r.sel.parts[0].0);
+            let key = r.sel.key();
+            c.needs.push(r.sel.needs());
+            if !k.slotted.is_empty() { c.slotted.push(i) } else if !k.part.is_empty() { c.part.push(i) } else if key == 0 { c.any.push(i) } else { c.by.entry(key).or_default().push(i) }
+            r.sel.uses(&mut |h, r| {
+                let u = c.uses.entry(h).or_default();
+                match r {
+                    Reach::Own => u.own = true,
+                    Reach::Has => u.has = true,
+                    Reach::All => u.all = true,
+                    Reach::Down => if !u.down.contains(&key) { u.down.push(key) },
+                    Reach::Beside => if !u.beside.contains(&key) { u.beside.push(key) },
+                }
+            });
+        }
+        c.has = c.uses.values().any(|u| u.has);
         c
-    }
-    fn sorted(mut m: Vec<Hit>) -> Vec<Hit> {
-        m.sort_by_key(|r| (r.0, r.2.layer, r.2.sel.spec, r.1));
-        m
     }
     /// `!important` bildirimlerde katmanların sırası terstir; katman yoksa None
     fn urgent<'a>(m: &[Hit<'a>]) -> Option<Vec<Hit<'a>>> {
         m.iter().any(|r| r.2.layer != FREE && r.2.decls.iter().any(|d| d.2)).then(|| { let mut m = m.to_vec(); m.sort_by_key(|r| (r.0, std::cmp::Reverse(r.2.layer))); m })
     }
-    fn matched(&self, d: &Dom, n: Id, ua: bool) -> Vec<Hit<'_>> {
-        let mut v: Vec<u32> = self.any.clone();
-        if let Some(l) = d.attr(n, "id").and_then(|i| self.by_id.get(i)) {
-            v.extend(l);
-        }
-        for c in d.attr(n, "class").unwrap_or("").split_ascii_whitespace() {
-            if let Some(l) = self.by_class.get(c) {
-                v.extend(l);
-            }
-        }
-        if let Some(l) = self.by_tag.get(d.tag(n)) {
-            v.extend(l);
-        }
+    /// Öğeye uyan kuralların sıraları. `ua`: yalnızca tarayıcının kuralları; `up`: üstteki adlar
+    fn matched(&self, d: &Dom, n: Id, ua: bool, up: &Sieve, marks: &Marks) -> Vec<u32> {
+        let mut v: Vec<u32> = vec![];
+        let c = Ctx { marks: Some(marks), ..Ctx::default() };
+        let mut look = |l: &[u32]| for i in l {
+            let r = &self.rules[*i as usize];
+            if (!ua || r.0 == 0) && self.needs[*i as usize].iter().all(|h| *h == 0 || up.has(*h)) && r.2.sel.fits(d, n, c) { v.push(*i) }
+        };
+        look(&self.any);
+        names(d, n, true, &mut |h| if let Some(l) = self.by.get(&h) { look(l) });
         v.sort_unstable();
         v.dedup();
-        Self::sorted(v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| (!ua || r.0 == 0) && r.2.sel.matches(d, n)).collect())
-    }
-    fn some(&self, l: &[u32], f: impl Fn(&Rule) -> bool) -> Vec<Hit<'_>> {
-        Self::sorted(l.iter().map(|i| &self.rules[*i as usize]).filter(|r| f(&r.2)).collect())
+        v
     }
 }
-
 /// Akıştan çıkan öğe blok gibi davranır
 fn blockify(s: &mut Style) {
     s.display = match s.display {
@@ -559,38 +601,83 @@ fn blockify(s: &mut Style) {
 
 impl Cascade {
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
-        Self { base, shades, env, dark: false, scripts: false }
+        let mut sets = vec![base];
+        let shades = shades.into_iter().map(|(n, s)| { let i = sets.iter().position(|x| Arc::ptr_eq(x, &s)).unwrap_or_else(|| { sets.push(s); sets.len() - 1 }); (n, i as u32) }).collect();
+        Self { sets, shades, env, dark: false, scripts: false, marks: Marks::default(), chain: Default::default() }
+    }
+    /// Biçim sayfaları yeniden dizildi. None: belgenin kuralları değişti, hiçbir biçim saklanamaz; yoksa kuralları değişen gölge kökleri.
+    /// Saklanan biçimler kurallarını takımın sırasıyla andığı için eski takımlar yerinde kalır
+    pub fn reset(&mut self, base: Arc<Set>, shades: HashMap<Id, Arc<Set>>) -> Option<Vec<Id>> {
+        let mut l = vec![];
+        if Arc::ptr_eq(&self.sets[0], &base) {
+            let mut next = HashMap::new();
+            for (n, s) in &shades {
+                let i = self.sets.iter().position(|x| Arc::ptr_eq(x, s)).unwrap_or_else(|| { self.sets.push(s.clone()); self.sets.len() - 1 }) as u32;
+                if self.shades.get(n) != Some(&i) { l.push(*n) }
+                next.insert(*n, i);
+            }
+            l.extend(self.shades.keys().filter(|n| !next.contains_key(n)));
+            self.shades = next;
+            if self.sets.len() < 64 + shades.len() * 2 { return Some(l) }
+        }
+        *self = Self { dark: self.dark, scripts: self.scripts, ..Self::new(base, shades, self.env) };
+        None
+    }
+    /// `n` öğesinin üstündeki adlar. Art arda sorulan öğeler çoğunlukla aynı yerdedir: zincirin ortak bölümü saklanır
+    fn above(&self, d: &Dom, n: Id) -> Sieve {
+        let mut c = self.chain.borrow_mut();
+        if c.0 != d.ver { *c = (d.ver, vec![]) }
+        let (mut l, mut x, mut at) = (vec![], d.nodes[n].parent, 0);
+        while let Some(p) = x {
+            if let Some(i) = c.1.iter().rposition(|q| q.0 == p) { at = i + 1; break }
+            l.push(p);
+            x = d.nodes[p].parent;
+        }
+        c.1.truncate(at);
+        for p in l.into_iter().rev() {
+            let mut s = c.1.last().map_or(Sieve::default(), |q| q.1.clone());
+            names(d, p, false, &mut |h| s.add(h));
+            c.1.push((p, s));
+        }
+        c.1.last().map_or(Sieve::default(), |q| q.1.clone())
     }
 
     /// Öğeye uyan kurallar, zayıftan güçlüye. Gölge ağacına yalnızca kendi kuralları işler; dışarıdaki kural,
     /// ev sahibinde ve `::part` öğelerinde içeridekini yener.
-    fn matched(&self, d: &Dom, n: Id) -> Vec<Hit<'_>> {
-        if d.shades.is_empty() { return self.base.matched(d, n, false) }
+    fn matched(&self, d: &Dom, n: Id) -> Vec<At> {
+        let up = self.above(d, n);
+        let of = |s: u32, n: Id, ua: bool| self.sets[s as usize].matched(d, n, ua, &up, &self.marks).into_iter().map(move |i| (s, i));
+        if d.shades.is_empty() { return of(0, n, false).collect() }
         let scope = d.scope(n);
-        let mut m = self.base.matched(d, n, scope.is_some());
-        let at = m.iter().position(|r| r.0 > 0).unwrap_or(m.len());
+        let mut m: Vec<At> = of(0, n, scope.is_some()).collect();
+        let at = m.iter().position(|r| self.hit(*r).0 > 0).unwrap_or(m.len());
         let mut own = m.split_off(at);
         if let Some(s) = d.shades.get(&n) {
-            if let Some(c) = self.shades.get(s) { m.extend(c.matched(d, *s, false)) }
+            if let Some(c) = self.shades.get(s) { m.extend(of(*c, *s, false)) }
         }
+        let some = |m: &mut Vec<At>, s: u32, l: &[u32], f: &dyn Fn(&Rule) -> bool| m.extend(l.iter().filter(|i| f(&self.sets[s as usize].rules[**i as usize].2)).map(|i| (s, *i)));
         if let Some(sl) = d.slot_of(n) {
-            if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)).filter(|c| !c.slotted.is_empty()) { m.extend(c.some(&c.slotted, |r| r.sel.slots(d, sl, n))) }
+            if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)) { some(&mut m, *c, &self.sets[*c as usize].slotted, &|r| r.sel.slots(d, sl, n)) }
         }
         m.append(&mut own);
         if let Some(s) = scope {
-            if let Some(c) = self.shades.get(&s) { m.extend(c.matched(d, n, false)) }
+            if let Some(c) = self.shades.get(&s) { m.extend(of(*c, n, false)) }
             if let Some(h) = d.nodes[s].parent.filter(|_| d.attr(n, "part").is_some()) {
-                let c = match d.scope(h) { None => Some(&self.base), Some(o) => self.shades.get(&o) };
-                if let Some(c) = c { m.extend(c.some(&c.part, |r| r.sel.parts_of(d, h, n))) }
+                let c = match d.scope(h) { None => Some(&0), Some(o) => self.shades.get(&o) };
+                if let Some(c) = c { some(&mut m, *c, &self.sets[*c as usize].part, &|r| r.sel.parts_of(d, h, n)) }
             }
         }
         m
     }
+    fn hit(&self, at: At) -> Hit<'_> { &self.sets[at.0 as usize].rules[at.1 as usize] }
+    fn hits(&self, l: &[At]) -> Vec<Hit<'_>> { l.iter().map(|a| self.hit(*a)).collect() }
+    /// Bu ad değişince kimlere bakılacak
+    fn uses(&self, h: u32, to: &mut Uses) { self.sets.iter().filter_map(|s| s.uses.get(&h)).for_each(|u| to.join(u)) }
 
     /// (öğenin stili, ::before, ::after)
     /// Sitenin bu öğeye verdiği bildirimler, geçerlilik sırasıyla (SVG parçaları ve imleç için)
     pub fn raw(&self, d: &Dom, n: Id) -> Vec<(Arc<str>, Arc<str>)> {
-        let m = self.matched(d, n);
+        let m = self.hits(&self.matched(d, n));
         let urgent = Set::urgent(&m);
         let all = |m: &[Hit], imp: bool| -> Vec<_> { m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter()).filter(|x| x.2 == imp).map(|x| (x.0.clone(), x.1.clone())).collect() };
         let mut l = all(&m, false);
@@ -598,12 +685,13 @@ impl Cascade {
         l
     }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
-        let m = self.matched(d, n);
+        self.work(d, n, parent, &self.hits(&self.matched(d, n)), &hints(d, n), &d.attr(n, "style").map(declarations).unwrap_or_default())
+    }
+    /// Uyan kurallardan öğenin ve `::before`, `::after` parçalarının biçimi
+    fn work(&self, d: &Dom, n: Id, parent: &Style, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> (Style, Option<Style>, Option<Style>) {
         let mut s = parent.child();
         s.link |= d.tag(n) == "a" && d.attr(n, "href").is_some();
-        let inline = d.attr(n, "style").map(declarations).unwrap_or_default();
-        let hints = hints(d, n);
-        self.apply(&mut s, parent, &m, El::None, &hints, &inline);
+        self.apply(&mut s, parent, m, El::None, hints, inline);
         if self.scripts && d.tag(n) == "noscript" { s.display = Display::None }
         // Üst katmandaki öğe akışta yer tutmaz
         if let Some((_, modal)) = d.tops.iter().find(|t| t.0 == n) {
@@ -614,17 +702,26 @@ impl Cascade {
         let pseudo = |el: El| {
             m.iter().any(|r| r.2.sel.el == el).then(|| {
                 let mut p = s.child();
-                self.apply(&mut p, &s, &m, el, &[], &[]);
+                self.apply(&mut p, &s, m, el, &[], &[]);
                 p
             }).filter(|p| p.content_str.is_some() && p.display != Display::None)
         };
         let (b, a) = (pseudo(El::Before), pseudo(El::After));
         (s, b, a)
     }
+    /// Öğenin bütün biçimleri; çizilecek olanlara üstün çizgisi ve saydamlığı işlenmiştir
+    fn look(&self, d: &Dom, n: Id, up: &Arc<Style>, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> Look {
+        let (own, b, a) = self.work(d, n, up, m, hints, inline);
+        let own = Arc::new(own);
+        let free = d.tops.iter().any(|t| t.0 == n);
+        let s = if up.deco != 0 || up.opacity < 1.0 && !free { let mut t = (*own).clone(); t.drawn(up, free); if t == *own { own.clone() } else { t.into() } } else { own.clone() };
+        let part = |p: Option<Style>| p.map(|mut p| { p.drawn(&s, false); Arc::new(p) });
+        Look { before: part(b), after: part(a), up: up.clone(), own, s }
+    }
 
     /// Üst katmandaki öğenin arkasındaki örtü (`::backdrop`)
     pub fn backdrop(&self, d: &Dom, n: Id, s: &Style) -> Option<Style> {
-        let m = self.matched(d, n);
+        let m = self.hits(&self.matched(d, n));
         let mut p = s.child();
         self.apply(&mut p, s, &m, El::Backdrop, &[], &[]);
         (p.display != Display::None).then_some(p)
@@ -632,7 +729,7 @@ impl Cascade {
 
     /// `::placeholder` rengi
     pub fn hint(&self, d: &Dom, n: Id, s: &Style) -> Option<Rgba> {
-        let m = self.matched(d, n);
+        let m = self.hits(&self.matched(d, n));
         m.iter().any(|r| r.2.sel.el == El::Placeholder).then(|| { let mut p = s.child(); self.apply(&mut p, s, &m, El::Placeholder, &[], &[]); let c = p.color; Rgba(c.0, c.1, c.2, (c.3 as f32 * p.opacity) as u8) })
     }
     fn apply<'a>(&self, s: &mut Style, parent: &Style, m: &[Hit<'a>], el: El, hints: &'a [Decl], inline: &'a [Decl]) {
@@ -722,6 +819,7 @@ impl Cascade {
                 return;
             }
             let from = if v == "inherit" || (v == "unset" && inh) { parent } else { &r };
+            s.tied |= v == "inherit" && !inh;
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
@@ -740,7 +838,7 @@ impl Cascade {
             if let Some(i) = at("border-", "-color") { s.bc[i] = from.bc[i] }
             if k == "all" {
                 let (d, vars) = (s.display, s.vars.clone());
-                *s = if v == "inherit" { parent.clone() } else { parent.child() };
+                *s = if v == "inherit" { Style { tied: true, ..parent.clone() } } else { parent.child() };
                 if v.starts_with("revert") { s.display = d }
                 s.vars = vars;
             }
@@ -1227,6 +1325,251 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "direction" => "ltr".into(),
         _ => return None,
     })
+}
+
+/// Bu özelliğin hesaplanmış değeri öğenin sayfadaki boyuna bağlı olabilir mi? Değilse yerleşim beklenmez
+pub fn sized(k: &str) -> bool {
+    !(["--", "font", "transition", "animation", "overflow", "text-", "list-style", "flex-d", "flex-w", "flex-g", "flex-s", "align-", "justify-"].iter().any(|p| k.starts_with(p) && k != "text-indent")
+        || matches!(k, "display" | "position" | "visibility" | "opacity" | "color" | "background-color" | "line-height" | "z-index" | "float" | "css-float" | "box-sizing" | "order" | "letter-spacing" | "white-space" | "border-collapse" | "clear" | "object-fit" | "content" | "cursor" | "pointer-events" | "direction" | "user-select" | "will-change" | "filter"))
+}
+
+/// Öğenin hesaplanmış biçimleri
+#[derive(Debug, Clone)]
+pub struct Look {
+    /// Miras alınan biçim
+    up: Arc<Style>,
+    /// Öğenin kendi biçimi (`getComputedStyle`) ve çizilecek hâli
+    pub own: Arc<Style>,
+    pub s: Arc<Style>,
+    pub before: Option<Arc<Style>>,
+    pub after: Option<Arc<Style>>,
+}
+impl Look {
+    /// Çizimi aynı biçimlerle mi yapılır?
+    pub fn same(&self, o: &Look) -> bool {
+        let eq = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
+        Arc::ptr_eq(&self.s, &o.s) && eq(&self.before, &o.before) && eq(&self.after, &o.after)
+    }
+}
+
+/// Bütün öğelerin biçimleri ve belgenin son yerleşimden bu yana kirlenen yerleri. Değişiklik, dokunduğu öğelerin
+/// biçimini düşürür; öğenin üstündekiler işaretlenir ki yerleşim yalnızca o yola insin
+#[derive(Default)]
+pub struct Looks {
+    by: Vec<Option<Box<Seen>>>,
+    /// Aynı üst biçim ve aynı kurallar aynı sonucu verir: listelerin satırları tek biçim paylaşır
+    memo: By<u64, (Box<[At]>, u8, Arc<Look>)>,
+    dirt: Vec<u8>,
+    soiled: Vec<Id>,
+    /// Belgenin en üstündeki biçim, açık ve koyu görünümde
+    roots: [Option<Arc<Style>>; 2],
+}
+struct Seen { look: Arc<Look>, hits: Box<[At]>, stale: u8 }
+/// Biçimi eskiten: satır içi biçim ya da öznitelik; kuralları da eskiten değişiklik
+const SELF: u8 = 1;
+const RULES: u8 = 2;
+/// Düğümün kutusu yeniden kurulacak; içindekilerden birine bakılacak
+const BODY: u8 = 1;
+const BELOW: u8 = 2;
+
+impl Looks {
+    pub fn root(&mut self, dark: bool) -> Arc<Style> {
+        self.roots[dark as usize].get_or_insert_with(|| { let mut s = Style::root(); if dark { s.color = Rgba(232, 232, 236, 255) } s.into() }).clone()
+    }
+    /// Belgenin tamamına yeniden bakılacak; aynı kuralların sonuçları geçerliliğini korur
+    pub fn clear(&mut self) { self.by.clear(); self.dirt.clear(); self.soiled.clear() }
+    /// Öğenin biçimleri; geçerliyse saklanandan
+    pub fn get(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>) -> Arc<Look> {
+        if self.by.len() <= n { self.by.resize_with(d.nodes.len().max(n + 1), || None) }
+        let old = self.by[n].take();
+        if let Some(mut o) = old {
+            if o.stale == 0 {
+                if !Arc::ptr_eq(&o.look.up, up) {
+                    if o.look.own.tied || !o.look.up.passes(up) { return self.make(c, d, n, up, Some(o)) }
+                    o.look = Look { up: up.clone(), ..(*o.look).clone() }.into();
+                }
+                let l = o.look.clone();
+                self.by[n] = Some(o);
+                return l;
+            }
+            return self.make(c, d, n, up, Some(o));
+        }
+        self.make(c, d, n, up, None)
+    }
+    fn make(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>, old: Option<Box<Seen>>) -> Arc<Look> {
+        let hits = match &old { Some(o) if o.stale & RULES == 0 => o.hits.clone(), _ => c.matched(d, n).into_boxed_slice() };
+        let (hints, inline) = (hints(d, n), d.attr(n, "style").map(declarations).unwrap_or_default());
+        let kind = (d.tag(n) == "a" && d.attr(n, "href").is_some()) as u8 | (d.attr(n, "inert").is_some() as u8) << 1 | ((c.scripts && d.tag(n) == "noscript") as u8) << 2;
+        let plain = hints.is_empty() && inline.is_empty() && !d.tops.iter().any(|t| t.0 == n);
+        let key = hits.iter().fold(Arc::as_ptr(up) as usize as u64 ^ kind as u64, |h, a| (h.rotate_left(5) ^ ((a.0 as u64) << 32 | a.1 as u64)).wrapping_mul(0x517c_c1b7_2722_0a95));
+        if plain {
+            if let Some((h, k, l)) = self.memo.get(&key) {
+                if *k == kind && Arc::ptr_eq(&l.up, up) && *h == hits {
+                    let l = l.clone();
+                    self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
+                    return l;
+                }
+            }
+        }
+        let mut l = c.look(d, n, up, &c.hits(&hits), &hints, &inline);
+        // Sonuç değişmediyse eski biçim kalır: ona bağlı kutular ve içindekiler de geçerlidir
+        if let Some(o) = old.map(|o| o.look) {
+            let keep = |a: &mut Arc<Style>, b: &Arc<Style>| if **a == **b { *a = b.clone() };
+            keep(&mut l.own, &o.own);
+            keep(&mut l.s, &o.s);
+            for (a, b) in [(&mut l.before, &o.before), (&mut l.after, &o.after)] { if let (Some(a), Some(b)) = (a, b) { keep(a, b) } }
+        }
+        let l = Arc::new(l);
+        if plain {
+            if self.memo.len() > 8000 { self.memo.clear() }
+            self.memo.insert(key, (hits.clone(), kind, l.clone()));
+        }
+        self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
+        l
+    }
+    /// Öğenin kutusu, içindekilerle birlikte olduğu gibi kullanılabilir mi?
+    pub fn clean(&self, n: Id) -> bool { self.dirt.get(n).is_none_or(|d| *d == 0) }
+    /// Yerleşim bitti
+    pub fn settle(&mut self) { for n in self.soiled.drain(..) { self.dirt[n] = 0 } }
+    pub fn forget(&mut self, n: Id) { if let Some(l) = self.by.get_mut(n) { *l = None } }
+    /// Öğenin saklanan biçimi geçerli mi?
+    pub fn valid(&self, n: Id) -> bool { self.by.get(n).is_some_and(|s| s.as_ref().is_some_and(|s| s.stale == 0)) }
+    /// Gölge ağacının kuralları değişti: içindekilere, ev sahibine ve yuvalara düşenlere yeniden bakılır
+    pub fn rescope(&mut self, d: &Dom, s: Id) {
+        if d.nodes.len() <= s || d.tag(s) != SHADE { return }
+        self.sweep(d, s, &[0], true);
+        let Some(h) = d.nodes[s].parent else { return };
+        self.stale(d, h, RULES);
+        for k in d.elem_kids(h).collect::<Vec<_>>() { self.stale(d, k, RULES) }
+    }
+    fn put(&mut self, n: Id, m: u8) {
+        if self.dirt.len() <= n { self.dirt.resize(n + n / 4 + 64, 0) }
+        if self.dirt[n] == 0 { self.soiled.push(n) }
+        self.dirt[n] |= m;
+    }
+    /// Düğüme ve üstündekilere bakılacak; `body`: kutusu da yeniden kurulacak
+    pub fn soil(&mut self, d: &Dom, n: Id, body: bool) {
+        if body { self.put(n, BODY) }
+        let mut x = d.over(n);
+        while let Some(p) = x {
+            if self.dirt.get(p).is_some_and(|m| m & BELOW != 0) { break }
+            self.put(p, BELOW);
+            x = d.over(p);
+        }
+    }
+    fn stale(&mut self, d: &Dom, n: Id, m: u8) {
+        if let Some(Some(s)) = self.by.get_mut(n) { if s.stale & m != m { s.stale |= m; self.soil(d, n, false) } }
+    }
+    /// Alt ağaçta (kendisi dışında) anahtarı uyan öğelerin kuralları yeniden aranır
+    fn sweep(&mut self, d: &Dom, n: Id, keys: &[u32], me: bool) {
+        let all = keys.contains(&0);
+        let mut l = vec![];
+        d.deep(n, &mut |d, x| {
+            if (me || x != n) && d.is_elem(x) {
+                let mut hit = all;
+                if !hit { names(d, x, true, &mut |h| hit |= keys.contains(&h)) }
+                if hit { l.push(x) }
+            }
+            true
+        });
+        for x in l { self.stale(d, x, RULES) }
+    }
+    /// Boşalan ya da dolan düğüme bağlı `:empty` kuralları
+    fn voids(&mut self, d: &Dom, p: Id, m: u8) {
+        if let Some(u) = d.nodes[p].parent.filter(|_| m & Marks::WIDE != 0) { self.sweep(d, u, &[0], false) }
+        if m & Marks::VOIDS != 0 { self.sweep(d, p, &[0], true) } else if m & Marks::VOID != 0 { self.stale(d, p, RULES) }
+    }
+    /// İçinde bir şey değişen düğümün üstündeki `:has()` kuralları
+    fn above(&mut self, c: &Cascade, d: &Dom, n: Id) {
+        let mut x = Some(n);
+        while let Some(p) = x {
+            let m = c.marks.get(p);
+            if m & Marks::HASS != 0 { self.sweep(d, p, &[0], true) } else if m & Marks::HAS != 0 { self.stale(d, p, RULES) }
+            x = d.nodes[p].parent;
+        }
+    }
+    /// Değişiklikleri işler. false: ayıklanamadı, belge baştan hesaplanmalı
+    pub fn absorb(&mut self, c: &Cascade, d: &Dom, log: Log) -> bool {
+        if log.all { return false }
+        let has = c.sets.iter().any(|s| s.has);
+        for &x in &log.fresh {
+            if d.nodes[x].parent.is_some_and(|p| log.fresh.contains(&p)) { continue }
+            let mut l = vec![];
+            d.deep(x, &mut |_, y| { l.push(y); true });
+            for y in l { self.forget(y); self.put(y, BODY) }
+            self.soil(d, x, true);
+        }
+        let mut hosts = vec![];
+        for &p in &log.kids {
+            self.soil(d, p, true);
+            let m = c.marks.get(p);
+            if m & Marks::ROWS != 0 { self.sweep(d, p, &[0], false) } else if m & Marks::ROW != 0 { for k in d.elem_kids(p) { self.stale(d, k, RULES) } }
+            self.voids(d, p, m);
+            if has { self.above(c, d, p) }
+            if !d.shades.is_empty() { hosts.extend(if d.shades.contains_key(&p) { Some(p) } else { d.scope(p).and_then(|s| d.nodes[s].parent) }) }
+        }
+        for &t in &log.texts {
+            let Some(p) = d.nodes[t].parent.filter(|_| !d.is_elem(t)) else { continue };
+            // Gölgeli öğenin yazısı kendisinde değil, düştüğü yuvada görünür
+            self.soil(d, t, false);
+            self.soil(d, p, true);
+            let m = c.marks.get(p);
+            self.voids(d, p, m);
+        }
+        // Aynı öğenin bütün değişiklikleri birlikte: içindekiler bir kez gezilir
+        let mut by: HashMap<Id, Uses> = HashMap::new();
+        for ((n, k), old) in &log.attrs {
+            let (n, new) = (*n, d.attr(*n, k));
+            if new == old.as_deref() || !d.is_elem(n) { continue }
+            let u = by.entry(n).or_default();
+            c.uses(hash(b'[', k), u);
+            match k.as_str() {
+                "class" => {
+                    let (a, b) = (old.as_deref().unwrap_or(""), new.unwrap_or(""));
+                    let only = |a: &str, b: &str, u: &mut Uses| a.split_ascii_whitespace().filter(|x| !b.split_ascii_whitespace().any(|y| y == *x)).for_each(|x| c.uses(hash(b'.', x), u));
+                    only(a, b, u);
+                    only(b, a, u);
+                }
+                "id" => for i in [old.as_deref(), new].into_iter().flatten() { c.uses(hash(b'#', i), u) },
+                "style" => self.stale(d, n, SELF),
+                "slot" | "name" if !d.shades.is_empty() => hosts.extend(if k == "slot" { d.nodes[n].parent } else { d.scope(n).and_then(|s| d.nodes[s].parent) }),
+                k if quiet(k) => {}
+                _ => {
+                    self.stale(d, n, SELF);
+                    self.soil(d, n, true);
+                    match (d.tag(n), k.as_str()) {
+                        // Hücreler tablonun, resim kardeşi <source> öğelerinin, satır numaraları listenin özniteliğine bakar
+                        ("table", "cellpadding" | "border") => { let mut l = vec![]; d.walk(n, &mut |d, x| { if matches!(d.tag(x), "td" | "th") { l.push(x) } true }); for x in l { self.stale(d, x, SELF) } }
+                        ("source", _) => if let Some(p) = d.nodes[n].parent { for k in d.elem_kids(p) { self.soil(d, k, true) } },
+                        ("li", _) => if let Some(p) = d.over(n) { self.soil(d, p, true) },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (n, u) in by {
+            if u.all { return false }
+            if u.own { self.stale(d, n, RULES) }
+            if !u.down.is_empty() { self.sweep(d, n, &u.down, false) }
+            if !u.beside.is_empty() { if let Some(p) = d.nodes[n].parent { for k in d.elem_kids(p).skip_while(|k| *k != n).skip(1).collect::<Vec<_>>() { self.sweep(d, k, &u.beside, true) } } }
+            if u.has { self.above(c, d, n) }
+        }
+        // Yuvalara kimin düştüğü değişmiş olabilir
+        hosts.sort_unstable();
+        hosts.dedup();
+        for h in hosts {
+            let Some(&s) = d.shades.get(&h) else { continue };
+            let mut l = vec![];
+            d.walk(s, &mut |d, x| { if d.tag(x) == "slot" { l.push(x) } true });
+            for x in l { self.soil(d, x, true) }
+            for k in d.elem_kids(h).collect::<Vec<_>>() { self.stale(d, k, RULES) }
+        }
+        true
+    }
+}
+/// Çizimi doğrudan etkilemeyen öznitelik; bir seçicide geçiyorsa ona ayrıca bakılır
+fn quiet(k: &str) -> bool {
+    k == "role" || k == "tabindex" || k == "title" || k == "kizil-kapsam" || k.starts_with("aria-") || k.starts_with("on") || k.starts_with("data-") && !matches!(k, "data-src" | "data-srcset" | "data-original" | "data-lazy-src")
 }
 
 /// Tarayıcının kendi biçimleri. `fire`: +Fire sayfasında video gerçek boyunda durur

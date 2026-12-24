@@ -23,6 +23,7 @@ mod siteler;
 mod store;
 mod style;
 mod sound;
+mod surum;
 mod svg;
 mod tel;
 mod text;
@@ -54,10 +55,19 @@ fn main() {
     if args.first().is_some_and(|a| a == "--cek") {
         return shot(&args[1..]);
     }
+    // Güncelleme, indirdiği programın bu bilgisayarda çalıştığını böyle dener
+    if args.first().is_some_and(|a| a == "--surum") {
+        return println!("{}", env!("CARGO_PKG_VERSION"));
+    }
+    if args.first().is_some_and(|a| a == "--ozel") {
+        if let Err(e) = surum::make(&args[1..]) { eprintln!("{e}"); std::process::exit(1) }
+        return;
+    }
     // Beklenmeyen hatalar kayıt dosyasına yazılır; ekrana ya da internete bir şey gitmez
     std::panic::set_hook(Box::new(|i| store::log(&i.to_string())));
+    if store::pass(args.first().map(String::as_str).unwrap_or_default()) { return }
+    update::hand_over(&args);
     let first = args.into_iter().next();
-    if store::pass(first.as_deref().unwrap_or_default()) { return }
     web::prepare();
     ui::run(first);
 }
@@ -101,6 +111,17 @@ fn shot(a: &[String]) {
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
                         eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
                         if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
+                    } else if let Some((a, b)) = c.split_once('>') {
+                        // x,y>x,y: fareyle sürükler (Scene::raw sayfalarda)
+                        let at = |v: &str| v.split_once(',').map(|(x, y)| (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())).unwrap();
+                        let (a, b) = (at(a), at(b));
+                        eprintln!("sürükle {a:?} → {b:?}");
+                        for i in 0..=11u8 {
+                            let f = (i.clamp(1, 10) - 1) as f32 / 9.0;
+                            let (kind, held) = match i { 0 => (page::Act::Down, 1), 11 => (page::Act::Up, 0), _ => (page::Act::Move, 1) };
+                            p.send(page::Cmd::Mouse(page::Mouse { kind, x: a.0 + (b.0 - a.0) * f, y: a.1 + (b.1 - a.1) * f, button: 0, held, mods: 0, by: (0.0, 0.0), finger: 0 })).unwrap();
+                            std::thread::sleep(Duration::from_millis(40));
+                        }
                     } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else if c == "^" { p.send(page::Cmd::Key(page::Key::Esc)).unwrap() } else {
                         let (x, y) = c.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())).unwrap();
                         let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);

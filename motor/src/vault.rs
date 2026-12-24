@@ -120,7 +120,7 @@ impl Vault {
 #[cfg(not(test))]
 fn safe(new: bool) -> Result<Vec<u8>, String> {
     let say = |e: keyring::Error| format!("Bilgisayarının şifre kasasına ulaşılamadı ({e})");
-    let e = keyring::Entry::new("Kizil-Motor", "sifreler").map_err(say)?;
+    let e = keyring::Entry::new(crate::surum::data(), "sifreler").map_err(say)?;
     match e.get_secret() {
         Ok(k) if k.len() == 32 => Ok(k),
         Ok(_) | Err(keyring::Error::NoEntry) if new => {

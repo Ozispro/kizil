@@ -53,6 +53,7 @@ fn put(v: V, c: &mut Context) -> JsResult<JsValue> {
         V::Num(n) => (n + 0.0).into(),
         V::Str(t) => s(&t),
         V::List(l) => { let l = l.into_iter().map(|v| put(v, c)).collect::<JsResult<Vec<_>>>()?; JsArray::from_iter(l, c).into() }
+        V::Packed(_) => JsValue::undefined(),
         V::Bytes(b) => JsArrayBuffer::from_byte_block(AlignedVec::from_iter(64, b), c)?.into(),
     })
 }

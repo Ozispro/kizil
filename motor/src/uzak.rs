@@ -56,6 +56,7 @@ const FILE: u8 = 8;
 const FACE: u8 = 9;
 const SCENE: u8 = 10;
 const LOG: u8 = 11;
+const PUSH: u8 = 12;
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn frame(kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -137,7 +138,7 @@ impl Kutu {
         let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); table.put(o); own().put(o) }));
         // Meşgul sayfa boruyu geç okur; pencere onu beklemesin
         std::thread::Builder::new().name("kutuya".into()).stack_size(128 << 10).spawn(move || while let Ok(b) = queue.recv() { if w.write_all(&b).is_err() { return } }).ok()?;
-        let mut g = Gate { ctx: ctx.clone(), tab: tab.into(), id, seat: seat.clone(), to: to.clone(), back, out, asks: Arc::default(), view: View::default(), logs: 0 };
+        let mut g = Gate { ctx: ctx.clone(), tab: tab.into(), id, seat: seat.clone(), to: to.clone(), back, out, asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 };
         let k = kid.clone();
         std::thread::Builder::new().name("kutudan".into()).stack_size(4 << 20).spawn(move || {
             let mut b = vec![];
@@ -189,6 +190,8 @@ struct Gate {
     back: Sender<Cmd>,
     out: Box<dyn Fn(Ev) + Send>,
     asks: Arc<Mutex<HashMap<u32, AbortHandle>>>,
+    /// Kutudaki sayfanın canlı bağlantıları
+    wires: Arc<Mutex<HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
     view: View,
     logs: u32,
 }
@@ -202,7 +205,12 @@ impl Gate {
             READY => drop(self.back.send(Cmd::Kutu(News::Ready(self.id, Tel::get(&mut i)?)))),
             EV => self.event(Tel::get(&mut i)?)?,
             ASK => self.ask(Tel::get(&mut i)?, Tel::get(&mut i)?, Tel::get(&mut i)?)?,
-            DROP => if let Some(h) = hold(&self.asks).remove(&u32::get(&mut i)?) { h.abort() },
+            DROP => if let Some(h) = hold(&self.asks).remove(&u32::get(&mut i)?) { h.abort(); hold(&self.wires).retain(|_, w| !w.is_closed()) },
+            PUSH => {
+                let (id, d): (u32, Vec<u8>) = Tel::get(&mut i)?;
+                if !matches!(d.first(), Some(1 | 2 | 8)) || d[0] == 8 && d.len() > 126 { return None }
+                if let Some(w) = hold(&self.wires).get(&id) { let _ = w.send(d); }
+            }
             COOKIE => { let n = u32::get(&mut i)?; let t = self.ctx.net.cookie(&self.url()?); self.tell(n, vec![t]) }
             BAKE => { let t = String::get(&mut i)?; self.ctx.net.set_cookie(&self.url()?, &t) }
             SEED => {
@@ -256,12 +264,19 @@ impl Gate {
         r.from = Some(url);
         if !script { (r.body, r.extra) = (None, None) }
         if live { let to = self.to.clone(); r.extra.get_or_insert_default().live = Some(Live(Arc::new(move |f| drop(to.send(frame(FLOW, |o| { id.put(o); f.put(o) })))))); }
-        let (net, to, asks) = (self.ctx.net.clone(), self.to.clone(), self.asks.clone());
+        if matches!(r.url.scheme(), "ws" | "wss") {
+            if !script || !live { return None }
+            let p = net::Pipe::new();
+            hold(&self.wires).insert(id, p.to.clone());
+            r.extra.get_or_insert_default().pipe = Some(p);
+        }
+        let (net, to, asks, wires) = (self.ctx.net.clone(), self.to.clone(), self.asks.clone(), self.wires.clone());
         let h = self.ctx.rt.spawn(async move {
             let (kind, mut a) = (r.kind, if script { net.fetch(r).await } else { net.get(r).await });
             if let Ok(r) = &mut a { r.head.retain(|k, _| !k.starts_with("set-cookie")) }
             if cross && a.as_ref().is_ok_and(|r| secret(kind, r)) { a = Err("Yanıt istenen türde değil.".into()) }
             hold(&asks).remove(&id);
+            hold(&wires).remove(&id);
             let _ = to.send(frame(DONE, |o| { id.put(o); a.put(o) }));
         });
         let mut l = hold(&self.asks);
@@ -344,6 +359,13 @@ impl Link {
         hold(&self.wait).insert(id, Wait::Net(tx, live));
         let _p = Pending(self, id);
         self.send(frame(ASK, |o| { id.put(o); on.put(o); r.put(o) }));
+        if let Some(mut said) = r.extra.as_ref().and_then(|e| e.pipe.as_ref()?.take()) {
+            // Sayfanın iletileri istekten sonra da gider
+            return net::either(async { rx.await.unwrap_or_else(|_| Err("Bağlantı kurulamadı.".into())) }, async {
+                while let Some(d) = said.recv().await { self.send(frame(PUSH, |o| (id, d).put(o))) }
+                std::future::pending().await
+            }).await;
+        }
         rx.await.unwrap_or_else(|_| Err("Bağlantı kurulamadı.".into()))
     }
     fn text(&self, kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<String> {
@@ -484,6 +506,27 @@ mod tests {
     /// Hangi betik motoru çalışıyor
     const WHO: &str = "try { null.x } catch (e) { document.body.append(' motor:' + (/reading 'x'/.test(e.message) ? 'V8' : 'Boa') + ' ') }";
 
+    /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
+    #[test]
+    fn workers() {
+        let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
+            "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
+            "/w/b.js" => "const kat=n=>n*2",
+            "/w/m.js" => "import{k}from'./n.js';const j=await(await fetch('b.js')).text();postMessage(k+j.length)",
+            "/w/n.js" => "export const k=30",
+            "/w/x.js" => "const x=new XMLHttpRequest;x.open('GET','b.js',false);x.send();postMessage('bekledi'+x.responseText.length)",
+            _ => "",
+        }.into()));
+        let h = "<p id=o></p><script>let n=0;const say=t=>{o.textContent+=t+' ';if(++n==8)o.textContent+='bitti'},u=t=>URL.createObjectURL(new Blob([t]));\
+            const a=new Worker('/w/a.js'),c=new MessageChannel,d={n:4,m:new Map([[1,'harita']]),b:new Blob(['dosya']),p:c.port2};d.self=d;c.port1.onmessage=e=>say(e.data);a.postMessage(d,[c.port2]);\
+            new Worker('/w/m.js',{type:'module'}).onmessage=e=>say('modül'+e.data);new Worker('/w/x.js').onmessage=e=>say(e.data);\
+            new Worker(u('throw new TypeError(\"eyvah\")')).onerror=e=>{e.preventDefault();say(e.message.replaceAll(' ','_'))};new Worker('/yok').onerror=e=>say('yok');\
+            const s=new Worker(u('postMessage(1);for(;;);'));s.onmessage=()=>{s.terminate();say('durdu')};\
+            try{a.postMessage(()=>1)}catch(e){say(e.name)}try{new Worker('https://baska.test/a.js')}catch(e){say(e.name)}</script>";
+        let (t, _) = play_in(ctx(), &format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 20);
+        for x in ["8,harita,true,dosya,undefined,/w/a.js", "modül46", "bekledi16", "TypeError:_eyvah", "yok", "durdu", "DataCloneError", "SecurityError"] { assert!(t.contains(x), "{x}: {t}") }
+    }
+
     #[test]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
@@ -582,7 +625,7 @@ mod tests {
         let far = |q: &str| Url::parse(&format!("http://127.0.0.1:{p}{q}")).unwrap();
         let gate = |seat: Option<Url>| {
             let ((to, told), (back, news), (out, seen)) = (channel(), channel(), channel());
-            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60) })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
+            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60) })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
         };
         let ev = |e: Ev| frame(EV, |o| e.put(o))[4..].to_vec();
         let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None }.put(o) })[4..].to_vec();

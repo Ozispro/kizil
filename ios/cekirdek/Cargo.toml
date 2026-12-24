@@ -30,6 +30,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
 encoding_rs = "0.8"
 flate2 = "1"
+h2 = "0.4"
+bytes = "1"
+http = "1"
+gl = { path = "../../motor/gl" }
 brotli-decompressor = "5"
 psl = "2"
 url = "2"
