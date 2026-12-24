@@ -68,6 +68,7 @@ rcgen = "0.14"
 winresource = "0.1"
 
 [patch.crates-io]
+boa_engine = { path = "yama/boa_engine" }
 boa_string = { path = "yama/boa_string" }
 boa_gc = { path = "yama/boa_gc" }
 
