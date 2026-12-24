@@ -67,9 +67,26 @@ pub enum Job {
     Pop,
     Code(String),
 }
+impl Job {
+    /// Geliştirici günlüğünde görünen adı
+    fn name(&self, me: &Rc<RefCell<Page>>) -> String {
+        let tail = |u: String| u.split(['?', '#']).next().unwrap_or("").chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+        match self {
+            Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
+            Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
+            Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
+            _ => "olay".into(),
+        }
+    }
+}
 
 thread_local! {
     static HERE: RefCell<Weak<RefCell<Page>>> = const { RefCell::new(Weak::new()) };
+    /// Geliştirici günlüğü: süren işte çağrılan yerel işlevler (kaç kez, kaç saniye)
+    static SPENT: RefCell<HashMap<&'static str, (u32, f32)>> = RefCell::default();
+    /// Geliştirici günlüğü: sayfanın bütün işleri türüne göre (kaç kez, kaç saniye)
+    static TOTAL: RefCell<HashMap<String, (u32, f32)>> = RefCell::default();
 }
 
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
@@ -369,6 +386,22 @@ impl Js {
     }
 }
 
+/// Geliştirici günlüğü: bir saniyeyi aşan iş neyle uğraştı; sayfa yüklenince bütün işler ne kadar sürdü?
+fn diary(what: &str, took: f32, fine: bool) {
+    fn top<K: std::fmt::Display>(l: impl Iterator<Item = (K, (u32, f32))>, least: f32) -> String {
+        let mut l: Vec<_> = l.filter(|x| x.1.1 >= least).collect();
+        l.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+        l.iter().take(8).map(|(k, (n, s))| format!("{k} {n} kez {s:.1} sn")).collect::<Vec<_>>().join(", ")
+    }
+    if took >= 1.0 || !fine { eprintln!("uzun iş: {took:.1} sn{} [{what}] {}", if fine { "" } else { ", durduruldu" }, SPENT.with(|m| top(m.borrow().iter().map(|(k, v)| (*k, *v)), 0.05))) }
+    TOTAL.with(|m| {
+        let mut m = m.borrow_mut();
+        let e = m.entry(what.split(' ').next().unwrap_or("").into()).or_insert((0, 0.0));
+        *e = (e.0 + 1, e.1 + took);
+        if what == "bitti" { eprintln!("bütün işler: {}", top(m.iter().map(|(k, v)| (k.as_str(), *v)), 0.05)) }
+    });
+}
+
 /// Bir işi çalıştırır. Betik motorundaki bir çökme ya da takılma sayfayı düşürmez, yalnızca betiği kapatır.
 pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
     {
@@ -379,6 +412,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
     }
     let boot = matches!(j, Job::Boot);
     if boot {
+        TOTAL.with(|m| m.borrow_mut().clear());
         HERE.with(|h| *h.borrow_mut() = Rc::downgrade(me));
         let _ = catch_unwind(AssertUnwindSafe(|| *js = None));
         let fire = crate::web::fire(&me.borrow().addr);
@@ -391,9 +425,10 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         return;
     }
     let Some(x) = js.as_mut() else { return };
-    let t = Instant::now();
+    let (t, what) = (Instant::now(), crate::noisy().then(|| j.name(me)));
+    SPENT.with(|m| m.borrow_mut().clear());
     let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));
-    if crate::noisy() && (t.elapsed().as_secs() > 0 || !matches!(r, Ok(Ok(())))) { eprintln!("uzun iş: {:.1} sn{}", t.elapsed().as_secs_f32(), if matches!(r, Ok(Ok(()))) { "" } else { ", durduruldu" }) }
+    if let Some(what) = what { diary(&what, t.elapsed().as_secs_f32(), matches!(r, Ok(Ok(())))) }
     match r {
         Ok(Ok(())) => return,
         Ok(Err(Dead)) => { let _ = catch_unwind(AssertUnwindSafe(|| *js = None)); }

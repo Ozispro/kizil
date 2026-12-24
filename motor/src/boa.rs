@@ -259,10 +259,14 @@ impl Boa {
         l.set_recursion_limit(DEEPEST);
         l.set_stack_size_limit(1_000_000);
         let o = JsObject::with_object_proto(c.intrinsics());
+        let busy = crate::noisy();
         for (name, f) in NATIVE {
             let f = NativeFunction::from_copy_closure(move |_, a, c| {
                 let mut k = Call { a, c, e: None };
-                match f(&mut k) {
+                let t = busy.then(std::time::Instant::now);
+                let r = f(&mut k);
+                if let Some(t) = t { super::SPENT.with(|m| { let mut m = m.borrow_mut(); let e = m.entry(name).or_insert((0, 0.0)); *e = (e.0 + 1, e.1 + t.elapsed().as_secs_f32()) }) }
+                match r {
                     Ok(v) => put(v, k.c),
                     Err(Halt::Range(m)) => Err(JsNativeError::range().with_message(m).into()),
                     Err(Halt::Thrown) => Err(k.e.unwrap_or_else(stop)),
