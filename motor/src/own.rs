@@ -114,7 +114,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
 <h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). KızılFire'da {cookies} çerez var. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p><p><a href=\"kizil:sifreler\">Kayıtlı şifreler</a> · <a href=\"kizil:aktar\">Başka tarayıcıdan aktar</a></p>
-<h2>Motoru seçilmiş siteler</h2>{}{}</div>",
+<h2>Motoru seçilmiş siteler</h2>{}</div>",
         web::NAME,
         opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
         chk("js", true, "JavaScript (KızılFire'da)", "Kapatırsan sayfalar daha hızlı ve güvenli açılır, ama düğmelerin bir bölümü çalışmaz"),
@@ -129,16 +129,17 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
         chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler ve indirilenler listesi kaydedilmez"),
         chk("logins", true, "Oturumları hatırla", "Kapalıyken KızılFire'da girdiğin sitelerden Kızıl kapanınca çıkılır"),
-        if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesiyle seçtiğin siteler burada görünür.</p>".to_string() } else { sites }, surum::people()))
+        if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesiyle seçtiğin siteler burada görünür.</p>".to_string() } else { sites }))
 }
 
 pub fn about() -> String {
     shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{4}<h1>{2}</h1><span class=\"tag\">{3}</span> <span class=\"tag\">{1}</span>
-<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. <b>+Fire</b>, PhET simülasyonlarının betiklerini açık kaynaklı V8 ile makine koduna çevirir; bu yüzden hızlıdırlar. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
-<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. Tek istisna V8'e bağlanan küçük parçadır; V8 yalnızca PhET ve YouTube adreslerinde çalışır.</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; KızılFire'ın çerezleri diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
-<h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi; ayrı bir korumalı alanı (sandbox) yok. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
+<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript'i açık kaynaklı V8 ve Boa çalıştırır. <b>+Fire</b>, betikleri V8 ile makine koduna çevirir; bu yüzden hızlıdır. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. İstisnalar V8'e, ekran kartına ve kapalı sürece bağlanan küçük parçalardır. {5}</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; oturumların bu bilgisayarda durur, gizli sekmelerinki diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
+<h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>
-<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME, surum::engine(), surum::name(), surum::version(), surum::logo()))
+<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME, surum::engine(), surum::name(), surum::version(), surum::logo(),
+        if crate::uzak::able() { "Betikli her site kendi kapalı sürecinde açılır: dosyalarına, ağa ve öteki programlara oradan ulaşamaz." } else { "V8 yalnızca PhET ve YouTube adreslerinde çalışır, öteki siteleri Boa yorumlar." }))
 }
 
 /// GPL-3.0 metni ve kullanılan parçaların lisansları

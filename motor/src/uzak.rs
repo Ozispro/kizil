@@ -107,8 +107,9 @@ impl Drop for Kutu {
 
 /// Bu bilgisayarda kutu kapatılamıyor: sayfalar eskisi gibi pencerenin kendi sürecinde, Boa ile açılır
 static BAD: AtomicBool = AtomicBool::new(false);
-/// Bu işletim sisteminde kutu var mı
-pub fn able() -> bool { cfg!(any(target_os = "linux", target_os = "macos", windows)) && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
+/// Bu işletim sisteminde kutu var mı. Windows'ta süreç doğar doğmaz kapanıyor, macOS'ta kaçış sınaması açık buluyor:
+/// düzelene kadar oralarda sayfalar pencerenin sürecinde, Boa ile açılır
+pub fn able() -> bool { cfg!(target_os = "linux") && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
 pub fn usable(ctx: &Ctx) -> bool { ctx.kutu && !BAD.load(Relaxed) }
 pub fn give_up(why: &str) {
     if !BAD.swap(true, Relaxed) { crate::store::log(&format!("sayfa kutusu kullanılamıyor: {why}")) }
@@ -521,8 +522,10 @@ mod tests {
     /// Hangi betik motoru çalışıyor
     const WHO: &str = "try { null.x } catch (e) { document.body.append(' motor:' + (/reading 'x'/.test(e.message) ? 'V8' : 'Boa') + ' ') }";
 
+    // Kutunun kapalı olduğu sistemlerde `able` düzelince denenir
     /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
     fn workers() {
         let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
             "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
@@ -545,6 +548,7 @@ mod tests {
     /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
     /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
     #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
     fn frames() {
         let (p, log) = serve(|q| {
             let say = "<script>const say=t=>parent.postMessage(t,'*');document.cookie='ic=1';try{localStorage.k='v'}catch{}</script>";
@@ -574,7 +578,29 @@ mod tests {
         assert!(log.lock().unwrap().iter().any(|q| q.starts_with("GET /ic ") && !q.contains("Cookie:")), "{log:?}");
     }
 
+    /// Kutu yokken (Boa) içteki sayfa yine açılır, betiği çalışır, kısıtlara uyulur. Sayfalar arası ileti orada yoktur
     #[test]
+    fn frames_plain() {
+        let (p, log) = serve(|q| {
+            let h = |x: &str| format!("Content-Type: text/html\r\n{x}");
+            match q {
+                "/ic" => (h(""), "<script>document.cookie='ic=1';fetch('/oldu')</script>".into()),
+                "/kum" => (h(""), "<script>fetch('/kumda')</script>".into()),
+                "/yasak" => (h("X-Frame-Options: DENY\r\n"), "<script>fetch('/yasakta')</script>".into()),
+                _ => (h(""), String::new()),
+            }
+        });
+        let html = format!("<body>üstteki sayfa<script>document.cookie='ana=1';setTimeout(()=>document.body.append('['+document.cookie+'] bitti'),2500)</script><iframe src=http://localhost:{p}/ic></iframe><iframe sandbox src=/kum></iframe><iframe src=http://localhost:{p}/yasak></iframe>");
+        let (t, l) = play_in(ctx_in(false), &format!("http://127.0.0.1:{p}/"), &[], &html, &[], "bitti", 20);
+        assert!(t.contains("[ana=1] bitti"), "{t} {l:?}");
+        let log = log.lock().unwrap();
+        let sent = |x: &str| log.iter().find(|q| q.starts_with(&format!("GET {x} ")));
+        assert!(sent("/ic").is_some_and(|q| !q.contains("Cookie:")) && sent("/oldu").is_some() && sent("/kum").is_some(), "{log:?}");
+        assert!(sent("/kumda").is_none() && sent("/yasakta").is_none(), "{log:?}");
+    }
+
+    #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
             "/veri" => ("Content-Type: application/json\r\nSet-Cookie: gizli=1; HttpOnly\r\nSet-Cookie: acik=2\r\n".into(), "{\"a\":\"Ğ\"}".into()),
