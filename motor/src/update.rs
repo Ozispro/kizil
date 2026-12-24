@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! Güncelleme: GitHub'daki son sürüme bakar, kullanıcı isterse dosyayı indirir, doğrular ve programın yerine koyar.
-//! Windows'ta kurulum kendiliğindendir; ötekilerde yalnızca haber verilir (.deb için yönetici izni gerekir).
+//! Güncelleme: her açılışta GitHub'daki son sürüme bakar, dosyayı indirir, doğrular ve kurar. Yeni sürüm yeniden başlatınca açılır.
+//! - Windows: yeni exe programın yerine konur.
+//! - Linux: .deb'in kurduğu dosyayı değiştirmek yönetici parolası ister. Yeni sürüm kullanıcının kendi klasörüne açılır,
+//!   sistemdeki program sonraki açılışta işi ona devreder (`hand_over`).
+//! - macOS: yalnızca haber verilir.
 use crate::net::{Kind, Net, Req};
 use serde_json::Value;
 use std::{
@@ -18,6 +21,13 @@ use url::Url;
 
 const API: &str = "https://api.github.com/repos/Ozispro/kizil/releases/latest";
 const FILES: &str = "https://github.com/Ozispro/kizil/releases/download";
+/// GitHub'ın istek sınırı (ağ başına saatte 60) dolunca bakılan yer: aynı bilgi, yayınla birlikte yüklenen dosyada
+const SPARE: &str = "https://github.com/Ozispro/kizil/releases/latest/download/guncelleme.json";
+/// Özel sürümler birbirinin dosyasını almasın diye: açılan sürümün klasör adı ve yayın dosyasının sonu
+const EDITION: &str = "kizil";
+const END: &str = if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Linux.tar.gz" };
+/// Yönetici bu dosyayı koyarsa program kendini güncellemez (okul ve iş yerleri için)
+const LOCK: &str = "/etc/kizil/guncelleme-yok";
 /// Program dosyası bundan büyük olamaz
 const MAX: u64 = 300 << 20;
 
@@ -76,8 +86,7 @@ pub fn page(ver: &str) -> String {
 fn newer(v: &Value, have: Ver) -> Result<Option<Release>, String> {
     let ver = v["tag_name"].as_str().and_then(|t| version(t.strip_prefix('v')?)).ok_or("GitHub yanıtı anlaşılamadı")?;
     if ver <= have || v["draft"] == true || v["prerelease"] == true { return Ok(None) }
-    let end = if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Pardus.deb" };
-    let name = format!("Kizil-V.{}-{end}", show(ver));
+    let name = format!("Kizil-V.{}-{END}", show(ver));
     let a = v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == name.as_str() && a["state"] == "uploaded").ok_or("yeni sürümün dosyası henüz hazır değil")?;
     let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("yeni sürümün doğrulama kodu yok")?;
     let size = a["size"].as_u64().filter(|n| (1..=MAX).contains(n)).ok_or("yeni sürümün boyutu geçersiz")?;
@@ -119,12 +128,154 @@ fn genuine(p: &Path, r: &Release) -> io::Result<bool> {
     Ok(b.len() as u64 == r.size && sum == r.sha)
 }
 
+/// Linux: kullanıcının klasörüne açılan sürümler. `surum/kizil-0.4.5/kizil`
+#[derive(Clone)]
+struct Shelf(PathBuf);
+impl Shelf {
+    fn home() -> Self {
+        Self(crate::store::data().join("surum"))
+    }
+    fn at(&self, v: Ver) -> PathBuf {
+        self.0.join(format!("{EDITION}-{}", show(v)))
+    }
+    fn all(&self) -> Vec<Ver> {
+        fs::read_dir(&self.0).into_iter().flatten().flatten().filter_map(|e| version(e.file_name().to_str()?.strip_prefix(EDITION)?.strip_prefix('-')?)).collect()
+    }
+    /// Bu bilgisayarda açılamayan sürüm bir daha denenmez
+    fn bad(&self) -> Option<Ver> {
+        version(fs::read_to_string(self.0.join("olmadi")).ok()?.trim())
+    }
+    fn reject(&self, v: Ver) {
+        let _ = fs::write(self.0.join("olmadi"), show(v));
+        let _ = fs::remove_dir_all(self.at(v));
+    }
+    /// Eskiyen sürümler silinir
+    fn clean(&self, own: Ver) {
+        for v in self.all().into_iter().filter(|v| *v < own) { let _ = fs::remove_dir_all(self.at(v)); }
+    }
+    /// Açılacak yeni sürüm. İki kez üst üste daha açılırken kapanan sürüm bırakılır, sistemdeki program çalışır.
+    fn pick(&self, own: Ver) -> Option<PathBuf> {
+        let v = self.all().into_iter().filter(|v| *v > own && Some(*v) != self.bad()).max()?;
+        let mark = self.0.join("aciliyor");
+        let tries = fs::read_to_string(&mark).ok().and_then(|t| { let (a, n) = t.split_once(' ')?; (version(a)? == v).then(|| n.trim().parse::<u32>().ok())? }).unwrap_or(0);
+        if tries >= 2 {
+            crate::store::log(&format!("güncelleme: {} açılamadı, bırakıldı", show(v)));
+            self.reject(v);
+            let _ = fs::remove_file(mark);
+            return None;
+        }
+        let _ = fs::write(mark, format!("{} {}", show(v), tries + 1));
+        Some(self.at(v).join("kizil"))
+    }
+    /// Sürüm düzgün çalıştı
+    fn fine(&self) {
+        let _ = fs::remove_file(self.0.join("aciliyor"));
+    }
+    /// Doğrulanmış arşivdeki programı yerine koyar. Önce çalışıp çalışmadığı denenir: eksik kütüphane ya da
+    /// program çalıştırmaya kapalı klasör burada anlaşılır, eldeki sürüm bozulmaz.
+    fn put(&self, tar: &Path, v: Ver) -> io::Result<bool> {
+        let mut raw = vec![];
+        io::Read::read_to_end(&mut io::Read::take(flate2::read::GzDecoder::new(fs::File::open(tar)?), 1 << 30), &mut raw)?;
+        let b = untar(&raw, "/kizil").ok_or_else(|| io::Error::other("arşivde program yok"))?;
+        let new = self.0.join("yeni");
+        let _ = fs::remove_dir_all(&new);
+        fs::create_dir_all(&new)?;
+        let exe = new.join("kizil");
+        {
+            let mut o = fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o755);
+            let mut f = o.open(&exe)?;
+            io::Write::write_all(&mut f, b)?;
+            f.sync_all()?;
+        }
+        if !runs(&exe, v) {
+            let _ = fs::remove_dir_all(&new);
+            self.reject(v);
+            return Ok(false);
+        }
+        let to = self.at(v);
+        let _ = fs::remove_dir_all(&to);
+        fs::rename(&new, &to)?;
+        Ok(true)
+    }
+}
+/// Arşivde adı `end` ile biten dosyanın içeriği (ustar)
+fn untar<'a>(t: &'a [u8], end: &str) -> Option<&'a [u8]> {
+    let text = |b: &'a [u8]| std::str::from_utf8(b.split(|c| *c == 0).next().unwrap_or(b)).ok();
+    let mut i = 0;
+    while let Some(h) = t.get(i..i + 512) {
+        if h[0] == 0 { return None }
+        let n = usize::from_str_radix(text(&h[124..136])?.trim(), 8).ok()?;
+        let body = t.get(i + 512..(i + 512).checked_add(n)?)?;
+        if matches!(h[156], b'0' | 0) && text(&h[..100])?.ends_with(end) { return Some(body) }
+        i = (i + 512).checked_add(n.div_ceil(512) * 512)?;
+    }
+    None
+}
+/// Program `--surum` ile kendi sürümünü yazıp kapanıyor mu
+fn runs(exe: &Path, v: Ver) -> bool {
+    use std::process::{Command, Stdio};
+    for _ in 0..10 {
+        match Command::new(exe).arg("--surum").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+            Ok(mut c) => {
+                for _ in 0..100 {
+                    if let Ok(Some(s)) = c.try_wait() {
+                        let mut t = String::new();
+                        let _ = c.stdout.take().map(|o| io::Read::read_to_string(&mut io::Read::take(o, 100), &mut t));
+                        return s.success() && t.trim() == show(v);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+                return false;
+            }
+            // Yeni yazılan dosya, aynı anda başka bir süreç açılıyorsa bir an meşgul görünür
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+/// Yöneticinin izni var mı
+fn allowed() -> bool {
+    !cfg!(unix) || !Path::new(LOCK).exists()
+}
+/// Linux: kullanıcının klasöründe daha yeni bir sürüm varsa bu süreç ona dönüşür. Yoksa geri döner.
+pub fn hand_over(args: &[String]) {
+    #[cfg(target_os = "linux")]
+    if let (Some(own), Some(_), true) = (version(env!("CARGO_PKG_VERSION")), exe(), allowed()) {
+        while let Some(x) = Shelf::home().pick(own) {
+            let e = std::os::unix::process::CommandExt::exec(std::process::Command::new(&x).args(args));
+            crate::store::log(&format!("güncelleme: {} açılamadı: {e}", x.display()));
+        }
+    }
+    let _ = args;
+}
+/// Pencere sorunsuz kapandı ya da bir süre çalıştı
+pub fn settled() {
+    if cfg!(target_os = "linux") { Shelf::home().fine() }
+}
+
+/// Yeni sürümün konacağı yer
+#[derive(Clone)]
+enum Place {
+    /// Program dosyasının yerine
+    Swap(PathBuf),
+    /// Kullanıcının klasörüne
+    Shelf(Shelf),
+    /// Elle kurulur
+    Hand,
+}
+
 struct Job {
     net: Arc<Net>,
     api: String,
+    spare: String,
     files: String,
-    /// Kendiliğinden değiştirilecek program dosyası; None ise yalnızca haber verilir
-    exe: Option<PathBuf>,
+    place: Place,
     /// Yerinde duran sürüm
     have: Ver,
     swapped: bool,
@@ -132,38 +283,42 @@ struct Job {
 impl Job {
     /// Yalnızca bakar, bir şey indirmez
     async fn check(&self) -> News {
-        match self.find().await { Ok(Ok((_, r, _))) => News::Offer(show(r.ver)), Ok(Err(n)) => n, Err(e) => News::Failed(e) }
+        match self.find().await { Ok(Ok((r, _))) => News::Offer(show(r.ver)), Ok(Err(n)) => n, Err(e) => News::Failed(e) }
     }
-    /// Kurulabilecek yeni sürümü bulur (program dosyası, sürüm, geçici dosya); yoksa haberi verir
-    async fn find(&self) -> Result<Result<(PathBuf, Release, PathBuf), News>, String> {
-        let url = |s: &str| Url::parse(s).map_err(|e| e.to_string());
+    async fn ask(&self, at: &str) -> Result<Value, String> {
         // Fetch türü çerez göndermez: GitHub oturumu açıksa bile istek kimliksizdir
-        let ask = Req::new(url(&self.api)?, Kind::Fetch, None);
-        let host = ask.url.host_str().map(String::from);
+        let ask = Req::new(Url::parse(at).map_err(|e| e.to_string())?, Kind::Fetch, None);
         let r = self.net.get(ask).await?;
         if r.status != 200 { return Err(format!("GitHub {} yanıtı verdi", r.status)) }
-        if r.url.scheme() != "https" || r.url.host_str().map(String::from) != host { return Err("yanıt başka adresten geldi".into()) }
-        let v: Value = serde_json::from_slice(&r.body).map_err(|_| "GitHub yanıtı anlaşılamadı")?;
+        if r.url.scheme() != "https" { return Err("yanıt güvenli bağlantıdan gelmedi".into()) }
+        serde_json::from_slice(&r.body).map_err(|_| "GitHub yanıtı anlaşılamadı".into())
+    }
+    /// Kurulabilecek yeni sürümü bulur (sürüm, geçici dosya); yoksa haberi verir
+    async fn find(&self) -> Result<Result<(Release, PathBuf), News>, String> {
+        let v = match self.ask(&self.api).await { Ok(v) => v, Err(e) => self.ask(&self.spare).await.map_err(|_| e)? };
         let Some(new) = newer(&v, self.have)? else {
             return Ok(Err(if self.swapped { News::Ready(show(self.have)) } else { News::Latest }));
         };
         let ver = show(new.ver);
-        let Some(exe) = self.exe.clone() else { return Ok(Err(News::Manual(ver))) };
-        let part = beside(&exe, ".yeni");
+        let part = match &self.place {
+            Place::Swap(x) => beside(x, ".yeni"),
+            Place::Shelf(s) if s.bad() != Some(new.ver) => { let _ = fs::create_dir_all(&s.0); s.0.join("inen") }
+            _ => return Ok(Err(News::Manual(ver))),
+        };
         // Program yönetici izni isteyen bir klasördeyse elle kurulur
         if let Err(e) = fs::File::create(&part) {
             crate::store::log(&format!("güncelleme: klasöre yazılamıyor: {e}"));
             return Ok(Err(News::Manual(ver)));
         }
         let _ = fs::remove_file(&part);
-        Ok(Ok((exe, new, part)))
+        Ok(Ok((new, part)))
     }
     async fn install(&mut self, tell: &(dyn Fn(News) + Send + Sync)) -> News {
         self.run(tell).await.unwrap_or_else(News::Failed)
     }
     async fn run(&mut self, tell: &(dyn Fn(News) + Send + Sync)) -> Result<News, String> {
         // Soru ekranda beklerken dosyalar değişmiş olabilir; bilgi yeniden alınır
-        let (exe, new, part) = match self.find().await? { Ok(x) => x, Err(n) => return Ok(n) };
+        let (new, part) = match self.find().await? { Ok(x) => x, Err(n) => return Ok(n) };
         let ver = show(new.ver);
         tell(News::Load(ver.clone(), 0));
         let from = Req::new(Url::parse(&format!("{}/v{ver}/{}", self.files, new.name)).map_err(|e| e.to_string())?, Kind::Page, None);
@@ -174,49 +329,64 @@ impl Job {
             if last.swap(p, Relaxed) != p { tell(News::Load(ver.clone(), p.min(100))) }
             n <= size
         })).await.unwrap_or_else(|_| Err("indirme çok uzun sürdü".into()));
-        let running = !self.swapped;
+        let (running, place, file) = (!self.swapped, self.place.clone(), part.clone());
         let end = match got {
             Err(e) => Err(e),
             Ok(_) => tokio::task::spawn_blocking(move || {
-                let part = beside(&exe, ".yeni");
                 let bad = |e: io::Error| format!("dosya yerine konamadı: {e}");
-                if !genuine(&part, &new).map_err(bad)? { return Err("indirilen dosya doğrulanamadı, kurulmadı".to_string()) }
-                fs::OpenOptions::new().write(true).open(&part).and_then(|f| f.sync_all()).map_err(bad)?;
-                swap(&exe, running).map_err(bad)
+                if !genuine(&file, &new).map_err(bad)? { return Err("indirilen dosya doğrulanamadı, kurulmadı".to_string()) }
+                fs::OpenOptions::new().write(true).open(&file).and_then(|f| f.sync_all()).map_err(bad)?;
+                match place {
+                    Place::Swap(x) => swap(&x, running).map(|_| true).map_err(bad),
+                    Place::Shelf(s) => { let r = s.put(&file, new.ver).map_err(bad); let _ = fs::remove_file(&file); r }
+                    Place::Hand => Ok(false),
+                }
             }).await.unwrap_or_else(|e| Err(e.to_string())),
         };
-        if let Err(e) = end {
-            let _ = fs::remove_file(&part);
-            return Err(e);
+        match end {
+            Ok(true) => {}
+            // Bu bilgisayarda çalışmıyor (eksik kütüphane gibi): elle kurulmalı
+            Ok(false) => return Ok(News::Manual(ver)),
+            Err(e) => { let _ = fs::remove_file(&part); return Err(e) }
         }
         (self.have, self.swapped) = (version(&ver).unwrap_or(self.have), true);
         Ok(News::Ready(ver))
     }
 }
 
-/// Güncellenecek program dosyası. Geliştirme derlemesi (cargo klasörü) değiştirilmez.
+/// Kendini güncelleyebilen program dosyası. Geliştirme derlemesi (cargo klasörü) değiştirilmez.
 pub fn exe() -> Option<PathBuf> {
-    std::env::current_exe().ok().filter(|p| cfg!(all(windows, target_arch = "x86_64")) && !cfg!(debug_assertions) && !p.with_file_name(".cargo-lock").exists())
+    std::env::current_exe().ok().filter(|p| cfg!(all(any(windows, target_os = "linux"), target_arch = "x86_64")) && !cfg!(debug_assertions) && !p.with_file_name(".cargo-lock").exists())
 }
 
-/// Açılıştan biraz sonra ve 6 saatte bir bakar. `f(haber, kullanıcı mı istedi)`
+/// Her açılışta ve 6 saatte bir bakar; ayar açıksa yeni sürümü sormadan kurar. `f(haber, kullanıcı mı istedi)`
 pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: impl Fn(News, bool) + Send + Sync + 'static) {
-    let exe = exe();
+    let place = match exe() { Some(x) if cfg!(windows) => Place::Swap(x), Some(_) => Place::Shelf(Shelf::home()), None => Place::Hand };
     let Some(have) = version(env!("CARGO_PKG_VERSION")) else { return };
+    rt.spawn(async {
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        settled();
+    });
     rt.spawn(async move {
-        let mut wait = Duration::from_secs(12);
-        let mut job = Job { net, api: API.into(), files: FILES.into(), exe, have, swapped: false };
+        // Önce açılan sayfa yüklensin
+        let mut wait = Duration::from_secs(3);
+        let mut job = Job { net, api: API.into(), spare: SPARE.into(), files: FILES.into(), place, have, swapped: false };
         let mut first = true;
         loop {
             let asked = timeout(wait, sw.now.notified()).await.is_ok();
             // Yeni sürüm açılıp çalıştığına göre eskisi silinebilir
-            if let Some(x) = job.exe.as_ref().filter(|_| std::mem::take(&mut first)) {
-                for end in [".eski", ".yeni"] { let _ = fs::remove_file(beside(x, end)); }
+            if std::mem::take(&mut first) {
+                match &job.place {
+                    Place::Swap(x) => for end in [".eski", ".yeni"] { let _ = fs::remove_file(beside(x, end)); },
+                    Place::Shelf(s) => s.clean(have),
+                    Place::Hand => {}
+                }
             }
             wait = Duration::from_secs(6 * 3600);
             let install = sw.install.swap(false, Relaxed);
-            if !asked && !sw.on.load(Relaxed) { continue }
-            let n = if install { job.install(&|n| f(n, true)).await } else { job.check().await };
+            let on = sw.on.load(Relaxed);
+            if !asked && !(on && allowed()) { continue }
+            let n = if !allowed() { News::Failed("bu bilgisayarın yöneticisi kapatmış".into()) } else if install || on { job.install(&|n| f(n, asked)).await } else { job.check().await };
             if let News::Failed(e) = &n {
                 wait = Duration::from_secs(3600);
                 crate::store::log(&format!("güncelleme: {e}"));
@@ -232,8 +402,6 @@ mod tests {
     use serde_json::json;
     use std::{io::{Read, Write}, process::Command};
     use tokio_rustls::rustls;
-
-    const END: &str = if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Pardus.deb" };
 
     fn hex(b: &[u8]) -> String {
         ring::digest::digest(&ring::digest::SHA256, b).as_ref().iter().map(|b| format!("{b:02x}")).collect()
@@ -303,7 +471,7 @@ mod tests {
         let exe = d.join("Kizil.exe");
         fs::write(&exe, "eski program").unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let mut j = Job { net: Net::with_roots("system", roots), api: format!("{at}/sahte"), files: at.clone(), exe: Some(exe.clone()), have: [0, 4, 1], swapped: false };
+        let mut j = Job { net: Net::with_roots("system", roots), api: format!("{at}/sahte"), spare: format!("{at}/yok"), files: at.clone(), place: Place::Swap(exe.clone()), have: [0, 4, 1], swapped: false };
         let go = |j: &mut Job, a: &str| { j.api = format!("{at}/{a}"); rt.block_on(j.install(&|_| {})) };
         assert!(matches!(go(&mut j, "sahte"), News::Failed(e) if e.contains("doğrulanamadı")));
         assert_eq!(fs::read(&exe).unwrap(), b"eski program");
@@ -320,10 +488,13 @@ mod tests {
         assert_eq!(fs::read(&exe).unwrap(), b"daha yeni");
         assert_eq!(fs::read(beside(&exe, ".eski")).unwrap(), b"eski program");
         // Yazılamayan klasör ve Linux/macOS: yalnızca haber verilir
-        for x in [Some(d.join("yok").join("Kizil.exe")), None] {
-            (j.exe, j.have) = (x, [0, 4, 1]);
+        for x in [Place::Swap(d.join("yok").join("Kizil.exe")), Place::Hand] {
+            (j.place, j.have) = (x, [0, 4, 1]);
             assert_eq!(go(&mut j, "iyi"), News::Manual("9.0.1".into()));
         }
+        // İstek sınırı dolunca yedek yere bakılır
+        j.spare = format!("{at}/iyi");
+        assert_eq!(go(&mut j, "dolu"), News::Manual("9.0.1".into()));
         // Tanınmayan sertifika: hiçbir şey indirilmez
         j.net = Net::new("system");
         assert!(matches!(go(&mut j, "iyi"), News::Failed(_)));
@@ -338,10 +509,65 @@ mod tests {
         let exe = d.join("Kizil.exe");
         fs::write(&exe, "eski").unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let mut j = Job { net: Net::new("system"), api: API.into(), files: FILES.into(), exe: Some(exe.clone()), have: [0, 0, 1], swapped: false };
+        let mut j = Job { net: Net::new("system"), api: API.into(), spare: SPARE.into(), files: FILES.into(), place: Place::Swap(exe.clone()), have: [0, 0, 1], swapped: false };
         let n = rt.block_on(j.install(&|_| {}));
         assert!(matches!(n, News::Ready(_)), "{n:?}");
         assert!(fs::metadata(&exe).unwrap().len() > 1 << 20);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// Bir dosyalık ustar arşivi, gzip'li
+    #[cfg(unix)]
+    fn archive(name: &str, body: &[u8]) -> Vec<u8> {
+        let mut t = vec![];
+        for (n, b, k) in [("Kizil V.9/", &b""[..], b'5'), ("Kizil V.9/kizil.png", &b"resim"[..], b'0'), (name, body, b'0')] {
+            let mut h = [0u8; 512];
+            h[..n.len()].copy_from_slice(n.as_bytes());
+            h[124..135].copy_from_slice(format!("{:011o}", b.len()).as_bytes());
+            h[156] = k;
+            t.extend(h);
+            t.extend(b);
+            t.resize(t.len().div_ceil(512) * 512, 0);
+        }
+        t.extend([0; 1024]);
+        let mut z = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        z.write_all(&t).unwrap();
+        z.finish().unwrap()
+    }
+    /// Linux: sürüm kullanıcının klasörüne açılır, denenir ve sonraki açılışta seçilir
+    #[cfg(unix)]
+    #[test]
+    fn shelf() {
+        let d = folder("raf");
+        let s = Shelf(d.join("surum"));
+        fs::create_dir_all(&s.0).unwrap();
+        let tar = d.join("inen");
+        let put = |v: Ver, says: &str| { fs::write(&tar, archive("Kizil V.9/kizil", format!("#!/bin/sh\necho {says}\n").as_bytes())).unwrap(); s.put(&tar, v) };
+        let own = [0, 4, 4];
+        assert_eq!(s.pick(own), None);
+        assert!(put([0, 4, 5], "0.4.5").unwrap());
+        assert!(put([0, 4, 10], "0.4.10").unwrap());
+        fs::create_dir_all(s.0.join("baska-9.9.9")).unwrap();
+        fs::create_dir_all(s.0.join("kizil-ozel-9.9.9")).unwrap();
+        assert_eq!(s.pick(own), Some(s.at([0, 4, 10]).join("kizil")), "en yenisi; başka sürümün klasörü sayılmaz");
+        s.fine();
+        assert_eq!(s.pick([0, 5, 0]), None, "sistemdeki daha yeniyse o çalışır");
+        // Çalışmayan ya da başka sürüm söyleyen program yerine konmaz, bir daha denenmez
+        assert!(!put([0, 4, 11], "0.4.9").unwrap());
+        assert_eq!(s.bad(), Some([0, 4, 11]));
+        assert!(!s.at([0, 4, 11]).exists());
+        fs::write(&tar, archive("Kizil V.9/baska", b"x")).unwrap();
+        assert!(s.put(&tar, [0, 4, 12]).is_err());
+        fs::write(&tar, b"arsiv degil").unwrap();
+        assert!(s.put(&tar, [0, 4, 12]).is_err());
+        // Açılırken iki kez kapanan sürümden vazgeçilir, bir öncekine dönülür
+        for _ in 0..2 { assert!(s.pick(own).is_some()) }
+        assert_eq!(s.pick(own), None);
+        assert_eq!(s.pick(own), Some(s.at([0, 4, 5]).join("kizil")));
+        s.clean([0, 4, 6]);
+        assert!(s.all().is_empty() && s.0.join("baska-9.9.9").exists());
+        // Bozuk arşiv çökertmez
+        assert_eq!(untar(&[b'a'; 700], "/kizil"), None);
         let _ = fs::remove_dir_all(d);
     }
 
