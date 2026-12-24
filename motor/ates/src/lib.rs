@@ -155,8 +155,11 @@ fn told(s: Scope<'_, '_, '_>, e: v8::Local<v8::Value>) -> String {
 /// Küçültülmüş betiklerde satır numarası işe yaramaz: hatanın çıktığı yerin çevresi
 fn near(s: Scope<'_, '_, '_>, e: v8::Local<v8::Value>) -> Option<String> {
     if !e.is_native_error() { return None }
-    let m = v8::Exception::create_message(s, e);
-    let l: Vec<u16> = m.get_source_line(s)?.to_rust_string_lossy(s).encode_utf16().skip(m.get_start_column().saturating_sub(100)).take(220).collect();
+    // Sayfanın kendi betiklerinden, hataya en yakın olan
+    let t = v8::Exception::get_stack_trace(s, e)?;
+    let f = (0..t.get_frame_count()).filter_map(|i| t.get_frame(s, i)).find(|f| f.get_script_name(s).is_some_and(|n| !n.to_rust_string_lossy(s).starts_with("kizil:")))?;
+    let src = f.get_script_source(s)?.to_rust_string_lossy(s);
+    let l: Vec<u16> = src.lines().nth(f.get_line_number().saturating_sub(1))?.encode_utf16().skip(f.get_column().saturating_sub(110)).take(220).collect();
     Some(String::from_utf16_lossy(&l))
 }
 /// Yakalanmayan hatayı sayfaya bildirir (window.onerror); sayfa hazır değilse yalnızca günlüğe

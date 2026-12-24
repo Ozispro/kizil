@@ -189,7 +189,7 @@ pub struct Builder<'a> {
     pub key: &'a dyn Fn(&str) -> Arc<str>,
     pub wanted: Vec<Arc<str>>,
     pub list: List,
-    /// Betikler için her öğenin yeri: (kutu, düğüm, sabit mi, tıklanabilir bölümü, yapışkan sırası, büyütülmüşse kendi ölçüsü)
+    /// Betikler için her öğenin yeri
     pub all: Option<Vec<Place>>,
     /// Kaydırılmış alanların yeri ve sıra sayısı
     pub rolls: HashMap<Id, (f32, f32, u32)>,
@@ -201,7 +201,18 @@ pub struct Builder<'a> {
     /// Akıştan çıkarılmış bir kutunun içinde
     away: bool,
 }
-pub type Place = (R, Id, bool, Option<R>, Option<usize>, Option<(f32, f32)>);
+pub struct Place {
+    pub r: R,
+    pub node: Id,
+    pub fixed: bool,
+    /// Tıklanabilir bölümü
+    pub seen: Option<R>,
+    pub stick: Option<usize>,
+    /// Büyütülmüşse kendi ölçüsü
+    pub size: Option<(f32, f32)>,
+    /// `::before` ya da `::after`: tıklanır, öğenin ölçüsüne katılmaz
+    pub extra: bool,
+}
 /// Kırpma alanı; içi kaydırılmışsa kaçıncı alan olduğu
 type Cut = (R, Rad, Option<usize>);
 
@@ -286,9 +297,9 @@ impl<'a> Builder<'a> {
         let q = self.clips.iter().fold(self.outer.map_or(r, |o| r.and(&o)), |a, c| a.and(&c.0));
         (q.w > 0.0 && q.h > 0.0).then_some(q)
     }
-    fn place(&mut self, r: R, n: Id, fixed: bool, on: bool) {
-        let s = if on { self.seen(r) } else { None };
-        if let Some(l) = &mut self.all { l.push((r, n, fixed, s, self.stick, None)) }
+    fn place(&mut self, r: R, node: Id, fixed: bool, on: bool, extra: bool) {
+        let seen = if on { self.seen(r) } else { None };
+        if let Some(l) = &mut self.all { l.push(Place { r, node, fixed, seen, stick: self.stick, size: None, extra }) }
     }
 
     /// Büyütülen öğe kendi ölçüsünde dizilir, çıkan liste sonra büyütülür. Ölçeği sıfır olan yer tutar, çizilmez
@@ -304,7 +315,7 @@ impl<'a> Builder<'a> {
         let mut l = vec![];
         self.layer(b, ox, oy, &mut l, fixed);
         (self.clips, self.outer) = (clips, outer);
-        for p in self.all.iter_mut().flatten().skip(places) { (p.0, p.3, p.5) = (g.r(p.0), p.3.filter(|_| !gone).map(|r| g.r(r)), p.5.or(Some((p.0.w, p.0.h)))) }
+        for p in self.all.iter_mut().flatten().skip(places) { (p.r, p.seen, p.size) = (g.r(p.r), p.seen.filter(|_| !gone).map(|r| g.r(r)), p.size.or(Some((p.r.w, p.r.h)))) }
         if gone {
             drop(l);
             for a in &mut self.list.areas[areas..] { if let Some(a) = Arc::get_mut(a) { a.vis = R::default() } }
@@ -375,7 +386,7 @@ impl<'a> Builder<'a> {
             self.list.anchors.entry(id.into()).or_insert(y);
         }
         let r = R::new(x, y, b.w, b.h);
-        if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost) }
+        if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost, s.content_str.is_some()) }
         if !s.visible || s.opacity <= 0.01 {
             return;
         }
@@ -648,7 +659,7 @@ impl<'a> Builder<'a> {
                         self.list.anchors.entry(id.into()).or_insert(y + fy);
                     }
                     let r = R::new(x + fx, y + fy, *w, *h);
-                    self.place(r, *node, fixed, !s.ghost);
+                    self.place(r, *node, fixed, !s.ghost, s.content_str.is_some());
                     let m = r.w.min(r.h) / 2.0;
                     let g = |i: usize| s.radius[i].px(s.size, Some(r.w), self.env).unwrap_or(0.0).clamp(0.0, m.max(0.0));
                     let rad = [if *first { g(0) } else { 0.0 }, if *last { g(1) } else { 0.0 }, if *last { g(2) } else { 0.0 }, if *first { g(3) } else { 0.0 }];

@@ -1102,16 +1102,17 @@ impl Page {
             self.rects.clear();
             self.full.clear();
             self.order.clear();
-            for (mut q, n, fixed, seen, stick, own) in all {
-                if let Some((w, h)) = own { let e = self.full.entry(n).or_insert((w, h)); *e = (e.0.max(w), e.1.max(h)) }
+            for paint::Place { r: mut q, node: n, fixed, seen, stick, size, extra } in all {
                 // Yapışkan öğe, kaydırılmış sayfada göründüğü yerdedir
                 let d = list.stuck(stick, self.y, self.vh);
                 q.y += d;
+                if let Some(mut q) = seen { q.y += d; self.order.push((q, n, fixed)) }
+                if extra && self.rects.contains_key(&n) { continue }
+                if let Some((w, h)) = size { let e = self.full.entry(n).or_insert((w, h)); *e = (e.0.max(w), e.1.max(h)) }
                 let e = self.rects.entry(n).or_insert([q.x, q.y + if fixed { self.y } else { 0.0 }, 0.0, 0.0]);
                 let (x1, y1) = ((e[0] + e[2]).max(q.x + q.w), (e[1] + e[3]).max(q.y + q.h + if fixed { self.y } else { 0.0 }));
                 (e[0], e[1]) = (e[0].min(q.x), e[1].min(q.y + if fixed { self.y } else { 0.0 }));
                 (e[2], e[3]) = (x1 - e[0], y1 - e[1]);
-                if let Some(mut q) = seen { q.y += d; self.order.push((q, n, fixed)) }
             }
         }
         self.dom = Some(dom);
@@ -1989,8 +1990,10 @@ impl Page {
         let begun = Arc::new(AtomicBool::new(false));
         let say = Arc::new(move |f| drop(tx.lock().map(|t| t.send(Cmd::Net(g, What::Flow(i, f))))));
         let live = { let (say, begun) = (say.clone(), begun.clone()); net::Live(Arc::new(move |f| { begun.store(true, Relaxed); say(f) })) };
+        let at = url.as_ref().ok().filter(|_| crate::noisy()).map(|u| format!("{}{}", u.host_str().unwrap_or(""), u.path()));
         let h = self.ctx.rt.spawn(async move {
             let r = match url { Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: Some(live) })) }).await, Err(e) => Err(e) };
+            if let Some(u) = at { eprintln!("ağ: {} {}", r.as_ref().map_or_else(|e| e.clone(), |r| r.status.to_string()), u.chars().take(120).collect::<String>()) }
             say(net::Flow::End(match r {
                 Ok(r) => { if !begun.load(Relaxed) { say(net::Flow::Head(r.status, r.url.to_string(), r.head)); if !r.body.is_empty() { say(net::Flow::Data(r.body)) } } None }
                 Err(e) => Some(e),
@@ -2646,6 +2649,19 @@ mod tests {
         let html = "<p id=o></p><svg><text id=t></text></svg><div id=d style='width:0'></div><script>const x=document.createElement('canvas').getContext('2d');x.font='14px Arial';\
             const l=[x.measureText('').width,d.getBoundingClientRect().width];if(t.getComputedTextLength)l.push(t.getComputedTextLength(),t.getBBox().width);o.textContent='A '+l.map(v=>1/v).join(' ')</script>";
         for (u, n) in [("https://phet.colorado.edu/deneme", 4), ("https://deneme.test/", 2)] { let (t, l) = play(u, &[], html, &[], "A", 10); assert!(t.matches(" Infinity").count() >= n && !t.contains('-'), "{u}: {t} {l:?}") }
+    }
+
+    /// Ölçüler büyütmeden etkilenmez, sıfırdan büyüyen öğe görünür, ::before ölçüye katılmaz; sayfa öğelere `$` adını takabilir (Polymer)
+    #[test]
+    fn scaled_elements() {
+        let html = "<style>body{margin:0}div{width:200px;height:50px;transform-origin:0 0}#b{transform:scale(0)}#c{position:relative}#c::before{content:'';position:absolute;left:0;bottom:-9px;width:300px;height:9px;background:red}</style>\
+            <div id=a style='transform:scale(.5)'></div><div id=b>Buyudu</div><div id=c></div><p id=o></p><script>const m=e=>{const r=e.getBoundingClientRect();return [r.width,r.height,e.offsetWidth,e.clientHeight].join('/')};\
+            let s=m(a)+' '+m(b)+' '+m(c);b.style.transform='scale(.5)';s+=' '+m(b);a.$={x:1};a.$s=2;const f=document.createDocumentFragment();f.$={y:3};class K extends HTMLElement{constructor(){super();this.$={z:4};this.$n=5}}customElements.define('k-k',K);\
+            const k=document.createElement('k-k');document.body.append(k);s+=' '+[a.$.x,a.$s,f.$.y,k.$.z,k.$n,a.id,k.isConnected].join();o.textContent='Olcu '+s</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Olcu", 10);
+            assert!(t.contains("Olcu 100/25/200/50 0/0/200/50 200/50/200/50 100/25/200/50 1,2,3,4,5,a,true") && t.contains("Buyudu"), "{u}: {t} {l:?}");
+        }
     }
 
     /// Sayfanın localStorage'a yazdığı, sitenin sonraki sayfasında da durur; betiklere verilen adların hepsi ayrıdır

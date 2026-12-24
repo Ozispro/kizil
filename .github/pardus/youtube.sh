@@ -9,7 +9,8 @@ engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFi
 look() { shot $1; say "$1: '$(name)', $(engine), renk $(colors $1), bellek $(mem), işlemci $(ps -eo pcpu,comm | awk '/kizil|WebKit/{s+=$1}END{print s}')%"; }
 # Hatalar bozulan kod parçası ve çağrı sırasıyla; ardından sayfanın arayıp bulamadığı yeni adlar
 errors() {
-  awk '/^(betik|modül|yakalanmayan|motor değişiyor)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<7){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' "$O/kizil.txt" | cut -c1-1500 | sort | uniq -c | sort -rn | head -${1:-14}
+  awk '/^(betik|modül|yakalanmayan|motor değişiyor|konsol: yakalanan)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<7){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' "$O/kizil.txt" | cut -c1-1500 | sort | uniq -c | sort -rn | head -${1:-14}
+  echo "ağ: $(grep -a "^ağ:" "$O/kizil.txt" | cut -c5- | sort | uniq -c | sort -rn | head -40 | tr -s " " | tr "\n" ";" | cut -c1-3500)"
   touch "$O/eski.txt"; grep -a "^konsol: eksik" "$O/kizil.txt" | cut -d' ' -f3 | sort -u | grep -avxFf "$O/eski.txt" >"$O/yeni.txt"; cat "$O/yeni.txt" >>"$O/eski.txt"; echo "bulunamayan adlar: $(tr '\n' ' ' <"$O/yeni.txt" | cut -c1-4000)"
   : >"$O/kizil.txt"
 }

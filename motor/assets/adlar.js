@@ -32,5 +32,7 @@
   for (const k in kinds) if (Object.hasOwn(G, k)) delete kinds[k]; give(kinds);
   // `Object.prototype.toString.call(x)` her nesnede sınıfının adını verir: "[object Window]"
   for (const k of Object.getOwnPropertyNames(G)) { const C = /^[A-Z]/.test(k) && Object.getOwnPropertyDescriptor(G, k).value; if (typeof C === 'function' && C.prototype && C.prototype.constructor === C && C.name === k && !Object.hasOwn(C.prototype, Symbol.toStringTag) && !Function.prototype.toString.call(C).endsWith('{ [native code] }')) Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C === Document ? 'HTMLDocument' : k, configurable: true }); }
-  // Geliştirirken: sayfanın pencerede arayıp bulamadığı adlar birer kez günlüğe yazılır
-  if (N.noisy()) { const l = new Set(); unseen = (k) => { if (!l.has(k) && l.size < 3000) { l.add(k); N.log('eksik ' + k); } }; }
+  // Geliştirirken: sayfanın pencerede arayıp bulamadığı adlar ve kendi yakalayıp incelediği hatalar birer kez günlüğe yazılır
+  if (N.noisy()) { const l = new Set(); unseen = (k) => { if (!l.has(k) && l.size < 3000) { l.add(k); N.log('eksik ' + k); } };
+    const m = new Set(); Error.prepareStackTrace = (e, c) => { const l = c.map((x) => '    at ' + x), s = [String(e), ...l].join('\n'), k = s.slice(0, 200); if (!m.has(k) && m.size < 100) { m.add(k); N.log(['yakalanan ' + String(e).slice(0, 160), '    kod: ' + N.near(e), ...l].join('\n')); } return s; };
+  }
