@@ -36,7 +36,13 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
     unsafe {
         let mut p = 0;
         if libc::task_for_pid(libc::mach_task_self(), libc::getppid(), &mut p) == 0 { l.push("izleme") }
-        if libc::shmget(libc::IPC_PRIVATE, 4096, libc::IPC_CREAT | 0o600) >= 0 { l.push("ortak bellek") }
+        // Ayrılması değil bağlanabilmesi önemlidir: başka süreçle ancak öyle konuşulur
+        let m = libc::shmget(libc::IPC_PRIVATE, 4096, libc::IPC_CREAT | 0o600);
+        if m >= 0 {
+            let at = libc::shmat(m, null_mut(), 0);
+            if at as isize != -1 { l.push("ortak bellek"); libc::shmdt(at); }
+            libc::shmctl(m, libc::IPC_RMID, null_mut());
+        }
     }
     l
 }

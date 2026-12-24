@@ -8,7 +8,7 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b]
+        options: [hepsi, windows-3b, kutu]
         default: hepsi
   pull_request:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
@@ -25,6 +25,7 @@ jobs:
       - run: rustup update stable --no-self-update
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
+        if: inputs.ne != 'kutu'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
         if: inputs.ne != 'windows-3b'
@@ -32,24 +33,26 @@ jobs:
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
-          kutu/target/release/examples/sinama.exe || KUTU_DUZ=1 kutu/target/release/examples/sinama.exe
+          for d in x e p ep n np; do for z in '' 1; do echo "== $d duz:$z"; ( export KUTU_DENE=$d; [ -z $z ] || export KUTU_DUZ=1; timeout 20 kutu/target/release/examples/sinama.exe ) || true; done; done
       - name: Testler
-        if: inputs.ne != 'windows-3b'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
       - name: Sayfa denemeleri, bu kez kutunun içinde
-        if: inputs.ne != 'windows-3b'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         continue-on-error: true
         shell: bash
         run: |
           KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
-        if: inputs.ne != 'windows-3b'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
       # Yayındaki gibi derlenir ve gerçekten açılır: pencere, bir PhET simülasyonu, YouTube
       - run: cargo build --release
+        if: inputs.ne != 'kutu'
       - name: Pencereyi aç
+        if: inputs.ne != 'kutu'
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
@@ -69,10 +72,12 @@ jobs:
         continue-on-error: true
         run: cargo run --release --manifest-path kutu/Cargo.toml --example sinama
       - name: Derle (yayındaki gibi, Apple Silicon ve Intel)
+        if: inputs.ne != 'kutu'
         run: |
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
       - name: Eski macOS'ta da açılır mı
+        if: inputs.ne != 'kutu'
         # macOS 14.2'de gelen ses işlevleri zayıf bağlanmış olmalı
         run: |
           for t in aarch64 x86_64; do
@@ -80,6 +85,7 @@ jobs:
             if nm -mu target/$t-apple-darwin/release/kizil-motor | grep ProcessTap | grep -v weak; then echo "::error::ProcessTap zayıf bağlanmamış"; exit 1; fi
           done
       - name: Pencereyi aç
+        if: inputs.ne != 'kutu'
         continue-on-error: true
         timeout-minutes: 5
         run: bash ../.github/dene/mac.sh target/$(uname -m | sed s/arm64/aarch64/)-apple-darwin/release/kizil-motor

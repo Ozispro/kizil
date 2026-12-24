@@ -18,7 +18,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
     Graphics::Gdi::{BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, GetDC, SelectObject, SRCCOPY},
-    Security::{FreeSid, GetTokenInformation, Isolation::DeriveAppContainerSidFromAppContainerName, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
+    Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
     System::{
         Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         DataExchange::{CloseClipboard, OpenClipboard},
@@ -128,6 +128,9 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let mut vars: Vec<(&str, OsString)> = env.to_vec();
     vars.extend([("SystemRoot", system.clone()), (PARENT, std::process::id().to_string().into())]);
+    // Sınama: hangi eksik yüzünden açılmadığı aranıyor
+    let probe = std::env::var("KUTU_DENE").unwrap_or_default();
+    if probe.contains('e') { vars.extend(["LOCALAPPDATA", "TEMP", "TMP"].map(|k| (k, std::env::var_os(k).unwrap_or_default()))) }
     vars.sort_by_key(|v| v.0.to_uppercase());
     let mut block = vec![];
     for (k, v) in &vars { let mut l = OsString::from(k); l.push("="); l.push(v); block.extend(wide(l)) }
@@ -148,7 +151,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         impl Drop for Sid { fn drop(&mut self) { unsafe { FreeSid(self.0); } } }
         let mut sid = Sid(null_mut());
         let name = wide(format!("Kizil.Kutu.{}.{}", std::process::id(), LAST.fetch_add(1, Relaxed)));
-        let r = DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid.0);
+        let r = if probe.contains('p') { DeleteAppContainerProfile(name.as_ptr()); CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid.0) } else { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid.0) };
         if r < 0 { return Err(io::Error::from_raw_os_error(r)) }
         let caps = SECURITY_CAPABILITIES { AppContainerSid: sid.0, Capabilities: null_mut(), CapabilityCount: 0, Reserved: 0 };
         let mut t = Traits::new(5)?;
@@ -166,7 +169,8 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         si.lpAttributeList = t.list();
         let mut pi: PROCESS_INFORMATION = zeroed();
         let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
-        ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block.as_ptr().cast(), wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
+        let block = if probe.contains('n') { null() } else { block.as_ptr().cast() };
+        ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block, wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
         drop(OwnedHandle::from_raw_handle(pi.hThread));
         Ok((Kid { process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job }, in_w.into(), out_r.into()))
     }
