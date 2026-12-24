@@ -22,6 +22,15 @@ use std::future::Future;
 /// Bir sayfanın ömrü boyunca çalıştırabileceği komut sayısı
 const FUEL: usize = 4_000_000_000;
 
+/// İç içe en çok çağrı. Paketlenmiş büyük sitelerde modüller birbirini yüzlerce kat içeriden ister. İşçinin yığını
+/// (`STACK`) bunun birkaç katını kaldırır: yerleşik bir işlevden geçen her kat birkaç KB tutar ve iki sayılır
+const DEEPEST: usize = 10_000;
+
+/// Betikleri bütünüyle kapatan hata mı? Fazla derin çağrı ve Boa'nın kendi hatası yalnızca o betiği bitirir, sayfanın
+/// öbür betikleri sürer. Süre, döngü ve komut sınırı ise hepsini durdurur
+fn fatal(e: &JsError) -> bool {
+    matches!(e.as_engine(), Some(EngineError::NoInstructionsRemain | EngineError::RuntimeLimit(RuntimeLimitError::LoopIteration)))
+}
 /// Sayfa kodunun yakalayamayacağı durdurma hatası
 fn stop() -> JsError {
     JsError::from(EngineError::RuntimeLimit(RuntimeLimitError::LoopIteration))
@@ -82,7 +91,7 @@ impl Args for Call<'_> {
         let mut r = Script::parse(source(&new), None, self.c);
         if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, self.c) }
         if let Err(e) = r.and_then(|x| x.evaluate(self.c)) {
-            if e.as_engine().is_some() { return Err(Halt::Stop) }
+            if fatal(&e) { return Err(Halt::Stop) }
             super::page(|p| p.complain(&e.to_string()))?;
         }
         Ok(())
@@ -131,7 +140,7 @@ impl JobExecutor for Queue {
                 _ => Ok(()),
             };
             if let Err(e) = r {
-                if e.as_engine().is_some() { return Err(e) }
+                if fatal(&e) { return Err(e) }
             }
         }
         Ok(())
@@ -238,8 +247,8 @@ impl Boa {
         let mut c = Context::builder().module_loader(mods.clone()).job_executor(Rc::new(Queue::default())).host_hooks(Rc::new(Hooks)).instructions_remaining(FUEL).build().map_err(|e| e.to_string())?;
         let l = c.runtime_limits_mut();
         l.set_loop_iteration_limit(40_000_000);
-        l.set_recursion_limit(1200);
-        l.set_stack_size_limit(200_000);
+        l.set_recursion_limit(DEEPEST);
+        l.set_stack_size_limit(1_000_000);
         let o = JsObject::with_object_proto(c.intrinsics());
         for (name, f) in NATIVE {
             let f = NativeFunction::from_copy_closure(move |_, a, c| {
@@ -262,7 +271,7 @@ impl Boa {
     fn end<T>(&mut self, r: JsResult<T>) -> Done<Option<T>> {
         let r = match r {
             Ok(v) => Some(v),
-            Err(e) if e.as_engine().is_some() => return Err(Dead),
+            Err(e) if fatal(&e) => return Err(Dead),
             Err(e) => { let _ = page(|p| p.complain(&e.to_string())); None }
         };
         self.c.run_jobs().map_err(|_| Dead)?;
@@ -351,7 +360,7 @@ impl Dil for Boa {
             if let Some(p) = self.end(r)? { self.call(&[s("await"), p.into()])?; }
             return Ok(());
         };
-        let [a, b] = match r { Ok(p) => [JsValue::from(p), m.namespace(&mut self.c).into()], Err(e) if e.as_engine().is_some() => return Err(Dead), Err(e) => [JsValue::undefined(), e.into_opaque(&mut self.c).map_err(|_| Dead)?] };
+        let [a, b] = match r { Ok(p) => [JsValue::from(p), m.namespace(&mut self.c).into()], Err(e) if fatal(&e) => return Err(Dead), Err(e) => [JsValue::undefined(), e.into_opaque(&mut self.c).map_err(|_| Dead)?] };
         self.call(&[s("brought"), JsValue::from(i), a, b]).map(drop)
     }
 }

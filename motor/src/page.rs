@@ -2811,6 +2811,18 @@ mod tests {
         }
     }
 
+    /// Paketlenmiş sitelerde modüller birbirini çok derinden ister; bir betiğin taşması ötekileri durdurmaz
+    #[test]
+    fn deep_calls() {
+        let html = "<p id=o></p><script>const L=[],m={},c={};for(let i=0;i<2500;i++)m[i]=(m,e,q)=>{e.v=i<2499?q(i+1).v+1:1};function q(i){if(c[i])return c[i].exports;const x=c[i]={exports:{}};m[i].call(x.exports,x,x.exports,q);return x.exports}L.push(q(0).v)</script>\
+            <script>(function f(){f()})()</script><script>(function g(){[1].map(g)})()</script><script>const y={get a(){return this.a}};y.a</script><script>document.onclick=()=>document.body.click();document.body.click()</script>\
+            <script>Promise.resolve().then(function h(){h()});setTimeout(()=>{o.textContent='Derin '+L.join()+' sürüyor'},50)</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "sürüyor", 10);
+            assert!(t.contains("Derin 2500 sürüyor"), "{u}: {t} {l:?}");
+        }
+    }
+
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
     #[test]
     fn custom_elements() {
