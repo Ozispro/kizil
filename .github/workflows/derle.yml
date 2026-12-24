@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ozispro
 name: Kizil derle ve yayınla
+# Bu depo gizlidir. Derlenen dosyalar herkese açık depoya (YAYIN) konur, kaynak kod konmaz.
+# Yalnızca elle başlar: main'e gönderim artık yayın yapmaz ve dakika harcamaz.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      uzerine_yaz:
+        description: Bu sürüm yayındaysa dosyalarının üstüne yaz
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  YAYIN: Ozispro/kizil
 concurrency:
   group: yayin
   cancel-in-progress: false
@@ -14,24 +21,14 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        klasor: [masaustu, motor]
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
       - run: cargo test --release
-        working-directory: ${{ matrix.klasor }}
+        working-directory: motor
       - run: cargo build --release
-        working-directory: ${{ matrix.klasor }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-${{ matrix.klasor }}
-          path: ${{ matrix.klasor }}/target/release/kizil*.exe
-          if-no-files-found: error
+        working-directory: motor
       - name: Dağıtım dosyalarını hazırla
-        if: matrix.klasor == 'motor'
         shell: bash
         run: |
           set -euo pipefail
@@ -41,30 +38,23 @@ jobs:
           cp motor/target/release/kizil-motor.exe "Kizil V.$V/Kizil V.$V.exe"
           cp LICENSE "Kizil V.$V/LICENSE.txt"
           cp motor/UCUNCU-TARAF-LISANSLARI.txt "Kizil V.$V/"
-          printf 'Kizil V.%s\r\nCopyright (C) 2026 Ozispro\r\nLisans: GPL-3.0 (LICENSE.txt)\r\nKaynak kod: https://github.com/Ozispro/kizil (etiket: v%s)\r\n\r\nTek dosyadir, exe dosyasina cift tikla.\r\n' "$V" "$V" > "Kizil V.$V/OKU.txt"
+          printf 'Kizil V.%s\r\nCopyright (C) 2026 Ozispro\r\nLisans: LICENSE.txt\r\nSurumler: https://github.com/%s/releases\r\n\r\nTek dosyadir, exe dosyasina cift tikla.\r\n' "$V" "$YAYIN" > "Kizil V.$V/OKU.txt"
           7z a -tzip -mx=9 "cikti/Kizil-V.$V-Windows.zip" "./Kizil V.$V" >/dev/null
-          git archive --format=zip --prefix="Kizil V.$V kaynak/" -o "cikti/Kizil-V.$V-Kaynak.zip" HEAD:motor
           (cd cikti && sha256sum *)
       - uses: actions/upload-artifact@v4
-        if: matrix.klasor == 'motor'
         with:
           name: yayin-windows
           path: cikti/*
           if-no-files-found: error
+          retention-days: 1
 
   mac:
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { klasor: masaustu, program: kizil }
-          - { klasor: motor, program: kizil-motor }
     defaults:
       run:
-        working-directory: ${{ matrix.klasor }}
+        working-directory: motor
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -74,7 +64,7 @@ jobs:
           cargo build --release --target x86_64-apple-darwin
       - name: Uygulama paketini hazırla
         env:
-          P: ${{ matrix.program }}
+          P: kizil-motor
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           APP="Kizil V.$V.app"
@@ -95,9 +85,10 @@ jobs:
           ditto -c -k --keepParent "$APP" "Kizil-V.$V-Mac.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: yayin-mac-${{ matrix.klasor }}
-          path: ${{ matrix.klasor }}/Kizil-V.*-Mac.zip
+          name: yayin-mac
+          path: motor/Kizil-V.*-Mac.zip
           if-no-files-found: error
+          retention-days: 1
 
   linux:
     # En eski desteklenen sistem: Pardus 23 (Debian 12). Burada derlenen paket yenilerinde de çalışır
@@ -127,6 +118,7 @@ jobs:
           name: yayin-linux
           path: motor/cikti/*
           if-no-files-found: error
+          retention-days: 1
 
   ios:
     runs-on: macos-15
@@ -151,68 +143,41 @@ jobs:
           name: yayin-ios
           path: ios/Kizil-V.*-iOS.ipa
           if-no-files-found: error
+          retention-days: 1
 
   yayinla:
-    # Bir platform derlenemese de ötekiler yayınlansın
-    if: ${{ !cancelled() }}
+    # Mac ve iOS beklenmez. Windows ya da Linux derlenemezse yayın yapılmaz
     needs: [windows, linux]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.KIZIL_YAYIN }}
+      GH_REPO: Ozispro/kizil
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/checkout@v4
-        with:
-          ref: dosyalar
-          path: hazir
       - uses: actions/download-artifact@v4
         with:
           pattern: yayin-{windows,linux}
           merge-multiple: true
           path: hazir
-      - name: Sürümleri yayınla
-        run: |
-          set -euo pipefail
-          SON=$(grep -m1 -oE '^## Kizil V\.[0-9.]+' CHANGELOG.md | sed 's/.*V\.//')
-          for V in $(grep -oE '^## Kizil V\.[0-9.]+' CHANGELOG.md | sed 's/.*V\.//' | tac); do
-            awk -v b="## Kizil V.$V" '$0==b{y=1;next} /^## /{y=0} y' CHANGELOG.md > not.md
-            C=$(git log --format=%H --fixed-strings --grep="Kizil V.$V" | tail -1)
-            L=false; if [ "$V" = "$SON" ]; then L=true; fi
-            if gh release view "v$V" >/dev/null 2>&1; then
-              gh release edit "v$V" --notes-file not.md --latest=$L
-            else
-              gh release create "v$V" --title "Kizil V.$V" --notes-file not.md --target "${C:-$GITHUB_SHA}" --latest=$L
-            fi
-            F=$(ls hazir/Kizil-V.$V-* 2>/dev/null || true)
-            if [ -n "$F" ]; then gh release upload "v$V" $F --clobber; fi
-          done
-          gh release list
+      - name: Sürümü yayınla
+        env:
+          YAZ: ${{ inputs.uzerine_yaz }}
+        run: bash .github/yayin/yayinla.sh
 
   apple:
-    # Mac makinesi bazen uzun süre bulunmuyor: Windows ve Linux onu beklemez, bu dosyalar sonradan eklenir
+    # Mac makinesi bazen uzun süre bulunmuyor: bu dosyalar sonradan eklenir
     if: ${{ !cancelled() && needs.yayinla.result == 'success' }}
     needs: [mac, ios, yayinla]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.KIZIL_YAYIN }}
+      GH_REPO: Ozispro/kizil
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: yayin-{mac-*,ios}
+          pattern: yayin-{mac,ios}
           merge-multiple: true
           path: hazir
-      - name: Mac ve iOS dosyalarını sürümlere ekle
-        run: |
-          set -euo pipefail
-          for F in $(ls hazir/Kizil-V.* 2>/dev/null || true); do
-            V=$(basename "$F" | sed -E 's/^Kizil-V\.([0-9.]+)-.*/\1/')
-            if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" "$F" --clobber; fi
-          done
+      - name: Mac ve iOS dosyalarını sürüme ekle
+        run: bash .github/yayin/yayinla.sh ekle
