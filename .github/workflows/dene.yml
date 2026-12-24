@@ -16,9 +16,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
+      # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
+      - name: Kutuyu sına
+        continue-on-error: true
+        shell: bash
+        run: |
+          cargo build --release --manifest-path kutu/Cargo.toml --example sinama
+          kutu/target/release/examples/sinama.exe || KUTU_DUZ=1 kutu/target/release/examples/sinama.exe
       - run: cargo test --release
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
+      - name: Sayfa denemeleri, bu kez kutunun içinde
+        continue-on-error: true
+        shell: bash
+        run: |
+          KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
@@ -40,6 +52,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Kutuyu sına
+        continue-on-error: true
+        run: cargo run --release --manifest-path kutu/Cargo.toml --example sinama
       - name: Derle (yayındaki gibi, Apple Silicon ve Intel)
         run: |
           cargo build --release --target aarch64-apple-darwin

@@ -15,7 +15,7 @@ mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -218,7 +218,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("adlar.js")? + &f("gl.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("gl.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -501,6 +501,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("act", |a| { let i = id(a, 0); page(|p| if let Some(t) = p.has(i).then(|| paint::target(p.d(), i)).flatten() { if p.toggle(t).is_some() { p.jobs.push_back(Job::Input(t, "input")); p.jobs.push_back(Job::Input(t, "change")) } else { p.click(t, 0.0, false) } })?; ok!(true) }),
     ("submit", |a| { let (f, b) = (id(a, 0), id(a, 1)); page(|p| if p.has(f) { let b = p.has(b).then_some(b); p.send_form(b, f) })?; ok!(true) }),
     ("listen", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if matches!(t.as_str(), "load" | "error") && p.has(i) && p.tag(i) == "img" && p.picture(i).is_some_and(|k| !p.sizes.contains_key(&k)) { p.watch(i) } if p.types.len() < 400 && p.types.insert(t) { p.soon(30) } })?; ok!(true) }),
+    // document.write: `innerHTML` ile gelen betikler çalışmaz, yazılanlar ise çalışır
+    ("writes", |a| { let (on, i) = (yes(a, 0), id(a, 1)); page(|p| if on { p.writes = Some(p.wrote); if p.has(i) { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); for x in l { p.ran.remove(&x); } } } else { p.wrote = p.writes.take().unwrap_or(0) })?; ok!(true) }),
+    ("rank", |a| { let i = id(a, 0); page(|p| p.ranked.insert(i))?; ok!(true) }),
     ("scripts", |a| {
         let i = id(a, 0);
         let l = page(|p| p.inserted(i))?;
@@ -577,7 +580,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("scrollTo", |a| { let y = num(a, 0).max(0.0) as f32; page(|p| p.leap_to(y))?; ok!(true) }),
     ("media", |a| { let q = text(a, 0)?; ok!(page(|p| css::media(&q, p.media()))?) }),
     ("supports", |a| ok!(css::supports(&text(a, 0)?))),
-    ("agent", |_| Ok(s(&page(|p| net::agent(&p.addr))?))),
+    ("agent", |_| Ok(s(&page(|p| p.ctx.net.agent(&p.addr))?))),
     ("now", |_| ok!(page(|p| (p.born.elapsed().as_secs_f64() * 10_000.0).round() / 10.0)?)),
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
