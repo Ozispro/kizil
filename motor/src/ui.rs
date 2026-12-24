@@ -207,7 +207,7 @@ impl Tab {
 
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
-    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill, Update, Later, Card,
+    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Halt, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill, Update, Later, Card,
 }
 #[derive(Clone)]
 enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, Fill(String), Beside(u64), Restart, None }
@@ -1071,16 +1071,23 @@ impl App {
         t.back_to = Some(t.hist[p].y);
         if web { self.to_web(c, &url) } else { self.worker(c); self.load_own(c, &u) }
     }
+    /// Yüklenen sayfayı durdurur
+    fn halt(&mut self) {
+        let c = self.cur;
+        let t = &mut self.tabs[c];
+        if t.load >= 1.0 { return }
+        let Some(v) = &t.web else { return self.send(c, Cmd::Stop) };
+        v.stop();
+        t.load = 1.0;
+        self.paint()
+    }
+    /// Yarım kalmış sayfayı da baştan yükler
     fn reload(&mut self) {
         let c = self.cur;
         let t = &mut self.tabs[c];
         if let Some(v) = &t.web {
-            if t.load < 1.0 { v.stop(); t.load = 1.0 } else { v.reload() }
+            v.reload();
             return self.paint();
-        }
-        if t.load < 1.0 {
-            self.send(c, Cmd::Stop);
-            return;
         }
         t.nav = Nav::Same;
         t.back_to = Some(t.y);
@@ -1948,7 +1955,7 @@ impl App {
         let (b, f, busy, url, own, risk, y) = (t.pos > 0, t.pos + 1 < t.hist.len(), t.load < 1.0, t.url.clone(), t.own, t.scene.as_ref().is_some_and(|s| s.risky), TABS + 7.0);
         self.button(R::new(8.0, y, 32.0, 32.0), "geri", Act::Back, b);
         self.button(R::new(42.0, y, 32.0, 32.0), "ileri", Act::Fwd, f);
-        self.button(R::new(76.0, y, 32.0, 32.0), if busy { "dur" } else { "yenile" }, Act::Reload, true);
+        self.button(R::new(76.0, y, 32.0, 32.0), if busy { "dur" } else { "yenile" }, if busy { Act::Halt } else { Act::Reload }, true);
         self.button(R::new(110.0, y, 32.0, 32.0), "ev", Act::Home, true);
         let web = url.starts_with("http");
         self.button(R::new(w - 40.0, y, 32.0, 32.0), "menu", Act::Menu, true);
@@ -2738,6 +2745,7 @@ impl App {
             Act::Back => self.hop(-1),
             Act::Fwd => self.hop(1),
             Act::Reload => self.reload(),
+            Act::Halt => self.halt(),
             Act::Home => self.go(HOME),
             Act::Addr => {}
             Act::Star => {
@@ -2881,7 +2889,7 @@ impl App {
                 "y" if shift => return self.act(Act::Split),
                 "w" => return self.shut(c),
                 "l" | "e" => { let u = self.tabs[c].url.clone(); self.addr = Some(Edit::new(if u.starts_with("kizil:") { "" } else { &u })); self.sugg.clear(); return self.paint() }
-                "r" => return self.reload(),
+                "r" => { if !e.repeat { self.reload() } return }
                 "f" => { self.run_do(Do::Find); return self.paint() }
                 "d" => return self.act(Act::Star),
                 "h" => { self.run_do(Do::Own("kizil:gecmis")); return }
@@ -2916,7 +2924,7 @@ impl App {
         }
         match named {
             Some(NamedKey::Tab) if ctrl => { let n = self.tabs.len(); return self.show((c + if shift { n - 1 } else { 1 }) % n) }
-            Some(NamedKey::F5) => return self.reload(),
+            Some(NamedKey::F5) => { if !e.repeat { self.reload() } return }
             Some(NamedKey::F4) if ctrl => return self.shut(c),
             Some(NamedKey::ArrowLeft) if self.mods.alt_key() => return self.hop(-1),
             Some(NamedKey::ArrowRight) if self.mods.alt_key() => return self.hop(1),
