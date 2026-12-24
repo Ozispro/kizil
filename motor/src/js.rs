@@ -15,7 +15,7 @@ mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -220,7 +220,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("gl.js")? + &f("isci.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("ek.js")? + &f("gl.js")? + &f("isci.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -448,6 +448,10 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
 
 // ---- yerel işlevler ----
 
+fn hash(h: &str) -> ring::hmac::Algorithm {
+    use ring::hmac::*;
+    match h { "SHA-1" => HMAC_SHA1_FOR_LEGACY_USE_ONLY, "SHA-384" => HMAC_SHA384, "SHA-512" => HMAC_SHA512, _ => HMAC_SHA256 }
+}
 macro_rules! ok { ($e:expr) => { Ok(V::from($e)) }; }
 
 pub const NATIVE: &[(&str, Native)] = &[
@@ -618,6 +622,53 @@ pub const NATIVE: &[(&str, Native)] = &[
         }
     }),
     ("film", |a| { let (op, n) = (text(a, 0)?, id(a, 1)); page(|p| p.film(&op, n, a))? }),
+    // Sıkıştırma: tür, sıkıştır mı, bayt
+    ("zip", |a| {
+        use flate2::{read::*, Compression};
+        use std::io::Read;
+        const MOST: u64 = 256 << 20;
+        let (k, pack, b) = (text(a, 0)?, yes(a, 1), a.bytes(2).unwrap_or_default());
+        let (b, c, mut o) = (&b[..], Compression::default(), vec![]);
+        let r = match (&*k, pack) {
+            ("gzip", true) => GzEncoder::new(b, c).read_to_end(&mut o), ("deflate", true) => ZlibEncoder::new(b, c).read_to_end(&mut o), (_, true) => DeflateEncoder::new(b, c).read_to_end(&mut o),
+            ("gzip", _) => GzDecoder::new(b).take(MOST).read_to_end(&mut o), ("deflate", _) => ZlibDecoder::new(b).take(MOST).read_to_end(&mut o), _ => DeflateDecoder::new(b).take(MOST).read_to_end(&mut o),
+        };
+        Ok(if r.is_ok() { V::Bytes(o) } else { V::Null })
+    }),
+    // crypto.subtle
+    ("digest", |a| { let (h, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); Ok(V::Bytes(ring::digest::digest(hash(&h).digest_algorithm(), &b).as_ref().to_vec())) }),
+    ("hmac", |a| { let (h, k, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default(), a.bytes(2).unwrap_or_default()); Ok(V::Bytes(ring::hmac::sign(&ring::hmac::Key::new(hash(&h), &k), &b).as_ref().to_vec())) }),
+    // (yöntem, özet, anahtar, tuz, bilgi, tur, uzunluk)
+    ("derive", |a| {
+        use ring::{hkdf, pbkdf2};
+        struct Len(usize);
+        impl hkdf::KeyType for Len { fn len(&self) -> usize { self.0 } }
+        let (m, h, k, salt, info, n, len) = (text(a, 0)?, text(a, 1)?, a.bytes(2).unwrap_or_default(), a.bytes(3).unwrap_or_default(), a.bytes(4).unwrap_or_default(), num(a, 5) as u32, num(a, 6) as usize);
+        if len == 0 || len > 1 << 16 { return Ok(V::Null) }
+        let mut o = vec![0; len];
+        if m == "HKDF" {
+            let h = match &*h { "SHA-1" => hkdf::HKDF_SHA1_FOR_LEGACY_USE_ONLY, "SHA-256" => hkdf::HKDF_SHA256, "SHA-384" => hkdf::HKDF_SHA384, _ => hkdf::HKDF_SHA512 };
+            let key = hkdf::Salt::new(h, &salt).extract(&k);
+            return Ok(if key.expand(&[&info], Len(len)).and_then(|x| x.fill(&mut o)).is_ok() { V::Bytes(o) } else { V::Null });
+        }
+        // Tur sayısı sayfanın süresini aşmasın
+        let Some(n) = std::num::NonZeroU32::new(n).filter(|n| n.get() as usize * len.div_ceil(20) <= 40_000_000) else { return Ok(V::Null) };
+        let h = match &*h { "SHA-1" => pbkdf2::PBKDF2_HMAC_SHA1, "SHA-256" => pbkdf2::PBKDF2_HMAC_SHA256, "SHA-384" => pbkdf2::PBKDF2_HMAC_SHA384, _ => pbkdf2::PBKDF2_HMAC_SHA512 };
+        pbkdf2::derive(h, n, &salt, &k, &mut o);
+        Ok(V::Bytes(o))
+    }),
+    // (şifrele mi, anahtar, başlangıç sayısı, veri, ek veri)
+    ("seal", |a| {
+        use ring::aead::*;
+        let (on, k, iv, mut d, extra) = (yes(a, 0), a.bytes(1).unwrap_or_default(), a.bytes(2).unwrap_or_default(), a.bytes(3).unwrap_or_default(), a.bytes(4).unwrap_or_default());
+        let how = if k.len() == 16 { &AES_128_GCM } else { &AES_256_GCM };
+        let (Ok(k), Ok(iv)) = (UnboundKey::new(how, &k), Nonce::try_assume_unique_for_key(&iv)) else { return Ok(V::Null) };
+        let k = LessSafeKey::new(k);
+        if on { return Ok(if k.seal_in_place_append_tag(iv, Aad::from(&extra), &mut d).is_ok() { V::Bytes(d) } else { V::Null }) }
+        let n = match k.open_in_place(iv, Aad::from(&extra), &mut d) { Ok(x) => x.len(), Err(_) => return Ok(V::Null) };
+        d.truncate(n);
+        Ok(V::Bytes(d))
+    }),
     ("encode", |a| Ok(V::Bytes(text(a, 0)?.into_bytes()))),
     ("decode", |a| {
         let (l, b, strict) = (text(a, 0)?, a.bytes(1).unwrap_or_default(), yes(a, 2));

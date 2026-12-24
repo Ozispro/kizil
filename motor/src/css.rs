@@ -221,6 +221,11 @@ fn from_lab([l, a, b]: [f32; 3], al: u8) -> Rgba {
     let g = |v: f32| ((if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }).clamp(0.0, 1.0) * 255.0).round() as u8;
     Rgba(g(4.076_741_7 * x - 3.307_711_6 * y + 0.230_969_94 * z), g(-1.268_438 * x + 2.609_757_4 * y - 0.341_319_4 * z), g(-0.004_196_086_3 * x - 0.703_418_6 * y + 1.707_614_7 * z), al)
 }
+/// Doğrusal ışıktan renge
+fn from_light(c: [f32; 3], al: u8) -> Rgba {
+    let g = |v: f32| ((if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }).clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgba(g(c[0]), g(c[1]), g(c[2]), al)
+}
 /// color-mix(in uzay, renk1 %, renk2 %)
 fn blend(a: &str) -> Option<Rgba> {
     let v = commas(a);
@@ -288,7 +293,8 @@ pub fn color(s: &str) -> Option<Rgba> {
             _ => a,
         };
         let a = a.replace(['/', ','], " ");
-        let p = words(&a);
+        let mut p = words(&a);
+        let space = if f == "color" && !p.is_empty() { p.remove(0) } else { "" };
         let num = |i: usize, full: f32| -> Option<f32> {
             let x = p.get(i)?;
             match x.strip_suffix('%') {
@@ -309,6 +315,31 @@ pub fn color(s: &str) -> Option<Rgba> {
                     ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
                 };
                 Some(Rgba(c(0.0), c(8.0), c(4.0), al))
+            }
+            "hwb" => {
+                let (w, b) = (num(1, 1.0)?, num(2, 1.0)?);
+                let (w, b) = if w + b > 1.0 { (w / (w + b), b / (w + b)) } else { (w, b) };
+                let c = color(&format!("hsl({} 100% 50%)", num(0, 360.0)?))?;
+                let k = |v: u8| (v as f32 * (1.0 - w - b) + w * 255.0).round() as u8;
+                Some(Rgba(k(c.0), k(c.1), k(c.2), al))
+            }
+            "lab" | "lch" => {
+                let l = num(0, 100.0)?.clamp(0.0, 100.0);
+                let (a, b) = if f == "lab" { (num(1, 125.0)?, num(2, 125.0)?) } else { let (c, h) = (num(1, 150.0)?, num(2, 360.0)?.to_radians()); (c * h.cos(), c * h.sin()) };
+                let y = (l + 16.0) / 116.0;
+                let k = |t: f32| if t > 6.0 / 29.0 { t * t * t } else { (116.0 * t - 16.0) / 903.296_3 };
+                let (x, y, z) = (0.964_295_7 * k(y + a / 500.0), k(y), 0.825_104_6 * k(y - b / 200.0));
+                Some(from_light([3.134_136 * x - 1.617_386_3 * y - 0.490_661_95 * z, -0.978_795_5 * x + 1.916_254_6 * y + 0.033_442_73 * z, 0.071_955_38 * x - 0.228_976_83 * y + 1.405_386 * z], al))
+            }
+            "color" => {
+                let c = [num(0, 1.0)?, num(1, 1.0)?, num(2, 1.0)?];
+                let light = c.map(|v| if v.abs() <= 0.040_45 { v / 12.92 } else { ((v.abs() + 0.055) / 1.055).powf(2.4) * v.signum() });
+                match space {
+                    "srgb" => Some(from_light(light, al)),
+                    "srgb-linear" => Some(from_light(c, al)),
+                    "display-p3" => { let [r, g, b] = light; Some(from_light([1.224_940_2 * r - 0.224_940_18 * g, -0.042_056_955 * r + 1.042_056_9 * g, -0.019_637_555 * r - 0.078_636_04 * g + 1.098_273_6 * b], al)) }
+                    _ => None,
+                }
             }
             "oklch" | "oklab" => {
                 let l = num(0, 1.0)?;
@@ -1007,15 +1038,42 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
     }
 }
 
+/// `@supports` ve `CSS.supports`: özelliğin adı tanınıyor, değeri de bilinen eksiklerden değilse
 pub fn supports(q: &str) -> bool {
+    const KNOWN: &str = include_str!("../assets/ozellikler.txt");
     let q = q.trim();
-    if let Some(r) = q.strip_prefix("not ") {
-        return !supports(r);
+    // En dıştaki " and " ve " or "lardan böler
+    let split = |w: &str| {
+        let (mut l, mut from, mut deep) = (vec![], 0, 0i32);
+        for (i, c) in q.char_indices() {
+            match c { '(' => deep += 1, ')' => deep -= 1, ' ' if deep == 0 && i >= from && q[i..].get(..w.len()).is_some_and(|x| x.eq_ignore_ascii_case(w)) => { l.push(&q[from..i]); from = i + w.len(); } _ => {} }
+        }
+        l.push(&q[from..]);
+        l
+    };
+    let l = split(" or ");
+    if l.len() > 1 { return l.into_iter().any(supports) }
+    let l = split(" and ");
+    if l.len() > 1 { return l.into_iter().all(supports) }
+    if let Some(r) = q.get(..4).filter(|x| x.eq_ignore_ascii_case("not ") || x.eq_ignore_ascii_case("not(")).map(|_| &q[3..]) { return !supports(r) }
+    let inner = |s: &str| q.get(..s.len()).filter(|x| x.eq_ignore_ascii_case(s)).and_then(|_| q[s.len()..].strip_suffix(')')).map(|x| x.trim().to_string());
+    if let Some(s) = inner("selector(") { return !s.is_empty() && selectors(&s, 0).is_some() }
+    if let Some(s) = inner("font-format(") { return ["woff2", "woff", "truetype", "opentype"].contains(&s.trim_matches(['"', '\''])) }
+    if inner("font-tech(").is_some() { return false }
+    let q = match q.strip_prefix('(') { Some(r) => match r.strip_suffix(')') { Some(r) => r.trim(), None => return false }, None => q };
+    if q.starts_with('(') || q.get(..4).is_some_and(|x| x.eq_ignore_ascii_case("not ")) || q.get(..9).is_some_and(|x| x.eq_ignore_ascii_case("selector(")) { return supports(q) }
+    let Some((k, v)) = q.split_once(':') else { return false };
+    let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
+    if v.is_empty() { return false }
+    if k.starts_with("--") { return true }
+    if !KNOWN.split_whitespace().any(|x| x == k) { return false }
+    if ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&&*v) || v.contains("var(") { return true }
+    match &*k {
+        "color" | "background-color" => v == "currentcolor" || color(&v).is_some(),
+        "display" => ["none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "list-item", "table", "inline-table", "table-row", "table-cell", "table-caption", "table-row-group", "contents", "flow-root"].contains(&&*v),
+        "position" => ["static", "relative", "absolute", "fixed", "sticky"].contains(&&*v),
+        _ => !v.contains("subgrid") && !v.contains("masonry") && !v.starts_with("-moz-") && !v.contains("anchor("),
     }
-    if q.contains(" or ") {
-        return q.split(" or ").any(supports);
-    }
-    !["selector(", "backdrop-filter", "subgrid", "container-type", "animation-timeline", "position:sticky", "-moz-appearance", "text-box"].iter().any(|x| q.contains(x))
 }
 
 pub fn strip_comments(s: &str) -> String {
