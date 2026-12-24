@@ -2785,6 +2785,15 @@ mod tests {
 
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
     #[test]
+    fn inline_style_cache() {
+        // Stil nesnesi çözümlenmiş halini saklar; öznitelik başka yoldan değişince yeniden okumalı
+        let html = "<div id=a></div><p id=o></p><script>const s=a.style,L=[];s.color='red';s.width=' 5px ';L.push(s.color,s.width);a.setAttribute('style','color: blue');L.push(s.color,s.width||'yok');s.margin='1px; padding: 2px';L.push(s.padding);s.color='';o.textContent=L.join(',')+'|'+a.getAttribute('style')</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "|", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("red,5px,blue,yok,2px|margin: 1px; padding: 2px;"), "{t} {l:?}");
+    }
+
+    #[test]
     fn site_habits() {
         let html = "<style>#f{display:flex;flex-wrap:wrap;width:300.75px}#f>div>div{width:100.25px;height:20px}</style><div id=a>Bir <b>iki</b><script>var x=1</script><p>Üç</p>dört<br>beş<ul><li>altı<li>yedi</ul><span hidden>gizli</span></div>\
             <select id=s><option value=1>a<option value=2>b</select><div id=f><div><div></div></div><div><div></div></div><div><div></div></div></div><p id=o></p>\
