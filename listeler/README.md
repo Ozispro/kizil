@@ -6,7 +6,7 @@ Kızıl'ın reklam engelleyicisinin kullandığı listeler. Kendi açık lisansl
 |---|---|
 | `engel.gz` | KızılFire |
 | `kurallar.gz` | Windows'ta sistem motoru |
-| `kurallar-ios.json.gz` | iOS |
+| `ios-kurallar.json` | iOS |
 
 22 Aralık 2026'da şu listelerden birleştirilip başka biçime çevrildi:
 
