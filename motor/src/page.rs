@@ -2729,6 +2729,16 @@ impl Page {
             })
         });
     }
+    /// Yanıtı beklenen istek; dönen işlev çağrılınca iş parçacığı durur
+    fn fetch_now(&mut self, method: String, u: String, heads: String, ctype: String, body: Option<Vec<u8>>) -> impl FnOnce() -> Result<Resp, String> + use<> {
+        let url = self.url.join(&u).map_err(|_| "adres geçersiz".to_string());
+        let heads = heads.lines().filter_map(|l| l.split_once(": ").map(|(a, b)| (a.to_string(), b.to_string()))).collect();
+        let (n, from, w, rt) = (self.ctx.net.clone(), self.addr.clone(), self.within(), self.ctx.rt.clone());
+        move || {
+            let r = Req { url: url?, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, ..Default::default() })), within: w };
+            rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), n.fetch(r)).await.unwrap_or_else(|_| Err("Süre doldu".into())) })
+        }
+    }
     /// +Fire: gövdesi bayt olan, yanıtı parça parça gelen istek
     fn send_flow(&mut self, i: u32, method: String, u: String, heads: String, ctype: String, body: Option<Vec<u8>>) {
         let url = self.url.join(&u).map_err(|_| "adres geçersiz".to_string());

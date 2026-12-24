@@ -614,6 +614,16 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
+    // Beklemeli istek (`open(…, false)`): yanıt gelene kadar sayfanın betikleri durur
+    ("await", |a| {
+        let (m, u, h, t) = (text(a, 0)?, text(a, 1)?, text(a, 2)?, text(a, 3)?);
+        let b = if a.none(4) { None } else { a.bytes(4) };
+        let f = page(|p| p.fetch_now(m, u, h, t, b))?;
+        match ates::waiting(f) {
+            Ok(r) => { let h: String = r.head.iter().filter(|h| !h.0.starts_with("set-cookie")).map(|h| format!("{}: {}\n", h.0, h.1)).collect(); Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&h), V::Bytes(r.body)])) }
+            Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli: {e}") } Ok(V::Null) }
+        }
+    }),
     ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
     ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
     // Canlı bağlantıya ileti: tür, içerik

@@ -122,6 +122,19 @@ unsafe extern "C" fn peek(mut p: v8::UnsafeRawIsolatePtr, _: *mut c_void) {
     eprintln!("iz: {} | {code}", l.join(" < "));
 }
 
+thread_local! {
+    /// Bu iş parçacığında çalışan betiğin süresi
+    static TICK: std::cell::RefCell<Option<Arc<AtomicU64>>> = const { std::cell::RefCell::new(None) };
+}
+/// Betik ağı beklerken süresi işlemez
+pub fn waiting<T>(f: impl FnOnce() -> T) -> T {
+    let t = TICK.with_borrow(|t| t.clone());
+    let (left, from) = (t.as_ref().map_or(0, |t| t.swap(0, Relaxed)), clock());
+    let r = f();
+    if let Some(t) = t.filter(|_| left != 0) { t.store(left + clock().saturating_sub(from), Relaxed) }
+    r
+}
+
 struct Slot { until: Arc<AtomicU64>, limit: u64, h: v8::IsolateHandle, stop: Option<Arc<AtomicBool>> }
 static WATCH: Mutex<(Vec<Slot>, bool)> = Mutex::new((vec![], false));
 fn clock() -> u64 {
@@ -463,6 +476,7 @@ impl Vm {
     }
 
     fn arm(&self) {
+        TICK.with_borrow_mut(|t| if t.as_ref().is_none_or(|t| !Arc::ptr_eq(t, &self.until)) { *t = Some(self.until.clone()) });
         self.until.store(clock() + self.limit.as_millis() as u64, Relaxed);
     }
     /// İş bitti: sözler çalışır, arka plan işleri alınır
