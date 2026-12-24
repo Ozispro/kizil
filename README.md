@@ -1,4 +1,4 @@
-<p align="center"><img src="masaustu/assets/logo.svg" width="120" alt="Kızıl logosu"></p>
+<p align="center"><img src="logo.svg" width="120" alt="Kızıl logosu"></p>
 
 # Kızıl
 
@@ -8,9 +8,9 @@ Rust ile yazılmış, Yavaş, Eski Bilgisayarlar için ideal, yeni bilgisayarlar
 
 | Sürüm | Kimin için | Motor |
 |---|---|---|
-| **Kizil V.0.4.x** ([kaynak: `motor/`](motor)) | Günlük kullanım | Önce kendi motorumuz **KızılFire v2.3.3 +Fire** (Rust; PhET simülasyonları da bununla açılır); açamadığı sitelerde ve YouTube, banka gibi uygulama sitelerinde Windows'ta Chromium (WebView2), macOS ve Linux'ta WebKit |
-| **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Kenar çubuğu, uzantılar ve veri aktarımı isteyenler | Windows'ta Chromium (WebView2), macOS'ta WebKit |
-| **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
+| **Kizil V.0.4.x** | Günlük kullanım | Önce kendi motorumuz **KızılFire v2.3.3 +Fire** (Rust; PhET simülasyonları da bununla açılır); açamadığı sitelerde ve YouTube, banka gibi uygulama sitelerinde Windows'ta Chromium (WebView2), macOS ve Linux'ta WebKit |
+| **Kizil V.0.2.x** | Kenar çubuğu, uzantılar ve veri aktarımı isteyenler | Windows'ta Chromium (WebView2), macOS'ta WebKit |
+| **iOS** | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
 
 V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski sürümlerle yan yana kullanılabilir.
 
@@ -23,10 +23,6 @@ V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski
 
 Programlar imzasız olduğu için Windows SmartScreen uyarı gösterebilir.
 
-## Derleme
-
-Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bütün sürümleri derler ve Releases sayfasını günceller.
-
 ## Yapımcılar
 
 - **[Ozispro](https://github.com/Ozispro)**: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma.
@@ -36,8 +32,10 @@ Katkıda bulunan: **[z00mggwp](https://github.com/z00mggwp)** (KızılFire'ın C
 
 ## Lisans
 
-Copyright (C) 2026 Ozispro. Kızıl, [GNU Genel Kamu Lisansı sürüm 3](LICENSE) (GPL-3.0) ile lisanslanmış özgür yazılımdır. Kullanabilir, değiştirebilir ve dağıtabilirsin; değiştirdiğin sürümü dağıtırsan kaynak kodunu da aynı lisansla vermen gerekir. Hiçbir garanti verilmez.
+Copyright (C) 2026 Ozispro. Kızıl'ı ücretsiz indirip kullanabilirsin. 0.4.4'ten sonraki sürümlerin kaynak kodu yayınlanmaz.
 
-Kullanılan kütüphaneler, reklam listeleri ve lisansları: [`masaustu/`](masaustu/UCUNCU-TARAF-LISANSLARI.txt), [`motor/`](motor/UCUNCU-TARAF-LISANSLARI.txt) ve [`ios/`](ios/UCUNCU-TARAF-LISANSLARI.txt) klasörlerinde.
+0.4.4 ve önceki sürümler [GPL-3.0](LICENSE-GPL-3.0.txt) ile yayınlandı; kaynakları o sürümlerin [Releases](../../releases) sayfasındadır.
+
+Kullanılan parçalar ve lisansları: [UCUNCU-TARAF-LISANSLARI.txt](UCUNCU-TARAF-LISANSLARI.txt). Reklam listeleri kendi açık lisanslarıyla [`listeler/`](listeler) klasöründedir.
 
 Kızıl bağımsız bir projedir. Google, Microsoft, Apple ya da adı geçen başka bir şirketle bağlantısı yoktur; bu adlar sahiplerinin markalarıdır. "Kızıl" adı ve logosu, değiştirilmiş sürümleri resmi sürüm gibi göstermek için kullanılamaz.
