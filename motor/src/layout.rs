@@ -193,6 +193,8 @@ impl Layouter<'_> {
     // ---- kutu ağacı ----
 
     pub fn tree(&mut self) -> Bx {
+        // Kutu ağacı kurulurken belge değişmez
+        let _steady = crate::css::Steady::new();
         let html = self.dom.nodes[0].kids.iter().copied().find(|k| self.dom.is_elem(*k)).unwrap_or(0);
         let mut base = Style::root();
         let (mut s, ..) = self.css.style(self.dom, html, &base);
@@ -269,7 +271,7 @@ impl Layouter<'_> {
                         out.push(Node::Text("\u{200b}".into(), s.clone(), n));
                         continue;
                     }
-                    let (mut st, b, a) = self.css.style(self.dom, k, s);
+                    let (mut st, b, a) = self.css.cached(self.dom, k, s);
                     if st.display == Display::None {
                         continue;
                     }
@@ -279,13 +281,13 @@ impl Layouter<'_> {
                     self.count(&st);
                     // Alt çizgi satır içi torunlara da çizilir
                     if s.deco != 0 && st.float == 0 && !matches!(st.pos, Pos::Absolute | Pos::Fixed) && !matches!(st.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid) {
+                        let st = Arc::make_mut(&mut st);
                         st.deco |= s.deco;
                         st.deco_color = st.deco_color.or(s.deco_color).or(Some(s.color));
                     }
                     if s.opacity < 1.0 {
-                        st.opacity *= s.opacity;
+                        Arc::make_mut(&mut st).opacity *= s.opacity;
                     }
-                    let st = Arc::new(st);
                     if let Some(mut b) = self.special(k, &tag, &st) {
                         if b.k == Kind::Control && b.label.as_ref().is_some_and(|l| l.1) {
                             b.hint = self.css.hint(self.dom, k, &st);

@@ -175,7 +175,10 @@ pub struct Cascade {
     /// Gölge kökü → kuralları
     shades: HashMap<Id, Arc<Set>>,
     pub env: Env,
+    /// Yerleşimler arasında saklanan stiller. Yalnızca neyin değiştiği bilinirse korunur.
+    kept: std::cell::RefCell<HashMap<Id, Kept>>,
 }
+type Kept = (std::sync::Arc<Style>, Option<Box<Style>>, Option<Box<Style>>);
 
 fn align(v: &str) -> Option<Align> {
     let v = v.trim_start_matches("safe ").trim_start_matches("unsafe ").trim_start_matches("first ");
@@ -380,6 +383,12 @@ pub struct Set {
     any: Vec<u32>,
     slotted: Vec<u32>,
     part: Vec<u32>,
+    /// Kural sırasıyla: seçicinin atalarda aradıkları
+    needs: Vec<Bloom>,
+    /// Bir seçici `style` özniteliğine bakıyor
+    reads_style: bool,
+    /// Öğenin kendisiyle içindekilerden ötesine bakan seçiciler (kardeş bağlaçları, `:has`, `:nth-child(… of …)`)
+    sideways: String,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
 impl Set {
@@ -402,6 +411,10 @@ impl Set {
                 } else {
                     c.any.push(i);
                 }
+                c.needs.push(r.sel.needs());
+                let text = format!("{:?}", r.sel);
+                c.reads_style |= text.contains("name: \"style\"");
+                if ["'+'", "'~'", "Has", "Nth"].iter().any(|x| text.contains(x)) { c.sideways.push_str(&text) }
                 c.rules.push((*origin, i, r.clone()));
             }
         }
@@ -426,7 +439,8 @@ impl Set {
         }
         v.sort_unstable();
         v.dedup();
-        Self::sorted(v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| (!ua || r.0 == 0) && r.2.sel.matches(d, n)).collect())
+        let above = Bloom::above(d, n);
+        Self::sorted(v.into_iter().map(|i| (&self.rules[i as usize], &self.needs[i as usize])).filter(|(r, needs)| (!ua || r.0 == 0) && r.2.sel.matches_under(d, n, &above, needs)).map(|x| x.0).collect())
     }
     fn some(&self, l: &[u32], f: impl Fn(&Rule) -> bool) -> Vec<Hit<'_>> {
         Self::sorted(l.iter().map(|i| &self.rules[*i as usize]).filter(|r| f(&r.2)).collect())
@@ -435,7 +449,7 @@ impl Set {
 
 impl Cascade {
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
-        Self { base, shades, env, dark: false, scripts: false }
+        Self { base, shades, env, dark: false, scripts: false, kept: Default::default() }
     }
 
     /// Öğeye uyan kurallar, zayıftan güçlüye. Gölge ağacına yalnızca kendi kuralları işler; dışarıdaki kural,
@@ -469,6 +483,45 @@ impl Cascade {
         let m = self.matched(d, n);
         let all = || m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter());
         all().filter(|x| !x.2).chain(all().filter(|x| x.2)).map(|x| (x.0.clone(), x.1.clone())).collect()
+    }
+    /// `style` gibi, ama değişmeyen öğe için önceki sonucu verir
+    pub fn cached(&self, d: &Dom, n: Id, parent: &Style) -> (std::sync::Arc<Style>, Option<Style>, Option<Style>) {
+        if let Some((s, b, a)) = self.kept.borrow().get(&n) { return (s.clone(), b.as_deref().cloned(), a.as_deref().cloned()) }
+        let (s, b, a) = self.style(d, n, parent);
+        let r = (std::sync::Arc::new(s), b, a);
+        let mut kept = self.kept.borrow_mut();
+        // Çok büyük sayfada bellek büyümesin
+        if kept.len() < 20_000 { kept.insert(n, (r.0.clone(), r.1.clone().map(Box::new), r.2.clone().map(Box::new))); }
+        r
+    }
+    pub fn forget_all(&self) {
+        self.kept.borrow_mut().clear()
+    }
+    /// Öğenin `style` özniteliği ya da yazısı değişti: yalnızca kendisi ve içindekiler yeniden hesaplanır
+    pub fn forget(&self, d: &Dom, n: Id) {
+        let mut kept = self.kept.borrow_mut();
+        d.deep(n, &mut |_, x| { kept.remove(&x); true });
+    }
+    /// Yalnızca `transform` değiştiyse öğenin yeni dönüşümü. Eskisi de yenisi de dönüşümlü olmalı:
+    /// dönüşümün var ya da yok olması yerleşimi etkiler.
+    pub fn transformed(&self, d: &Dom, n: Id) -> Option<std::sync::Arc<Style>> {
+        let parent = self.kept.borrow().get(&d.over(n)?)?.0.clone();
+        let old = self.kept.borrow().get(&n)?.0.clone();
+        let new = self.cached_new(d, n, &parent);
+        (old.shift.is_some() && new.shift.is_some()).then_some(new)
+    }
+    fn cached_new(&self, d: &Dom, n: Id, parent: &Style) -> std::sync::Arc<Style> {
+        self.kept.borrow_mut().remove(&n);
+        self.cached(d, n, parent).0
+    }
+    /// Bu adlardan biri (sınıf, kimlik, öznitelik) değişince öğenin dışındakiler de etkilenebilir mi
+    pub fn reaches_out(&self, name: &str) -> bool {
+        let quoted = format!("\"{name}\"");
+        self.base.sideways.contains(&quoted) || self.shades.values().any(|s| s.sideways.contains(&quoted))
+    }
+    /// Bir seçici `style` özniteliğine bakıyorsa, o öznitelik değişince her şey yeniden hesaplanmalı
+    pub fn reads_style(&self) -> bool {
+        self.base.reads_style || self.shades.values().any(|s| s.reads_style)
     }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
         let m = self.matched(d, n);

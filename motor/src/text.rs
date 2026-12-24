@@ -65,6 +65,9 @@ pub struct Fonts {
     gen: AtomicU32,
     byid: Mutex<HashMap<(fontdb::ID, u16), u16>>,
     names: Mutex<HashMap<(Arc<str>, u16, bool), u16>>,
+    /// Yedek aranırken: harf → bulunan yazı tipi, yazı tipi → içerdiği harfler (sıralı)
+    found: Mutex<HashMap<(char, u16), Option<fontdb::ID>>>,
+    letters: Mutex<HashMap<fontdb::ID, Arc<Vec<u32>>>>,
 }
 
 const SANS: [&str; 5] = ["Arial", "Helvetica Neue", "Liberation Sans", "Noto Sans", "DejaVu Sans"];
@@ -79,7 +82,7 @@ impl Fonts {
     pub fn load() -> Arc<Self> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
-        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
+        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default(), found: Mutex::default(), letters: Mutex::default() })
     }
     pub fn face(&self, i: u16) -> Arc<Face> {
         let v = self.faces.read().unwrap();
@@ -119,10 +122,29 @@ impl Fonts {
     }
     /// `c` harfini içeren ilk yedek yazı tipi. Yalnızca bulunan dosya belleğe alınır.
     fn cover(&self, c: char, weight: u16) -> Option<u16> {
-        let has = |id| self.db.with_face_data(id, |d, i| ttf_parser::Face::parse(d, i).is_ok_and(|f| f.glyph_index(c).is_some_and(|g| f.glyph_bounding_box(g).is_some()))).unwrap_or(false);
-        let named = REST.iter().filter_map(|n| self.db.query(&fontdb::Query { families: &[fontdb::Family::Name(n)], weight: fontdb::Weight(weight), ..Default::default() }));
-        let id = named.into_iter().find(|id| has(*id)).or_else(|| self.db.faces().map(|f| f.id).find(|id| has(*id)))?;
-        self.open(id, weight)
+        let known = self.found.lock().unwrap().get(&(c, weight)).copied();
+        let id = known.unwrap_or_else(|| {
+            // Her harfte bütün yazı tiplerini yeniden okumak çok sürer: her birinin harf listesi bir kez çıkarılır
+            let has = |id| self.letters(id).binary_search(&(c as u32)).is_ok() && self.db.with_face_data(id, |d, i| ttf_parser::Face::parse(d, i).is_ok_and(|f| f.glyph_index(c).is_some_and(|g| f.glyph_bounding_box(g).is_some()))).unwrap_or(false);
+            let named = REST.iter().filter_map(|n| self.db.query(&fontdb::Query { families: &[fontdb::Family::Name(n)], weight: fontdb::Weight(weight), ..Default::default() }));
+            let id = named.into_iter().find(|id| has(*id)).or_else(|| self.db.faces().map(|f| f.id).find(|id| has(*id)));
+            self.found.lock().unwrap().insert((c, weight), id);
+            id
+        });
+        self.open(id?, weight)
+    }
+    fn letters(&self, id: fontdb::ID) -> Arc<Vec<u32>> {
+        if let Some(l) = self.letters.lock().unwrap().get(&id) { return l.clone() }
+        let mut all = vec![];
+        self.db.with_face_data(id, |d, i| {
+            let Ok(f) = ttf_parser::Face::parse(d, i) else { return };
+            for t in f.tables().cmap.into_iter().flat_map(|m| m.subtables).filter(|t| t.is_unicode()) { t.codepoints(|c| all.push(c)) }
+        });
+        all.sort_unstable();
+        all.dedup();
+        let all = Arc::new(all);
+        self.letters.lock().unwrap().insert(id, all.clone());
+        all
     }
     pub fn pick(&self, family: &Arc<str>, weight: u16, italic: bool) -> Option<u16> {
         let key = (family.clone(), weight, italic);

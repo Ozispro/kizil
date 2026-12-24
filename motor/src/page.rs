@@ -381,6 +381,10 @@ struct Page {
     full: HashMap<Id, (f32, f32)>,
     order: Vec<(R, Id, bool)>,
     stale: bool,
+    /// Son yerleşim ne kadar sürdü
+    cost: Duration,
+    /// Sayfa öğelerini `transform` ile oynatıyor: kutu ağacı saklanır
+    moves: bool,
     /// Bir işin içinde ölçü sorulunca yapılan yerleşim sayısı ve bunların tuttuğu süre
     forced: u32,
     spent: Duration,
@@ -498,7 +502,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, cost: Duration::ZERO, moves: false, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -585,6 +589,24 @@ impl Page {
         }
     }
     fn soon(&mut self, ms: u64) {
+        // Neyin değiştiği bilinmiyor: saklanan stiller atılır
+        if let Some(c) = &self.cascade { c.forget_all() }
+        self.again(ms)
+    }
+    /// Yalnızca bu öğenin ve içindekilerin stili değişmiş olabilir. false: öyle olduğu söylenemiyor
+    fn soft(&mut self, n: Id, inline: bool) -> bool {
+        let (Some(c), Some(d)) = (&self.cascade, &self.dom) else { return false };
+        if inline && c.reads_style() { return false }
+        c.forget(d, n);
+        self.again(16);
+        true
+    }
+    /// İndirme sürerken yeniden yerleşimin aralığı: uzun sayfada yerleşim pahalıdır, zamanın
+    /// çoğunu ona vermemek için aralık son yerleşimin süresiyle büyür
+    fn pace(&self, least: u64) -> u64 {
+        if self.busy == 0 { 0 } else { least.max((self.cost.as_millis() as u64 * 5).min(2000)) }
+    }
+    fn again(&mut self, ms: u64) {
         (self.stale, self.ready) = (true, None);
         self.looks.clear();
         let t = Instant::now() + Duration::from_millis(ms);
@@ -793,12 +815,13 @@ impl Page {
                 self.sizes.insert(k.clone(), n);
                 self.seen(&k);
                 self.progress();
-                self.soon(if self.busy == 0 { 0 } else { 120 });
+                // Resim stilleri değiştirmez
+                self.again(self.pace(120));
             }
             What::Sprite(k, d) => {
                 self.busy = self.busy.saturating_sub(1);
                 self.progress();
-                if let Some(d) = d { self.sprites.insert(k, d); self.soon(20) }
+                if let Some(d) = d { self.sprites.insert(k, d); self.again(self.pace(20)) }
             }
             What::Pic(k, d) => {
                 self.decoding.remove(&k);
@@ -811,7 +834,7 @@ impl Page {
                 self.busy = self.busy.saturating_sub(1);
                 self.sh.arrived(&u, got);
                 self.progress();
-                self.soon(if self.busy == 0 { 0 } else { 60 });
+                self.again(self.pace(60));
             }
             What::Icon(p) => (self.out)(Ev::Icon(p)),
         }
@@ -868,6 +891,7 @@ impl Page {
         self.css = vec![];
         self.sprites = HashMap::new();
         (self.rolls, self.areas, self.tree) = Default::default();
+        self.moves = false;
         (self.memo, self.arts, self.lives, self.stains, self.stamps, self.vector) = Default::default();
         (self.sets, self.parsed, self.made, self.adopted) = Default::default();
         (self.imports, self.sheets_left, self.busy, self.total) = (0, 0, 0, 0);
@@ -1118,7 +1142,7 @@ impl Page {
         want.extend(w2);
         self.areas = list.areas.iter().map(|a| (a.node, a.clone())).collect();
         for (n, r) in &mut self.rolls { if let Some(a) = self.areas.get(n) { (r.0, r.1) = a.at } }
-        if !list.areas.is_empty() { self.tree = Some((b, h, dark, env)) }
+        if !list.areas.is_empty() || self.moves { self.tree = Some((b, h, dark, env)) }
         if let Some(all) = all {
             self.rects.clear();
             self.full.clear();
@@ -1141,6 +1165,7 @@ impl Page {
         for k in want { self.want(k) }
         for u in self.sh.wants() { self.want_font(u) }
         (self.stale, self.slid) = (false, false);
+        self.cost = from.elapsed();
         if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms, {} parça", from.elapsed().as_millis(), list.items.len()) }
         self.ready = Some(Laid { list, h, dark });
         Some(())
@@ -1425,7 +1450,86 @@ impl Page {
         root != n || matches!(attr, Some(a) if !matches!(a, "width" | "height" | "viewBox" | "viewbox" | "style" | "class" | "id" | "hidden"))
     }
     fn altered(&mut self, n: Id, styles: bool, attr: Option<&str>) {
-        if !self.stain(n, attr) { self.touch(styles) }
+        if !self.stain(n, attr) && !(attr == Some("style") && !styles && self.soft(n, true)) { self.touch(styles) }
+    }
+    /// `style` özniteliğinde yalnızca `transform` değiştiyse kutular yerinde kalır: yerleşim
+    /// yeniden hesaplanmaz, yalnızca çizim listesi yenilenir.
+    fn nudged(&mut self, n: Id, old: &str) -> bool {
+        let rest = |s: &str| css::declarations(s).into_iter().filter(|d| !matches!(&*d.0, "transform" | "translate" | "transform-origin")).map(|d| (d.0.clone(), d.1.clone(), d.2)).collect::<Vec<_>>();
+        let new = self.attr(n, "style").unwrap_or_default();
+        if rest(old) != rest(&new) { return false }
+        // Bundan sonra kutu ağacı saklanır; ilk seferinde tam yerleşim yapılır
+        self.moves = true;
+        if self.stale { return false }
+        let (Some(c), Some(d), Some(tree)) = (&self.cascade, &self.dom, &mut self.tree) else { return false };
+        if c.reads_style() { return false }
+        fn find(b: &mut layout::Bx, n: Id) -> Option<&mut layout::Bx> {
+            if b.node == Some(n) { return Some(b) }
+            b.kids.iter_mut().find_map(|k| find(k, n))
+        }
+        let (Some(b), Some(s)) = (find(&mut tree.0, n), c.transformed(d, n)) else { return false };
+        let mine = Arc::make_mut(&mut b.s);
+        (mine.shift, mine.stretch, mine.pin) = (s.shift.clone(), s.stretch, s.pin.clone());
+        self.looks.clear();
+        (self.ready, self.slid) = (None, true);
+        let t = Instant::now() + Duration::from_millis(16);
+        self.due = Some(self.due.map_or(t, |d| d.min(t)));
+        true
+    }
+    fn restyled(&mut self, n: Id, old: &str) {
+        if !self.stain(n, Some("style")) && !self.nudged(n, old) && !self.soft(n, true) { self.touch(false) }
+    }
+    /// Sınıf, kimlik ya da `data-`/`aria-` özniteliği değişti. Hiçbir seçici bunlarla öğenin dışına
+    /// uzanmıyorsa yalnızca öğe ve içindekiler yeniden hesaplanır.
+    fn renamed(&mut self, n: Id, k: &str, old: &str) -> bool {
+        let data = k.starts_with("data-") || k.starts_with("aria-");
+        if !(data || k == "class" || k == "id") { return false }
+        let Some(c) = &self.cascade else { return false };
+        let new = self.attr(n, k).unwrap_or_default();
+        let out = if data { c.reaches_out(k) } else {
+            let (a, b): (HashSet<&str>, HashSet<&str>) = (old.split_ascii_whitespace().collect(), new.split_ascii_whitespace().collect());
+            c.reaches_out(k) || a.symmetric_difference(&b).any(|x| c.reaches_out(x))
+        };
+        !out && self.soft(n, false)
+    }
+    fn reset(&mut self, n: Id, k: &str, old: &str, styles: bool) {
+        if !self.stain(n, Some(k)) && !(!styles && self.renamed(n, k, old)) { self.touch(styles) }
+    }
+    /// Öğenin içinde yalnızca (boş olmayan) yazı var mı
+    fn only_text(&self, n: Id) -> bool {
+        let d = self.d();
+        !d.nodes[n].kids.is_empty() && !d.shades.contains_key(&n) && d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, Data::Text(t) if !t.is_empty()))
+    }
+    /// Öğenin yazısı başka bir yazıyla değişti: stil kuralları bundan etkilenmez
+    fn retexted(&mut self, n: Id, old: &str) {
+        if !self.stain(n, None) && !self.recounted(n, old) && !self.soft(n, false) { self.touch(false) }
+    }
+    /// Yazıda yalnızca rakamlar değişti ve genişlik aynı kaldıysa (saat, sayaç) satırlar da
+    /// kutular da yerinde kalır: yazı kutu ağacında değiştirilir, yerleşim yapılmaz.
+    fn recounted(&mut self, n: Id, old: &str) -> bool {
+        let new = self.d().text(n);
+        if !same_shape(old, &new) { return false }
+        // Bundan sonra kutu ağacı saklanır; ilk seferinde tam yerleşim yapılır
+        self.moves = true;
+        if self.stale { return false }
+        let Some(tree) = &mut self.tree else { return false };
+        fn find<'a>(b: &'a mut layout::Bx, n: Id, old: &str, out: &mut Vec<&'a mut layout::Frag>) {
+            out.extend(b.frags.iter_mut().filter(|f| matches!(f, layout::Frag::Text { node, text, .. } if *node == n && text == old)));
+            b.kids.iter_mut().for_each(|k| find(k, n, old, out));
+        }
+        let mut found = vec![];
+        find(&mut tree.0, n, old, &mut found);
+        let [layout::Frag::Text { text, s, .. }] = &mut found[..] else { return false };
+        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        // Her sözcüğün genişliği aynı kalmalı: en dar genişlik sözcüklerden hesaplanır
+        let sh = &mut self.sh;
+        if !old.split(' ').zip(new.split(' ')).all(|(a, b)| a == b || (sh.width(f, s.size, s.spacing, a) - sh.width(f, s.size, s.spacing, b)).abs() < 0.01) { return false }
+        *text = new;
+        self.looks.clear();
+        (self.ready, self.slid) = (None, true);
+        let t = Instant::now() + Duration::from_millis(16);
+        self.due = Some(self.due.map_or(t, |d| d.min(t)));
+        true
     }
     /// Alt ağaçta kimliği (id) olan var mı
     fn named(&self, n: Id) -> bool {
@@ -2518,6 +2622,11 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
     e.decode(b).0.into_owned()
 }
 
+/// İki yazı yalnızca rakamlarda mı ayrılıyor
+fn same_shape(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a != b && a.bytes().zip(b.bytes()).all(|(x, y)| x == y || x.is_ascii_digit() && y.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2784,6 +2893,26 @@ mod tests {
     }
 
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
+    #[test]
+    fn class_changes() {
+        // Yalnızca değişen bölüm yeniden hesaplanır; kardeşe ve ataya uzanan seçiciler yine işlemeli
+        let html = "<style>.a b{display:none}.s+p{display:none}#h:has(.g) i{display:none}[data-k='1']{display:none}</style>\
+            <div id=x><b>gizlenecek</b>kalan</div><div id=y>ilk</div><p>kardeş</p><div id=h><i>atadan</i><span id=z>son</span></div><div id=d>veri</div><p id=o></p>\
+            <script>setTimeout(()=>{document.body.offsetWidth;x.className='a';y.classList.add('s');z.classList.add('g');d.dataset.k='1';o.textContent='bitti'},60)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "bitti", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("kalan ilk son bitti") && !t.contains("gizlenecek") && !t.contains("kardeş") && !t.contains("atadan") && !t.contains("veri"), "{t} {l:?}");
+    }
+
+    #[test]
+    fn counters() {
+        // Rakamları değişen yazı yerleşim yapılmadan güncellenir; ekrandaki yazı yine doğru olmalı
+        let html = "<p id=a>sayaç 1000</p><p>önce <b id=c>111</b> sonra</p><p id=o></p><script>let n=0;const go=()=>{n++;if(n==1)document.body.offsetWidth;a.textContent='sayaç '+(1000+n*7);c.textContent=''+111*n;if(n<8)setTimeout(go,40);else o.textContent='bitti'};setTimeout(go,60)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "bitti", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("sayaç 1056") && t.contains("önce 888 sonra"), "{t} {l:?}");
+    }
+
     #[test]
     fn site_habits() {
         let html = "<style>#f{display:flex;flex-wrap:wrap;width:300.75px}#f>div>div{width:100.25px;height:20px}</style><div id=a>Bir <b>iki</b><script>var x=1</script><p>Üç</p>dört<br>beş<ul><li>altı<li>yedi</ul><span hidden>gizli</span></div>\
