@@ -11,6 +11,7 @@ mod css;
 mod dom;
 mod film;
 mod guide;
+mod hatir;
 mod html;
 mod import;
 mod intro;

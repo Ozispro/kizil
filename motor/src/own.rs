@@ -111,9 +111,9 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
-<h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}
+<h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
-<h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). {cookies} çerez bellekte; program kapanınca silinir. {} ile açılan sitelerin oturumları açık kalır. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p><p><a href=\"kizil:sifreler\">Kayıtlı şifreler</a> · <a href=\"kizil:aktar\">Başka tarayıcıdan aktar</a></p>
+<h2>Veriler</h2><p>{blocked} reklam ya da izleyici engellendi (KızılFire). KızılFire'da {cookies} çerez var. <a href=\"kizil:cerez-sil\">Bütün çerezleri ve oturumları sil</a></p><p><a href=\"kizil:sifreler\">Kayıtlı şifreler</a> · <a href=\"kizil:aktar\">Başka tarayıcıdan aktar</a></p>
 <h2>Motoru seçilmiş siteler</h2>{}{}</div>",
         web::NAME,
         opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
@@ -128,7 +128,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         chk("adblock", true, "Reklam ve izleyici engelleyici", if cfg!(target_os = "macos") { "KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir" } else if cfg!(target_os = "linux") { "KızılFire'da ve WebKit ile açılan sitelerde çalışır" } else { "İki motorda da çalışır. Değişiklik, programı yeniden açınca tam geçerli olur" }),
         chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
         chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler ve indirilenler listesi kaydedilmez"),
-        web::NAME,
+        chk("logins", true, "Oturumları hatırla", "Kapalıyken KızılFire'da girdiğin sitelerden Kızıl kapanınca çıkılır"),
         if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesiyle seçtiğin siteler burada görünür.</p>".to_string() } else { sites }, surum::people()))
 }
 

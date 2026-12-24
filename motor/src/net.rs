@@ -293,7 +293,29 @@ struct Cookie {
     same: u8,
     end: Option<Instant>,
 }
-/// Çerezler yalnızca bellektedir; tarayıcı kapanınca silinir.
+/// Çerez ya da localStorage her değişince artar: diske yazılacak yeni bir şey var (hatir.rs)
+pub static KEPT: AtomicU64 = AtomicU64::new(0);
+/// 1970'ten beri geçen saniye
+pub fn unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+/// Çerezin Expires tarihi (RFC 6265 5.1.1), 1970'ten beri saniye olarak
+fn date(s: &str) -> Option<i64> {
+    let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+    for t in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == ':')).filter(|t| !t.is_empty()) {
+        let n = t.parse::<i64>().ok();
+        if time.is_none() && t.contains(':') {
+            let mut p = t.split(':').map(|x| x.parse::<i64>().ok());
+            time = match (p.next()?, p.next()?, p.next().flatten()) { (Some(h @ 0..24), Some(m @ 0..60), Some(s @ 0..60)) => Some(h * 3600 + m * 60 + s), _ => return None };
+        } else if let (None, Some(d @ 1..=31), true) = (day, n, t.len() < 3) { day = Some(d) }
+        else if let (None, Some(m)) = (month, t.get(..3).and_then(|m| "janfebmaraprmayjunjulaugsepoctnovdec".find(&m.to_ascii_lowercase()).filter(|i| i % 3 == 0))) { month = Some(m as i64 / 3 + 1) }
+        else if let (None, Some(y)) = (year, n) { year = Some(match y { 0..70 => y + 2000, 70..100 => y + 1900, _ => y }) }
+    }
+    let (t, d, m, y) = (time?, day?, month?, year.filter(|y| (1601..10_000).contains(y))?);
+    // Mart'la başlayan yılda artık gün en sona düşer
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    Some((365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468) * 86_400 + t)
+}
 #[derive(Default)]
 pub struct Jar(HashMap<String, Vec<Cookie>>);
 impl Jar {
@@ -302,11 +324,12 @@ impl Jar {
         let mut it = line.split(';');
         let Some((n, v)) = it.next().and_then(|p| p.split_once('=')) else { return };
         let (n, v) = (n.trim(), v.trim());
-        if n.is_empty() || line.len() > 4096 || line.bytes().any(|b| b < 32 && b != b'\t') {
+        if n.is_empty() || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
             return;
         }
         let dir = u.path().rsplit_once('/').map_or("/", |x| if x.0.is_empty() { "/" } else { x.0 });
         let mut c = Cookie { name: n.into(), value: v.into(), domain: host.clone(), exact: true, path: dir.into(), secure: false, hidden: false, same: 1, end: None };
+        let mut aged = false;
         for a in it {
             let (k, v) = a.split_once('=').unwrap_or((a, ""));
             let v = v.trim();
@@ -328,11 +351,14 @@ impl Jar {
                 "samesite" => c.same = match v.to_ascii_lowercase().as_str() { "none" => 0, "strict" => 2, _ => 1 },
                 "max-age" => {
                     if let Ok(s) = v.parse::<i64>() {
+                        aged = true;
                         c.end = Some(Instant::now() + Duration::from_secs(s.clamp(0, 34_560_000) as u64));
                     }
                 }
-                // Geçmiş tarih silme demektir
-                "expires" if c.end.is_none() && v.split([' ', '-']).any(|y| y.parse::<u32>().is_ok_and(|y| (1970..2020).contains(&y))) => c.end = Some(Instant::now()),
+                // Geçmiş tarih silme demektir. Max-Age varsa o geçerlidir
+                "expires" if !aged => {
+                    if let Some(t) = date(v) { c.end = Some(Instant::now() + Duration::from_secs((t - unix()).clamp(0, 34_560_000) as u64)) }
+                }
                 _ => {}
             }
         }
@@ -349,6 +375,16 @@ impl Jar {
         if c.end.is_none_or(|e| e > Instant::now()) && v.len() < 150 {
             v.push(c);
         }
+        KEPT.fetch_add(1, Relaxed);
+    }
+    /// Süresi belli çerezler: `set` ile geri verilecek adres ve satır, bittiği an (1970'ten beri saniye). Oturumluklar burada yoktur
+    pub fn dump(&self) -> Vec<(String, String, i64)> {
+        let (now, at) = (Instant::now(), unix());
+        self.0.values().flatten().filter_map(|c| {
+            let left = c.end?.checked_duration_since(now).filter(|d| d.as_secs() > 0)?;
+            let l = [format!("{}={}; Path={}; SameSite={}", c.name, c.value, c.path, ["None", "Lax", "Strict"][c.same as usize]).as_str(), if c.exact { "" } else { "; Domain=" }, if c.exact { "" } else { &c.domain }, if c.secure { "; Secure" } else { "" }, if c.hidden { "; HttpOnly" } else { "" }].concat();
+            Some((format!("https://{}/", c.domain), l, at + left.as_secs() as i64))
+        }).collect()
     }
     /// document.cookie: HttpOnly çerezler görünmez
     pub fn script(&self, u: &Url) -> String {
@@ -380,6 +416,7 @@ impl Jar {
     }
     pub fn clear(&mut self) {
         self.0.clear();
+        KEPT.fetch_add(1, Relaxed);
     }
     pub fn count(&self) -> usize {
         self.0.values().map(|v| v.len()).sum()

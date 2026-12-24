@@ -5,6 +5,7 @@ use crate::{
     css::Rgba,
     dom::Id,
     guide::{self, Place},
+    hatir,
     intro::Intro,
     net::{self, Kind, Net, Req},
     import, own, uzak,
@@ -271,6 +272,8 @@ struct Finger { id: u64, from: (f32, f32), at: (f32, f32), since: Instant, last:
 
 struct App {
     ctx: Arc<page::Ctx>,
+    /// KızılFire'daki oturumların dosyası
+    logins: Arc<hatir::Keep>,
     /// Gizli sekmelerin ayrı ağı, sistem motoru ve motor seçimleri; son gizli sekme kapanınca boşaltılır
     qctx: Arc<page::Ctx>,
     qweb: Option<Shared>,
@@ -474,6 +477,7 @@ pub fn run(first: Option<String>) {
     net.https_only.store(s.on("https", false), Relaxed);
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
+    let logins = hatir::Keep::start(store::data().join("oturumlar"), ctx.clone(), s.on("logins", true));
     let qnet = net.quiet(&s.str("dns", "cloudflare"));
     qnet.adblock.store(s.on("adblock", true), Relaxed);
     qnet.https_only.store(s.on("https", false), Relaxed);
@@ -496,13 +500,14 @@ pub fn run(first: Option<String>) {
     update::start(rt.handle(), ctx.net.clone(), up.clone(), move |n, asked| drop(p4.send_event(Msg::News(n, asked))));
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
-        ctx, qctx, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
+        ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
         wide: None, downs: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
     let _ = ev.run_app(&mut a);
     update::settled();
     a.keep();
+    a.logins.save();
     store::closed();
     // Görünümler pencereden önce kapanmalı
     a.tabs.clear();
@@ -1163,6 +1168,7 @@ impl App {
             "cerez-sil" | "kaydet" | "ayarlar" => {
                 if u.path() == "cerez-sil" {
                     for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
+                    self.logins.save();
                     if let Some(v) = self.tabs.iter().filter(|t| t.quiet).find_map(|t| t.web.as_ref()) { v.wipe() }
                     // Sistem motorunun profili ortaktır: açık bir görünüm yoksa ilk açılışta silinir
                     match self.tabs.iter().filter(|t| !t.quiet).find_map(|t| t.web.as_ref()) { Some(v) => v.wipe(), None => { self.s.v["wipe"] = json!(true); self.s.save() } }
@@ -1170,7 +1176,7 @@ impl App {
                 }
                 if u.path() == "kaydet" {
                     for k in ["search", "dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
-                    for k in ["restore", "dark", "adblock", "https", "history", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
+                    for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
                         let n = &c.net;
@@ -1179,6 +1185,7 @@ impl App {
                         n.https_only.store(self.s.on("https", false), Relaxed);
                         c.js.store(self.s.on("js", true), Relaxed);
                     }
+                    self.logins.turn(self.s.on("logins", true));
                     self.up.on.store(self.s.on("update", true), Relaxed);
                     for t in 0..self.tabs.len() { self.send(t, Cmd::Dark(self.s.on("dark", true))) }
                     self.tell("Ayarlar kaydedildi.");
