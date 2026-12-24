@@ -246,7 +246,7 @@
   give({
     visualViewport: screenBox, crossOriginIsolated: false, MediaStream: class MediaStream extends EventTarget {}, Selection: class Selection {},
     scheduler: { postTask: (f, o = {}) => new Promise((ok, no) => { if (o.signal && o.signal.aborted) return no(o.signal.reason); setTimeout(() => { try { ok(f()); } catch (e) { no(e); } }, o.delay || 0); }), yield: () => new Promise((ok) => setTimeout(ok, 0)) },
-    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
+    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
 
   // ---- süre ölçümü ----

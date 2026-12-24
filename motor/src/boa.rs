@@ -216,6 +216,15 @@ fn bridge(src: &str, base: usize) -> std::borrow::Cow<'_, str> {
     o.push_str(&src[from..]);
     o.into()
 }
+/// Geliştirici günlüğü: okunamayan betiğin takılınan yeri
+fn spot(src: &str, e: &JsError) {
+    if !crate::noisy() { return }
+    let e = e.to_string();
+    let n = |k: &str| e.rsplit_once(k).and_then(|x| x.1.split(|c: char| !c.is_ascii_digit()).next()?.parse::<usize>().ok()).unwrap_or(1).max(1) - 1;
+    let c: Vec<char> = src.lines().nth(n("line ")).unwrap_or("").chars().collect();
+    let at = n("col ").min(c.len());
+    eprintln!("okunamadı: {}⟪burada⟫{}", c[at.saturating_sub(300)..at].iter().collect::<String>(), c[at..(at + 120).min(c.len())].iter().collect::<String>());
+}
 fn source(src: &str) -> Source<'static, boa_engine::parser::source::UTF8Input<&[u8]>> {
     Source::from_bytes(src)
 }
@@ -301,7 +310,7 @@ impl Dil for Boa {
         let mut r = Script::parse(source(&new), None, &mut self.c);
         if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, &mut self.c) }
         let r = match r {
-            Err(e) => Err(e),
+            Err(e) => { spot(src, &e); Err(e) }
             Ok(x) => {
                 // Belirli aralıklarla durup süreyi ve belleği denetler
                 let mut f = std::pin::pin!(x.evaluate_async_with_budget(&mut self.c, 400_000));
@@ -329,7 +338,7 @@ impl Dil for Boa {
         };
         let m = match r {
             Some(Ok(m)) => Some(m),
-            Some(Err(e)) => { let _ = page(|p| p.complain(&format!("{at}: {e}"))); None }
+            Some(Err(e)) => { spot(src, &e); let _ = page(|p| p.complain(&format!("{at}: {e}"))); None }
             None => { let _ = page(|p| p.complain("modül aşırı iç içe")); None }
         };
         if !key.is_empty() { self.mods.map.borrow_mut().insert(key.into(), m.clone()); }

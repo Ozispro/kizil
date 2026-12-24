@@ -21,12 +21,14 @@ wide() { local d; for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible 
 if [ -n "$LISTE" ]; then
   for t in 1 2 3; do for s in $LISTE; do
     for d in $([ $((t % 2)) = 1 ] && echo 7 8 || echo 8 7); do
-      if [ $d = 7 ]; then as /usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & else old /tmp/eski/usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & fi
+      if [ $d = 7 ]; then as env KIZIL_GUNLUK=2 /usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & else old /tmp/eski/usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & fi
       sleep 4; wide; sleep 16; DISPLAY=:$d import -window root "/tmp/a-$d.png"; stop
       say "$s $t $([ $d = 7 ] && echo yeni || echo eski): $(grep -acE '^(betik|modül|alınamadı)' /tmp/$d.txt) satır"
       # Hatalar, bozulan kod parçasıyla birlikte
-      awk '/^(betik|modül|alınamadı|motor değişiyor|uzun iş)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
+      awk '/^(betik|modül|alınamadı|okunamadı|motor değişiyor|uzun iş)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
     done
+    # Yeni sürümün son kutu düzeni: bozuk duran bir parça nereden geliyor?
+    [ $t = 1 ] && awk '/^kutular:/{n=0; next} /^kutu /{l[n++]=$0} END{for(i=0;i<n;i++)print l[i]}' /tmp/7.txt | cut -c1-220
     convert /tmp/a-7.png /tmp/a-8.png +append -resize 1920x -quality 55 "$O/$s-$t.jpg"
   done; done
   echo "--- sonuç"; cat "$O/sonuc.txt"

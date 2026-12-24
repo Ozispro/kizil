@@ -169,7 +169,7 @@ impl Style {
 
 pub struct Cascade {
     pub dark: bool,
-    /// Betikler çalışıyor: <noscript> gizlenir
+    /// Belge betikler açıkken ayrıştırıldı: <noscript> gizlenir
     pub scripts: bool,
     base: Arc<Set>,
     /// Gölge kökü → kuralları

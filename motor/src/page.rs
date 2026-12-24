@@ -359,6 +359,8 @@ struct Page {
     tr: bool,
     // ---- betik ----
     scripting: bool,
+    /// Belge betikler açıkken ayrıştırıldı: <noscript> içeriği düz yazıdır, betikler sonradan dursa da gösterilmez
+    mute: bool,
     /// Betikler sayfayı bozduysa aynı sayfa betiksiz yeniden açılır
     plain: bool,
     src: String,
@@ -498,7 +500,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -857,6 +859,7 @@ impl Page {
         self.fire = self.scripting && crate::web::fire(&url);
         // Betik çalışmayacaksa <noscript> içeriği gösterilir
         let mut dom = html::parse(src, self.scripting);
+        self.mute = self.scripting;
         self.src = if self.scripting { src.to_string() } else { String::new() };
         self.sizes = HashMap::new();
         self.bytes = HashMap::new();
@@ -1077,7 +1080,7 @@ impl Page {
             let shades = by.into_iter().map(|(n, l)| (n, set(l, false))).collect();
             self.sets = seen;
             let mut c = Cascade::new(base, shades, env);
-            (c.dark, c.scripts) = (self.dark && !self.own, self.scripting);
+            (c.dark, c.scripts) = (self.dark && !self.own, self.mute);
             c
         });
         // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
@@ -1118,6 +1121,7 @@ impl Page {
         want.extend(w2);
         self.areas = list.areas.iter().map(|a| (a.node, a.clone())).collect();
         for (n, r) in &mut self.rolls { if let Some(a) = self.areas.get(n) { (r.0, r.1) = a.at } }
+        if crate::chatty() > 1 { eprintln!("kutular:"); outline(&dom, &b, (0.0, 0.0), 0, &mut 160) }
         if !list.areas.is_empty() { self.tree = Some((b, h, dark, env)) }
         if let Some(all) = all {
             self.rects.clear();
@@ -2518,6 +2522,20 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
     e.decode(b).0.into_owned()
 }
 
+/// Geliştirici günlüğü (KIZIL_GUNLUK=2): sayfanın üst kutuları. Yazı ve adres içermez; tek çocuğuyla aynı yeri kaplayan sarmalayıcı atlanır
+fn outline(d: &Dom, b: &layout::Bx, at: (f32, f32), deep: usize, left: &mut i32) {
+    let (x, y) = if b.s.pos == Pos::Fixed { (b.x, b.y) } else { (at.0 + b.x, at.1 + b.y) };
+    let same = b.kids.len() == 1 && (b.kids[0].w, b.kids[0].h) == (b.w, b.h);
+    if let Some(n) = b.node.filter(|_| *left > 0 && (!same || b.s.pos != Pos::Static)) {
+        *left -= 1;
+        let Data::Elem { attrs: l, .. } = &d.nodes[n].data else { return };
+        let class: String = l.iter().filter(|a| matches!(&*a.0, "class" | "id")).map(|a| format!(".{}", a.1)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(".").chars().take(90).collect();
+        let more: Vec<&str> = l.iter().map(|a| &*a.0).filter(|a| !matches!(*a, "class" | "id" | "style" | "href" | "src")).take(6).collect();
+        eprintln!("kutu {:1$}{2}{class} {more:?} {3:?} {4:?} {x:.0},{y:.0} {5:.0}x{6:.0}", "", deep, d.tag(n), b.s.pos, b.s.display, b.w, b.h);
+    }
+    if deep < 16 { for k in &b.kids { if *left > 0 { outline(d, k, (x, y), deep + !same as usize, left) } } }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2820,6 +2838,43 @@ mod tests {
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
             let (t, l) = play(u, &[], html, &[], "sürüyor", 10);
             assert!(t.contains("Derin 2500 sürüyor"), "{u}: {t} {l:?}");
+        }
+    }
+
+    /// Betikleri yarıda durdurulan sayfada <noscript> içeriği kod gibi yazılmaz
+    #[test]
+    fn stopped_scripts_hide_noscript() {
+        let (tx, rx) = channel();
+        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        let u = Url::parse("https://deneme.test/").unwrap();
+        let html = format!("<p>{}</p><noscript><style>.a{{b:c}}</style><b>gizli</b></noscript><script>for(;;);</script>", "Bu metin yerinde durur. ".repeat(40));
+        let head = [("content-type".to_string(), "text/html".to_string())].into();
+        p.send(Cmd::Net(0, What::Page(Ok(Resp { url: u.clone(), status: 200, head, body: html.into(), file: None }), u))).unwrap();
+        // Betikler durduktan sonra biçimler yeniden hesaplanır (sitelerde sonradan inen stil dosyası da bunu yapar)
+        let (mut stopped, mut t, end) = (false, String::new(), Instant::now() + Duration::from_secs(10));
+        while let Ok(e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            match e {
+                Ev::Need(_, false) if !stopped => { stopped = true; p.send(Cmd::Size(700.0, 600.0, 1.0)).unwrap() }
+                Ev::Scene(s) if stopped && s.w == 700.0 => { t = s.list.items.iter().filter_map(|i| if let It::Text { text, .. } = i { Some(text.to_string()) } else { None }).collect::<Vec<_>>().join(" "); break }
+                _ => {}
+            }
+        }
+        assert!(stopped && t.contains("yerinde") && !t.contains("gizli"), "{stopped} {t}");
+    }
+
+    /// Uyumluluk paketleri (core-js) Promise'i ve baştakinin `then` işlevini değiştirir, işlerini queueMicrotask ile sıraya koyar
+    #[test]
+    fn replaced_promise() {
+        let html = "<p id=o></p><script>const L=[typeof PromiseRejectionEvent],T=Promise.prototype.then;\
+            function P(f){const s=this;s.l=[];const go=v=>{if('v' in s)return;s.v=v;queueMicrotask(()=>s.l.forEach(g=>g()))};f(go,go)}\
+            P.prototype.then=function(a){const s=this;return new P(ok=>{const r=()=>ok(a?a(s.v):s.v);'v' in s?queueMicrotask(r):s.l.push(r)})};P.prototype.catch=function(){return this.then()};P.resolve=v=>new P(ok=>ok(v));\
+            Promise.prototype.then=function(a,b){const t=this;return new P((y,n)=>T.call(t,y,n)).then(a,b)};window.Promise=P;\
+            queueMicrotask(()=>L.push('ara'));queueMicrotask(()=>{throw Error('bozuk')});try{queueMicrotask(5)}catch(e){L.push(e.name)}L.push('önce');\
+            P.resolve(5).then(v=>{L.push(v);return fetch('data:text/plain,a').then(()=>0,()=>0)}).then(()=>{L.push('son');setTimeout(()=>o.textContent='Söz '+L.join(' '))})</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Söz", 10);
+            assert!(t.contains("Söz function TypeError önce ara 5 son"), "{u}: {t} {l:?}");
         }
     }
 
