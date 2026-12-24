@@ -33,7 +33,8 @@ jobs:
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
-          for d in x e p ep n np; do for z in '' 1; do echo "== $d duz:$z"; ( export KUTU_DENE=$d; [ -z $z ] || export KUTU_DUZ=1; timeout 20 kutu/target/release/examples/sinama.exe ) || true; done; done
+          kutu/target/release/examples/sinama.exe && exit 0
+          for d in x d; do echo "== $d"; KUTU_DENE=$d timeout 20 kutu/target/release/examples/sinama.exe || true; done; exit 1
       - name: Testler
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
