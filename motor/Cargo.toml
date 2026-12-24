@@ -69,6 +69,7 @@ winresource = "0.1"
 
 [patch.crates-io]
 boa_string = { path = "yama/boa_string" }
+boa_gc = { path = "yama/boa_gc" }
 
 [profile.release]
 opt-level = 3

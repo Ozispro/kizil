@@ -2930,6 +2930,23 @@ mod tests {
         }
     }
 
+    /// Çöp toplayıcı: işi biten nesne hemen bırakılır, halkalar toplanır; yaşayanlara, zayıf bağlara ve süren yinelemelere dokunulmaz
+    #[test]
+    fn garbage() {
+        let html = "<p id=o></p><script>const L=[],tut=[];\
+            const m=new Map([['a',1]]);m.set('it',m.values());m.set('it',2);const st=new Set([1,2,3]);st.add(st.values());st.delete([...st][3]);let gez=m.entries();gez.next();gez=null;m.set('b',{});m.delete('a');L.push([...m.keys()].join(''),st.size);\
+            for(let i=0;i<150000;i++){const a={i,f(){return a.i}};a.ben=[a];if(i%1000==0)tut.push(a)}L.push(tut.every((a,k)=>a.ben[0]===a&&a.f()===k*1000)&&tut.length);\
+            let zincir=null;for(let i=0;i<200000;i++)zincir={sonraki:zincir,i};let n=0;for(let z=zincir;z;z=z.sonraki)n+=z.i;zincir=null;L.push(n);\
+            const w=new WeakMap,anahtar={},r=new WeakRef(anahtar);w.set(anahtar,{ic:anahtar,say:7});for(let i=0;i<70000;i++){const k={};k.k=k;w.set(k,[k])}L.push(w.get(anahtar).say,r.deref()===anahtar);\
+            function*uret(){try{let i=0;while(true)yield{i:i++}}finally{L.push('bitti')}}for(const x of uret())if(x.i>4)break;\
+            const uzun='satır;'.repeat(60000);let say=0;for(let i=-1;(i=uzun.indexOf(';',i+1))>=0;)say++;L.push(say,uzun.split(';').length,uzun.replaceAll('satır','a').length,uzun.lastIndexOf('s'),'aXbXc'.split('X',2).join('-'),'ığ—ığ'.indexOf('ığ',1),'abc'.includes('',9),'abc'.indexOf('',9));\
+            o.textContent='Cop '+L.join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Cop", 30);
+            assert!(t.contains("Cop itb 3 150 19999900000 7 true bitti 60000 60001 120000 359994 a-b 3 true 3"), "{u}: {t} {l:?}");
+        }
+    }
+
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
     #[test]
     fn custom_elements() {

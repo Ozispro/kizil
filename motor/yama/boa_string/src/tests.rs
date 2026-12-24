@@ -565,3 +565,23 @@ fn starts_with_and_ends_with_basic() {
     assert!(!basic.starts_with(end_needle));
     assert!(basic.ends_with(end_needle));
 }
+
+// Kızıl için eklendi
+#[test]
+fn index_of_all_representations() {
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let text = "abababcçığ abc ab";
+    let latin = JsString::from("ababab\u{e7}abc ab");
+    let (t, l) = (JsString::from(text), latin.to_vec());
+    for needle in ["", "a", "ab", "abc", "abcç", "ı", "ğ abc", "yok", "ab ", "b", "abababcçığ abc ab "] {
+        let n = wide(needle);
+        for hay in [&t, &latin, &JsString::from(l.as_slice())] {
+            let h = hay.to_vec();
+            for from in 0..h.len() + 3 {
+                let want = (from..=h.len()).find(|i| h[*i..].starts_with(&n));
+                assert_eq!(hay.index_of(JsStr::utf16(&n), from), want, "{needle:?} {from}");
+                assert_eq!(hay.index_of(JsString::from(needle).as_str(), from), want, "{needle:?} {from}");
+            }
+        }
+    }
+}
