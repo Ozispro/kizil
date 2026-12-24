@@ -51,6 +51,8 @@ pub struct Style {
     pub visible: bool,
     /// `pointer-events: none`: fare ve parmak altındakine geçer
     pub ghost: bool,
+    /// `inert` öğenin içinde: tıklanmaz, içeriden `pointer-events` ile geri açılamaz
+    pub inert: bool,
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
@@ -138,7 +140,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), mask: None, shadow: None, inner: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
@@ -151,7 +153,7 @@ impl Style {
         let r = Style::root();
         Style {
             color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, white: self.white, spacing: self.spacing, upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
@@ -433,6 +435,17 @@ impl Set {
     }
 }
 
+/// Akıştan çıkan öğe blok gibi davranır
+fn blockify(s: &mut Style) {
+    s.display = match s.display {
+        Display::Inline | Display::InlineBlock | Display::Row | Display::RowGroup | Display::Cell | Display::Caption => Display::Block,
+        Display::InlineFlex => Display::Flex,
+        Display::InlineGrid => Display::Grid,
+        x => x,
+    };
+    if matches!(s.pos, Pos::Absolute | Pos::Fixed) { s.float = 0 }
+}
+
 impl Cascade {
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
         Self { base, shades, env, dark: false, scripts: false }
@@ -478,6 +491,12 @@ impl Cascade {
         let hints = hints(d, n);
         self.apply(&mut s, parent, &m, El::None, &hints, &inline);
         if self.scripts && d.tag(n) == "noscript" { s.display = Display::None }
+        // Üst katmandaki öğe akışta yer tutmaz
+        if let Some((_, modal)) = d.tops.iter().find(|t| t.0 == n) {
+            if !matches!(s.pos, Pos::Absolute | Pos::Fixed) { s.pos = Pos::Absolute; blockify(&mut s) }
+            if *modal { (s.inert, s.ghost) = (false, false) }
+        }
+        if s.inert || d.attr(n, "inert").is_some() { (s.inert, s.ghost) = (true, true) }
         let pseudo = |el: El| {
             m.iter().any(|r| r.2.sel.el == el).then(|| {
                 let mut p = s.child();
@@ -487,6 +506,14 @@ impl Cascade {
         };
         let (b, a) = (pseudo(El::Before), pseudo(El::After));
         (s, b, a)
+    }
+
+    /// Üst katmandaki öğenin arkasındaki örtü (`::backdrop`)
+    pub fn backdrop(&self, d: &Dom, n: Id, s: &Style) -> Option<Style> {
+        let m = self.matched(d, n);
+        let mut p = s.child();
+        self.apply(&mut p, s, &m, El::Backdrop, &[], &[]);
+        (p.display != Display::None).then_some(p)
     }
 
     /// `::placeholder` rengi
@@ -539,17 +566,7 @@ impl Cascade {
             run(s, None, imp, Some(size));
         }
         s.size = size;
-        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) {
-            s.display = match s.display {
-                Display::Inline | Display::InlineBlock | Display::Row | Display::RowGroup | Display::Cell | Display::Caption => Display::Block,
-                Display::InlineFlex => Display::Flex,
-                Display::InlineGrid => Display::Grid,
-                x => x,
-            };
-            if s.pos != Pos::Static && s.pos != Pos::Relative && s.pos != Pos::Sticky {
-                s.float = 0;
-            }
-        }
+        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) { blockify(s) }
         if s.cut { s.ink = s.grad.take(); s.bg = CLEAR }
     }
 

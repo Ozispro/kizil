@@ -71,7 +71,7 @@ fn shot(a: &[String]) {
     p.send(page::Cmd::Size(w, h, 1.0)).unwrap();
     p.send(page::Cmd::Go(net::Req { url: url::Url::parse(&a[0]).unwrap(), kind: net::Kind::Page, body: None, from: None, extra: None })).unwrap();
     let (mut last, mut done) = (None, None);
-    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar
+    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "^" Esc'e basar
     let mut todo: std::collections::VecDeque<String> = std::env::var("TIKLA").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(String::from).collect();
     let calm_ms: u64 = std::env::var("BEKLE").ok().and_then(|b| b.parse().ok()).unwrap_or(1600);
     let mut end = Instant::now() + Duration::from_secs(25);
@@ -97,7 +97,7 @@ fn shot(a: &[String]) {
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
                         eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
                         if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
-                    } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else {
+                    } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else if c == "^" { p.send(page::Cmd::Key(page::Key::Esc)).unwrap() } else {
                         let (x, y) = c.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())).unwrap();
                         let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
                         eprintln!("tık {x},{y} → {node:?}");

@@ -25,7 +25,7 @@ if [ -n "$LISTE" ]; then
       sleep 4; wide; sleep 16; DISPLAY=:$d import -window root "/tmp/a-$d.png"; stop
       say "$s $t $([ $d = 7 ] && echo yeni || echo eski): $(grep -acE '^(betik|modül|alınamadı)' /tmp/$d.txt) satır"
       # Hatalar, bozulan kod parçasıyla birlikte
-      awk '/^(betik|modül|alınamadı|okunamadı|motor değişiyor|uzun iş)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
+      awk '/^(betik|modül|alınamadı|okunamadı|motor değişiyor|uzun iş|ağır betik)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
     done
     # Yeni sürümün son kutu düzeni: bozuk duran bir parça nereden geliyor?
     [ $t = 1 ] && awk '/^kutular:/{n=0; next} /^kutu /{l[n++]=$0} END{for(i=0;i<n;i++)print l[i]}' /tmp/7.txt | cut -c1-220

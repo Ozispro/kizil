@@ -37,6 +37,8 @@ pub struct Dom {
     pub calm: HashSet<Id>,
     /// Tam ekran gösterilen öğe
     pub full: Option<Id>,
+    /// Üst katman: açık popover'lar ve kipli (modal) pencereler, açılış sırasıyla (öğe, kipli mi)
+    pub tops: Vec<(Id, bool)>,
 }
 
 pub const MAX_NODES: usize = 250_000;
@@ -44,7 +46,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![] }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
@@ -66,6 +68,7 @@ impl Dom {
             self.shades.remove(&x);
             self.inside.remove(&x);
             self.calm.remove(&x);
+            self.tops.retain(|t| t.0 != x);
             self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
             self.free.push(x);
         }

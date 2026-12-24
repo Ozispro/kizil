@@ -490,6 +490,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
     // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir
+    // Üst katman, açılış sırasıyla: düğüm × 2, kipli pencereyse + 1
+    ("top", |a| { let l: Vec<(Id, bool)> = (0..).map_while(|i| a.num(i)).filter(|v| *v >= 0.0).map(|v| (v as usize / 2, v as usize % 2 == 1)).collect(); page(|p| { let l: Vec<_> = l.into_iter().filter(|t| p.has(t.0)).collect(); if p.d().tops != l { p.dm().tops = l; p.touch(false) } })?; ok!(true) }),
     ("full", |a| { let i = (num(a, 0) >= 0.0).then(|| id(a, 0)); page(|p| { p.wide = i.filter(|i| p.has(*i)); let on = p.wide.is_some(); (p.out)(Ev::Full(on)) })?; ok!(true) }),
     ("bbox", |a| { let i = id(a, 0); list(page(|p| p.bbox(i))?.map(|v| V::Num(v as f64))) }),
     ("ctm", |a| { let (i, d) = (id(a, 0), yes(a, 1)); list(page(|p| p.ctm(i, d))?.map(|v| V::Num(v as f64))) }),

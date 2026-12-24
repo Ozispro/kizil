@@ -29,3 +29,5 @@ details:not([open])>:not(summary){display:none}
 ruby,rt{display:inline}rt{font-size:.6em}
 q::before{content:open-quote}q::after{content:close-quote}
 nobr{white-space:nowrap}
+dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;color:light-dark(black,white);background:light-dark(white,#121212)}dialog:modal{position:fixed;overflow:auto;inset:0;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em)}dialog::backdrop{background:rgba(0,0,0,.1)}
+[popover]:not(:popover-open):not(dialog[open]){display:none}dialog:popover-open{display:block}[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:.25em;overflow:auto;color:light-dark(black,white);background:light-dark(white,#121212)}

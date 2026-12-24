@@ -57,6 +57,8 @@ pub struct Bx {
     pub span: (usize, usize),
     pub label: Option<(String, bool)>,
     pub hint: Option<Rgba>,
+    /// Üst katmandaki öğenin örtüsü
+    pub back: Option<Arc<Style>>,
     /// Flex/grid öğesi: içindeki boşluklar dışarı taşmaz
     fc: bool,
     size: Option<(f32, f32)>,
@@ -65,7 +67,7 @@ pub struct Bx {
 
 impl Bx {
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, fc: false, size: None, seen: None }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, fc: false, size: None, seen: None }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -258,6 +260,8 @@ impl Layouter<'_> {
             }
             self.budget -= 1;
             match &self.dom.nodes[k].data {
+                // Kapalı <details> içindeki çıplak yazı da gizlidir
+                Data::Text(_) if self.dom.tag(n) == "details" && self.dom.attr(n, "open").is_none() => {}
                 Data::Text(t) => out.push(Node::Text(t.clone(), s.clone(), n)),
                 Data::Elem { tag, .. } => {
                     let tag = tag.clone();
@@ -282,7 +286,8 @@ impl Layouter<'_> {
                         st.deco |= s.deco;
                         st.deco_color = st.deco_color.or(s.deco_color).or(Some(s.color));
                     }
-                    if s.opacity < 1.0 {
+                    let top = self.dom.tops.iter().any(|t| t.0 == k);
+                    if s.opacity < 1.0 && !top {
                         st.opacity *= s.opacity;
                     }
                     let st = Arc::new(st);
@@ -309,6 +314,7 @@ impl Layouter<'_> {
                     }
                     let at = out.len();
                     self.wrap(k, st.clone(), kids, &mut out);
+                    if let (true, Some(Node::Box(b))) = (top, out.get_mut(at)) { b.back = self.css.backdrop(self.dom, k, &st).map(Arc::new) }
                     if st.display == Display::ListItem {
                         if let Some(v) = self.dom.attr(k, "value").and_then(|v| v.parse().ok()) {
                             count = v;
@@ -2140,6 +2146,8 @@ impl Layouter<'_> {
                     let (ax, ay) = (matches!(ks.m[1], Len::Auto) && matches!(ks.m[3], Len::Auto), matches!(ks.m[0], Len::Auto) && matches!(ks.m[2], Len::Auto));
                     k.x = match (l, r) {
                         (Some(l), Some(r)) if ax => c.0 + l + (c.2 - l - r - k.w) / 2.0,
+                        // Yalnız soldaki boşluk "auto": öğe sağa yaslanır
+                        (Some(_), Some(r)) if matches!(ks.m[3], Len::Auto) => c.0 + c.2 - r - k.w - m[1],
                         (Some(l), _) => c.0 + l + m[3],
                         (_, Some(r)) => c.0 + c.2 - r - k.w - m[1],
                         // Yeri verilmemiş öğe, esnek kutuda hizalamaya uyar
@@ -2147,6 +2155,7 @@ impl Layouter<'_> {
                     };
                     k.y = match (t, bo) {
                         (Some(t), Some(b)) if ay => c.1 + t + (c.3 - t - b - k.h) / 2.0,
+                        (Some(_), Some(b)) if matches!(ks.m[0], Len::Auto) => c.1 + c.3 - b - k.h - m[2],
                         (Some(t), _) => c.1 + t + m[0],
                         (_, Some(b)) => c.1 + c.3 - b - k.h - m[2],
                         _ => k.y + m[0] + if flex { free(if s.column { s.justify } else { side(ks.selfa) }, h0 - k.h - m[0] - m[2]) } else { 0.0 },

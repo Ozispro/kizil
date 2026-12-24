@@ -226,7 +226,7 @@
 
   // ---- küçük eksikler ----
   refl(simple.HTMLSourceElement, { src: ['src', 'u'], srcset: '', sizes: '', type: '', media: '' });
-  refl(HTMLElement, { inert: ['inert', 'b'], autofocus: ['autofocus', 'b'], nonce: '', enterKeyHint: '', inputMode: '' });
+  refl(HTMLElement, { autofocus: ['autofocus', 'b'], nonce: '', enterKeyHint: '', inputMode: '' });
   for (const k of 'Label Hidden Expanded Selected Checked Pressed Disabled Live Modal Current Busy Atomic Level Orientation Description RoleDescription HasPopup Invalid Required ReadOnly Placeholder KeyShortcuts ValueNow ValueMin ValueMax ValueText PosInSet SetSize MultiLine MultiSelectable AutoComplete Sort ColCount ColIndex RowCount RowIndex'.split(' ')) { const a = 'aria-' + k.toLowerCase(); def(Element.prototype, 'aria' + k, function () { return this.getAttribute(a); }, function (v) { v === null || v === undefined ? this.removeAttribute(a) : this.setAttribute(a, v); }); }
   const looks = (e) => getComputedStyle(e), edge0 = (e, k) => parseFloat(looks(e)['border-' + k + '-width'] || looks(e).getPropertyValue('border-' + k + '-width')) || 0;
   tell(Element.prototype, {
@@ -246,7 +246,7 @@
   give({
     visualViewport: screenBox, crossOriginIsolated: false, MediaStream: class MediaStream extends EventTarget {}, Selection: class Selection {},
     scheduler: { postTask: (f, o = {}) => new Promise((ok, no) => { if (o.signal && o.signal.aborted) return no(o.signal.reason); setTimeout(() => { try { ok(f()); } catch (e) { no(e); } }, o.delay || 0); }), yield: () => new Promise((ok) => setTimeout(ok, 0)) },
-    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
+    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
 
   // ---- süre ölçümü ----
@@ -310,10 +310,11 @@
       acted = N.now();
       const [key, code, num, m, repeat, location] = b, e = document.$_a && document.$_a.isConnected ? document.$_a : document.body; if (a !== 'keyup' && desks.size) wake();
       const c = a === 'keypress' ? (key === 'Enter' ? 13 : key.charCodeAt(0)) : 0;
-      return !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
+      const ok = !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
+      if (ok && a === 'keydown' && key === 'Escape') escape(); return ok;
     }
     if (op === 'heard') { const f = hears.get(a); hears.delete(a); return void (f && f(b)); }
     if (op === 'hushed') { const s = live.get(a); live.delete(a); if (s) dispatch(s, new Event('ended')); return; }
-    if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; const ok = fire(e, PointerEvent, 'click', o); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }
+    if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; outside(e, o); const ok = fire(e, PointerEvent, 'click', o); if (ok) does(e); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }
     return SKIP;
   };

@@ -81,6 +81,8 @@ pub struct List {
     pub fixed: Vec<It>,
     /// (yer, düğüm, sabit mi, yapışkan mı)
     pub hits: Vec<(R, Id, bool, Option<usize>)>,
+    /// Kipli pencereler: `hits` içindeki yerleri, arkalarındaki bağlantıları örter
+    pub veils: Vec<Id>,
     pub areas: Vec<Arc<Area>>,
     pub sticks: Vec<Stick>,
     pub canvas: Option<Rgba>,
@@ -212,6 +214,8 @@ pub struct Place {
     pub size: Option<(f32, f32)>,
     /// `::before` ya da `::after`: tıklanır, öğenin ölçüsüne katılmaz
     pub extra: bool,
+    /// Kipli pencerenin örtüsü: yalnızca tıklamayı keser
+    pub veil: bool,
 }
 /// Kırpma alanı; içi kaydırılmışsa kaçıncı alan olduğu
 type Cut = (R, Rad, Option<usize>);
@@ -266,6 +270,12 @@ fn reach(b: &Bx) -> (f32, f32) {
     (w, h)
 }
 
+/// Düğümün kutusu ve içinde durduğu kutunun köşesi
+fn seek(b: &Bx, n: Id, x: f32, y: f32) -> Option<(&Bx, f32, f32)> {
+    let (x, y) = (x + b.x, y + b.y);
+    b.kids.iter().find_map(|k| if k.node == Some(n) { Some((k, x, y)) } else { seek(k, n, x, y) })
+}
+
 fn fade(c: Rgba, o: f32) -> Rgba {
     Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8)
 }
@@ -289,6 +299,22 @@ impl<'a> Builder<'a> {
         }
         let mut items = vec![];
         self.stack(root, 0.0, 0.0, &mut items, false);
+        // Üst katman: nerede durursa dursun her şeyin üstüne, açılış sırasıyla çizilir
+        for &(n, modal) in &self.dom.tops {
+            let Some((b, x, y)) = seek(root, n, 0.0, 0.0) else { continue };
+            (self.clips, self.outer, self.area, self.stick, self.away) = (vec![], None, None, None, true);
+            let fixed = b.s.pos == Pos::Fixed;
+            let all = R::new(0.0, 0.0, self.env.vw, if fixed { self.env.vh } else { root.h.max(self.env.vh) });
+            let mut l = vec![];
+            if modal {
+                if let Some(p) = &mut self.all { p.push(Place { r: all, node: n, fixed, seen: Some(all), stick: None, size: None, extra: false, veil: true }) }
+                self.list.hits.push((all, n, fixed, None));
+                self.list.veils.push(n);
+            }
+            if let Some(s) = &b.back { self.ground(s, all, [0.0; 4], &mut l, false) }
+            self.stack(b, if fixed { 0.0 } else { x }, if fixed { 0.0 } else { y }, &mut l, fixed);
+            if fixed { self.list.fixed.append(&mut l) } else { items.append(&mut l) }
+        }
         self.list.items = items;
         (self.list, self.wanted, self.all)
     }
@@ -299,7 +325,7 @@ impl<'a> Builder<'a> {
     }
     fn place(&mut self, r: R, node: Id, fixed: bool, on: bool, extra: bool) {
         let seen = if on { self.seen(r) } else { None };
-        if let Some(l) = &mut self.all { l.push(Place { r, node, fixed, seen, stick: self.stick, size: None, extra }) }
+        if let Some(l) = &mut self.all { l.push(Place { r, node, fixed, seen, stick: self.stick, size: None, extra, veil: false }) }
     }
 
     /// Büyütülen öğe kendi ölçüsünde dizilir, çıkan liste sonra büyütülür. Ölçeği sıfır olan yer tutar, çizilmez
@@ -335,6 +361,7 @@ impl<'a> Builder<'a> {
         let away = self.away;
         let (area, held) = (self.area, self.stick);
         for Late { z, k, x, y, clips, area, stick } in later {
+            if k.node.is_some_and(|n| self.dom.tops.iter().any(|t| t.0 == n)) { continue }
             (self.area, self.stick) = (area, stick.or(held));
             self.away = away || matches!(k.s.pos, Pos::Absolute | Pos::Fixed);
             if z >= 0 && !done {

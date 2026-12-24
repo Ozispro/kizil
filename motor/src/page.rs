@@ -1050,6 +1050,7 @@ impl Page {
         if self.restyle { self.styles() }
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
+        if let Some(d) = self.dom.as_mut().filter(|d| !d.tops.is_empty()) { let l: Vec<_> = d.tops.iter().copied().filter(|t| d.live(t.0)).collect(); d.tops = l }
         let dom = self.dom.take()?;
         let mut env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
         let m = self.media();
@@ -1121,18 +1122,18 @@ impl Page {
         want.extend(w2);
         self.areas = list.areas.iter().map(|a| (a.node, a.clone())).collect();
         for (n, r) in &mut self.rolls { if let Some(a) = self.areas.get(n) { (r.0, r.1) = a.at } }
-        if crate::chatty() > 1 { eprintln!("kutular:"); outline(&dom, &b, (0.0, 0.0), 0, &mut 160) }
+        if crate::chatty() > 1 { eprintln!("kutular:"); outline(&dom, &css, &b, (0.0, 0.0), 0, &mut 160) }
         if !list.areas.is_empty() { self.tree = Some((b, h, dark, env)) }
         if let Some(all) = all {
             self.rects.clear();
             self.full.clear();
             self.order.clear();
-            for paint::Place { r: mut q, node: n, fixed, seen, stick, size, extra } in all {
+            for paint::Place { r: mut q, node: n, fixed, seen, stick, size, extra, veil } in all {
                 // Yapışkan öğe, kaydırılmış sayfada göründüğü yerdedir
                 let d = list.stuck(stick, self.y, self.vh);
                 q.y += d;
                 if let Some(mut q) = seen { q.y += d; self.order.push((q, n, fixed)) }
-                if extra && self.rects.contains_key(&n) { continue }
+                if veil || extra && self.rects.contains_key(&n) { continue }
                 if let Some((w, h)) = size { let e = self.full.entry(n).or_insert((w, h)); *e = (e.0.max(w), e.1.max(h)) }
                 let e = self.rects.entry(n).or_insert([q.x, q.y + if fixed { self.y } else { 0.0 }, 0.0, 0.0]);
                 let (x1, y1) = ((e[0] + e[2]).max(q.x + q.w), (e[1] + e[3]).max(q.y + q.h + if fixed { self.y } else { 0.0 }));
@@ -1181,7 +1182,7 @@ impl Page {
         // Resimlerin ekrandaki yerleri: yakın olanlar açılır
         let spots: Vec<(R, Arc<str>)> = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(r, k, ..) = i { Some((*r, k.clone())) } else { None }).collect();
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
-        let live = on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
+        let live = (self.scripting && !dom.tops.is_empty() || on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
         let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire };
         if self.scripting && self.phase == 0 { self.first = self.first.max(words_in(&scene.list).0) }
         self.last = Some((spots, Arc::new(scene)));
@@ -1603,6 +1604,7 @@ impl Page {
         self.jobs.push_back(Job::Focus(new));
     }
     fn leave(&mut self) {
+        if !self.scripting { self.flip(None) }
         if let Some(o) = self.focus.take() { self.soon(0); self.moved(Some(o.0)) }
     }
     fn value(&self, n: Id) -> String {
@@ -1687,7 +1689,8 @@ impl Page {
                     if self.scripting { self.jobs.push_back(Job::Click { at: Some(t), hit: Some(t), x: 0.0, y: 0.0, new: false }) } else { self.click(t, 0.0, false) }
                 }
             }
-            "summary" => {
+            // Betikli sayfada dom.js açıp kapatır: `toggle` olayı da gerekir
+            "summary" => if !self.scripting {
                 if let Some(d) = self.dom.as_mut() {
                     if let Some(p) = d.nodes[n].parent {
                         let open = d.attr(p, "open").is_some();
@@ -1725,6 +1728,7 @@ impl Page {
                         self.focus = Some((n, if x == 0.0 || self.tag(n) == "textarea" || self.kind(n) == "password" { v.chars().count() } else { i }));
                         self.soon(0);
                     }
+                    _ if self.attr(n, "popovertarget").is_some() && self.form(n).is_none() => if !self.scripting { self.flip(Some(n)) },
                     "button" => if !self.scripting { self.needs("Bu düğme JavaScript istiyor") },
                     _ => if self.form(n).is_some() { self.submit(Some(n), n) } else if !self.scripting { self.needs("Bu düğme JavaScript istiyor") },
                 }
@@ -1812,7 +1816,21 @@ impl Page {
         let t: Vec<char> = t.chars().filter(|c| !c.is_control() || multi && *c == '\n').collect();
         self.edit(|v, p| { let n = t.len(); v.splice(*p..*p, t); *p += n });
     }
+    /// Betiksiz sayfada düğmenin (`popovertarget`) açtığı parça açılır ya da kapanır; `None` açık olanları kapatır.
+    /// Betikli sayfada bu işi dom.js yapar
+    fn flip(&mut self, by: Option<Id>) {
+        let Some(d) = self.dom.as_mut() else { return };
+        let t = by.and_then(|b| d.attr(b, "popovertarget").and_then(|t| d.by_id(t)).filter(|t| d.attr(*t, "popover").is_some()));
+        let act = by.and_then(|b| d.attr(b, "popovertargetaction")).unwrap_or("").to_ascii_lowercase();
+        let (old, open) = (d.tops.clone(), t.is_some_and(|t| d.tops.iter().any(|x| x.0 == t)));
+        // Düğme açık bir parçanın içindeyse o parça kalır
+        let l: Vec<_> = old.iter().copied().filter(|x| Some(x.0) != t && by.is_some_and(|b| d.up(b, |_, q| q == x.0).is_some())).collect();
+        d.tops = l;
+        if let Some(t) = t.filter(|_| if open { act == "show" } else { act != "hide" }) { d.tops.push((t, false)) }
+        if d.tops != old { self.soon(0) }
+    }
     fn key(&mut self, k: Key) {
+        if k == Key::Esc && !self.scripting { self.flip(None) }
         let Some((n, _)) = self.focus else { return };
         let multi = self.tag(n) == "textarea";
         match k {
@@ -2523,7 +2541,7 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
 }
 
 /// Geliştirici günlüğü (KIZIL_GUNLUK=2): sayfanın üst kutuları. Yazı ve adres içermez; tek çocuğuyla aynı yeri kaplayan sarmalayıcı atlanır
-fn outline(d: &Dom, b: &layout::Bx, at: (f32, f32), deep: usize, left: &mut i32) {
+fn outline(d: &Dom, css: &Cascade, b: &layout::Bx, at: (f32, f32), deep: usize, left: &mut i32) {
     let (x, y) = if b.s.pos == Pos::Fixed { (b.x, b.y) } else { (at.0 + b.x, at.1 + b.y) };
     let same = b.kids.len() == 1 && (b.kids[0].w, b.kids[0].h) == (b.w, b.h);
     if let Some(n) = b.node.filter(|_| *left > 0 && (!same || b.s.pos != Pos::Static)) {
@@ -2532,8 +2550,14 @@ fn outline(d: &Dom, b: &layout::Bx, at: (f32, f32), deep: usize, left: &mut i32)
         let class: String = l.iter().filter(|a| matches!(&*a.0, "class" | "id")).map(|a| format!(".{}", a.1)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(".").chars().take(90).collect();
         let more: Vec<&str> = l.iter().map(|a| &*a.0).filter(|a| !matches!(*a, "class" | "id" | "style" | "href" | "src")).take(6).collect();
         eprintln!("kutu {:1$}{2}{class} {more:?} {3:?} {4:?} {x:.0},{y:.0} {5:.0}x{6:.0}", "", deep, d.tag(n), b.s.pos, b.s.display, b.w, b.h);
+        // Ekrana sabitlenmiş parça neden görünüyor? Yerini ve görünürlüğünü belirleyen kurallar
+        if b.s.pos == Pos::Fixed {
+            let of = ["display", "visibility", "opacity", "transform", "translate", "inset", "left", "right", "clip-path", "animation", "animation-name", "content-visibility", "z-index"];
+            let l: Vec<String> = css.raw(d, n).iter().filter(|r| of.contains(&&*r.0)).map(|r| format!("{}:{}", r.0, r.1.chars().take(60).collect::<String>())).collect();
+            eprintln!("kutu {:1$}  biçim {2}", "", deep, l.join("; "));
+        }
     }
-    if deep < 16 { for k in &b.kids { if *left > 0 { outline(d, k, (x, y), deep + !same as usize, left) } } }
+    if deep < 16 { for k in &b.kids { if *left > 0 { outline(d, css, k, (x, y), deep + !same as usize, left) } } }
 }
 
 #[cfg(test)]
@@ -2678,7 +2702,7 @@ mod tests {
         while Instant::now() < end {
             let e = rx.recv_timeout(Duration::from_millis(400));
             if let (Err(_), Some(s), Some(c)) = (&e, &scene, next) {
-                if let Some((x, y)) = s.list.items.iter().find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(*c).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
+                if let Some((x, y)) = s.list.fixed.iter().chain(&s.list.items).find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(*c).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
                     let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
                     p.send(Cmd::Click { node, x, y, new: false }).unwrap();
                     next = clicks.next();
@@ -2861,6 +2885,34 @@ mod tests {
             }
         }
         assert!(stopped && t.contains("yerinde") && !t.contains("gizli"), "{stopped} {t}");
+    }
+
+    /// Açılır parçalar ve kipli pencereler: kapalıyken görünmez, açılınca her şeyin üstünde durur, arkasını örter
+    #[test]
+    fn dialogs_and_popovers() {
+        let html = "<style>body{margin:0}#ust{position:fixed;inset:0 0 auto;height:30px;z-index:2147483647}#kap{overflow:hidden;opacity:.5;width:50px;height:20px}#m{inset:auto 0 0 auto;margin:0;width:200px;height:100px;border:0}#d{width:300px;height:100px;padding:0;border:0}</style>\
+            <div id=ust>üst</div><p style='margin:40px 0'><button popovertarget=m>Menü</button> <button id=pen>Pencere</button> <a href='/arka' id=ar style='position:absolute;left:0;top:500px'>arkadaki</a></p>\
+            <div id=kap><nav id=m popover>menü içi <button popovertarget=n>Alt</button><i id=n popover>en alt</i></nav></div>\
+            <dialog id=d><form method=dialog>pencere içi <button value=tamam>Tamam</button></form></dialog><details id=a name=g><summary>Aa</summary>aiçi</details><details id=b name=g open><summary>Bb</summary>biçi</details><p id=o></p>\
+            <script>const l=[],R=e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round).join()};for(const e of [m,n,d,a])for(const t of ['toggle','close','cancel'])e.addEventListener(t,x=>{l.push(e.id+t[0]+(x.newState||'')+(e.open||e.matches(':popover-open')?R(e):''));o.textContent=l.join(' ')});\
+            pen.onclick=()=>{d.showModal();l.push('kip'+d.matches(':modal')+d.closedBy)};d.onclick=e=>{l.push('tık'+(e.target===d))};d.addEventListener('close',()=>{l.push('=', d.returnValue);o.textContent=l.join(' ')})</script>";
+        for at in ["https://deneme.test/", "https://phet.colorado.edu/deneme"] {
+            let go = |clicks: &[&str], until: &str| play(at, &[], html, clicks, until, 15).0;
+            let t = go(&[], "Bb");
+            assert!(t.contains("biçi") && !["menü içi", "en alt", "pencere içi", "aiçi"].iter().any(|x| t.contains(x)), "{t}");
+            // Menü köşede açılır, içindeki alt menü onu kapatmaz; boş yere basınca ikisi de kapanır
+            let t = go(&["Menü", "Alt"], "ntopen");
+            assert!(t.contains("mtopen692,492,208,108 ntopen"), "{at} {t}");
+            let t = go(&["Menü", "Alt", "biçi"], "mtclosed");
+            assert!(t.contains("ntclosed mtclosed"), "{at} {t}");
+            let t = go(&["Menü", "Menü"], "mtclosed");
+            assert!(t.contains("mtopen692,492,208,108 mtclosed"), "{at} {t}");
+            // Pencere ortadadır, arkasındaki bağlantı çalışmaz
+            let t = go(&["Pencere", "arkadaki", "Tamam"], "tamam");
+            assert!(t.contains("dtopen300,250,300,100 tıktrue tıkfalse dc dtclosed = tamam") || t.contains("kiptruecloserequest dtopen300,250,300,100 tıktrue tıkfalse dc = tamam"), "{at} {t}");
+            let t = go(&["Aa"], "atopen");
+            assert!(t.contains("aiçi") && !t.contains("biçi"), "{at} {t}");
+        }
     }
 
     /// Uyumluluk paketleri (core-js) Promise'i ve baştakinin `then` işlevini değiştirir, işlerini queueMicrotask ile sıraya koyar

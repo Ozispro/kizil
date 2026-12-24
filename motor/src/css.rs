@@ -329,7 +329,7 @@ pub fn color(s: &str) -> Option<Rgba> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pseudo {
-    /** Tam ekran gösterilen öğe */ Full,
+    /** Tam ekran gösterilen öğe */ Full, /** `:popover-open` */ Popped, /** `:modal` */ Modal, /** `:open` */ Open,
     First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always, Required, Optional, Editable, ReadOnly,
     Lang(Vec<String>),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
@@ -344,7 +344,7 @@ pub struct Compound { pub tag: Option<String>, pub id: Option<String>, pub class
     pub slotted: Vec<Selector>, /// `::part(…)`
     pub part: Vec<String> }
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum El { None, Before, After, Marker, Placeholder }
+pub enum El { None, Before, After, Marker, Placeholder, Backdrop }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Selector {
     /// Sağdan sola; bağlaç bir sonrakiyle (soldakiyle) ilişkiyi verir
@@ -498,10 +498,11 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "after" => { el = El::After; continue }
                     "marker" => { el = El::Marker; continue }
                     "placeholder" => { el = El::Placeholder; continue }
+                    "backdrop" => { el = El::Backdrop; continue }
                     "slotted" if two => { c.slotted = sub(&mut spec)?; if c.slotted.is_empty() { return None } spec += 1; continue }
                     "part" if two => { c.part = arg.split_whitespace().map(String::from).collect(); if c.part.is_empty() { return None } spec += 1; continue }
                     // Geçerli ama çizmediğimiz sözde öğeler listeyi bozmaz, yalnızca eşleşmez
-                    n if two && (n.starts_with("-webkit-") || matches!(n, "selection" | "backdrop" | "file-selector-button" | "first-line" | "first-letter" | "cue" | "details-content" | "highlight" | "target-text" | "spelling-error" | "grammar-error" | "view-transition" | "scroll-marker" | "scroll-button" | "checkmark" | "picker-icon")) => Pseudo::Never,
+                    n if two && (n.starts_with("-webkit-") || matches!(n, "selection" | "file-selector-button" | "first-line" | "first-letter" | "cue" | "details-content" | "highlight" | "target-text" | "spelling-error" | "grammar-error" | "view-transition" | "scroll-marker" | "scroll-button" | "checkmark" | "picker-icon")) => Pseudo::Never,
                     _ if two => return None,
                     "first-child" => Pseudo::First,
                     "last-child" => Pseudo::Last,
@@ -514,6 +515,9 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "empty" => Pseudo::Empty,
                     "checked" => Pseudo::Checked,
                     "fullscreen" | "-webkit-full-screen" => Pseudo::Full,
+                    "popover-open" => Pseudo::Popped,
+                    "modal" => Pseudo::Modal,
+                    "open" => Pseudo::Open,
                     "disabled" => Pseudo::Disabled,
                     "enabled" => Pseudo::Enabled,
                     "defined" => Pseudo::Always,
@@ -532,7 +536,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "has" => Pseudo::Has(sub(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
-                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "popover-open" | "modal" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
+                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -650,6 +654,9 @@ impl Compound {
                 Pseudo::Link => matches!(d.tag(n), "a" | "area") && d.attr(n, "href").is_some(),
                 Pseudo::Empty => d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, crate::dom::Data::Comment(_)) || matches!(&d.nodes[*k].data, crate::dom::Data::Text(t) if t.is_empty())),
                 Pseudo::Full => d.full == Some(n),
+                Pseudo::Popped => d.tops.contains(&(n, false)),
+                Pseudo::Modal => d.tops.contains(&(n, true)) || d.full == Some(n),
+                Pseudo::Open => matches!(d.tag(n), "details" | "dialog") && d.attr(n, "open").is_some(),
                 Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
                 Pseudo::Disabled => disabled(d, n),
                 Pseudo::Enabled => control(d, n) && !disabled(d, n),

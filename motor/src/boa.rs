@@ -306,8 +306,10 @@ impl Dil for Boa {
             return Ok(());
         }
         let own = page(|p| p.base_no(at)).map_err(|_| Dead)?;
+        let t = std::time::Instant::now();
         let new = bridge(src, own);
         let mut r = Script::parse(source(&new), None, &mut self.c);
+        let read = t.elapsed().as_secs_f32();
         if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, &mut self.c) }
         let r = match r {
             Err(e) => { spot(src, &e); Err(e) }
@@ -323,6 +325,7 @@ impl Dil for Boa {
                 }
             }
         };
+        if crate::noisy() && t.elapsed().as_millis() > 500 { eprintln!("ağır betik: {} KB, okuma {read:.1} sn, çalışma {:.1} sn", src.len() >> 10, t.elapsed().as_secs_f32() - read) }
         self.end(r).map(drop)
     }
     fn admit(&mut self, key: &str, at: &str, src: &str, json: bool) -> Option<usize> {

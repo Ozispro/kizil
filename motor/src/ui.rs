@@ -2227,7 +2227,7 @@ impl App {
         let (a, b) = (self.spot(i, x, y, true), self.spot(i, x, y, false));
         let (t, vh) = (&self.tabs[i], self.pane(i).h / self.tabs[i].zoom);
         let find = |fx: bool, p: (f32, f32)| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(p.0, p.1 - s.list.stuck(h.3, if fx { 0.0 } else { t.y }, vh))).map(|h| h.1);
-        find(true, a).or_else(|| find(false, b))
+        find(true, a).or_else(|| find(false, b)).filter(|n| !s.list.veils.contains(n))
     }
     /// Noktanın altında, verilen yönde kayabilen en içteki alan (`d`: yatay, dikey; `still`: ucuna gelmişse de olur)
     fn roll_at(&self, i: usize, x: f32, y: f32, d: (f32, f32), still: Option<Id>) -> Option<Id> {
