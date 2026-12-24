@@ -114,11 +114,12 @@ fn watch(until: Arc<AtomicU64>, h: v8::IsolateHandle) {
         if w.0.is_empty() { w.1 = false; return }
     });
 }
-/// Yığın dolmak üzere: betik durdurulur, temiz kapanabilsin diye az bir pay bırakılır
-unsafe extern "C" fn full(data: *mut c_void, now: usize, _: usize) -> usize {
+/// Yığın dolmak üzere: betik durdurulur. Büyümekte olan dizi bir kez daha ikiye katlanabilsin diye pay bırakılır;
+/// yer bulunamazsa V8 bütün süreci kapatır
+unsafe extern "C" fn full(data: *mut c_void, now: usize, first: usize) -> usize {
     let h = unsafe { &*(data as *const v8::IsolateHandle) };
     h.terminate_execution();
-    now + (64 << 20)
+    if now < first * 3 { now * 2 } else { now }
 }
 
 // ---- değerler ----
@@ -306,12 +307,20 @@ fn platform() -> &'static v8::SharedRef<v8::Platform> {
     P.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(2, |n| n.get());
         let p = v8::new_default_platform((n.saturating_sub(1)).clamp(1, 4) as u32, false).make_shared();
+        // Bu iyileştirme bazı döngülerden "durduruldum mu" sorusunu siliyor: belleği dolduran betik hiç durmuyordu
+        v8::V8::set_flags_from_string("--no-turboshaft-loop-unrolling");
         v8::V8::initialize_platform(p.clone());
         v8::V8::initialize();
         // Boa ile aynı: gerçek saat dilimi parmak izi olmasın diye Türkiye saatidir
         let _ = v8::icu::set_default_time_zone("GMT+03:00");
         p
     })
+}
+
+/// Motorun kendi iş parçacıkları ve dosyaları sayfadan önce, süreç daha kapanmamışken hazırlanır
+pub fn prepare() {
+    platform();
+    drop(v8::Isolate::new(Default::default()));
 }
 
 pub struct Vm {
@@ -511,5 +520,24 @@ impl Vm {
     /// Sekme arka plana geçti: çöp hemen toplanır
     pub fn slim(&mut self) {
         self.iso.low_memory_notification();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Belleği dolduran betik süre dolmadan durur, süreç ayakta kalır
+    #[test]
+    fn full_heap_stops() {
+        for src in ["let a=[];for(;;)a.push(new Array(1000).fill('x'))", "let a=[];for(;;)a.push({b:a.length})", "let s=['x'];for(;;)s.push(s[s.length-1]+s.length+'y'.repeat(1000))", "let m=new Map;for(let i=0;;i++)m.set(i,[i])"] {
+            let hooks = Hooks { locate: |_, _| None, complain: |e| eprintln!("{e}"), loose: |_| () };
+            let mut vm = Vm::new(&[], "(N, G, F) => () => 0", hooks, 200 << 20, Duration::from_secs(10)).unwrap();
+            let t = Instant::now();
+            assert!(vm.eval(src, "sınama").is_err());
+            let (t, heap) = (t.elapsed(), vm.iso.get_heap_statistics().total_heap_size() >> 20);
+            eprintln!("{src}: {t:?} {heap} MB");
+            assert!(t < Duration::from_secs(8) && heap < 400, "{src}: {t:?} {heap} MB");
+        }
     }
 }

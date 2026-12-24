@@ -65,7 +65,7 @@ pub struct Area {
 }
 /// `position:sticky`: doğal yeri, yapışacağı kenarlar ve oynayabileceği pay
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stick { y: f32, h: f32, top: Option<f32>, bottom: Option<f32>, up: f32, down: f32, area: Option<usize> }
+pub struct Stick { pub y: f32, pub h: f32, pub top: Option<f32>, pub bottom: Option<f32>, pub up: f32, pub down: f32, pub area: Option<usize> }
 impl Stick {
     /// Görünen aralık `lo..hi` iken ne kadar kayar
     fn shift(&self, y: f32, k: f32, lo: f32, hi: f32) -> f32 {

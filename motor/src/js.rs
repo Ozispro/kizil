@@ -415,7 +415,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         TOTAL.with(|m| m.borrow_mut().clear());
         HERE.with(|h| *h.borrow_mut() = Rc::downgrade(me));
         let _ = catch_unwind(AssertUnwindSafe(|| *js = None));
-        let fire = crate::web::fire(&me.borrow().addr);
+        let fire = me.borrow().fire;
         match catch_unwind(|| Js::new(fire)) {
             Ok(Ok(x)) => { *js = Some(x); return }
             Ok(Err(e)) => crate::store::log(&format!("betik motoru: {e}")),
@@ -557,8 +557,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("push", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); ok!(page(|p| p.push(&u, r))?) }),
     ("back", |a| { let d = num(a, 0) as i32; page(|p| (p.out)(Ev::Hop(d)))?; ok!(true) }),
     ("pop", |a| { let u = text(a, 0)?; page(|p| if p.touched() { if let Ok(u) = Url::parse(&u) { p.gesture = Instant::now() - Duration::from_secs(60); p.follow(u.as_str(), true) } })?; ok!(true) }),
-    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.jar.lock().map(|j| j.script(&p.addr)).unwrap_or_default())?))),
-    ("setcookie", |a| { let t = text(a, 0)?; page(|p| if let Ok(mut j) = p.ctx.net.jar.lock() { j.from_script(&p.addr, &t) })?; ok!(true) }),
+    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr))?))),
+    ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t))?; ok!(true) }),
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
@@ -588,8 +588,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("charset", |a| { let l = text(a, 0)?; Ok(opt(encoding_rs::Encoding::for_label(l.as_bytes()).map(|e| e.name().to_ascii_lowercase()))) }),
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
-    ("seed", |a| { let k = yes(a, 0); let l: Vec<(String, String)> = page(|p| p.shelf(k, |m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
-    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),
+    ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.tab, k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
+    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.tab, k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
     // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
     ("noisy", |_| ok!(crate::chatty() as f64)),

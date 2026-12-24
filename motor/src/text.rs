@@ -45,7 +45,11 @@ pub struct Face {
     more: Vec<u16>,
     /// Simge yazı tipi: "menu" gibi bir adın yerine geçen harf
     icons: Option<Arc<HashMap<String, char>>>,
+    src: Src,
 }
+/// Yüz nereden geldi: (bilgisayardaki yazı tipi, kalınlık) ya da (sayfanın indirdiği dosya, kalınlık)
+#[derive(Clone)]
+enum Src { Sys(fontdb::ID, u16), Web(Arc<Vec<u8>>, u16) }
 
 /// Bir sayfanın yüklediği yazı tipi. Kullanan son sayfa ve görüntü kapanınca belleği geri verilir.
 pub struct Web { id: u16, fonts: Arc<Fonts> }
@@ -103,7 +107,7 @@ impl Fonts {
         let var = f.set_variation(b"wght", weight as f32);
         let (units, a, d, gap) = metrics(&f)?;
         let mut v = self.faces.write().unwrap();
-        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None })));
+        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None, src: Src::Sys(id, weight) })));
         let i = (v.len() - 1) as u16;
         self.byid.lock().unwrap().insert((id, weight), i);
         Some(i)
@@ -153,6 +157,74 @@ impl Fonts {
         self.names.lock().unwrap().insert(key, hit);
         Some(hit)
     }
+}
+
+// ---- kutudaki sayfanın yazı tipleri ----
+
+/// Bilgisayardaki yazı tiplerinin listesi: dosyalar ve sırasıyla yüzler (dosyası, içindeki yeri, adları, eğikliği, kalınlığı, genişliği, eş aralıklı mı)
+pub type Table = (Vec<String>, Vec<((u32, u32), Vec<String>, (u8, u16, u16, bool))>);
+/// Yüzün öteki süreçte yeniden kurulabilen tanımı
+pub struct Def { /** sayfanın indirdiği dosya mı */ pub file: bool, /** dosyanın numarası ya da listedeki yeri */ pub at: u32, pub weight: u16, pub fake: bool, pub more: Vec<u16> }
+/// Kutunun gönderdiği yüzlerin buradaki karşılıkları
+#[derive(Default)]
+pub struct Guests { files: HashMap<u32, Arc<Vec<u8>>>, faces: HashMap<u16, (u16, Option<Arc<Web>>)> }
+
+impl Fonts {
+    /// Kutu dosya açamaz: listeyi pencere verir, dosyalar kutu kapanmadan önce belleğe eşlenir
+    pub fn table(&self) -> Table {
+        let (mut files, mut faces): (Vec<String>, Vec<_>) = (vec![], vec![]);
+        for f in self.db.faces() {
+            let p = match &f.source { fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.to_str().unwrap_or(""), _ => "" };
+            // Aynı dosyanın yüzleri art arda gelir
+            if files.last().is_none_or(|l| l != p) { files.push(p.into()) }
+            let style = match f.style { fontdb::Style::Normal => 0, fontdb::Style::Italic => 1, fontdb::Style::Oblique => 2 };
+            faces.push(((files.len() as u32 - 1, f.index), f.families.iter().map(|n| n.0.clone()).collect(), (style, f.weight.0, f.stretch.to_number(), f.monospaced)));
+        }
+        (files, faces)
+    }
+    pub fn from_table((files, faces): Table) -> Arc<Self> {
+        use fontdb::{FaceInfo, Language, Source, Stretch::*, Style, Weight, ID};
+        let none: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(vec![]);
+        let maps: Vec<_> = files.iter().map(|p| kutu::map(std::path::Path::new(p)).unwrap_or_else(|| none.clone())).collect();
+        let mut db = fontdb::Database::new();
+        for ((file, index), names, (style, weight, wide, monospaced)) in faces {
+            db.push_face_info(FaceInfo {
+                id: ID::dummy(), source: Source::Binary(maps.get(file as usize).unwrap_or(&none).clone()), index, post_script_name: String::new(), monospaced,
+                families: names.into_iter().map(|n| (n, Language::English_UnitedStates)).collect(),
+                style: [Style::Normal, Style::Italic, Style::Oblique][style.min(2) as usize], weight: Weight(weight),
+                stretch: [UltraCondensed, ExtraCondensed, Condensed, SemiCondensed, Normal, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded][(wide.clamp(1, 9) - 1) as usize],
+            });
+        }
+        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
+    }
+    pub fn peek(&self, i: u16) -> Option<Arc<Face>> { self.faces.read().unwrap().get(i as usize).cloned().flatten() }
+    /// `f` yüzünün tanımı; sayfanın dosyasıysa numarasını `file` verir
+    pub fn define(&self, f: &Face, file: &mut dyn FnMut(&Arc<Vec<u8>>) -> u32) -> Option<Def> {
+        let (file, at, weight) = match &f.src { Src::Sys(id, w) => (false, self.db.faces().position(|x| x.id == *id)? as u32, *w), Src::Web(b, w) => (true, file(b), *w) };
+        Some(Def { file, at, weight, fake: f.fake, more: f.more.clone() })
+    }
+}
+impl Guests {
+    pub fn file(&mut self, n: u32, b: Vec<u8>) { if self.files.len() < 200 { self.files.insert(n, Arc::new(b)); } }
+    /// Kutudaki `i` numaralı yüzü burada kurar
+    pub fn face(&mut self, fonts: &Arc<Fonts>, i: u16, d: Def) {
+        let more: Vec<u16> = d.more.iter().filter_map(|m| self.faces.get(m)).map(|m| m.0).collect();
+        let sys = if d.file { None } else { fonts.db.faces().nth(d.at as usize).map(|f| f.id).and_then(|id| fonts.open(id, d.weight)) };
+        if let (Some(p), true) = (sys, more.is_empty()) { self.faces.insert(i, (p, None)); return }
+        let base = match sys {
+            Some(p) => fonts.peek(p).map(|f| Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: d.fake, more, icons: None, src: f.src.clone() }),
+            None => self.files.get(&d.at).filter(|_| d.file).and_then(|b| {
+                let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
+                f.set_variation(b"wght", d.weight as f32);
+                let (units, asc, desc, gap) = metrics(&f)?;
+                Some(Face { font: Arc::new(f), units, asc, desc, gap, fake: d.fake, more, icons: None, src: Src::Web(b.clone(), d.weight) })
+            }),
+        };
+        if let Some(w) = base.and_then(|f| fonts.put(f)) { self.faces.insert(i, (w.id, Some(w))); }
+    }
+    pub fn local(&self, i: u16) -> u16 { self.faces.get(&i).map_or(0, |f| f.0) }
+    /// Görüntü bunları elinde tuttukça yüzler bırakılmaz
+    pub fn held(&self) -> Vec<Arc<Web>> { self.faces.values().filter_map(|f| f.1.clone()).collect() }
 }
 
 fn metrics(f: &FontVec) -> Option<(f32, f32, f32, f32)> {
@@ -301,7 +373,7 @@ impl Shaper {
         let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
         f.set_variation(b"wght", at as f32);
         let (units, asc, desc, gap) = metrics(&f)?;
-        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone() })?;
+        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone(), src: Src::Web(b.clone(), at) })?;
         made.push((key, m.clone()));
         Some(m.id)
     }
@@ -326,7 +398,7 @@ impl Shaper {
         }
         chain.extend(self.fonts.pick(&rest.join(",").into(), weight, italic));
         let f = self.fonts.face(*chain.first()?);
-        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone() })?;
+        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone(), src: f.src.clone() })?;
         let id = m.id;
         self.made.push(m);
         if !wish.is_empty() { self.wish.insert(id, wish); }

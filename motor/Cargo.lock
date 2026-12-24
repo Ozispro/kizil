@@ -2796,6 +2796,7 @@ dependencies = [
  "gtk",
  "image",
  "keyring",
+ "kutu",
  "openh264",
  "psl",
  "rcgen",
@@ -2829,6 +2830,15 @@ dependencies = [
  "arrayvec",
  "euclid",
  "smallvec",
+]
+
+[[package]]
+name = "kutu"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "seccompiler",
 ]
 
 [[package]]
@@ -4512,6 +4522,15 @@ dependencies = [
  "memmap2",
  "smithay-client-toolkit",
  "tiny-skia",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

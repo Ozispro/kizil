@@ -23,8 +23,10 @@ mod store;
 mod style;
 mod sound;
 mod svg;
+mod tel;
 mod text;
 mod ui;
+mod uzak;
 mod vault;
 mod update;
 mod web;
@@ -46,6 +48,7 @@ pub fn noisy() -> bool { chatty() > 0 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
     #[cfg(feature = "cek")]
     if args.first().is_some_and(|a| a == "--cek") {
         return shot(&args[1..]);
@@ -64,7 +67,7 @@ fn shot(a: &[String]) {
     use std::{sync::{mpsc, Arc}, time::{Duration, Instant}};
     let (w, h): (f32, f32) = (a[2].parse().unwrap(), a[3].parse().unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default() });
+    let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default(), kutu: uzak::able() });
     let (tx, rx) = mpsc::channel();
     let p = page::start(ctx.clone(), false, move |e| drop(tx.send(e)));
     let t = Instant::now();

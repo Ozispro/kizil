@@ -92,7 +92,7 @@ t() { echo "$*" >&9; }
 place() { xdotool windowsize "$ID" 1920 1080 windowmove "$ID" 0 0; sleep 2; }
 run() { as /usr/bin/kizil "$@" >>"$O/kizil.txt" 2>&1 & sleep 3; ID=$(xdotool search --onlyvisible --class kizil | head -1); [ -n "$ID" ] && place; sleep "${W:-6}"; }
 stop() { pkill -x kizil; sleep 2; pkill -9 -x kizil; sleep 1; }
-mem() { ps -eo rss,comm | awk '/kizil|WebKit/{s+=$1}END{printf "%d MB",s/1024}'; }
+mem() { for p in $(pgrep 'kizil|WebKit'); do sed -n 's/^Pss: *//p' /proc/$p/smaps_rollup; done | awk '{s+=$1}END{printf "%d MB",s/1024}'; }
 name() { xdotool getwindowname "$ID"; }
 loud() { timeout 8 sudo -u okul env XDG_RUNTIME_DIR=/run/user/$U parec -d k.monitor --file-format=wav >/tmp/ses.wav 2>/dev/null; ffmpeg -hide_banner -i /tmp/ses.wav -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: //p'; }
 
