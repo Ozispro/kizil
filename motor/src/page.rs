@@ -2765,9 +2765,12 @@ mod tests {
             w(['z','ç','c','ı','i','ş','s'].sort((a,b)=>a.localeCompare(b,'tr')).join(''),Intl.NumberFormat('tr-TR').format(1234.5),Intl.DateTimeFormat() instanceof Intl.DateTimeFormat);\
             Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'2');w(s.selectedIndex,document.doctype instanceof DocumentType,f.offsetHeight);w(JSON.stringify(a.innerText));\
             w(['10','9','_x','-y','Âdem','adem','İzmir','Irmak','ışık','incir','a','á','B','b'].sort((a,b)=>a.localeCompare(b,'tr')).join(' '));w(['d10','d9','D2'].sort(new Intl.Collator('tr',{numeric:true}).compare).join(' '),'a'.localeCompare('Á','tr',{sensitivity:'base'}));\
-            const p={d:new Date(5),m:new Map([[1,{b:2}]]),t:new Uint8Array([1,2]),u:undefined};p.ben=p;const q=structuredClone(p);w(q!==p,q.d.getTime(),q.m.get(1).b,q.t[1],'u' in q,q.ben===q);o.textContent='Huy '+L.join(', ')</script>";
-        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\", _x -y 10 9 a á adem Âdem b B Irmak ışık incir İzmir, D2 d9 d10 0, true 5 2 2 true true";
+            const p={d:new Date(5),m:new Map([[1,{b:2}]]),t:new Uint8Array([1,2]),u:undefined};p.ben=p;const q=structuredClone(p);w(q!==p,q.d.getTime(),q.m.get(1).b,q.t[1],'u' in q,q.ben===q);w(new XMLSerializer().serializeToString(document.createElementNS('http://www.w3.org/2000/svg','svg')));o.textContent='Huy '+L.join(', ')</script>";
+        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\", _x -y 10 9 a á adem Âdem b B Irmak ışık incir İzmir, D2 d9 d10 0, true 5 2 2 true true, <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Huy", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains(want), "{u}: {t} {l:?}") }
+        // Sesli okumayı sormadan kullanan sayfa: konuşan ses yok ama betik kırılmaz
+        let (t, l) = play("https://deneme.test/", &[], "<p id=o></p><script>speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('a');u.onerror=e=>o.textContent='Ses '+e.error+' '+speechSynthesis.getVoices().length+u.text;speechSynthesis.speak(u)</script>", &[], "Ses", 10);
+        assert!(t.contains("Ses synthesis-unavailable 0a"), "{t} {l:?}");
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir

@@ -24,7 +24,8 @@ if [ -n "$LISTE" ]; then
       if [ $d = 7 ]; then as /usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & else old /tmp/eski/usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & fi
       sleep 4; wide; sleep 16; DISPLAY=:$d import -window root "/tmp/a-$d.png"; stop
       say "$s $t $([ $d = 7 ] && echo yeni || echo eski): $(grep -acE '^(betik|modül|alınamadı)' /tmp/$d.txt) satır"
-      grep -aE "^(betik|modül|alınamadı|motor değişiyor)" /tmp/$d.txt | cut -c1-260 | sort | uniq -c | sort -rn | head -12
+      # Hatalar, bozulan kod parçasıyla birlikte
+      awk '/^(betik|modül|alınamadı|motor değişiyor)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
     done
     convert /tmp/a-7.png /tmp/a-8.png +append -resize 1920x -quality 55 "$O/$s-$t.jpg"
   done; done

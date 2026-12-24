@@ -21,7 +21,6 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 - Pardus 23'te sesli videolar yavaş oynuyordu.
 - Pardus 23'te öteki motorla açılan sayfalarda parçalar parmakla sürüklenemiyordu.
 - Yavaş internette bir dakikadan uzun süren sayfalar yarıda kesiliyordu. Artık veri geldiği sürece beklenir.
-- Aynı anda gelen çok sayıda bağlantıyı bekleten siteler (meb.gov.tr ve mgm.gov.tr gibi) KızılFire'da stilsiz ya da eksik resimlerle açılabiliyordu. KızılFire artık öteki tarayıcılar gibi bir siteye en çok altı bağlantı açar, yanıtsız kalanı bir kez daha dener.
 - Pardus paketi, ses ve video eklentilerini kendisi kurar.
 - Linux'ta internet kesilince WebKit sayfalarında İngilizce tek satır yerine açıklama ve Yeniden dene düğmesi çıkar.
 - Büyütülmüş ya da kaydırılmış sayfa parçaları (`transform: scale`, `matrix`) doğru yerde çizilir.
