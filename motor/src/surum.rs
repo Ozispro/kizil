@@ -105,13 +105,13 @@ pub fn today() -> String {
     if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[day % l.len()])) }
 }
 const CROWN: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"21\" viewBox=\"0 0 30 21\" style=\"display:block;margin:0 0 2px\"><path d=\"M3 17L1 5L8.5 10.5L15 1L21.5 10.5L29 5L27 17Z\" fill=\"#ffc53d\" stroke=\"#c98a00\" stroke-width=\"1\"/><rect x=\"3\" y=\"17\" width=\"24\" height=\"3.5\" fill=\"#ffa800\"/></svg>";
-/// Ayarlar sayfasındaki kişiler
+/// Ayarlar sayfasındaki kişiler. Adın üstünde taç (`tac`) ya da bölümün kendi SVG çizimi (`resim`) durabilir
 pub fn people() -> String {
     let Some(v) = skin() else { return String::new() };
     let s = |v: &Value, k: &str| e(v[k].as_str().unwrap_or_default());
     let l: String = v["kisiler"].as_array().into_iter().flatten().map(|p| {
         let more = s(p, "not");
-        format!("<div class=\"set\"><div>{}{}{}</div><span class=\"tag\">{}</span></div>", if p["tac"] == true { CROWN } else { "" }, s(p, "ad"), if more.is_empty() { more } else { format!("<p>{more}</p>") }, s(p, "is"))
+        format!("<div class=\"set\"><div>{}{}{}</div><span class=\"tag\">{}</span></div>", if p["tac"] == true { CROWN } else { p["resim"].as_str().unwrap_or_default() }, s(p, "ad"), if more.is_empty() { more } else { format!("<p>{more}</p>") }, s(p, "is"))
     }).collect();
     if l.is_empty() { l } else { format!("<h2>{}</h2>{l}", s(v, "kisiler_baslik")) }
 }
