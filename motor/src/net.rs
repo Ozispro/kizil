@@ -763,7 +763,10 @@ impl Net {
     }
 
     pub async fn get(&self, r: Req) -> Result<Resp, String> {
-        self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } })
+        let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
+        let r = self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
+        if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
+        r
     }
     async fn run(&self, r: Req) -> R<Resp> {
         let _permit = self.limit.acquire().await;

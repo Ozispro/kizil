@@ -918,7 +918,8 @@ pub fn declarations(s: &str) -> Vec<Decl> {
                 _ => (v.trim(), false),
             };
             let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
-            if !v.is_empty() && k.len() < 80 && v.len() < 60_000 {
+            // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
+            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < 60_000 {
                 out.push((k.into(), v.into(), imp));
             }
         }
@@ -1146,6 +1147,10 @@ mod tests {
         let v: HashMap<Arc<str>, Arc<str>> = [("--a", "1px"), ("--b", "var(--a) var(--yok, 2px)"), ("--d", "var(--d)")].map(|(a, b)| (a.into(), b.into())).into();
         assert_eq!(vars("x var(--b) y", &v, 0).as_deref(), Some("x 1px 2px y"));
         assert!(vars("var(--d)", &v, 0).is_none() && vars("var(--yok)", &v, 0).is_none());
+        let mut s = Sheet::default();
+        sheet(".a{--acik:initial;--koyu: ;--b:var(--acik,#fff)var(--koyu,#000)}", M, &mut s);
+        let v: HashMap<Arc<str>, Arc<str>> = s.rules[0].decls.iter().map(|d| (d.0.clone(), d.1.clone())).collect();
+        assert_eq!(vars("var(--b)", &v, 0).as_deref(), Some("#fff"));
         for x in ["a{", "}", "{", "a{b", "@media{", "a{b:'", "@import", "&", "a{&{&{&{"] {
             sheet(x, M, &mut Sheet::default());
         }

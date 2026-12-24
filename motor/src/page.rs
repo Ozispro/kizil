@@ -1164,7 +1164,9 @@ impl Page {
         }
         let has = |t: &str, f: &dyn Fn(Id) -> bool| { let mut hit = false; dom.walk(0, &mut |d, n| { hit |= d.tag(n) == t && f(n); !hit }); hit };
         let risky = !self.own && self.url.scheme() == "http" && !net::is_local(&self.url) && has("input", &|n| dom.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")));
-        let back = list.canvas.unwrap_or(if dark_page { Rgba(28, 28, 32, 255) } else { Rgba(255, 255, 255, 255) });
+        let back = if dark_page { Rgba(28, 28, 32, 255) } else { Rgba(255, 255, 255, 255) };
+        // Yarı saydam zemin (`background:#3333`) pencerenin kendi zeminine karışır
+        let back = list.canvas.map_or(back, |c| { let m = |c: u8, b: u8, a: u8| ((c as u32 * a as u32 + b as u32 * (255 - a as u32) + 127) / 255) as u8; Rgba(m(c.0, back.0, c.3), m(c.1, back.1, c.3), m(c.2, back.2, c.3), 255) });
         // Resimlerin ekrandaki yerleri: yakın olanlar açılır
         let spots: Vec<(R, Arc<str>)> = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(r, k, ..) = i { Some((*r, k.clone())) } else { None }).collect();
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
@@ -2745,6 +2747,18 @@ mod tests {
         let html = "<style>body{font:12px/18px serif}.f{display:flex;flex-wrap:wrap}#b:before{content:'•';margin:0 4px}i{margin:0 6px;padding:0 5px}</style><div class=f><span id=a>3,2 Mn</span><span id=b>7 yıl önce</span><span id=c>bir<i>iki üç</i>dört beş</span></div><p id=o></p>\
             <script>const s=getComputedStyle(b);o.textContent=['Kenar',b.offsetHeight,c.offsetHeight,s.display,parseFloat(s.width)>20,s.whiteSpace].join(' ')</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Kenar", 10); assert!(t.contains("Kenar 18 18 block true normal"), "{u}: {t} {l:?}") }
+    }
+
+    /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
+    #[test]
+    fn site_habits() {
+        let html = "<style>#f{display:flex;flex-wrap:wrap;width:300.75px}#f>div>div{width:100.25px;height:20px}</style><div id=a>Bir <b>iki</b><script>var x=1</script><p>Üç</p>dört<br>beş<ul><li>altı<li>yedi</ul><span hidden>gizli</span></div>\
+            <select id=s><option value=1>a<option value=2>b</select><div id=f><div><div></div></div><div><div></div></div><div><div></div></div></div><p id=o></p>\
+            <script>const L=[],w=(...a)=>L.push(a.join(' '));w(Date.parse('2026-12-09T12:34:56.123456Z'),Date.parse('2026-12-09T12:34:56+0300'),+new Date('Wed Dec 09 2026 12:34:56 GMT+0300 (GMT+03:00)'),isNaN(Date.parse('foo')),new Date('2026-12-09 12:34').getMinutes());\
+            w(['z','ç','c','ı','i','ş','s'].sort((a,b)=>a.localeCompare(b,'tr')).join(''),Intl.NumberFormat('tr-TR').format(1234.5),Intl.DateTimeFormat() instanceof Intl.DateTimeFormat);\
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'2');w(s.selectedIndex,document.doctype instanceof DocumentType,f.offsetHeight);w(JSON.stringify(a.innerText));o.textContent='Huy '+L.join(', ')</script>";
+        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\"";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Huy", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains(want), "{u}: {t} {l:?}") }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
