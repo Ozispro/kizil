@@ -455,8 +455,8 @@ pub struct Net {
     idle: Mutex<Vec<(String, Instant, Stream, bool)>>,
     /// Bir bağlantı boşalınca haber verir
     fresh: tokio::sync::Notify,
-    /// Her siteye aynı anda açılan bağlantıların sırası
-    lanes: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+    /// Her siteye aynı anda açılan bağlantıların sırası: hepsi, içinden resimler
+    lanes: Mutex<HashMap<String, Arc<(tokio::sync::Semaphore, tokio::sync::Semaphore)>>>,
     pub jar: Mutex<Jar>,
     hsts: Mutex<HashSet<String>>,
     /// https desteklemediği görülen siteler
@@ -680,10 +680,11 @@ impl Net {
             wait.await;
         }
     }
-    fn lane(&self, u: &Url) -> Arc<tokio::sync::Semaphore> {
+    fn lane(&self, u: &Url) -> Arc<(tokio::sync::Semaphore, tokio::sync::Semaphore)> {
+        use tokio::sync::Semaphore;
         let mut l = self.lanes.lock().unwrap();
         if l.len() > 500 { l.retain(|_, s| Arc::strong_count(s) > 1) }
-        l.entry(place(u)).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(LANES))).clone()
+        l.entry(place(u)).or_insert_with(|| Arc::new((Semaphore::new(LANES), Semaphore::new(LANES - 2)))).clone()
     }
     /// Yeni bağlantı açar; yanında yerel ağdaki bir cihaza mı açıldığını verir. Bazı siteler aynı anda gelen bağlantıların bir
     /// kısmını yanıtsız bırakır ya da keser; o zaman bir kez daha denenir
@@ -850,7 +851,9 @@ impl Net {
             let raised = up != u;
             // Sayfanın kendisi sıra beklemez: önceki sayfanın kuyruğu yeni sayfayı geciktirmesin
             let lane = self.lane(&up);
-            let held = if sub { Some((lane.acquire().await, self.limit.acquire().await)) } else { None };
+            // Resimler iki yeri boş bırakır: sayfanın stili ve betikleri onların arkasında beklemesin
+            let few = if r.kind == Kind::Image { Some(lane.1.acquire().await) } else { None };
+            let held = if sub { Some((few, lane.0.acquire().await, self.limit.acquire().await)) } else { None };
             let heard = AtomicBool::new(false);
             let work = async {
                 let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
@@ -1515,6 +1518,38 @@ mod tests {
             assert_eq!(get("kisa".into(), Kind::Image).await.unwrap(), b"ok");
         });
         assert!(t.elapsed() > HOLD / 2 && t.elapsed() < HOLD * 4, "{:?}", t.elapsed());
+    }
+
+    /// Uzun bir resim kuyruğu sayfanın betiğini bekletmez.
+    #[test]
+    fn scripts_before_pictures() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for s in l.incoming() {
+            let mut s = s.unwrap();
+            std::thread::spawn(move || {
+                let mut b = [0; 4096];
+                while s.read(&mut b).is_ok_and(|n| n > 0) {
+                    std::thread::sleep(Duration::from_millis(40));
+                    if s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").is_err() { break }
+                }
+            });
+        });
+        let n = Net::new("system");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let from = u(&format!("http://127.0.0.1:{p}/"));
+        let order = rt.block_on(async {
+            let mut l = tokio::task::JoinSet::new();
+            for k in 0..31 {
+                let (n, from, kind) = (n.clone(), from.clone(), if k == 30 { Kind::Script } else { Kind::Image });
+                l.spawn(async move { n.get(Req { url: from.join(&k.to_string()).unwrap(), kind, body: None, from: Some(from), extra: None }).await.unwrap(); kind == Kind::Script });
+            }
+            let mut order = Vec::new();
+            while let Some(r) = l.join_next().await { order.push(r.unwrap()) }
+            order
+        });
+        assert_eq!(order.len(), 31);
+        assert!(order.iter().position(|s| *s).unwrap() < 10, "{order:?}");
     }
 
     /// Geçersiz sertifika hiçbir koşulda kabul edilmez; geçerli olan çalışır.
