@@ -384,6 +384,8 @@ struct Page {
     spent: Duration,
     /// Betiğin istediği kaydırma, yeni yerleşim pencereye gidince yapılır
     leap: Option<f32>,
+    /// <html>'in yazı boyu
+    rem: f32,
     restyle: bool,
     ready: Option<Laid>,
     looks: HashMap<Id, Rc<Style>>,
@@ -494,7 +496,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1038,13 +1040,13 @@ impl Page {
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
         let dom = self.dom.take()?;
-        let env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
+        let mut env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
         let m = self.media();
         if self.cascade.is_none() {
             let l = self.css.iter().filter(|s| css::media(&s.media, m)).filter_map(|s| s.sheet.as_ref()).flat_map(|s| s.faces.iter().cloned()).collect();
             self.sh.set_web(l);
         }
-        let css = self.cascade.take().unwrap_or_else(|| {
+        let mut css = self.cascade.take().unwrap_or_else(|| {
             let mut by: HashMap<Id, Vec<Arc<Sheet>>> = HashMap::from([(0, vec![])]);
             for s in self.css.iter().filter(|s| css::media(&s.media, m)) { if let Some(t) = &s.sheet { by.entry(s.scope).or_default().push(t.clone()) } }
             let mut seen = Sets::new();
@@ -1070,6 +1072,11 @@ impl Page {
             (c.dark, c.scripts) = (self.dark && !self.own, self.scripting);
             c
         });
+        // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
+        css.env = env;
+        if let Some(h) = dom.nodes[0].kids.iter().copied().find(|k| dom.is_elem(*k)) { env.rem = css.style(&dom, h, &Style::root()).0.size.max(1.0) }
+        css.env = env;
+        self.rem = env.rem;
         let base = self.url.clone();
         let own = self.own;
         let key = move |s: &str| -> Arc<str> {
@@ -1361,7 +1368,7 @@ impl Page {
     fn maker<T>(&mut self, root: Id, f: impl FnOnce(Maker) -> T) -> Option<T> {
         self.byid("");
         let dom = self.dom.take()?;
-        let (css, env) = (self.cascade.take(), Env { rem: 16.0, vw: self.vw, vh: self.vh });
+        let (css, env) = (self.cascade.take(), Env { rem: self.rem, vw: self.vw, vh: self.vh });
         let none;
         let c = match &css { Some(c) => c, None => { none = Cascade::new(Arc::default(), HashMap::new(), env); &none } };
         let ids = self.ids.take().unwrap_or_default();
@@ -1985,7 +1992,7 @@ impl Page {
             };
         }
         let r = self.full.get(&n).copied().or(self.rects.get(&n).map(|r| (r[2], r[3])));
-        style::text(&s, k, r, Env { rem: 16.0, vw: self.vw, vh: self.vh })
+        style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
     }
     fn shelf<R>(&self, session: bool, f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
         let k = format!("{}{}", if session { format!("{:?} ", std::thread::current().id()) } else { String::new() }, self.addr.origin().ascii_serialization());
@@ -2700,8 +2707,8 @@ mod tests {
     /// Listeler canlıdır; formun ve seçim kutusunun alanlarına, tablonun satırlarına eski yollarla da ulaşılır; aralık (Range) keser ve kopyalar
     #[test]
     fn live_lists() {
-        let html = "<div id=a><i class=q>1</i><i class=q>2</i><i class=q>3</i></div><form id=f><input name=ad value=ali><input type=radio name=r value=1><input type=radio name=r value=2 checked></form><select id=s><option value=1>bir<option value=2 selected>iki</select>            <table id=t><tr><td>1<td>2<tr><td>3</table><p id=m>Merhaba <b>kalin <i>egik</i> son</b> dunya</p><p id=o></p><script>const L=[],w=(...x)=>L.push(x.join(' '));            let n=0;const c=document.getElementsByClassName('q'),k=a.children;while(c.length&&n<20){c[0].classList.remove('q');n++}w(n,k===a.children,k.length);while(k.length&&n<20){k[0].remove();n++}w(n,Array.isArray(k),k.map);            w(f.ad.value,f.elements.r.value,f.elements[1].value,f.length,document.forms.f===f,'ad' in f.elements);s.options[s.options.length]=new Option('uc','3');s.options[1]=null;w(s.length,s.value,s[1].text);s.length=0;w(s.length,s.value==='');            w(t.rows.length,t.tBodies.length,t.rows[1].parentNode.localName,t.rows[0].cells[1].cellIndex);t.insertRow(0).insertCell().textContent='0';w(t.rows[0].textContent,t.tBodies[0].rows.length);t.innerHTML='<tr><td>x</td></tr>';w(t.innerHTML);            const g=document.createRange(),b=m.querySelector('b');g.setStart(m.firstChild,3);g.setEnd(b.firstChild,4);w(g.toString(),g.commonAncestorContainer.id);const h=g.extractContents();w(h.childNodes.length,m.innerHTML,g.collapsed);            w(b.classList[0],typeof b.style.MozAppearance,'opacity' in b.style,document.all);o.textContent='Liste '+L.join(', ')</script>";
-        let want = "Liste 3 true 3, 6 false , ali 2 1 3 true true, 2 1 uc, 0 true, 2 1 tbody 1, 0 3, <tbody><tr><td>x</td></tr></tbody>, haba kali m, 2 Mer<b>n <i>egik</i> son</b> dunya true, undefined true";
+        let html = "<div id=a><i class=q>1</i><i class=q>2</i><i class=q>3</i></div><form id=f><input name=ad value=ali><input type=radio name=r value=1><input type=radio name=r value=2 checked></form><select id=s><option value=1>bir<option value=2 selected>iki</select>            <table id=t><tr><td>1<td>2<tr><td>3</table><p id=m>Merhaba <b>kalin <i>egik</i> son</b> dunya</p><p id=o></p><script>const L=[],w=(...x)=>L.push(x.join(' '));            let n=0;const c=document.getElementsByClassName('q'),k=a.children;while(c.length&&n<20){c[0].classList.remove('q');n++}w(n,k===a.children,k.length);while(k.length&&n<20){k[0].remove();n++}w(n,Array.isArray(k),k.map);            w(f.ad.value,f.elements.r.value,f.elements[1].value,f.length,document.forms.f===f,'ad' in f.elements);s.options[s.options.length]=new Option('uc','3');s.options[1]=null;w(s.length,s.value,s[1].text);s.length=0;w(s.length,s.value==='');            w(t.rows.length,t.tBodies.length,t.rows[1].parentNode.localName,t.rows[0].cells[1].cellIndex);t.insertRow(0).insertCell().textContent='0';w(t.rows[0].textContent,t.tBodies[0].rows.length);t.innerHTML='<tr><td>x</td></tr>';w(t.innerHTML);            const g=document.createRange(),b=m.querySelector('b');g.setStart(m.firstChild,3);g.setEnd(b.firstChild,4);w(g.toString(),g.commonAncestorContainer.id);const h=g.extractContents();w(h.childNodes.length,m.innerHTML,g.collapsed);            w(b.classList[0],typeof b.style.MozAppearance,'opacity' in b.style,document.all===undefined);o.textContent='Liste '+L.join(', ')</script>";
+        let want = "Liste 3 true 3, 6 false , ali 2 1 3 true true, 2 1 uc, 0 true, 2 1 tbody 1, 0 3, <tbody><tr><td>x</td></tr></tbody>, haba kali m, 2 Mer<b>n <i>egik</i> son</b> dunya true, undefined true false";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
             let (t, l) = play(u, &[], html, &[], "Liste", 10);
             let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2714,6 +2721,15 @@ mod tests {
     fn page_height() {
         let html = "<style>body{margin:0}</style><div id=k></div><p id=o></p><script>const k=document.getElementById('k'),L=[],h=document.documentElement,w=()=>{L.push(h.scrollHeight);scrollTo(0,9e5);L.push(scrollY);scrollTo(0,0)};            k.innerHTML='<div style=\"height:2000px\"></div>';w();document.body.style.overflowY='scroll';k.innerHTML='<div style=\"position:absolute;top:0;height:3000px;width:9px\"></div>';w();            h.style.cssText='height:100%;overflow:hidden';document.body.style.cssText='height:100%;overflow-y:auto';k.innerHTML='<div style=\"height:2500px\"></div>';document.body.scrollTop=700;L.push(h.scrollHeight,document.body.scrollHeight>=2500,document.body.scrollTop);            h.style.cssText=document.body.style.cssText=k.innerHTML='';o.textContent='Boy '+L.join(' ')</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Boy", 10); assert!(t.contains("Boy 2016 1416 3000 2400 600 true 700"), "{u}: {t} {l:?}") }
+    }
+
+    /// `rem`, sayfanın kendi <html> yazı boyudur; canlandırma süresi dolunca haberini verir ve istenen son hâli bırakır
+    #[test]
+    fn rem_and_animations() {
+        let html = "<style>html{font-size:62.5%}body{margin:0}#k{font:1.6rem/2.4rem serif;width:20rem}</style><div id=k>a</div><p id=o></p><script>const L=[],w=(...a)=>L.push(a.join(' ')),s=getComputedStyle(k);w(s.fontSize,s.lineHeight,k.offsetHeight,k.offsetWidth);\
+            const a=k.animate([{opacity:0},{opacity:.5}],{duration:40,fill:'forwards'});w(a.playState,k.getAnimations().length);a.onfinish=()=>w('bitti',a.playState,k.style.opacity);const b=new Animation(new KeyframeEffect(k,{opacity:[0,1]},9e6),document.timeline);b.finished.catch(e=>w(e.name));b.play();b.cancel();\
+            setTimeout(()=>{w(document.getAnimations().length);o.textContent='Rem '+L.join(', ')},200)</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Rem", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains("Rem 16px 24px 24 200, running 1, AbortError, bitti finished 0.5, 0"), "{u}: {t} {l:?}") }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
