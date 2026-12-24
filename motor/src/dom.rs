@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
+//! Belge ağacı. Düğümler tek bir dizide durur; işaretçi yerine sıra numarası kullanılır,
+//! böylece serbest bırakılmış belleğe erişim (tarayıcı açıklarının en yaygın türü) baştan mümkün olmaz.
+use std::collections::{HashMap, HashSet};
+
+pub type Id = usize;
+/// Gölge kökünün etiketi. Üst düğümü ev sahibidir, ama onun çocukları arasında yer almaz.
+pub const SHADE: &str = "#gölge";
+
+#[derive(Debug, Clone)]
+pub enum Data {
+    Doc,
+    Elem { tag: String, attrs: Vec<(String, String)> },
+    Text(String),
+    /// Çizilmez; ama Lit, Vue ve React gibi kitaplıklar yerlerini yorumlarla işaretler
+    Comment(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub parent: Option<Id>,
+    pub kids: Vec<Id>,
+    pub data: Data,
+}
+
+#[derive(Debug, Clone)]
+pub struct Dom {
+    pub nodes: Vec<Node>,
+    /// Yeniden kullanılacak boş yerler
+    free: Vec<Id>,
+    /// Ev sahibi → gölge kökü
+    pub shades: HashMap<Id, Id>,
+    /// `<template>` → betiğin aldığı içeriğinin durduğu parça
+    pub inside: HashMap<Id, Id>,
+    /// Özel öğelerin kurulmadığı parçalar: şablon içerikleri, yan belgeler
+    pub calm: HashSet<Id>,
+    /// Tam ekran gösterilen öğe
+    pub full: Option<Id>,
+}
+
+pub const MAX_NODES: usize = 250_000;
+pub const DEEPEST: usize = 260;
+
+impl Dom {
+    pub fn new() -> Self {
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None }
+    }
+    pub fn make(&mut self, data: Data) -> Id {
+        if let Some(i) = self.free.pop() {
+            self.nodes[i] = Node { parent: None, kids: vec![], data };
+            return i;
+        }
+        self.nodes.push(Node { parent: None, kids: vec![], data });
+        self.nodes.len() - 1
+    }
+    pub fn full(&self) -> bool {
+        self.nodes.len() - self.free.len() >= MAX_NODES
+    }
+    /// Belgeden çıkmış, kimsenin elinde olmayan alt ağacın yerini geri kazanır
+    pub fn release(&mut self, n: Id, gone: &mut dyn FnMut(Id)) {
+        let mut l = vec![];
+        self.deep(n, &mut |_, x| { l.push(x); true });
+        for x in l {
+            gone(x);
+            self.shades.remove(&x);
+            self.inside.remove(&x);
+            self.calm.remove(&x);
+            self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
+            self.free.push(x);
+        }
+    }
+    pub fn live(&self, mut n: Id) -> bool {
+        while let Some(p) = self.nodes[n].parent { n = p }
+        n == 0
+    }
+    /// Kökten düğüme sıra numaraları: belge sırası karşılaştırması için
+    pub fn path(&self, mut n: Id) -> Vec<usize> {
+        let mut v = vec![];
+        while let Some(p) = self.nodes[n].parent {
+            v.push(self.nodes[p].kids.iter().position(|k| *k == n).unwrap_or(0));
+            n = p;
+        }
+        v.push(n);
+        v.reverse();
+        v
+    }
+    /// `n`, `p` altına girerse derinlik sınırı aşılır mı? (Yerleşim özyinelemelidir.)
+    pub fn fits(&self, p: Id, n: Id) -> bool {
+        let (mut up, mut a) = (0, p);
+        while let Some(x) = self.nodes[a].parent { (a, up) = (x, up + 1) }
+        let (mut st, mut most) = (vec![(n, 1)], 0);
+        while let Some((x, d)) = st.pop() {
+            most = most.max(d);
+            st.extend(self.nodes[x].kids.iter().map(|k| (*k, d + 1)));
+        }
+        up + most <= DEEPEST
+    }
+    pub fn copy(&mut self, n: Id, deep: bool) -> Option<Id> {
+        if self.full() { return None }
+        let r = self.make(self.nodes[n].data.clone());
+        let mut st = if deep { vec![(n, r)] } else { vec![] };
+        while let Some((from, to)) = st.pop() {
+            for k in self.nodes[self.inside.get(&from).copied().unwrap_or(from)].kids.clone() {
+                if self.full() { return None }
+                let x = self.make(self.nodes[k].data.clone());
+                self.append(to, x);
+                st.push((k, x));
+            }
+        }
+        Some(r)
+    }
+    pub fn detach(&mut self, n: Id) {
+        if let Some(p) = self.nodes[n].parent.take() {
+            self.nodes[p].kids.retain(|k| *k != n);
+        }
+    }
+    /// Döngü oluşturacak eklemeyi reddeder.
+    pub fn insert(&mut self, parent: Id, n: Id, before: Option<Id>) {
+        let mut a = Some(parent);
+        while let Some(x) = a {
+            if x == n {
+                return;
+            }
+            a = self.nodes[x].parent;
+        }
+        self.detach(n);
+        let kids = &mut self.nodes[parent].kids;
+        let at = before.and_then(|b| kids.iter().position(|k| *k == b)).unwrap_or(kids.len());
+        kids.insert(at, n);
+        self.nodes[n].parent = Some(parent);
+    }
+    pub fn append(&mut self, parent: Id, n: Id) {
+        self.nodes[parent].kids.push(n);
+        self.nodes[n].parent = Some(parent);
+    }
+    pub fn tag(&self, n: Id) -> &str {
+        match &self.nodes[n].data {
+            Data::Elem { tag, .. } => tag,
+            _ => "",
+        }
+    }
+    pub fn is_elem(&self, n: Id) -> bool {
+        matches!(self.nodes[n].data, Data::Elem { .. })
+    }
+    pub fn attr(&self, n: Id, name: &str) -> Option<&str> {
+        match &self.nodes[n].data {
+            Data::Elem { attrs, .. } => attrs.iter().find(|a| a.0 == name).map(|a| a.1.as_str()),
+            _ => None,
+        }
+    }
+    pub fn set_attr(&mut self, n: Id, name: &str, v: Option<&str>) {
+        if let Data::Elem { attrs, .. } = &mut self.nodes[n].data {
+            attrs.retain(|a| a.0 != name || v.is_some());
+            if let Some(v) = v {
+                match attrs.iter_mut().find(|a| a.0 == name) {
+                    Some(a) => a.1 = v.into(),
+                    None => attrs.push((name.into(), v.into())),
+                }
+            }
+        }
+    }
+    pub fn text(&self, n: Id) -> String {
+        let mut out = String::new();
+        self.walk(n, &mut |d, x| {
+            if let Data::Text(t) = &d.nodes[x].data {
+                out.push_str(t);
+            }
+            true
+        });
+        out
+    }
+    /// Betiğin `innerText` ile aldığı yazı: betik, biçim ve gizli bölümler okunmaz, bloklar ayrı satıra düşer
+    pub fn shown(&self, n: Id) -> String {
+        const MUTE: [&str; 15] = ["script", "style", "noscript", "template", "head", "title", "textarea", "select", "iframe", "svg", "canvas", "video", "audio", "object", "datalist"];
+        const ROWS: [&str; 33] = ["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "pre", "section", "summary", "table", "tr", "ul", "body"];
+        enum Step { In(Id, bool), Gap(usize), Tab }
+        let style = |x: Id, k: &str, v: &str| self.attr(x, "style").is_some_and(|s| s.split(';').any(|d| d.split_once(':').is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(k) && b.trim().starts_with(v))));
+        let raw = |x: Id| self.tag(x) == "pre" || style(x, "white-space", "pre");
+        let mut up = Some(n);
+        let pre = loop { match up { Some(x) if raw(x) => break true, Some(x) => up = self.nodes[x].parent, None => break false } };
+        let (mut out, mut gap) = (String::new(), 0);
+        let mut put = |gap: &mut usize, t: &str| {
+            let t = if *gap > 0 || out.is_empty() || out.ends_with([' ', '\n']) { t.trim_start_matches(' ') } else { t };
+            if t.is_empty() { return }
+            if *gap > 0 && !out.is_empty() { out.truncate(out.trim_end_matches(' ').len()); for _ in 0..*gap { out.push('\n') } }
+            *gap = 0;
+            out.push_str(t);
+        };
+        let mut st: Vec<Step> = self.nodes[n].kids.iter().rev().map(|k| Step::In(*k, pre)).collect();
+        while let Some(s) = st.pop() {
+            match s {
+                Step::Gap(g) => gap = gap.max(g),
+                Step::Tab => put(&mut gap, "\t"),
+                Step::In(x, pre) => match &self.nodes[x].data {
+                    Data::Text(t) if pre => put(&mut gap, t),
+                    Data::Text(t) => {
+                        let mut one = String::with_capacity(t.len());
+                        for c in t.chars() { if !c.is_ascii_whitespace() { one.push(c) } else if !one.ends_with(' ') { one.push(' ') } }
+                        put(&mut gap, &one)
+                    }
+                    Data::Elem { tag, .. } if !MUTE.contains(&tag.as_str()) && self.attr(x, "hidden").is_none() && !style(x, "display", "none") => {
+                        if tag == "br" { put(&mut gap, "\n"); continue }
+                        let b = if tag == "p" { 2 } else { ROWS.contains(&tag.as_str()) as usize };
+                        if b > 0 { gap = gap.max(b); st.push(Step::Gap(b)) } else if matches!(tag.as_str(), "td" | "th") { st.push(Step::Tab) }
+                        let pre = pre || raw(x);
+                        st.extend(self.nodes[x].kids.iter().rev().map(|k| Step::In(*k, pre)));
+                    }
+                    _ => {}
+                },
+            }
+        }
+        out.truncate(out.trim_end_matches(' ').len());
+        out
+    }
+    /// Belge sırasıyla gezer; `f` false dönerse alt ağaca inilmez. Özyineleme yok: derin belge yığını taşıramaz.
+    pub fn walk(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {
+        let mut st = vec![n];
+        while let Some(x) = st.pop() {
+            if f(self, x) {
+                st.extend(self.nodes[x].kids.iter().rev());
+            }
+        }
+    }
+    /// `walk` gibi, ama gölge ağaçlarına da iner
+    pub fn deep(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {
+        let mut st = vec![n];
+        while let Some(x) = st.pop() {
+            if f(self, x) {
+                st.extend(self.nodes[x].kids.iter().rev());
+                st.extend(self.shades.get(&x));
+            }
+        }
+    }
+    /// Öğeye gölge kökü takar; varsa olanı verir
+    pub fn attach(&mut self, host: Id) -> Id {
+        if let Some(s) = self.shades.get(&host) { return *s }
+        let s = self.make(Data::Elem { tag: SHADE.into(), attrs: vec![] });
+        self.nodes[s].parent = Some(host);
+        self.shades.insert(host, s);
+        s
+    }
+    /// `<template shadowrootmode>`: belgede hazır yazılmış gölge ağaçları
+    pub fn declared(&mut self) {
+        let mut l = vec![];
+        self.walk(0, &mut |d, x| { if d.tag(x) == "template" && d.attr(x, "shadowrootmode").is_some() { l.push(x) } true });
+        for t in l {
+            let Some(host) = self.nodes[t].parent.filter(|p| self.is_elem(*p) && !self.shades.contains_key(p)) else { continue };
+            let s = self.attach(host);
+            for k in std::mem::take(&mut self.nodes[t].kids) { self.append(s, k) }
+            self.detach(t);
+        }
+    }
+    /// Düğümün içinde bulunduğu gölge kökü
+    pub fn scope(&self, mut n: Id) -> Option<Id> {
+        if self.shades.is_empty() { return None }
+        while let Some(p) = self.nodes[n].parent {
+            if self.tag(p) == SHADE { return Some(p) }
+            n = p;
+        }
+        None
+    }
+    /// Gölge ağacında `name` adlı ilk yuva
+    fn slot(&self, shade: Id, name: &str) -> Option<Id> {
+        let mut r = None;
+        self.walk(shade, &mut |d, x| { if r.is_none() && d.tag(x) == "slot" && d.attr(x, "name").unwrap_or("") == name { r = Some(x) } r.is_none() });
+        r
+    }
+    /// Ev sahibinin çocuğu hangi yuvada görünür?
+    pub fn slot_of(&self, n: Id) -> Option<Id> {
+        let s = *self.shades.get(&self.nodes[n].parent?)?;
+        self.slot(s, self.attr(n, "slot").unwrap_or(""))
+    }
+    /// Yuvaya yerleşen düğümler
+    pub fn assigned(&self, slot: Id) -> Vec<Id> {
+        let Some(s) = self.scope(slot).filter(|_| self.tag(slot) == "slot") else { return vec![] };
+        let name = self.attr(slot, "name").unwrap_or("");
+        let Some(host) = self.nodes[s].parent.filter(|_| self.slot(s, name) == Some(slot)) else { return vec![] };
+        self.nodes[host].kids.iter().copied().filter(|k| self.attr(*k, "slot").unwrap_or("") == name).collect()
+    }
+    /// Çizilen ağaçtaki çocuklar: gölge kökü ev sahibinin, yuvaya konanlar yuvanın içinde görünür
+    pub fn flat(&self, n: Id) -> Vec<Id> {
+        if !self.shades.is_empty() {
+            if let Some(s) = self.shades.get(&n) { return self.nodes[*s].kids.clone() }
+            if self.tag(n) == "slot" {
+                let l = self.assigned(n);
+                if !l.is_empty() { return l }
+            }
+        }
+        self.nodes[n].kids.clone()
+    }
+    /// Çizilen ağaçtaki üst öğe
+    pub fn over(&self, n: Id) -> Option<Id> {
+        let p = self.nodes[n].parent?;
+        if self.shades.is_empty() { return Some(p) }
+        if self.tag(p) == SHADE { return self.nodes[p].parent }
+        self.slot_of(n).or(Some(p))
+    }
+    pub fn find(&self, tag: &str) -> Option<Id> {
+        let mut r = None;
+        self.walk(0, &mut |d, x| {
+            if r.is_none() && d.tag(x) == tag {
+                r = Some(x);
+            }
+            r.is_none()
+        });
+        r
+    }
+    pub fn by_id(&self, id: &str) -> Option<Id> {
+        (0..self.nodes.len()).find(|n| self.attr(*n, "id") == Some(id))
+    }
+    pub fn up(&self, mut n: Id, f: impl Fn(&Dom, Id) -> bool) -> Option<Id> {
+        loop {
+            if f(self, n) {
+                return Some(n);
+            }
+            n = self.nodes[n].parent?;
+        }
+    }
+    pub fn elem_kids(&self, n: Id) -> impl DoubleEndedIterator<Item = Id> + '_ {
+        self.nodes[n].kids.iter().copied().filter(|k| self.is_elem(*k))
+    }
+    /// SVG çözücüye vermek için alt ağacı yazıya çevirir.
+    pub fn xml(&self, n: Id, out: &mut String, depth: usize) {
+        let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+        match &self.nodes[n].data {
+            Data::Text(t) => out.push_str(&esc(t)),
+            Data::Elem { tag, attrs } if depth < 60 => {
+                out.push('<');
+                out.push_str(tag);
+                if tag == "svg" && !attrs.iter().any(|a| a.0 == "xmlns") {
+                    out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+                }
+                for (k, v) in attrs.iter().filter(|a| !a.0.contains([':', '@', '<', '"', '\'']) || a.0 == "xlink:href") {
+                    if k == "xlink:href" {
+                        out.push_str(&format!(" href=\"{}\"", esc(v)));
+                    } else {
+                        out.push_str(&format!(" {k}=\"{}\"", esc(v)));
+                    }
+                }
+                out.push('>');
+                for k in &self.nodes[n].kids {
+                    self.xml(*k, out, depth + 1);
+                }
+                out.push_str(&format!("</{tag}>"));
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,7 +1,6 @@
 KIZIL - ÜÇÜNCÜ TARAF PARÇALAR
 
-Kızıl'ın 0.4.4 ve önceki sürümleri GPL-3.0 lisanslıdır (LICENSE-GPL-3.0.txt).
-İçinde aşağıdaki parçalar kendi
+Kızıl GPL-3.0 lisanslıdır (LICENSE dosyası). İçinde aşağıdaki parçalar kendi
 lisanslarıyla kullanılır. Hepsinin hakkı kendi sahiplerinindir.
 
 REKLAM VE İZLEYİCİ LİSTELERİ

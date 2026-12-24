@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ozispro
+# Linux paketini Pardus 23 (ETAP 23) ve Pardus 25'te (MEB 25) kurup dener. Hiçbir şey yayınlamaz
+name: Pardus
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['motor/**', '.github/pardus/**', '.github/workflows/pardus.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paket:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl desktop-file-utils dpkg-dev fonts-dejavu-core fonts-liberation git imagemagick libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xz-utils
+      - uses: actions/checkout@v4
+      - run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: pardus-${{ hashFiles('motor/Cargo.lock') }}
+      - run: cargo build --release
+        working-directory: motor
+      - run: bash motor/linux/paketle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paket
+          path: motor/cikti/*.deb
+      # Yayındaki gibi: burada kalan test Linux dosyalarının yayınlanmasını engellerdi
+      - run: cargo test --release
+        working-directory: motor
+  dene:
+    # Yayındaki sürüm derlemeyi beklemeden denenir
+    strategy:
+      fail-fast: false
+      matrix:
+        sistem: [yirmiuc, yirmibes]
+        paket: [yayindaki, yeni]
+        deneme: [dene]
+        include:
+          - { sistem: yirmiuc, paket: yeni, deneme: phet }
+          - { sistem: yirmibes, paket: yeni, deneme: phet }
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi al
+        run: |
+          mkdir p
+          if [ ${{ matrix.paket }} = yayindaki ]; then gh release download -R Ozispro/kizil -p '*Pardus.deb' -D p; exit; fi
+          for _ in $(seq 100); do
+            gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
+            sleep 15
+          done
+          exit 1
+      - name: Dene
+        timeout-minutes: 30
+        run: |
+          sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
+          mkdir -p cikti
+          for i in debian:trixie pardus/${{ matrix.sistem }}; do for _ in 1 2 3 4 5; do docker pull -q $i && break; sleep 20; done; done  # Docker Hub arada bir geri çevirir
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
+          docker run --rm --privileged --shm-size=1g -v /dev:/dev -v "$PWD:/k" pardus/${{ matrix.sistem }} bash /k/.github/pardus/${{ matrix.deneme }}.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
+          path: cikti
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta)
+  karar:
+    runs-on: ubuntu-latest
+    outputs:
+      isler: ${{ steps.k.outputs.isler }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: k
+        run: |
+          m=$(git log -1 --format=%B); l=
+          case $m in *'[hepsi]'*) for n in 0 1 2 3 4 5; do l="$l,\"phet-hepsi $n\""; done;; esac
+          case $m in *'[phet:'*) a=${m#*'[phet:'}; l="$l,\"phet-hepsi 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 -')\"";; esac
+          case $m in *'[youtube]'*) l="$l,\"youtube 0\"";; esac
+          case $m in *'[siteler]'*) l="$l,\"siteler 0\",\"siteler 1\"";; esac
+          case $m in *'[siteler:'*) a=${m#*'[siteler:'}; l="$l,\"siteler 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-')\"";; esac
+          case $m in *'[yenile:'*) a=${m#*'[yenile:'}; a=$(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-'); l="$l,\"yenile yirmiuc $a\",\"yenile yirmibes $a\"";; esac
+          echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
+  uzun:
+    needs: karar
+    if: needs.karar.outputs.isler != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        is: ${{ fromJSON(needs.karar.outputs.isler) }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi al
+        run: |
+          mkdir p
+          case "${{ matrix.is }}" in yenile*) gh release download -R Ozispro/kizil -p '*Pardus.deb' -D p; exit;; esac
+          for _ in $(seq 100); do
+            gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
+            sleep 15
+          done
+          exit 1
+      - name: Dene
+        timeout-minutes: 40
+        run: |
+          sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
+          mkdir -p cikti
+          set -- ${{ matrix.is }}; is=$1 parca=$2; shift 2
+          s=yirmibes; if [ $is = yenile ]; then s=$parca; fi
+          for i in debian:trixie pardus/$s; do for _ in 1 2 3 4 5; do docker pull -q $i && break; sleep 20; done; done  # Docker Hub arada bir geri çevirir
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
+          docker run --rm --privileged --shm-size=1g -e PARCA=$parca -e PARCALAR=6 -e LISTE="$*" -v /dev:/dev -v "$PWD:/k" pardus/$s bash /k/.github/pardus/$is.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti

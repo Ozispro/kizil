@@ -15,4 +15,4 @@ Kızıl'ın reklam engelleyicisinin kullandığı listeler. Kendi açık lisansl
 - [AdGuard Türkçe filtresi](https://github.com/AdguardTeam/AdguardFilters), GPL-3.0
 - [URLhaus kötü amaçlı adres listesi](https://gitlab.com/malware-filter/urlhaus-filter), CC0-1.0
 
-GPL-3.0 metni: [LICENSE-GPL-3.0.txt](../LICENSE-GPL-3.0.txt)
+GPL-3.0 metni: [LICENSE](../LICENSE)
