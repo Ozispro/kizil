@@ -219,7 +219,14 @@
     forEach(f, t) { this.l.forEach(f, t); } [Symbol.iterator]() { return this.l[Symbol.iterator](); } entries() { return this.l.entries(); } keys() { return this.l.keys(); } values() { return this.l.values(); }
   }
   const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
-  const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
+  const styleEntry = (m, cur) => { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } };
+  const parseStyle = (s) => {
+    const m = new Map();
+    if (!s) return m;
+    // Tırnak ve ayraç yoksa (çoğu satır içi stil) harf harf gezmeye gerek yok
+    if (!/["'()]/.test(s)) { for (const p of s.split(';')) styleEntry(m, p); return m; }
+    let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { styleEntry(m, cur); cur = ''; continue; } cur += c; } return m;
+  };
   const styleOf = (e) => {
     const rd = () => parseStyle(N.attr(e.$kz, 'style') || ''), wr = (m) => e.setAttribute('style', [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''));
     const api = {
@@ -634,8 +641,11 @@
       let s = word ? (tr ? [g, m, y, w].filter(Boolean).join(' ') : [w, [m, g].filter(Boolean).join(' '), y].filter(Boolean).join(', ')) : [tr ? [g, m, y].filter(Boolean).join('.') : [m, g, y].filter(Boolean).join('/'), w].filter(Boolean).join(' '); if (o.hour || o.minute || o.second) { const h12 = o.hour12 ?? !tr; let h = d.getHours(); const ap = h < 12 ? ' AM' : ' PM'; if (h12) h = h % 12 || 12; const q = [o.hour && (h12 ? String(h) : String(h).padStart(2, '0')), o.minute && String(d.getMinutes()).padStart(2, '0'), o.second && String(d.getSeconds()).padStart(2, '0')].filter(Boolean).join(':') + (h12 && o.hour ? ap : ''); s = s ? s + (tr ? ' ' : ', ') + q : q; } return s; }
     formatToParts(d) { return [{ type: 'literal', value: this.format(d) }]; } static supportedLocalesOf(l) { return [].concat(l || []); }
   }
-  const fold = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  class Collator { constructor(l, o = {}) { this.o = o; this.compare = (a, b) => { if (this.o.numeric && !isNaN(a) && !isNaN(b)) return a - b; const x = fold(a), y = fold(b); return x < y ? -1 : x > y ? 1 : 0; }; } resolvedOptions() { return { locale: 'tr-TR', ...this.o }; } }
+  // Sıralamada aynı yazı defalarca karşılaştırılır: sadeleşmiş hali bir kez hesaplanır
+  const folded = new Map();
+  const fold = (s) => { s = String(s); let r = folded.get(s); if (r === undefined) { r = s.toLowerCase(); if (/[^\x00-\x7f]/.test(r)) r = r.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); if (folded.size >= 20000) folded.clear(); folded.set(s, r); } return r; };
+  const compare = (a, b, o) => { if (o && o.numeric && !isNaN(a) && !isNaN(b)) return a - b; const x = fold(a), y = fold(b); return x < y ? -1 : x > y ? 1 : 0; };
+  class Collator { constructor(l, o = {}) { this.o = o; this.compare = (a, b) => compare(a, b, this.o); } resolvedOptions() { return { locale: 'tr-TR', ...this.o }; } }
   class PluralRules { constructor(l) { this.l = l; } select(n) { return n === 1 ? 'one' : 'other'; } }
   class RelativeTimeFormat { constructor(l) { this.l = loc(l); } format(v, u) { const n = Math.abs(v); u = String(u).replace(/s$/, ''); return this.l.tr ? `${n} ${{ second: 'saniye', minute: 'dakika', hour: 'saat', day: 'gün', week: 'hafta', month: 'ay', quarter: 'çeyrek', year: 'yıl' }[u] || u} ${v < 0 ? 'önce' : 'sonra'}` : v < 0 ? `${n} ${u}${n === 1 ? '' : 's'} ago` : `in ${n} ${u}${n === 1 ? '' : 's'}`; } }
   class ListFormat { constructor(l, o = {}) { this.l = loc(l); this.o = o; } format(a) { a = [...a]; return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (this.l.tr ? (this.o.type === 'disjunction' ? ' veya ' : ' ve ') : this.o.type === 'disjunction' ? ' or ' : ' and ') + a[a.length - 1]; } }
@@ -646,7 +656,7 @@
     put(Date.prototype, 'toLocaleDateString', function (l, o) { return new DateTimeFormat(l, o).format(this); });
     put(Date.prototype, 'toLocaleTimeString', function (l, o) { return new DateTimeFormat(l, o || { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(this); });
     put(Date.prototype, 'toLocaleString', function (l, o) { return new DateTimeFormat(l, o || { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(this); });
-    put(String.prototype, 'localeCompare', function (b, l, o) { return new Collator(l, o).compare(String(this), String(b)); });
+    put(String.prototype, 'localeCompare', function (b, l, o) { return compare(String(this), String(b), o); });
   }
 
   // ---- modüller: import() ve import.meta.resolve ----

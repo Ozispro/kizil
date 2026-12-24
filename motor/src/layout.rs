@@ -193,6 +193,8 @@ impl Layouter<'_> {
     // ---- kutu ağacı ----
 
     pub fn tree(&mut self) -> Bx {
+        // Kutu ağacı kurulurken belge değişmez
+        let _steady = crate::css::Steady::new();
         let html = self.dom.nodes[0].kids.iter().copied().find(|k| self.dom.is_elem(*k)).unwrap_or(0);
         let mut base = Style::root();
         let (mut s, ..) = self.css.style(self.dom, html, &base);
