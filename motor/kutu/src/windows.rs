@@ -17,13 +17,13 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
-    Graphics::Gdi::{BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, GetDC, SelectObject, SRCCOPY},
+    Graphics::Gdi::SRCCOPY,
     Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
     System::{
         Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
-        DataExchange::{CloseClipboard, OpenClipboard},
         Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
         JobObjects::*,
+        LibraryLoader::{GetProcAddress, LoadLibraryW},
         Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY},
         Pipes::CreatePipe,
         Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ},
@@ -252,8 +252,10 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
     let local = net::Ipv4Addr::LOCALHOST;
     on("dosya okuma", std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| fs::read_dir(d).is_ok())));
     on("klasör okuma", own.iter().any(|d| fs::read_dir(d).is_ok()));
-    on("dosya yazma", own.iter().chain([&std::env::temp_dir()]).any(write));
-    on("ağ", net::UdpSocket::bind((local, 0)).is_ok_and(|s| s.send_to(b"x", (local, 9)).is_ok()) || net::TcpListener::bind((local, 0)).is_ok());
+    // Süreç kendi geçici klasörünü kabın içinde görür; orası kutuyla birlikte silinir
+    on("dosya yazma", own.iter().any(write));
+    // Ağ kitaplığı hiç açılamıyorsa standart kitaplık panikler: ağ yok demektir
+    on("ağ", std::panic::catch_unwind(|| net::UdpSocket::bind((local, 0)).is_ok_and(|s| s.send_to(b"x", (local, 9)).is_ok()) || net::TcpListener::bind((local, 0)).is_ok()).unwrap_or(false));
     on("program açma", Command::new(r"C:\Windows\System32\cmd.exe").args(["/c", "exit"]).spawn().is_ok());
     unsafe {
         let parent = std::env::var(PARENT).ok().and_then(|p| p.parse().ok()).unwrap_or(std::process::id());
@@ -261,10 +263,23 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
         on("öteki süreçler", reach(PROCESS_QUERY_LIMITED_INFORMATION));
         on("bellek okuma", reach(PROCESS_VM_READ));
         on("kayıt defteri", { let mut k = null_mut(); let r = RegOpenKeyExW(HKEY_CURRENT_USER, wide("Software").as_ptr(), 0, KEY_READ, &mut k) == 0; if r { RegCloseKey(k); } r });
-        on("pano", { let r = OpenClipboard(null_mut()) != 0; if r { CloseClipboard(); } r });
+        // Pencere kitaplıkları elle yüklenir: kutuda yüklenememeleri beklenir (gec.rs)
+        let (user, gdi) = (LoadLibraryW(wide("user32.dll").as_ptr()), LoadLibraryW(wide("gdi32.dll").as_ptr()));
+        macro_rules! find { ($m:expr, $n:literal, $t:ty) => { (!$m.is_null()).then(|| GetProcAddress($m, $n.as_ptr().cast())).flatten().map(|f| std::mem::transmute::<_, $t>(f)) }; }
+        type P = *mut std::ffi::c_void;
+        on("pano", match (find!(user, c"OpenClipboard", extern "system" fn(P) -> i32), find!(user, c"CloseClipboard", extern "system" fn() -> i32)) {
+            (Some(open), Some(close)) => open(null_mut()) != 0 && { close(); true },
+            _ => false,
+        });
         on("ekran", {
-            let d = GetDC(null_mut());
-            !d.is_null() && { let (m, b) = (CreateCompatibleDC(d), CreateCompatibleBitmap(d, 1, 1)); SelectObject(m, b); BitBlt(m, 0, 0, 1, 1, d, 0, 0, SRCCOPY) != 0 }
+            match (find!(user, c"GetDC", extern "system" fn(P) -> P), find!(gdi, c"CreateCompatibleDC", extern "system" fn(P) -> P), find!(gdi, c"CreateCompatibleBitmap", extern "system" fn(P, i32, i32) -> P),
+                find!(gdi, c"SelectObject", extern "system" fn(P, P) -> P), find!(gdi, c"BitBlt", extern "system" fn(P, i32, i32, i32, i32, P, i32, i32, u32) -> i32)) {
+                (Some(get), Some(copy), Some(paper), Some(pick), Some(blt)) => {
+                    let d = get(null_mut());
+                    !d.is_null() && { let (m, b) = (copy(d), paper(d, 1, 1)); pick(m, b); blt(m, 0, 0, 1, 1, d, 0, 0, SRCCOPY) != 0 }
+                }
+                _ => false,
+            }
         });
     }
     l
