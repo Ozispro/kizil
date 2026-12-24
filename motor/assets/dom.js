@@ -245,12 +245,17 @@
   for (let i = 0; i < 64; i++) def(DOMTokenList.prototype, i, function () { return this.l[i]; });
   // Başka tarayıcıların ön ekleri burada yoktur: sayfa bizi onlardan sanmasın
   const alien = (k) => /^(?:-?moz|-?ms|-?o|-?khtml)(?:-|[A-Z])/i.test(k) && /^(?:-|Moz|ms[A-Z]|O[A-Z]|khtml|Khtml)/.test(k);
-  const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
+  // Aynı birkaç ad her karede yeniden çevrilmesin
+  const dashed = new Map(), dash = (k) => { let r = dashed.get(k); if (r === undefined) { r = k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'); if (dashed.size < 1000) dashed.set(k, r); } return r; };
   const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
   const styleOf = (e) => {
-    const rd = () => parseStyle(N.attr(e.$kz, 'style') || ''), wr = (m) => e.setAttribute('style', [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''));
+    // Yazı değişmediyse yeniden çözümlenmez: canlandırma aynı öğenin stilini her karede yazar
+    let last = null, parsed = null, keep = false;
+    const rd = () => { const s = N.attr(e.$kz, 'style') || ''; if (s !== last) { parsed = parseStyle(s); last = s; } return parsed; };
+    const wr = (m) => { let s = ''; for (const [k, v] of m) s += (s ? '; ' : '') + k + ': ' + v; if (s) s += ';'; last = keep ? s : null; parsed = m; keep = false; e.setAttribute('style', s); };
     const api = {
-      setProperty(k, v, p) { const m = rd(); if (v === '' || v === null || v === undefined) m.delete(dash(k)); else m.set(dash(k), String(v) + (p ? ' !important' : '')); wr(m); }, getPropertyValue(k) { return (rd().get(dash(k)) || '').replace(/\s*!important$/, ''); }, removeProperty(k) { const o = this.getPropertyValue(k); this.setProperty(k, ''); return o; }, getPropertyPriority(k) { return /!important$/.test(rd().get(dash(k)) || '') ? 'important' : ''; }, item(i) { return [...rd().keys()][i] || ''; },
+      setProperty(k, v, p) { const m = rd(), n = dash(k), t = v === null || v === undefined ? '' : String(v); if (t === '') m.delete(n); else m.set(n, t + (p ? ' !important' : '')); // Yeniden çözümlense aynı çıkacaksa çözümlenmiş hali saklanır
+        keep = !/[;"'()]|^\s|\s$/.test(t) && (n.startsWith('--') || n === n.toLowerCase()); wr(m); }, getPropertyValue(k) { return (rd().get(dash(k)) || '').replace(/\s*!important$/, ''); }, removeProperty(k) { const o = this.getPropertyValue(k); this.setProperty(k, ''); return o; }, getPropertyPriority(k) { return /!important$/.test(rd().get(dash(k)) || '') ? 'important' : ''; }, item(i) { return [...rd().keys()][i] || ''; },
     };
     return new Proxy(api, { get: (t, k) => (typeof k !== 'string' ? k === Symbol.iterator ? () => rd().keys() : k === Symbol.toStringTag ? 'CSSStyleDeclaration' : undefined : k in t ? t[k] : alien(k) ? undefined : k === 'cssText' ? N.attr(e.$kz, 'style') || '' : k === 'length' ? rd().size : /^\d+$/.test(k) ? t.item(+k) : t.getPropertyValue(k)), set: (t, k, v) => { if (k === 'cssText') e.setAttribute('style', v); else if (typeof k === 'string') t.setProperty(k, v); return true; }, has: (_, k) => typeof k === 'string' && !alien(k) });
   };
