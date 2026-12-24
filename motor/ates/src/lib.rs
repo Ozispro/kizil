@@ -116,8 +116,9 @@ unsafe extern "C" fn peek(mut p: v8::UnsafeRawIsolatePtr, _: *mut c_void) {
         let u = f.get_script_name(s).map(|n| n.to_rust_string_lossy(s)).unwrap_or_default();
         Some(format!("{n}@{}:{}:{}", u.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").chars().take(24).collect::<String>(), f.get_line_number(), f.get_column()))
     }).collect();
-    // Satırı uzun, küçültülmüş dosyalarda en üstteki yerin çevresi
-    let code = t.get_frame(s, 0).and_then(|f| { let src = f.get_script_source(s)?.to_rust_string_lossy(s); let line = src.lines().nth(f.get_line_number().checked_sub(1)?)?; let c: Vec<char> = line.chars().skip(f.get_column().saturating_sub(110)).take(220).collect(); Some(c.into_iter().collect::<String>()) }).unwrap_or_default();
+    // Sitenin en üstteki işlevinin çevresi
+    let site = (0..t.get_frame_count()).find(|i| t.get_frame(s, *i).is_some_and(|f| f.get_script_name(s).is_none_or(|n| !n.to_rust_string_lossy(s).starts_with("kizil:")))).unwrap_or(0);
+    let code = t.get_frame(s, site).and_then(|f| { let src = f.get_script_source(s)?.to_rust_string_lossy(s); let line = src.lines().nth(f.get_line_number().checked_sub(1)?)?; let c: Vec<char> = line.chars().skip(f.get_column().saturating_sub(260)).take(460).collect(); Some(c.into_iter().collect::<String>()) }).unwrap_or_default();
     eprintln!("iz: {} | {code}", l.join(" < "));
 }
 
@@ -201,7 +202,7 @@ fn near(s: Scope<'_, '_, '_>, e: v8::Local<v8::Value>) -> Option<String> {
     let t = v8::Exception::get_stack_trace(s, e)?;
     let f = (0..t.get_frame_count()).filter_map(|i| t.get_frame(s, i)).find(|f| f.get_script_name(s).is_some_and(|n| !n.to_rust_string_lossy(s).starts_with("kizil:")))?;
     let src = f.get_script_source(s)?.to_rust_string_lossy(s);
-    let l: Vec<u16> = src.lines().nth(f.get_line_number().saturating_sub(1))?.encode_utf16().skip(f.get_column().saturating_sub(110)).take(220).collect();
+    let l: Vec<u16> = src.lines().nth(f.get_line_number().saturating_sub(1))?.encode_utf16().skip(f.get_column().saturating_sub(260)).take(460).collect();
     Some(String::from_utf16_lossy(&l))
 }
 /// Yakalanmayan hatayı sayfaya bildirir (window.onerror); sayfa hazır değilse yalnızca günlüğe

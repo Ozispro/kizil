@@ -3108,6 +3108,8 @@ impl Page {
         for (r, p) in plain { c.rect(r, p, [0.0; 4]) }
         c.flat()
     }
+    /// Uygulama gibi siteler açılır açılmaz boştur; içeriği ilk saniyelerde betikleri kurar
+    fn budding(&self) -> bool { self.born.elapsed().as_secs() < 5 }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
     fn verdict(&mut self) {
         if self.own || self.perch.is_some() { return }
@@ -3126,7 +3128,6 @@ impl Page {
         self.src = String::new();
         let title = self.d().find("title").map(|t| self.d().text(t).to_lowercase()).unwrap_or_default();
         let any = |t: &str, l: &[&str]| l.iter().any(|x| t.contains(x));
-        let pass = { let mut hit = false; self.d().deep(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.spot(x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
         if any(&title, &["just a moment", "attention required", "bir dakika", "are you a robot", "robot check", "human verification", "security check"]) || n < 1500 && any(&low, &["verify you are human", "verify you're not a robot", "not a robot", "robot değil", "robot olmad", "insan olduğunuzu"]) {
             self.needs("Site robot denetimi yapıyor");
         } else if self.sim() {
@@ -3135,11 +3136,11 @@ impl Page {
             self.needs("Site tam JavaScript desteği istiyor");
         } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
             // İçeriği çizecek betik hâlâ iniyor olabilir
-            if self.scripting && (!self.loose.is_empty() || self.coming > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if self.scripting && (!self.loose.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if scripts && self.bare() {
             // Görünür kılacak betik ya da resim hâlâ iniyor olabilir
-            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);
@@ -3150,9 +3151,6 @@ impl Page {
         } else if !self.scripting && self.faults > 0 {
             // Betik süre ya da bellek sınırında durduruldu: sayfa okunur ama düğmeleri çalışmaz
             if !self.judged { self.judged = true; (self.out)(Ev::Need("Bu sayfanın betikleri KızılFire'a ağır geldi".into(), false)) }
-        } else if pass && !net::is_local(&self.addr) {
-            // Sayfa çalışır ama oturum program kapanınca silinir; seçim kullanıcının
-            if !self.judged { self.judged = true; (self.out)(Ev::Need("KızılFire oturumu program kapanınca unutur".into(), false)) }
         }
     }
 }
