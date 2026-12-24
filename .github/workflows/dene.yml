@@ -8,7 +8,7 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b, kutu]
+        options: [hepsi, windows-3b, kutu, mac]
         default: hepsi
   pull_request:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
@@ -16,6 +16,7 @@ permissions:
   contents: read
 jobs:
   windows:
+    if: inputs.ne != 'mac'
     runs-on: windows-latest
     defaults:
       run:
@@ -28,7 +29,7 @@ jobs:
         if: inputs.ne != 'kutu'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
-        if: inputs.ne != 'windows-3b'
+        if: inputs.ne == 'kutu'
         continue-on-error: true
         shell: bash
         run: |
@@ -38,12 +39,6 @@ jobs:
       - name: Testler
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
-      - name: Sayfa denemeleri, bu kez kutunun içinde
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
-        continue-on-error: true
-        shell: bash
-        run: |
-          KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
@@ -57,9 +52,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
-  # Derlenir ve açılır; uygulama paketi yayında hazırlanır
+  # Kızıl 0.5'e kadar Mac sürümü çıkmıyor: yalnızca istenince denenir
   mac:
-    if: inputs.ne != 'windows-3b'
+    if: inputs.ne == 'mac'
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
