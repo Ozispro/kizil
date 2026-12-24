@@ -3576,6 +3576,40 @@ pub(crate) mod tests {
         assert!(t.contains("Ses synthesis-unavailable 0a"), "{t} {l:?}");
     }
 
+    /// MutationObserver yalnız istenen kayıtları, değişiklik anında izleyenlere verir: süzgeci yok sayılırsa siteler sonsuz döngüye girer
+    #[test]
+    fn mutations() {
+        let html = "<div id=a class=x><i></i>t<b id=b></b></div><p id=o></p><script>const L=[],n=l=>[...l].map(x=>x.nodeName).join('+');\
+            let k=0;new MutationObserver(r=>{k+=r.length;b.classList.add('g');b.setAttribute('class','g')}).observe(a,{attributeFilter:['data-z'],subtree:true});\
+            a.title='1';const M=new MutationObserver(()=>{});M.observe(a,{childList:true,subtree:true,characterDataOldValue:true});b.dataset.z=1;\
+            const z=()=>L.push(M.takeRecords().map(r=>[r.type,n(r.addedNodes),n(r.removedNodes),r.previousSibling&&r.previousSibling.nodeName,r.oldValue].join('/')).join(' '));\
+            a.childNodes[1].data='u';z();a.insertBefore(b,a.firstChild);z();a.replaceChild(document.createElement('u'),a.lastChild);z();a.textContent='y';z();\
+            setTimeout(()=>{o.textContent='Kayıt '+k+' '+L.join(' | ')},50)</script>";
+        let want = "Kayıt 1 characterData////t | childList//B/#text/ childList/B/// | childList/U/#text/I/ | childList/#text/B+I+U//";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Kayıt", 10); assert!(t.contains(want), "{u}: {t} {l:?}") }
+    }
+
+    /// Dosyaların `load` olayı pencereye varmaz; dağıtım sürerken kaldırılan dinleyici çalışmaz
+    #[test]
+    fn load_stays_inside() {
+        let html = "<p id=o></p><script>let n=0,d=0;const K=()=>{n++;document.readyState!=='complete'?addEventListener('load',K,true):0};addEventListener('load',()=>n++,true);document.addEventListener('load',()=>d++,true);\
+            const ek=()=>{throw 1};o.addEventListener('x',()=>o.removeEventListener('x',ek));o.addEventListener('x',ek);o.dispatchEvent(new Event('x'));\
+            for(const s of ['data:text/javascript,1','data:text/javascript,2']){const e=document.createElement('script');e.src=s;document.head.append(e)}addEventListener('load',()=>setTimeout(()=>o.textContent='Yük '+n+' '+d,50))</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "Yük", 10);
+        assert!(t.contains("Yük 1 2"), "{t} {l:?}");
+    }
+
+    /// max-height taşan içeriği görünür kutuda da geçerlidir; boyu yazılmış esnek öğe küçülür; ekran boyundaki gövdeden taşan içerik sayfayı uzatır
+    #[test]
+    fn capped_heights() {
+        let html = "<!doctype html><style>html,body{height:100%;margin:0;overflow-x:hidden}html{overflow-x:visible}.k{display:flex;flex-direction:column;max-height:200px}b,i{display:block}#w{height:200px}</style>\
+            <div class=k><i style='height:40px;flex-shrink:0'></i><i style='flex:1;min-height:0;overflow-y:auto'><b style='height:700px'></b></i></div><div class=k style='display:block'><b style='height:700px'></b></div>\
+            <div class=k id=w><i style='height:300px'></i><i style='height:300px'><b style='height:150px'></b></i></div><div style='height:3000px'></div><p id=o></p>\
+            <script>onload=()=>{const l=[...document.querySelectorAll('.k')].map(k=>[k.offsetHeight,...[...k.children].map(c=>c.offsetHeight)].join());scrollTo(0,500);o.textContent='Boy '+l.join(' ')+' '+(document.documentElement.scrollHeight>=3600)+' '+scrollY+' '+document.body.scrollTop}</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "Boy", 10);
+        assert!(t.contains("Boy 200,40,160 200,700 200,50,150 true 500 0"), "{t} {l:?}");
+    }
+
     /// Yazısı saydam kalan ya da örtülen sayfa kullanıcının gözünde boştur: öbür motora geçilir
     #[test]
     fn blank_pages() {

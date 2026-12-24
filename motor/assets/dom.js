@@ -55,7 +55,7 @@
   const inert = (e) => e === document.body && document.doctype && !N.roll(e.$kz);
   const page1 = (e) => e === document.documentElement || e === document.body && !N.roll(e.$kz);
   // Olay yolu: yuvaya konan düğüm yuvadan, gölge kökü ev sahibinden geçer
-  const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
+  const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; /* Dosyaların `load` olayı pencereye varmaz: varsa web-vitals her dosyada dinleyicilerini ikiye katlıyordu */ if (t === document) return ev && ev.type === 'load' ? null : window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
   // Dışarıdaki dinleyici, gölge ağacının içindeki hedefi ev sahibi olarak görür
   const aim = (t, p) => { while (t instanceof Node) { const r = t.getRootNode(); if (!(r instanceof ShadowRoot)) return t; for (let x = p; x instanceof Node; x = x instanceof ShadowRoot ? x.host : x.parentNode) if (x === r) return t; t = r.host; } return t; };
   // Eski sayfaların işlevleri olayı `window.event`ten okur
@@ -67,7 +67,7 @@
     ev.currentTarget = t;
     const m = L.get(t), l = m && m.get(ev.type);
     if (l) for (const x of [...l]) {
-      if (cap !== null && x.capture !== cap) continue;
+      if (cap !== null && x.capture !== cap || !l.includes(x)) continue;
       if (x.once) t.removeEventListener(ev.type, x.fn, x.capture);
       ev.$calm = x.calm;
       try { typeof x.fn === 'function' ? x.fn.call(t, ev) : x.fn.handleEvent(ev); } catch (e) { report(e); }
@@ -163,9 +163,27 @@
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
   const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { l.length = 0; for (const x of k) l.push(wrap(x)); } return l; };
   const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
-  const obs = new Set(); let noted = [];
-  const note = (r) => { if (obs.size) { if (!noted.length) queueMicrotask(flush); noted.push(r); } };
-  const flush = () => { const l = noted; noted = []; for (const o of [...obs]) { const m = l.filter((r) => o.$_t.some(([n, c]) => (r.target === n || c.subtree && n.contains(r.target)) && (r.type === 'childList' ? c.childList : r.type === 'attributes' ? c.attributes || c.attributeFilter || c.attributeOldValue : c.characterData))); if (m.length) try { o.$_f.call(o, m, o); } catch (e) { report(e); } } };
+  // MutationObserver: kayıt değişiklik anında, o sırada izleyenlere ve yalnız istedikleri türden yazılır
+  const obs = new Set(); let owed = false, hush = false;
+  const wants = (c, r) => r.type === 'childList' ? c.childList : r.type === 'characterData' ? c.characterData : c.attributes && (!c.attributeFilter || c.attributeFilter.includes(r.attributeName));
+  const note = (r) => {
+    if (!obs.size || hush) return;
+    let up = null;
+    for (const o of obs) {
+      let hit = 0;
+      for (const [n, c] of o.$_t) {
+        if (!wants(c, r)) continue;
+        if (n !== r.target) { if (!c.subtree) continue; if (!up) { up = new Set(); for (let x = r.target; x; x = x.parentNode) up.add(x); } if (!up.has(n)) continue; }
+        hit |= (r.type === 'attributes' ? c.attributeOldValue : c.characterDataOldValue) ? 3 : 1;
+      }
+      if (!hit) continue;
+      o.$_q.push({ addedNodes: [], removedNodes: [], previousSibling: null, nextSibling: null, attributeName: null, attributeNamespace: null, ...r, oldValue: hit > 1 ? r.oldValue : null });
+      if (!owed) { owed = true; queueMicrotask(flush); }
+    }
+  };
+  // Değişen çocukların eski hâli; izleyen yoksa boşuna sayılmaz
+  const kidsOf = (n) => (obs.size ? [...n.childNodes] : []);
+  const flush = () => { owed = false; for (const o of [...obs]) { const m = o.$_q; if (!m.length) continue; o.$_q = []; try { o.$_f.call(o, m, o); } catch (e) { report(e); } } };
   const toNode = (x) => (x instanceof Node ? x : document.createTextNode(str(x)));
   class Node extends EventTarget {
     // Özel öğe yerinde kurulur: sayfanın elindeki nesne aynı kalır, üstüne yazılanlar ve dinleyiciler durur
@@ -188,7 +206,7 @@
     get firstChild() { return wrap(N.kids(this.$kz)[0]); } get lastChild() { const k = N.kids(this.$kz); return wrap(k[k.length - 1]); }
     get nextSibling() { return wrap(N.side(this.$kz, 1)); } get previousSibling() { return wrap(N.side(this.$kz, -1)); }
     get isConnected() { return N.live(this.$kz); }
-    get textContent() { return N.get(this.$kz); } set textContent(v) { if (this instanceof CharacterData) { this.data = v; return; } const was = leaving(this); N.fill(this.$kz, v === null || v === undefined ? '' : String(v)); if (this.$cn) relist(this); was.forEach(gone); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [], removedNodes: [] }); }
+    get textContent() { return N.get(this.$kz); } set textContent(v) { if (this instanceof CharacterData) { this.data = v; return; } const was = leaving(this), old = kidsOf(this); N.fill(this.$kz, v === null || v === undefined ? '' : String(v)); if (this.$cn) relist(this); was.forEach(gone); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: kidsOf(this), removedNodes: old }); }
     get nodeValue() { return this instanceof CharacterData ? this.data : null; } set nodeValue(v) { if (this instanceof CharacterData) this.data = v; }
     get baseURI() { return location.href; }
     hasChildNodes() { return N.kids(this.$kz).length > 0; }
@@ -199,17 +217,23 @@
       if (n.contains(this)) throw new DOMException('Döngü', 'HierarchyRequestError');
       const add = n instanceof DocumentFragment ? [...n.childNodes] : [n];
       const last = !b && this.$cn && this.$cn.length;
-      const from = n.parentNode;
+      const from = n.parentNode, after = obs.size ? b ? b.previousSibling : this.lastChild : null, near = obs.size && from ? [n.previousSibling, n.nextSibling] : null;
       for (const x of add) { if (!N.put(this.$kz, x.$kz, b ? b.$kz : -1)) throw new RangeError('Belge çok büyük'); }
       if (from && from.$cn) relist(from); if (this.$cn) { if (!b && from === null && this.$cn.length === last) for (const x of add) this.$cn.push(x); else relist(this); }
       for (const x of add) born(x);
       if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this);
-      note({ type: 'childList', target: this, addedNodes: [...add], removedNodes: [], nextSibling: b || null, previousSibling: null });
+      if (obs.size) { if (from) note({ type: 'childList', target: from, removedNodes: [n], previousSibling: near[0], nextSibling: near[1] }); if (add.length) note({ type: 'childList', target: this, addedNodes: add, nextSibling: b || null, previousSibling: after === n ? null : after }); }
       return n;
     }
     appendChild(n) { return this.insertBefore(n, null); }
-    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); N.off(n.$kz); if (this.$cn) { const i = this.$cn.indexOf(n); if (i >= 0) this.$cn.splice(i, 1); } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [], removedNodes: [n] }); return n; }
-    replaceChild(n, o) { this.insertBefore(n, o); this.removeChild(o); return o; }
+    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); const [a, b] = obs.size ? [n.previousSibling, n.nextSibling] : []; N.off(n.$kz); if (this.$cn) { const i = this.$cn.indexOf(n); if (i >= 0) this.$cn.splice(i, 1); } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, removedNodes: [n], previousSibling: a, nextSibling: b }); return n; }
+    replaceChild(n, o) {
+      if (!o || o.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); if (n === o) return o;
+      if (!obs.size) { this.insertBefore(n, o); this.removeChild(o); return o; }
+      const add = n instanceof DocumentFragment ? [...n.childNodes] : [n]; if (n.parentNode) n.parentNode.removeChild(n);
+      hush = true; let a, b; try { this.insertBefore(n, o); a = add.length ? add[0].previousSibling : o.previousSibling; b = o.nextSibling; this.removeChild(o); } finally { hush = false; }
+      note({ type: 'childList', target: this, addedNodes: add, removedNodes: [o], previousSibling: a, nextSibling: b }); return o;
+    }
     cloneNode(deep) { return wrap(N.copy(this.$kz, !!deep)); }
     normalize() { let t = null; for (const c of [...this.childNodes]) { if (c.nodeType !== 3) { t = null; c.normalize(); } else if (!c.data) c.remove(); else if (t) { t.data += c.data; c.remove(); } else t = c; } } isSameNode(o) { return o === this; } isEqualNode(o) { return !!o && N.outer(this.$kz) === N.outer(o.$kz); }
     compareDocumentPosition(o) { if (o === this) return 0; if (this.contains(o)) return 20; if (o.contains(this)) return 10; return N.before(this.$kz, o.$kz) ? 4 : 2; }
@@ -226,7 +250,7 @@
   const leaving = (n) => (custom.size && n.children ? [...n.children] : []);
   const gone = (x) => { if (custom.size && x instanceof Element) for (const e of [x, ...list(N.all(x.$kz, '*'))]) if (e.$on) { e.$on = false; try { e.disconnectedCallback && e.disconnectedCallback(); } catch (r) { report(r); } if (e.$sr) for (const c of e.$sr.children) gone(c); } };
   class CharacterData extends Node {
-    get data() { return N.get(this.$kz); } set data(v) { N.say(this.$kz, str(v)); note({ type: 'characterData', target: this }); }
+    get data() { return N.get(this.$kz); } set data(v) { const o = obs.size ? this.data : null; N.say(this.$kz, str(v)); note({ type: 'characterData', target: this, oldValue: o }); }
     get nodeValue() { return this.data; } set nodeValue(v) { this.data = v; } get textContent() { return this.data; } set textContent(v) { this.data = v; } get length() { return this.data.length; }
     appendData(s) { this.data += s; } get wholeText() { return this.data; }
     splitText(i) { const d = this.data, t = document.createTextNode(d.slice(i)); this.data = d.slice(0, i); this.parentNode && this.parentNode.insertBefore(t, this.nextSibling); return t; }
@@ -247,9 +271,10 @@
   class DOMTokenList {
     constructor(e, a) { Object.defineProperty(this, 'e', { value: e }); Object.defineProperty(this, 'a', { value: a }); }
     get l() { return [...new Set((N.attr(this.e.$kz, this.a) || '').split(/\s+/).filter(Boolean))]; }
-    w(l) { this.e.setAttribute(this.a, l.join(' ')); }
-    contains(c) { return this.l.includes(String(c)); } add(...c) { const l = this.l, n = c.map(String).filter((x) => !l.includes(x)); if (n.length) this.w([...l, ...n]); } remove(...c) { const l = this.l; if (c.some((x) => l.includes(String(x)))) this.w(l.filter((x) => !c.map(String).includes(x))); }
-    toggle(c, f) { const h = this.contains(c); if (f === undefined ? h : !f) { this.remove(c); return false; } this.add(c); return true; }
+    // Değişmeyen liste yalnızca izleyen varsa yeniden yazılır (kayıt için); olmayan öznitelik boş yere açılmaz
+    w(l) { const v = l.join(' '), o = N.attr(this.e.$kz, this.a); if (o === null ? v : v !== o || obs.size) this.e.setAttribute(this.a, v); }
+    contains(c) { const o = N.attr(this.e.$kz, this.a); return !!o && o.includes(c) && this.l.includes(String(c)); } add(...c) { this.w([...new Set([...this.l, ...c.map(String)])]); } remove(...c) { c = c.map(String); this.w(this.l.filter((x) => !c.includes(x))); }
+    toggle(c, f) { const h = this.contains(c); if (h) { if (f) return true; this.remove(c); return false; } if (f === false) return false; this.add(c); return true; }
     replace(a, b) { if (!this.contains(a)) return false; this.w(this.l.map((x) => (x === a ? b : x))); return true; }
     item(i) { return this.l[i] ?? null; } get length() { return this.l.length; } get value() { return this.l.join(' '); } set value(v) { this.e.setAttribute(this.a, v); } toString() { return this.value; } supports() { return false; }
     forEach(f, t) { this.l.forEach(f, t); } [Symbol.iterator]() { return this.l[Symbol.iterator](); } entries() { return this.l.entries(); } keys() { return this.l.keys(); } values() { return this.l.values(); }
@@ -261,7 +286,7 @@
   const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-').replace(SAME, ''));
   const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase().replace(SAME, ''), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
   const styleOf = (e) => {
-    const rd = () => parseStyle(N.attr(e.$kz, 'style') || ''), wr = (m) => e.setAttribute('style', [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''));
+    const rd = () => parseStyle(N.attr(e.$kz, 'style') || ''), wr = (m) => { const v = [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''); if (v !== (N.attr(e.$kz, 'style') ?? '')) e.setAttribute('style', v); };
     const api = {
       setProperty(k, v, p) { const m = rd(); if (v === '' || v === null || v === undefined) m.delete(dash(k)); else m.set(dash(k), String(v) + (p ? ' !important' : '')); wr(m); }, getPropertyValue(k) { return (rd().get(dash(k)) || '').replace(/\s*!important$/, ''); }, removeProperty(k) { const o = this.getPropertyValue(k); this.setProperty(k, ''); return o; }, getPropertyPriority(k) { return /!important$/.test(rd().get(dash(k)) || '') ? 'important' : ''; }, item(i) { return [...rd().keys()][i] || ''; },
     };
@@ -281,17 +306,17 @@
   class Element extends Node {
     get tagName() { const t = N.tag(this.$kz); return N.svg(this.$kz) ? t : t.toUpperCase(); } get nodeName() { return this.tagName; } get localName() { return N.tag(this.$kz); } get namespaceURI() { return N.svg(this.$kz) ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml'; }
     getAttribute(k) { return N.attr(this.$kz, String(k).toLowerCase()) ?? N.attr(this.$kz, String(k)); }
-    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (k === 'src' && this instanceof HTMLImageElement) N.watch(this.$kz); if (k.startsWith('on') && EVS.includes(k.slice(2))) this[k] = inline(v); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
-    removeAttribute(k) { k = String(k).toLowerCase(); const o = N.attr(this.$kz, k); if (o === null) return; N.del(this.$kz, k); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, null, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
+    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (k === 'src' && this instanceof HTMLImageElement) N.watch(this.$kz); if (k.startsWith('on') && EVS.includes(k.slice(2))) this[k] = inline(v); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
+    removeAttribute(k) { k = String(k).toLowerCase(); const o = N.attr(this.$kz, k); if (o === null) return; N.del(this.$kz, k); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, null, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
     hasAttribute(k) { return this.getAttribute(k) !== null; } hasAttributes() { return N.names(this.$kz).length > 0; } getAttributeNames() { return N.names(this.$kz); }
-    toggleAttribute(k, f) { const h = this.hasAttribute(k); if (f === undefined ? h : !f) { this.removeAttribute(k); return false; } this.setAttribute(k, ''); return true; }
+    toggleAttribute(k, f) { const h = this.hasAttribute(k); if (h && f) return true; if (f === undefined ? h : !f) { this.removeAttribute(k); return false; } this.setAttribute(k, ''); return true; }
     getAttributeNS(_, k) { return this.getAttribute(k); } setAttributeNS(_, k, v) { this.setAttribute(k, v); } removeAttributeNS(_, k) { this.removeAttribute(k); } hasAttributeNS(_, k) { return this.hasAttribute(k); }
     getAttributeNode(k) { return this.hasAttribute(k) ? new Attr(this, String(k).toLowerCase()) : null; } setAttributeNode(a) { const o = this.getAttributeNode(a.name); this.setAttribute(a.name, a.value); return o; } removeAttributeNode(a) { this.removeAttribute(a.name); return a; }
     get attributes() { let m = this.$at; if (!m) Object.defineProperty(this, '$at', { value: m = new NamedNodeMap(), writable: false }); const l = N.names(this.$kz); for (const k of Object.keys(m)) if (!l.includes(m[k].name) || /^\d+$/.test(k) && m[k].name !== l[k]) delete m[k]; l.forEach((n, i) => { if (!(i in m)) m[i] = new Attr(this, n); if (!(n in m)) Object.defineProperty(m, n, { value: m[i], configurable: true, enumerable: true }); }); m.length = l.length; return m; }
     get id() { return this.getAttribute('id') || ''; } set id(v) { this.setAttribute('id', v); }
     get className() { return this.getAttribute('class') || ''; } set className(v) { this.setAttribute('class', v); }
     get classList() { return this.$_c ||= new DOMTokenList(this, 'class'); } set classList(v) { this.className = v; }
-    get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (custom.size) for (const e of kin(this)) born(e); if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
+    get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this), old = kidsOf(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (custom.size) for (const e of kin(this)) born(e); if (roots.size) slots(this); note({ type: 'childList', target: this, addedNodes: kidsOf(this), removedNodes: old }); }
     get outerHTML() { return N.outer(this.$kz); } set outerHTML(v) { this.replaceWith(...shell(this.parentNode, v)); }
     insertAdjacentHTML(p, h) { this.insertAdjacent(p, shell(/^(before|after)begin$|^beforeend$/i.test(p) && !/^beforebegin$/i.test(p) ? this : this.parentNode, h)); }
     insertAdjacentElement(p, e) { this.insertAdjacent(p, [e]); return e; } insertAdjacentText(p, s) { this.insertAdjacent(p, [document.createTextNode(s)]); }
@@ -560,7 +585,7 @@
   // ---- gölge ağaçları ve biçim sayfaları ----
   class ShadowRoot extends DocumentFragment {
     constructor(k, i) { super(k, i); this.mode = 'open'; this.host.$sr = this; roots.add(this); }
-    get host() { return wrap(N.up(this.$kz)); } get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (this.isConnected) for (const c of kin(this)) wake(c); slots(this); note({ type: 'childList', target: this, addedNodes: [...this.childNodes], removedNodes: [] }); }
+    get host() { return wrap(N.up(this.$kz)); } get innerHTML() { return N.inner(this.$kz); } set innerHTML(v) { const was = leaving(this), old = kidsOf(this); if (!N.html(this.$kz, v === null ? '' : str(v))) throw new RangeError('Belge çok büyük'); if (this.$cn) relist(this); was.forEach(gone); if (this.isConnected) for (const c of kin(this)) wake(c); slots(this); note({ type: 'childList', target: this, addedNodes: kidsOf(this), removedNodes: old }); }
     get activeElement() { let a = document.$_a; while (a) { const r = a.getRootNode(); if (r === this) return a; a = r instanceof ShadowRoot ? r.host : null; } return null; } elementFromPoint(x, y) { return wrap(N.at(x, y)); } elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); return e ? [e] : []; } getSelection() { return window.getSelection(); } get styleSheets() { return [...this.querySelectorAll('style,link[rel~=stylesheet]')].map((e) => e.sheet).filter(Boolean); }
     cloneNode() { throw new DOMException('Gölge kökü kopyalanamaz', 'NotSupportedError'); }
   }
@@ -756,7 +781,19 @@
   // ---- çeşitli ----
   class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 }[n] || 0; } }
   const storage = (w) => { const l = N.seed(w), m = new Map(); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); N.keep(w, String(k), null); }, clear: () => { m.clear(); N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
-  class MutationObserver { constructor(f) { this.$_f = f; this.$_t = []; } observe(n, c) { this.$_t.push([n, c || {}]); obs.add(this); } disconnect() { this.$_t = []; obs.delete(this); } takeRecords() { return []; } }
+  class MutationObserver {
+    constructor(f) { if (typeof f !== 'function') throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."); for (const [k, v] of [['$_f', f], ['$_t', []], ['$_q', []]]) Object.defineProperty(this, k, { value: v, writable: true }); }
+    observe(n, o) {
+      if (!(n instanceof Node)) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
+      const c = { ...o }; for (const k in o) c[k] = o[k];
+      if (c.attributeFilter) c.attributeFilter = [...c.attributeFilter].map(String);
+      if (c.attributes === undefined && (c.attributeOldValue !== undefined || c.attributeFilter)) c.attributes = true;
+      if (c.characterData === undefined && c.characterDataOldValue !== undefined) c.characterData = true;
+      if (!c.childList && !c.attributes && !c.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+      const t = this.$_t.find((x) => x[0] === n); if (t) t[1] = c; else this.$_t.push([n, c]); obs.add(this);
+    }
+    disconnect() { this.$_t = []; this.$_q = []; obs.delete(this); } takeRecords() { const q = this.$_q; this.$_q = []; return q; }
+  }
   // Görünürlük gözcüsü: kaydırınca, boyut değişince ve belge yenilenince ölçer
   const eyes = new Set(); let looking = false;
   const looks = () => { if (looking || !eyes.size) return; looking = true; setTimeout(() => { looking = false; for (const e of [...eyes]) e.$look(); }, 30); };
