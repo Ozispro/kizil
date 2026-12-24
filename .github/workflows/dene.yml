@@ -23,22 +23,32 @@ jobs:
         working-directory: motor
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: win-
       - run: rustup update stable --no-self-update
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
         if: inputs.ne != 'kutu'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
-        if: inputs.ne == 'kutu'
-        continue-on-error: true
+        if: inputs.ne != 'windows-3b'
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
           kutu/target/release/examples/sinama.exe && exit 0
-          for d in d; do echo "== $d"; KUTU_DENE=$d timeout 20 kutu/target/release/examples/sinama.exe || true; done; exit 1
+          KUTU_DENE=d timeout 20 kutu/target/release/examples/sinama.exe; exit 1
       - name: Testler
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
+      - name: Sayfa denemeleri, bu kez kutunun içinde
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
+        shell: bash
+        run: KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir

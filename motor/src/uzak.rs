@@ -107,9 +107,8 @@ impl Drop for Kutu {
 
 /// Bu bilgisayarda kutu kapatılamıyor: sayfalar eskisi gibi pencerenin kendi sürecinde, Boa ile açılır
 static BAD: AtomicBool = AtomicBool::new(false);
-/// Bu işletim sisteminde kutu var mı. Windows'ta süreç doğar doğmaz kapanıyor, macOS'ta kaçış sınaması açık buluyor:
-/// düzelene kadar oralarda sayfalar pencerenin sürecinde, Boa ile açılır
-pub fn able() -> bool { cfg!(target_os = "linux") && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
+/// Bu işletim sisteminde kutu var mı. macOS'ta kaçış sınaması açık buluyor: düzelene kadar orada sayfalar pencerenin sürecinde, Boa ile açılır
+pub fn able() -> bool { cfg!(any(target_os = "linux", windows)) && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
 pub fn usable(ctx: &Ctx) -> bool { ctx.kutu && !BAD.load(Relaxed) }
 pub fn give_up(why: &str) {
     if !BAD.swap(true, Relaxed) { crate::store::log(&format!("sayfa kutusu kullanılamıyor: {why}")) }
@@ -525,7 +524,7 @@ mod tests {
     // Kutunun kapalı olduğu sistemlerde `able` düzelince denenir
     /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn workers() {
         let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
             "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
@@ -548,7 +547,7 @@ mod tests {
     /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
     /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn frames() {
         let (p, log) = serve(|q| {
             let say = "<script>const say=t=>parent.postMessage(t,'*');document.cookie='ic=1';try{localStorage.k='v'}catch{}</script>";
@@ -600,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
             "/veri" => ("Content-Type: application/json\r\nSet-Cookie: gizli=1; HttpOnly\r\nSet-Cookie: acik=2\r\n".into(), "{\"a\":\"Ğ\"}".into()),
