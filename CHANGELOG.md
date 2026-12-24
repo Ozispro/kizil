@@ -8,7 +8,7 @@ YouTube için düzeltme sürümü.
 
 **Düzeltilen**
 
-- **YouTube reklam engelleyici yüzünden takılırsa:** Video 20 saniyede başlamazsa ya da YouTube reklam engelleyici uyarısı gösterirse sayfa bir kez yeniden yüklenir ve o sekmede YouTube reklamlarına dokunulmaz. Böylece video yine açılır.
+- **YouTube videoyu bekletirse:** YouTube, reklam engelleyici açıkken videoyu geç başlatabiliyor. Artık nedeni videonun üstünde yazar, **Reklamlarla hemen aç** düğmesiyle beklemeden açabilirsin. Video 25 saniyede yine başlamazsa ya da YouTube reklam engelleyici uyarısı gösterirse sayfa kendiliğinden reklamlarla açılır.
 - **YouTube KızılFire'da oynamazsa:** Motor düğmesiyle KızılFire'da açtığın video başlamazsa, yarıda takılırsa ya da YouTube oturum açmanı isterse sayfa kaldığı yerden Chromium ya da WebKit ile açılır.
 - **Pardus'ta YouTube:** Videolar artık H.264 ile istenir. Akıllı tahta gibi eski bilgisayarlarda VP9 ve AV1'den daha az işlemci harcar.
 
