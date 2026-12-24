@@ -56,6 +56,7 @@ const FILE: u8 = 8;
 const FACE: u8 = 9;
 const SCENE: u8 = 10;
 const LOG: u8 = 11;
+const PUSH: u8 = 12;
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn frame(kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -137,7 +138,7 @@ impl Kutu {
         let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); table.put(o); own().put(o) }));
         // Meşgul sayfa boruyu geç okur; pencere onu beklemesin
         std::thread::Builder::new().name("kutuya".into()).stack_size(128 << 10).spawn(move || while let Ok(b) = queue.recv() { if w.write_all(&b).is_err() { return } }).ok()?;
-        let mut g = Gate { ctx: ctx.clone(), tab: tab.into(), id, seat: seat.clone(), to: to.clone(), back, out, asks: Arc::default(), view: View::default(), logs: 0 };
+        let mut g = Gate { ctx: ctx.clone(), tab: tab.into(), id, seat: seat.clone(), to: to.clone(), back, out, asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 };
         let k = kid.clone();
         std::thread::Builder::new().name("kutudan".into()).stack_size(4 << 20).spawn(move || {
             let mut b = vec![];
@@ -189,6 +190,8 @@ struct Gate {
     back: Sender<Cmd>,
     out: Box<dyn Fn(Ev) + Send>,
     asks: Arc<Mutex<HashMap<u32, AbortHandle>>>,
+    /// Kutudaki sayfanın canlı bağlantıları
+    wires: Arc<Mutex<HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
     view: View,
     logs: u32,
 }
@@ -202,7 +205,12 @@ impl Gate {
             READY => drop(self.back.send(Cmd::Kutu(News::Ready(self.id, Tel::get(&mut i)?)))),
             EV => self.event(Tel::get(&mut i)?)?,
             ASK => self.ask(Tel::get(&mut i)?, Tel::get(&mut i)?, Tel::get(&mut i)?)?,
-            DROP => if let Some(h) = hold(&self.asks).remove(&u32::get(&mut i)?) { h.abort() },
+            DROP => if let Some(h) = hold(&self.asks).remove(&u32::get(&mut i)?) { h.abort(); hold(&self.wires).retain(|_, w| !w.is_closed()) },
+            PUSH => {
+                let (id, d): (u32, Vec<u8>) = Tel::get(&mut i)?;
+                if !matches!(d.first(), Some(1 | 2 | 8)) || d[0] == 8 && d.len() > 126 { return None }
+                if let Some(w) = hold(&self.wires).get(&id) { let _ = w.send(d); }
+            }
             COOKIE => { let n = u32::get(&mut i)?; let t = self.ctx.net.cookie(&self.url()?); self.tell(n, vec![t]) }
             BAKE => { let t = String::get(&mut i)?; self.ctx.net.set_cookie(&self.url()?, &t) }
             SEED => {
@@ -256,12 +264,19 @@ impl Gate {
         r.from = Some(url);
         if !script { (r.body, r.extra) = (None, None) }
         if live { let to = self.to.clone(); r.extra.get_or_insert_default().live = Some(Live(Arc::new(move |f| drop(to.send(frame(FLOW, |o| { id.put(o); f.put(o) })))))); }
-        let (net, to, asks) = (self.ctx.net.clone(), self.to.clone(), self.asks.clone());
+        if matches!(r.url.scheme(), "ws" | "wss") {
+            if !script || !live { return None }
+            let p = net::Pipe::new();
+            hold(&self.wires).insert(id, p.to.clone());
+            r.extra.get_or_insert_default().pipe = Some(p);
+        }
+        let (net, to, asks, wires) = (self.ctx.net.clone(), self.to.clone(), self.asks.clone(), self.wires.clone());
         let h = self.ctx.rt.spawn(async move {
             let (kind, mut a) = (r.kind, if script { net.fetch(r).await } else { net.get(r).await });
             if let Ok(r) = &mut a { r.head.retain(|k, _| !k.starts_with("set-cookie")) }
             if cross && a.as_ref().is_ok_and(|r| secret(kind, r)) { a = Err("Yanıt istenen türde değil.".into()) }
             hold(&asks).remove(&id);
+            hold(&wires).remove(&id);
             let _ = to.send(frame(DONE, |o| { id.put(o); a.put(o) }));
         });
         let mut l = hold(&self.asks);
@@ -344,6 +359,13 @@ impl Link {
         hold(&self.wait).insert(id, Wait::Net(tx, live));
         let _p = Pending(self, id);
         self.send(frame(ASK, |o| { id.put(o); on.put(o); r.put(o) }));
+        if let Some(mut said) = r.extra.as_ref().and_then(|e| e.pipe.as_ref()?.take()) {
+            // Sayfanın iletileri istekten sonra da gider
+            return net::either(async { rx.await.unwrap_or_else(|_| Err("Bağlantı kurulamadı.".into())) }, async {
+                while let Some(d) = said.recv().await { self.send(frame(PUSH, |o| (id, d).put(o))) }
+                std::future::pending().await
+            }).await;
+        }
         rx.await.unwrap_or_else(|_| Err("Bağlantı kurulamadı.".into()))
     }
     fn text(&self, kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<String> {
@@ -582,7 +604,7 @@ mod tests {
         let far = |q: &str| Url::parse(&format!("http://127.0.0.1:{p}{q}")).unwrap();
         let gate = |seat: Option<Url>| {
             let ((to, told), (back, news), (out, seen)) = (channel(), channel(), channel());
-            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60) })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
+            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60) })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
         };
         let ev = |e: Ev| frame(EV, |o| e.put(o))[4..].to_vec();
         let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None }.put(o) })[4..].to_vec();

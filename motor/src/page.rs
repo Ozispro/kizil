@@ -527,6 +527,8 @@ struct Page {
     reels: HashMap<Arc<str>, crate::film::Screen>,
     /// Akan istekler: betik vazgeçerse durdurulur
     flows: HashMap<u32, tokio::task::AbortHandle>,
+    /// Canlı bağlantılara (WebSocket) giden yol
+    pub wires: HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
     /// `out`un başka iş parçacığına verilebilen eşi
     twin: Box<dyn Fn() -> Box<dyn Fn(Ev) + Send> + Send>,
     /// createElementNS ile kurulan SVG düğümleri
@@ -626,7 +628,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1009,7 +1011,7 @@ impl Page {
             What::Hushed(i) => self.jobs.push_back(Job::Hushed(i)),
             What::Film(n) => if self.films.contains_key(&n) && !self.jobs.iter().any(|j| matches!(j, Job::Film(i) if *i == n)) { self.jobs.push_back(Job::Film(n)) },
             What::Flow(i, f) => {
-                if matches!(f, net::Flow::End(_)) { self.flows.remove(&i); } else if !self.flows.contains_key(&i) { return }
+                if matches!(f, net::Flow::End(_)) { self.flows.remove(&i); self.wires.remove(&i); } else if !self.flows.contains_key(&i) { return }
                 // Betik meşgulken gelen parçalar tek parçada verilir
                 match (f, self.jobs.back_mut()) { (net::Flow::Data(d), Some(Job::Flow(j, net::Flow::Data(b)))) if *j == i && b.len() < 4 << 20 => b.extend(d), (f, _) => self.jobs.push_back(Job::Flow(i, f)) }
             }
@@ -1059,9 +1061,11 @@ impl Page {
     }
 
     fn page(&mut self, r: Resp) {
+        let odd = r.odd();
         if let Some((name, size)) = r.file {
             self.leaving = false;
             (self.out)(Ev::Progress(1.0));
+            if odd && !(self.judged && !self.touched()) { return self.needs("Site KızılFire'a sayfa yerine dosya verdi") }
             let has = |k: &str, l: &[&str]| r.head.get(k).is_some_and(|v| { let v = v.trim().to_ascii_lowercase(); l.iter().any(|p| v.starts_with(p)) });
             let view = r.status == 200 && has("content-type", &["application/pdf", "video/", "audio/"]) && !has("content-disposition", &["attachment"]);
             (self.out)(Ev::File { name, size, view, req: Req { url: r.url, kind: Kind::Page, body: None, from: None, extra: None } });
@@ -2387,7 +2391,7 @@ impl Page {
         let (n, from) = (self.ctx.net.clone(), self.addr.clone());
         self.task(async move {
             What::Fetch(i, match url {
-                Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body: body.map(String::into_bytes), from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: None })) }).await,
+                Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body: body.map(String::into_bytes), from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, ..Default::default() })) }).await,
                 Err(e) => Err(e),
             })
         });
@@ -2400,9 +2404,11 @@ impl Page {
         let begun = Arc::new(AtomicBool::new(false));
         let say = Arc::new(move |f| drop(tx.lock().map(|t| t.send(Cmd::Net(g, What::Flow(i, f))))));
         let live = { let (say, begun) = (say.clone(), begun.clone()); net::Live(Arc::new(move |f| { begun.store(true, Relaxed); say(f) })) };
+        let pipe = url.as_ref().ok().filter(|u| matches!(u.scheme(), "ws" | "wss")).map(|_| net::Pipe::new());
+        if let Some(p) = &pipe { self.wires.insert(i, p.to.clone()); }
         let at = url.as_ref().ok().filter(|_| crate::noisy()).map(|u| format!("{}{}", u.host_str().unwrap_or(""), u.path()));
         let h = self.ctx.rt.spawn(async move {
-            let r = match url { Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: Some(live) })) }).await, Err(e) => Err(e) };
+            let r = match url { Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: Some(live), pipe })) }).await, Err(e) => Err(e) };
             if let Some(u) = at { eprintln!("ağ: {} {}", r.as_ref().map_or_else(|e| e.clone(), |r| r.status.to_string()), u.chars().take(120).collect::<String>()) }
             say(net::Flow::End(match r {
                 Ok(r) => { if !begun.load(Relaxed) { say(net::Flow::Head(r.status, r.url.to_string(), r.head)); if !r.body.is_empty() { say(net::Flow::Data(r.body)) } } None }
@@ -2512,6 +2518,7 @@ impl Page {
         (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
         (self.films, self.reels) = (HashMap::new(), HashMap::new());
         self.flows.drain().for_each(|f| f.1.abort());
+        self.wires.clear();
         self.misplace();
         (self.born, self.mem0, self.leap) = (Instant::now(), crate::MEM.allocated(), None);
     }

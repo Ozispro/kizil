@@ -581,7 +581,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
     ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
-    ("cut", |a| { let i = num(a, 0) as u32; page(|p| if let Some(h) = p.flows.remove(&i) { h.abort() })?; ok!(true) }),
+    ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
+    // Canlı bağlantıya ileti: tür, içerik
+    ("wire", |a| { let (i, op) = (num(a, 0) as u32, num(a, 1) as u8); let b = a.bytes(2).unwrap_or_default(); if !matches!(op, 1 | 2 | 8) || op == 8 && b.len() > 125 { return ok!(false) } page(|p| { if let Some(w) = p.wires.get(&i) { let _ = w.send([&[op], &b[..]].concat()); } })?; ok!(true) }),
     ("film", |a| { let (op, n) = (text(a, 0)?, id(a, 1)); page(|p| p.film(&op, n, a))? }),
     ("encode", |a| Ok(V::Bytes(text(a, 0)?.into_bytes()))),
     ("decode", |a| {

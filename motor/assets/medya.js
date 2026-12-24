@@ -117,6 +117,53 @@
   give({ TextEncoder: TextEncoder2, TextDecoder: TextDecoder2, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, Request: Request2, Response: Response2, fetch: fetch2, XMLHttpRequest: XHR });
   tell(Blob.prototype, { stream() { const b = this.$_b; return new ReadableStream({ start: (c) => { if (b.length) c.enqueue(b); c.close(); } }); }, get $_t() { return plain.decode(this.$_b); } });
 
+  // ---- canlı bağlantı ----
+  const named = (o, l) => { for (const x of [o, o.prototype]) l.forEach((k, i) => Object.defineProperty(x, k, { value: i, enumerable: true })); for (const t of ['open', 'message', 'error', ...(o.name === 'WebSocket' ? ['close'] : [])]) o.prototype['on' + t] = null; };
+  class WebSocket extends EventTarget {
+    constructor(u, p = []) {
+      super(); let a; try { a = new URL(str(u), document.baseURI); } catch { throw new DOMException('Adres geçersiz', 'SyntaxError'); }
+      if (a.protocol === 'http:' || a.protocol === 'https:') a.protocol = a.protocol === 'https:' ? 'wss:' : 'ws:'; if (!/^wss?:$/.test(a.protocol) || a.hash) throw new DOMException('Adres geçersiz', 'SyntaxError');
+      p = typeof p === 'string' ? [p] : [...p].map(String); if (new Set(p).size !== p.length || p.some((x) => !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(x))) throw new DOMException('Alt protokol geçersiz', 'SyntaxError');
+      const s = { st: 0, id: 0, proto: '', kind: 'blob', left: new Uint8Array(0), code: 1006, why: '', clean: false, sent: 0 }; Object.defineProperty(this, '$kz', { value: s }); Object.defineProperty(this, 'url', { value: a.href, enumerable: true });
+      const h = new Headers(); if (p.length) h.set('sec-websocket-protocol', p.join(', '));
+      const end = (bad) => { if (s.st === 3) return; s.st = 3; if (bad) dispatch(this, new Event('error')); dispatch(this, new CloseEvent('close', { code: s.code, reason: s.why, wasClean: s.clean })); };
+      s.id = flow('GET', a.href, h, null, (k, x, _, hs) => {
+        if (k === 'head') { if (s.st) return; s.proto = new Headers(heads(hs)).get('sec-websocket-protocol') || ''; s.st = 1; dispatch(this, new Event('open')); return; }
+        if (k !== 'data') return end(!s.clean);
+        let b = join([s.left, new Uint8Array(x)]); for (;;) {
+          if (b.length < 5) break; const n = new DataView(b.buffer, b.byteOffset).getUint32(1, true); if (b.length < 5 + n) break; const d = b.slice(5, 5 + n), op = b[0]; b = b.subarray(5 + n);
+          if (op === 8) { s.clean = true; s.code = n >= 2 ? d[0] << 8 | d[1] : 1005; s.why = plain.decode(d.subarray(2)); if (s.st < 2) s.st = 2; } else if (s.st === 1) { try { dispatch(this, new MessageEvent('message', { data: op === 1 ? plain.decode(d) : s.kind === 'blob' ? new Blob([d]) : d.buffer, origin: a.origin })); } catch (e) { report(e); } }
+        } s.left = b.slice();
+      });
+    }
+    get readyState() { return this.$kz.st; } get protocol() { return this.$kz.proto; } get extensions() { return ''; } get bufferedAmount() { return this.$kz.st > 1 ? this.$kz.sent : 0; } get binaryType() { return this.$kz.kind; } set binaryType(v) { if (v === 'blob' || v === 'arraybuffer') this.$kz.kind = v; }
+    send(d) { const s = this.$kz; if (s.st === 0) throw new DOMException('Bağlantı henüz açılmadı', 'InvalidStateError'); const v = d instanceof Blob ? d.$_b : view(d), b = v || utf8.encode(String(d)); if (s.st > 1) { s.sent += b.length; return; } N.wire(s.id, v ? 2 : 1, b); }
+    close(c, r = '') {
+      const s = this.$kz; if (c !== undefined && c !== 1000 && !(c >= 3000 && c < 5000)) throw new DOMException('Kapanış kodu geçersiz', 'InvalidAccessError'); const w = utf8.encode(String(r)); if (w.length > 123) throw new DOMException('Neden çok uzun', 'SyntaxError');
+      if (s.st > 1) return; if (s.st === 0) { stopFlow(s.id); s.st = 2; setTimeout(() => { s.st = 3; dispatch(this, new Event('error')); dispatch(this, new CloseEvent('close', { code: 1006, reason: '', wasClean: false })); }, 0); return; }
+      s.st = 2; N.wire(s.id, 8, c === undefined ? new Uint8Array(0) : join([new Uint8Array([c >> 8, c & 255]), w]));
+    }
+  } named(WebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']);
+  class EventSource extends EventTarget {
+    constructor(u, o = {}) { super(); let a; try { a = new URL(str(u), document.baseURI).href; } catch { throw new DOMException('Adres geçersiz', 'SyntaxError'); } Object.defineProperty(this, '$kz', { value: { st: 0, id: 0, last: '', wait: 3000, late: 0 } }); this.url = a; this.withCredentials = !!(o && o.withCredentials); this.$go(); }
+    get readyState() { return this.$kz.st; }
+    $go() {
+      const s = this.$kz, h = new Headers({ accept: 'text/event-stream' }); if (s.last) h.set('last-event-id', s.last); const d = new TextDecoder2(); let left = '', data = [], type = '', from = this.url;
+      const line = (l) => {
+        if (l === '') { if (data.length && s.st !== 2) { const e = new MessageEvent(type || 'message', { data: data.join('\n'), origin: new URL(from).origin, lastEventId: s.last }); try { Object.defineProperty(e, 'lastEventId', { value: s.last }); dispatch(this, e); } catch (x) { report(x); } } data = []; type = ''; return; }
+        const i = l.indexOf(':'), k = i < 0 ? l : l.slice(0, i); let v = i < 0 ? '' : l.slice(i + 1); if (v[0] === ' ') v = v.slice(1); if (k === 'data') data.push(v); else if (k === 'event') type = v; else if (k === 'id' && !v.includes('\0')) s.last = v; else if (k === 'retry' && /^\d+$/.test(v)) s.wait = +v;
+      };
+      s.id = flow('GET', this.url, h, null, (k, a, b, c) => {
+        if (s.st === 2) return; if (k === 'head') { from = b; if (a !== 200 || !/^text\/event-stream/i.test(new Headers(heads(c)).get('content-type') || '')) { this.close(); dispatch(this, new Event('error')); return; } s.st = 1; dispatch(this, new Event('open')); }
+        else if (k === 'data') { left += d.decode(new Uint8Array(a), { stream: true }); const more = left.endsWith('\r'), l = (more ? left.slice(0, -1) : left).split(/\r\n|\n|\r/); left = l.pop() + (more ? '\r' : ''); l.forEach(line); }
+        else { s.st = 0; dispatch(this, new Event('error')); if (s.st !== 2) s.late = setTimeout(() => this.$go(), s.wait); }
+      });
+    }
+    close() { const s = this.$kz; s.st = 2; clear(s.late); stopFlow(s.id); }
+  } named(EventSource, ['CONNECTING', 'OPEN', 'CLOSED']);
+  if (!G.CloseEvent) { class CloseEvent extends Event { constructor(t, o = {}) { super(t, o); this.code = o.code || 0; this.reason = o.reason || ''; this.wasClean = !!o.wasClean; } } give({ CloseEvent }); } const { CloseEvent } = G;
+  give({ WebSocket, EventSource });
+
   // ---- video ve ses ----
   // Yalnızca MP4 içinde H.264 ve AAC-LC; en çok 1080p (saniyede 30 kareden fazlasında 720p)
   const plays = (t) => {

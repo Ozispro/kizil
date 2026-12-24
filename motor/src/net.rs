@@ -418,7 +418,16 @@ pub struct Extra {
     pub heads: Vec<(String, String)>,
     pub ctype: String,
     pub live: Option<Live>,
+    /// Canlı bağlantıya (WebSocket) sayfanın sonradan söyledikleri: ilk bayt iletinin türü
+    pub pipe: Option<Pipe>,
 }
+#[derive(Clone)]
+pub struct Pipe { pub to: tokio::sync::mpsc::UnboundedSender<Vec<u8>>, from: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>>>> }
+impl Pipe {
+    pub fn new() -> Self { let (to, from) = tokio::sync::mpsc::unbounded_channel(); Self { to, from: Arc::new(Mutex::new(Some(from))) } }
+    pub fn take(&self) -> Option<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>> { self.from.lock().unwrap().take() }
+}
+impl std::fmt::Debug for Pipe { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("Pipe") } }
 #[derive(Clone, Debug)]
 pub struct Req {
     pub url: Url,
@@ -444,6 +453,12 @@ pub struct Resp {
     pub file: Option<(String, u64)>,
 }
 impl Resp {
+    /// Sayfa istenmişken adı da eki de olmayan küçük bir dosya geldi: site bizi tarayıcı saymamış olabilir (ups.com).
+    /// İçeriğe bakıp sayfa saymak güvenli olmaz; başka adla ya da sistem motoruyla yeniden sorulur
+    pub fn odd(&self) -> bool {
+        self.file.as_ref().is_some_and(|f| f.1 < 64 << 10) && !self.head.contains_key("content-disposition") && !self.url.path().rsplit('/').next().unwrap_or("").contains('.')
+            && matches!(self.mime().as_str(), "application/octet-stream" | "binary/octet-stream" | "application/x-binary" | "application/x-unknown-content-type" | "application/force-download")
+    }
     pub fn mime(&self) -> String {
         self.head.get("content-type").map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default()
     }
@@ -746,7 +761,9 @@ impl Net {
     }
     /// Yeni bağlantı açar; yanında yerel ağdaki bir cihaza mı açıldığını verir. Bazı siteler aynı anda gelen bağlantıların bir
     /// kısmını yanıtsız bırakır ya da keser; o zaman bir kez daha denenir
-    async fn dial(&self, u: &Url, public: bool) -> R<(Line, bool)> {
+    async fn dial(&self, u: &Url, public: bool) -> R<(Line, bool)> { self.dial_as(u, public, false).await }
+    /// `old`: yalnızca HTTP/1.1
+    async fn dial_as(&self, u: &Url, public: bool, old: bool) -> R<(Line, bool)> {
         let tls = u.scheme() == "https";
         let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
         let port = u.port_or_known_default().unwrap_or(80);
@@ -769,7 +786,7 @@ impl Net {
             if !tls { return Ok((Line::One(Box::new(s)), near)) }
             use io::ErrorKind::*;
             let key = place(u);
-            let how = if self.single.lock().unwrap().contains(&key) { &self.tls } else { &self.tls2 };
+            let how = if old || self.single.lock().unwrap().contains(&key) { &self.tls } else { &self.tls2 };
             match Self::shake(how, host, s, wait).await {
                 Ok(s) if s.get_ref().1.alpn_protocol() == Some(b"h2") => {
                     let mut b = h2::client::Builder::new();
@@ -1005,7 +1022,9 @@ impl Net {
                 if r.kind != Kind::Page { return Ok(resp) }
                 // Uzun adı, bağlantının biçimi Chrome'unkine benzemediği için robot sayan siteler var; onlara yalnızca kendi adımızla bir kez daha sorulur
                 let name = site(u.host_str().unwrap_or(""));
-                if r.body.is_none() && (matches!(resp.status, 403 | 406 | 429 | 503) || resp.head.contains_key("cf-mitigated")) {
+                let odd = resp.odd();
+                if odd && crate::noisy() { eprintln!("sayfa yerine dosya: {name} {} {:?} {:?} bayt", resp.status, resp.mime(), resp.head.get("content-length")) }
+                if r.body.is_none() && (odd || matches!(resp.status, 403 | 406 | 429 | 503) || resp.head.contains_key("cf-mitigated")) {
                     if let Some(first) = refused { self.short.lock().unwrap().remove(&name); return Ok(first) }
                     if self.short.lock().unwrap().insert(name.clone()) {
                         if crate::noisy() { eprintln!("kısa adla yeniden: {name} ({})", resp.status) }
@@ -1032,9 +1051,99 @@ impl Net {
         Err(err("Site sürekli başka adrese yönlendiriyor."))
     }
 
+    /// Canlı bağlantı (WebSocket). Gelen iletiler `Flow::Data` içinde tür, boy ve içerik olarak verilir; bağlantı bitince döner
+    async fn wire(&self, r: Req) -> R<Resp> {
+        let lost = || err("Bağlantı kurulamadı.");
+        let (Some(Live(tell)), Some(pipe)) = (r.extra.as_ref().and_then(|e| e.live.clone()), r.extra.as_ref().and_then(|e| e.pipe.clone())) else { return Err(lost()) };
+        let mut said = pipe.take().ok_or_else(lost)?;
+        let mut u = r.url.clone();
+        let from = r.from.clone().ok_or_else(lost)?;
+        if u.scheme() == "ws" && from.scheme() == "https" { return Err(err("Güvenli sayfa şifresiz bağlantı kuramaz.")) }
+        u.set_scheme(if u.scheme() == "wss" { "https" } else { "http" }).map_err(|_| lost())?;
+        if self.adblock.load(Relaxed) && self.block.read().unwrap().hit(&u, &from) { self.blocked.fetch_add(1, Relaxed); return Err(err(BLOCKED)) }
+        let host = u.host_str().ok_or_else(lost)?.to_string();
+        let mut key = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key).map_err(|_| lost())?;
+        let key = crate::canvas::base64(&key);
+        let hostport = u.port().map_or(host.clone(), |p| format!("{host}:{p}"));
+        let mut m = format!("GET {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nOrigin: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery], self.agent(&from), from.origin().ascii_serialization());
+        let names = r.extra.as_ref().and_then(|e| e.heads.iter().find(|h| h.0.eq_ignore_ascii_case("sec-websocket-protocol"))).map(|h| h.1.clone()).unwrap_or_default();
+        if names.bytes().any(|b| !(32..127).contains(&b)) { return Err(lost()) }
+        if !names.is_empty() { m += &format!("Sec-WebSocket-Protocol: {names}\r\n") }
+        // Çerezler yalnızca sayfanın kendi sunucusuna gider
+        if from.origin() == u.origin() { let c = self.jar.lock().unwrap().get(&u, false, false); if !c.is_empty() { m += &format!("Cookie: {c}\r\n") } }
+        m += "\r\n";
+        let public = !is_local(&from) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
+        let (Line::One(mut s), _) = self.dial_as(&u, public, true).await? else { return Err(lost()) };
+        s.write_all(m.as_bytes()).await?;
+        s.flush().await?;
+        let mut buf = vec![];
+        let (st, h, cookies) = timeout(Duration::from_secs(30), header(&mut s, &mut buf)).await.map_err(|_| err("Site yanıt vermedi."))??;
+        let sum = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+        let chosen = h.get("sec-websocket-protocol").map(|p| p.trim());
+        if st != 101 || h.get("sec-websocket-accept").map(|a| a.trim()) != Some(&*crate::canvas::base64(sum.as_ref())) || chosen.is_some_and(|c| !names.split(',').any(|n| n.trim() == c)) {
+            return Err(err(format!("Canlı bağlantı kabul edilmedi ({st}).")));
+        }
+        if from.origin() == u.origin() { let mut j = self.jar.lock().unwrap(); cookies.iter().take(60).for_each(|c| j.set(&u, c)) }
+        tell(Flow::Head(101, r.url.to_string(), h.clone()));
+        let (mut rd, mut wr) = tokio::io::split(s);
+        let (ended, back) = (AtomicBool::new(false), pipe.to.clone());
+        let read = async {
+            let (mut op, mut whole) = (0u8, Vec::new());
+            loop {
+                let mut need = async |n: usize| -> R<Vec<u8>> {
+                    while buf.len() < n { if rd.read_buf(&mut buf).await? == 0 { return Err(lost()) } }
+                    Ok(buf.drain(..n).collect())
+                };
+                let a = need(2).await?;
+                let (fin, code) = (a[0] & 0x80 != 0, a[0] & 15);
+                let n = match a[1] {
+                    126 => u16::from_be_bytes(need(2).await?.try_into().unwrap_or_default()) as u64,
+                    127 => u64::from_be_bytes(need(8).await?.try_into().unwrap_or_default()),
+                    n => n as u64,
+                };
+                // Sunucu maskeleyemez; uzantı istenmedi; denetim iletileri küçüktür ve bölünmez
+                if a[0] & 0x70 != 0 || a[1] & 0x80 != 0 || code >= 8 && (n > 125 || !fin) || n + whole.len() as u64 > 32 << 20 { return Err(lost()) }
+                let d = need(n as usize).await?;
+                let say = |op: u8, d: &[u8]| { let mut o = vec![op]; o.extend((d.len() as u32).to_le_bytes()); o.extend(d); tell(Flow::Data(o)) };
+                match code {
+                    8 => { say(8, &d); ended.store(true, Relaxed); let _ = back.send([&[8], &d[..]].concat()); return std::future::pending().await }
+                    9 => { let _ = back.send([&[10], &d[..]].concat()); }
+                    10 => {}
+                    0 | 1 | 2 => {
+                        if (code == 0) == (op == 0) { return Err(lost()) }
+                        if code != 0 { op = code }
+                        whole.extend(d);
+                        if fin { say(op, &whole); (op, whole) = (0, vec![]) }
+                    }
+                    _ => return Err(lost()),
+                }
+            }
+        };
+        let write = async {
+            while let Some(d) = said.recv().await {
+                let (op, d) = d.split_first().ok_or_else(lost)?;
+                let mut f = vec![0x80 | op];
+                match d.len() { n if n < 126 => f.push(0x80 | n as u8), n if n < 65536 => { f.push(0xFE); f.extend((n as u16).to_be_bytes()) } n => { f.push(0xFF); f.extend((n as u64).to_be_bytes()) } }
+                let mut mask = [0u8; 4];
+                ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut mask).map_err(|_| lost())?;
+                f.extend(mask);
+                f.extend(d.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
+                wr.write_all(&f).await?;
+                wr.flush().await?;
+                // Kapanış iki yönlüdür; karşı taraf susarsa beklenmez
+                if *op == 8 { if !ended.load(Relaxed) { tokio::time::sleep(Duration::from_secs(3)).await } return Ok(()) }
+            }
+            Ok(())
+        };
+        either(read, write).await?;
+        Ok(Resp { url: r.url, status: 101, head: h, body: vec![], file: None })
+    }
+
     /// Betik isteği: başlıklar denetlenir, gerekiyorsa önce karşı siteden izin istenir
     pub async fn fetch(&self, mut r: Req) -> Result<Resp, String> {
         if self.far.is_some() || r.url.scheme() == "data" { return self.get(r).await }
+        if matches!(r.url.scheme(), "ws" | "wss") { return self.wire(r).await.map_err(|e| e.to_string()) }
         let Some(e) = r.extra.as_mut() else { return Err("istek hatalı".into()) };
         let token = |s: &str| !s.is_empty() && s.len() < 100 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
         if !token(&e.method) || matches!(e.method.as_str(), "CONNECT" | "TRACE" | "TRACK") { return Err("yöntem geçersiz".into()) }
@@ -1286,7 +1395,7 @@ async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
             let k = k.trim().to_ascii_lowercase();
             if k == "set-cookie" { c.push(v) } else { h.entry(k).or_insert(v); }
         }
-        if !(100..200).contains(&st) {
+        if st == 101 || !(100..200).contains(&st) {
             return Ok((st, h, c));
         }
     }
@@ -1546,6 +1655,12 @@ mod tests {
         let n = Net::new("system");
         assert_eq!(rt.block_on(n.get(Req::new(u.clone(), Kind::Page, None))).unwrap().status, 403);
         assert!(n.agent(&u).contains("Chrome/"));
+        // Sayfa yerine adsız dosya veren siteye de kendi adımızla yeniden sorulur; adı olan dosya indirmedir
+        let p = serve(|q| if q.contains("Chrome/") { b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\n\r\nno".to_vec() } else { b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec() });
+        let n = Net::new("system");
+        let get = |a: &str| rt.block_on(n.get(Req::new(Url::parse(&format!("http://127.0.0.1:{p}{a}")).unwrap(), Kind::Page, None))).unwrap();
+        assert!(get("/a.zip").file.is_some());
+        assert_eq!(get("/").body, b"ok");
         // data: adresi ağa çıkmaz
         let r = rt.block_on(n.get(Req::new(Url::parse("data:text/css;base64,YXt9").unwrap(), Kind::Style, None))).unwrap();
         assert_eq!((r.mime().as_str(), &r.body[..]), ("text/css", &b"a{}"[..]));
@@ -1784,6 +1899,42 @@ mod tests {
         });
         assert_eq!(order.len(), 31);
         assert!(order.iter().position(|s| *s).unwrap() < 10, "{order:?}");
+    }
+
+    /// WebSocket: el sıkışma, maskeli giden ileti, bölünmüş gelen ileti, kapanış
+    #[test]
+    fn live_wire() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut s = l.accept().unwrap().0;
+            let mut b = vec![0; 4096];
+            let n = s.read(&mut b).unwrap();
+            let q = String::from_utf8_lossy(&b[..n]).into_owned();
+            let key = q.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).unwrap();
+            let sum = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+            // Yarısı el sıkışmayla birlikte gelen, ikiye bölünmüş ileti
+            s.write_all(&[format!("HTTP/1.1 101 Tamam\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n", crate::canvas::base64(sum.as_ref())).as_bytes(), &[1, 2, b'a', b'b'], &[0x80, 1, b'c']].concat()).unwrap();
+            let mut f = [0; 9];
+            s.read_exact(&mut f).unwrap();
+            assert_eq!(f[..2], [0x82, 0x83]);
+            let d: Vec<u8> = (0..3).map(|i| f[6 + i] ^ f[2 + i]).collect();
+            s.write_all(&[&[0x82, 3], &d[..], &[0x88, 2, 3, 0xE8]].concat()).unwrap();
+            let mut f = [0; 8];
+            s.read_exact(&mut f).unwrap();
+            assert_eq!((f[0], f[6] ^ f[2], f[7] ^ f[3]), (0x88, 3, 0xE8));
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let got = Arc::new(Mutex::new(vec![]));
+        let (g, pipe) = (got.clone(), Pipe::new());
+        let live = Live(Arc::new(move |f| if let Flow::Data(d) = f { g.lock().unwrap().extend(d) }));
+        let ask = |live, pipe| Req { extra: Some(Box::new(Extra { method: "GET".into(), live: Some(live), pipe: Some(pipe), ..Extra::default() })), ..Req::new(u(&format!("ws://127.0.0.1:{p}/")), Kind::Fetch, Some(u("http://127.0.0.1/"))) };
+        pipe.to.send(vec![2, 7, 0, 255]).unwrap();
+        let n = Net::new("system");
+        assert_eq!(rt.block_on(n.fetch(ask(live.clone(), pipe))).unwrap().status, 101);
+        assert_eq!(*got.lock().unwrap(), [1, 3, 0, 0, 0, b'a', b'b', b'c', 2, 3, 0, 0, 0, 7, 0, 255, 8, 2, 0, 0, 0, 3, 0xE8]);
+        // Güvenli sayfa şifresiz bağlanamaz, internetteki sayfa yerel ağa erişemez
+        for from in ["https://a.com/", "http://a.com/"] { assert!(rt.block_on(n.fetch(Req { from: Some(u(from)), ..ask(live.clone(), Pipe::new()) })).is_err()) }
     }
 
     /// HTTP/2: bütün istekler tek bağlantıda yan yana gider; geri çevrilen yinelenir, istemeyene HTTP/1.1 ile sorulur

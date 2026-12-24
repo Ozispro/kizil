@@ -179,7 +179,7 @@ tel!(enum Cmd {
 // ---- ağ ----
 
 tel!(enum Kind { 0 Page, 1 Style, 2 Image, 3 Script, 4 Fetch });
-tel!(struct Extra { method, heads, ctype } live: None);
+tel!(struct Extra { method, heads, ctype } live: None, pipe: None);
 tel!(struct Req { url, kind, body, from, extra });
 tel!(struct Resp { url, status, head, body, file });
 tel!(enum Flow { 0 Head(a, b, c), 1 Data(a), 2 End(a) });
@@ -235,7 +235,7 @@ mod tests {
             Cmd::Take(resp, true, 3), Cmd::Leave, Cmd::Size(900.0, 600.0, 1.25), Cmd::Roll(4, 1.0, -2.0), Cmd::Click { node: Some(8), x: 1.0, y: 2.0, new: true },
             Cmd::Text("yazı".into()), Cmd::Key(Key::Enter), Cmd::Fill(Box::new(Login { host: "deneme.test".into(), https: true, user: "ali".into(), pass: "gizli".into() })), Cmd::Stop,
         ] { check(c) }
-        let req = Req { url: u(), kind: Kind::Fetch, body: Some(vec![9; 40]), from: Some(u()), extra: Some(Box::new(Extra { method: "POST".into(), heads: vec![("x-a".into(), "b".into())], ctype: "text/plain".into(), live: None })) };
+        let req = Req { url: u(), kind: Kind::Fetch, body: Some(vec![9; 40]), from: Some(u()), extra: Some(Box::new(Extra { method: "POST".into(), heads: vec![("x-a".into(), "b".into())], ctype: "text/plain".into(), live: None, pipe: None })) };
         for e in [
             Ev::Commit { url: u(), own: false, swap: true }, Ev::Title("Başlık".into()), Ev::Load(req, false, 1), Ev::Pic(("https://deneme.test/r.png".into(), 2, 2), vec![[1, 2, 3, 4]; 4]),
             Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Bare,
