@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(body("<p>bir<p>iki<div>x</div>"), "<p>bir</p><p>iki</p><div>x</div>");
         assert_eq!(body("<ul><li>a<li>b<ul><li>c</ul><li>d</ul>"), "<ul><li>a</li><li>b<ul><li>c</li></ul></li><li>d</li></ul>");
         assert_eq!(body("<table><td>1<td>2<tr><td>3</table>son"), "<table><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>son");
-        assert_eq!(body("<table>kaçak<tr><td>x</table>"), "kaçak<table><tr><td>x</td></tr></table>");
+        assert_eq!(body("<table>kaçak<tr><td>x</table>"), "kaçak<table><tbody><tr><td>x</td></tr></tbody></table>");
         assert_eq!(body("a < b && c &lt; d &amp;&copy;&#8364;&#x41; &ampx &notit;"), "a < b && c < d &©€A &x ¬it;");
         assert_eq!(body("y<script>if(a<b)'</p>'</script>x"), "y<script>if(a<b)'</p>'</script>x");
         assert_eq!(body("<!-- <p> --><a href=x>1<a>2</a></div></b>"), "<a>1</a><a>2</a>");
