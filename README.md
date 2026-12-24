@@ -25,7 +25,11 @@ Programlar imzasız olduğu için Windows SmartScreen uyarı gösterebilir.
 
 ## Derleme
 
-Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bütün sürümleri derler ve Releases sayfasını günceller.
+Bu depo gizlidir. Uygulamalar herkese açık [Ozispro/kizil](https://github.com/Ozispro/kizil) deposunda yayınlanır; kaynak kod oraya gönderilmez.
+
+- Hiçbir iş kendiliğinden başlamaz. Yayın: Actions > "Kizil derle ve yayınla" > Run workflow. `KIZIL_YAYIN` anahtarı gerekir.
+- Denemeler ("Dene", "Pardus") da elle başlar. Bedava kullanım ayda 12 dolardır, bir tam tur yaklaşık 2,8 dolar tutar: önce kendi makinende sına.
+- Her klasörün kendi README dosyası var.
 
 ## Yapımcılar
 
