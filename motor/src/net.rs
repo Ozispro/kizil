@@ -479,12 +479,15 @@ pub struct Net {
 macro_rules! wide { () => { "Windows NT 10.0; Win64; x64" } }
 #[cfg(target_os = "macos")]
 macro_rules! wide { () => { "Macintosh; Intel Mac OS X 10_15_7" } }
-#[cfg(not(any(windows, target_os = "macos")))]
+// iOS sürümü yenidir diye yazılır: eskiliği KızılFire'ın yapabildiklerini değiştirmez, ama siteler eski iOS'a uyarı sayfası verir
+#[cfg(target_os = "ios")]
+macro_rules! wide { () => { "iPhone; CPU iPhone OS 18_5 like Mac OS X" } }
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 macro_rules! wide { () => { "X11; Linux x86_64" } }
 macro_rules! own { () => { concat!("KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION")) } }
 /// Sitelere giden ad. Çok site tarayıcının yeteneğini adından anlar, tanımadığına yarım ya da boş sayfa verir (ups.com,
 /// microsoft.com, duolingo.com). Bu yüzden öteki tarayıcılardaki gibi, betik motorunun geldiği Chrome sürümü de yazar
-static WIDE: LazyLock<String> = LazyLock::new(|| format!("Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36 {}", wide!(), ates::chrome(), own!()));
+static WIDE: LazyLock<String> = LazyLock::new(|| format!("Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 {}Safari/537.36 {}", wide!(), ates::chrome(), if cfg!(target_os = "ios") { "Mobile " } else { "" }, own!()));
 /// Yalnızca kendi adımız
 const BRIEF: &str = concat!("Mozilla/5.0 (compatible) ", own!());
 /// Kısa adla açılan sayfanın yanıtına konan başlık: kutudaki sayfa da kendini aynı adla tanıtsın

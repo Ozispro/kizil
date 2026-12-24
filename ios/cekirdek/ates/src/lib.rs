@@ -55,6 +55,8 @@ pub struct Dead;
 pub enum Graph { Ready, Missing(Vec<String>), Bad(String) }
 
 pub fn prepare() {}
+/// Masaüstündeki V8'in Chrome sürümü; siteler tarayıcının yaşını bundan anlar. `motor/ates` ile birlikte yükseltilir
+pub fn chrome() -> String { "158".into() }
 
 /// Hiç oluşturulamayan motor
 pub enum Vm {}

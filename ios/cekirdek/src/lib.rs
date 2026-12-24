@@ -66,7 +66,12 @@ mod web {
     pub fn fire(_: &Url) -> bool { false }
 }
 mod store {
+    use std::path::PathBuf;
     pub fn log(m: &str) { eprintln!("kizil: {m}") }
+    /// iOS'ta uygulamanın bütün dosyaları kendi klasöründedir
+    pub fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default() }
+    pub fn data() -> PathBuf { home() }
+    pub fn downloads() -> PathBuf { home() }
 }
 mod vault {
     /// Kayıtlı şifreler iOS sürümünde yok; motorun beklediği tür

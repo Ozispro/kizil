@@ -2,9 +2,9 @@
 # Copyright (C) 2026 Ozispro
 # iOS sürümünü derler ve sanal iPhone'da açar. Hiçbir şey yayınlamaz
 name: iOS
+# Elle başlar: Mac dakikaları gizli depoda pahalıdır
 on:
-  pull_request:
-    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

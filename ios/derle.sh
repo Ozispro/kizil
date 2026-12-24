@@ -21,7 +21,7 @@ xcrun --sdk $SDK swiftc -swift-version 5 -O -whole-module-optimization -target $
   cekirdek/target/$RUST/release/libkizil.a -lc++ -framework AudioToolbox -framework AVFoundation -framework Security -Xlinker -weak_framework -Xlinker AVFAudio \
   -Xlinker -dead_strip -o "$A/Kizil" Kaynak/*.swift
 xcrun --sdk $SDK ibtool --compile "$A/LaunchScreen.storyboardc" --minimum-deployment-target $MIN --target-device iphone --target-device ipad LaunchScreen.storyboard
-cp ../LICENSE UCUNCU-TARAF-LISANSLARI.txt Info.plist kurallar.json onarim.js Simgeler/*.png "$A/"
+cp ../LICENSE UCUNCU-TARAF-LISANSLARI.txt Info.plist onarim.js Simgeler/*.png "$A/"
 cp ../motor/UCUNCU-TARAF-LISANSLARI.txt "$A/KIZILFIRE-UCUNCU-TARAF-LISANSLARI.txt"
 plutil -replace CFBundleShortVersionString -string "$V" "$A/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :DTPlatformName string $SDK" -c "Add :DTSDKName string $SDK$(xcrun --sdk $SDK --show-sdk-version)" "$A/Info.plist"
