@@ -100,6 +100,17 @@ fn shot(a: &[String]) {
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
                         eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
                         if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
+                    } else if let Some((a, b)) = c.split_once('>') {
+                        // x,y>x,y: fareyle sürükler (Scene::raw sayfalarda)
+                        let at = |v: &str| v.split_once(',').map(|(x, y)| (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())).unwrap();
+                        let (a, b) = (at(a), at(b));
+                        eprintln!("sürükle {a:?} → {b:?}");
+                        for i in 0..=11u8 {
+                            let f = (i.clamp(1, 10) - 1) as f32 / 9.0;
+                            let (kind, held) = match i { 0 => (page::Act::Down, 1), 11 => (page::Act::Up, 0), _ => (page::Act::Move, 1) };
+                            p.send(page::Cmd::Mouse(page::Mouse { kind, x: a.0 + (b.0 - a.0) * f, y: a.1 + (b.1 - a.1) * f, button: 0, held, mods: 0, by: (0.0, 0.0), finger: 0 })).unwrap();
+                            std::thread::sleep(Duration::from_millis(40));
+                        }
                     } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else if c == "^" { p.send(page::Cmd::Key(page::Key::Esc)).unwrap() } else {
                         let (x, y) = c.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())).unwrap();
                         let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);

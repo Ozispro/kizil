@@ -277,23 +277,8 @@
   if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
     let bad = 0, was = 0, sec = 0; for (const k of ['error', 'unhandledrejection']) addEventListener(k, () => { bad++; });
     const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
-    // Geliştirici günlüğü: açılış ekranında kalan simülasyon neyi bekliyor?
-    const pics = [], waits = new Map(); let stuck = () => {};
-    if (N.noisy()) {
-      const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), late = G.setTimeout; let no = 0;
-      def(HTMLImageElement.prototype, 'src', src.get, function (v) { if (pics.length < 4000) pics.push([this, String(v).slice(0, 40), String(v).length, N.now()]); src.set.call(this, v); });
-      G.setTimeout = (f, t, ...a) => { const k = ++no; waits.set(k, [t, f]); if (waits.size > 500) waits.delete(waits.keys().next().value); return late(typeof f === 'function' ? (...x) => { waits.delete(k); return f(...x); } : f, t, ...a); };
-      const cut = (f, n = 260) => String(f).replace(/\s+/g, ' ').slice(0, n), safe = (f) => { try { return f(); } catch (e) { return String(e); } };
-      stuck = () => {
-        N.log('takılan simülasyon: phet ' + safe(() => Object.keys(G.phet).join(' ')) + ' | joist ' + safe(() => Object.keys(G.phet.joist).join(' ')) + ' | splash ' + typeof G.phetSplashScreenDownloadComplete + ' | gövde ' + safe(() => [...document.body.children].map((e) => e.tagName + '#' + e.id).join(' ')));
-        N.log('takılan resimler: ' + pics.length + ', bitmeyen ' + pics.filter((p) => !p[0].complete || !p[0].naturalWidth).slice(0, 6).map((p) => `${p[1]} ${p[2]} ${p[0].complete} ${p[0].naturalWidth} ${Math.round(p[3])} ${cut(p[0].onload, 120)}`).join(' | ') + ' son: ' + pics.slice(-3).map((p) => `${p[1]} ${p[2]} ${p[0].complete} ${p[0].naturalWidth} ${Math.round(p[3])} ${cut(p[0].onload, 120)}`).join(' | '));
-        N.log('takılan beklemeler: ' + [...waits.values()].slice(-4).map(([t, f]) => t + ' ' + cut(f)).join(' | '));
-        for (const e of document.scripts) { const t = e.textContent; for (const k of ['phetSplashScreenDownloadComplete', '.launch(', 'WebGLRenderer(']) for (let i = t.indexOf(k), n = 0; i >= 0 && n < 3; i = t.indexOf(k, i + 1), n++) N.log(`takılan kod ${k}: ` + cut(t.slice(Math.max(0, i - 350), i + 350), 700)); }
-      };
-    }
     const look = setInterval(() => {
       if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
-      if (sec === 15 && !up() && N.noisy()) stuck();
       if (up() ? n < 20 : sec < (bad ? 8 : 45)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
     }, 1000);
   }
