@@ -654,7 +654,8 @@ impl Layouter<'_> {
                 None => control("▶ Videoyu oynat".into(), true),
             },
             "canvas" => image(self, &format!("tuval:{n}")),
-            "iframe" | "embed" | "object" => control(d.attr(n, "src").filter(|_| tag == "iframe").and_then(|u| u.split("//").nth(1)).and_then(|u| u.split('/').next()).map_or(String::new(), |h| format!("↗ {h} içeriğini aç")), true),
+            "iframe" => image(self, &format!("{}{n}", crate::paint::FRAME)),
+            "embed" | "object" => control(String::new(), true),
             "input" => {
                 let ty = d.attr(n, "type").unwrap_or("text").to_ascii_lowercase();
                 let v = self.values.get(&n).cloned().or_else(|| d.attr(n, "value").map(String::from));
@@ -924,6 +925,7 @@ impl Layouter<'_> {
         let (nw, nh) = match &b.k {
             Kind::Image(k) => match self.images.get(k) {
                 Some(n) => (n.w, n.h),
+                None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
                 None => {
                     // Henüz gelmemiş resim: öznitelikteki oran korunur, sayfa sonradan zıplamaz
                     let g = |a: &str| b.node.and_then(|n| self.dom.attr(n, a)).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());

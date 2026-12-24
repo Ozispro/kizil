@@ -102,11 +102,13 @@ pub struct List {
 pub type Shots = HashMap<(Arc<str>, u32, u32), Arc<Vec<[u8; 4]>>>;
 /// Sahnenin resimleri: hazır pikseller ve betiğin çizdiği canlı SVG'ler ("canli:düğüm")
 #[derive(Clone, Default)]
-pub struct Pics { pub shots: Shots, pub arts: HashMap<Arc<str>, Arc<Art>>, /** videolar: "film:düğüm" */ pub films: HashMap<Arc<str>, crate::film::Screen> }
+pub struct Pics { pub shots: Shots, pub arts: HashMap<Arc<str>, Arc<Art>>, /** videolar: "film:düğüm" */ pub films: HashMap<Arc<str>, crate::film::Screen>, /** içteki sayfalar: "cerceve:düğüm" */ pub frames: crate::cerceve::Panes }
 /// Canlı SVG'nin anahtarı
 pub const LIVE: &str = "canli:";
 /// Videonun anahtarı
 pub const FILM: &str = "film:";
+/// İçteki sayfanın (iframe) anahtarı
+pub const FRAME: &str = "cerceve:";
 pub fn pixels(r: &R) -> (u32, u32) {
     (r.w.round().clamp(1.0, 6000.0) as u32, r.h.round().clamp(1.0, 6000.0) as u32)
 }
@@ -444,6 +446,12 @@ impl<'a> Builder<'a> {
             Kind::Image(k) if k.starts_with(LIVE) => if let Some(n) = b.node.filter(|_| inn.w > 0.0 && inn.h > 0.0) {
                 self.list.lives.push((n, inn.w, inn.h, s.clone()));
                 out.push(It::Img(inn, k.clone(), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
+            },
+            Kind::Image(k) if k.starts_with(FRAME) => if let Some(node) = b.node.filter(|_| inn.w > 0.0 && inn.h > 0.0) {
+                out.push(It::Img(inn, k.clone(), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
+                // İçindeki sayfanın boyu sonradan bilinir (src/cerceve.rs)
+                let roll = self.dom.attr(node, "scrolling").is_none_or(|v| !v.eq_ignore_ascii_case("no"));
+                if let Some(vis) = self.seen(inn) { self.list.areas.push(Arc::new(Area { node, r: inn, vis, fixed, at: (0.0, 0.0), max: (0.0, 0.0), user: (roll, roll), bare: false, seq: 0 })) }
             },
             Kind::Image(k) => match self.sizes.get(k) {
                 Some(n) if n.w > 0.0 => {
@@ -809,7 +817,6 @@ pub fn target(d: &Dom, n: Id) -> Option<Id> {
         "a" => d.attr(x, "href").is_some(),
         "input" => d.attr(x, "type") != Some("hidden"),
         "button" | "select" | "textarea" | "summary" | "label" | "video" => true,
-        "iframe" => d.attr(x, "src").is_some_and(|s| s.starts_with("http") || s.starts_with('/')),
         _ => false,
     })
 }
@@ -823,6 +830,8 @@ pub struct Canvas {
     pub h: usize,
     pub px: Vec<u32>,
     clip: Vec<(R, Rad)>,
+    /// İçteki sayfa çizilirken onun görünen aralığı: yapışkan öğeler buna yapışır
+    span: Option<(f32, f32)>,
     /// Canlı SVG'lerin çizildiği geçici alan
     spare: Vec<u8>,
 }
@@ -880,7 +889,7 @@ fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![], spare: vec![] }
+        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![], span: None, spare: vec![] }
     }
     pub fn resize(&mut self, w: usize, h: usize) {
         if (w, h) != (self.w, self.h) {
@@ -1393,7 +1402,7 @@ impl Canvas {
         let c = self.clip.last().map_or(R::new(0.0, 0.0, self.w as f32, self.h as f32), |c| c.0);
         let (top, bottom) = (c.y, c.y + c.h);
         let seen = |r: &R| r.y < bottom && r.y + r.h > top && r.x < c.x + c.w && r.x + r.w > c.x;
-        let (mut lo, mut hi) = (top, bottom);
+        let (mut lo, mut hi) = self.span.take().unwrap_or((top, bottom));
         for i in items {
             let m = |r: &R| R::new(r.x * k + dx, r.y * k + dy, r.w * k, r.h * k);
             match i {
@@ -1405,6 +1414,7 @@ impl Canvas {
                 It::Img(r, key, vis, rad, op) => {
                     let r = m(r);
                     if !seen(&r) { continue }
+                    if let Some(p) = pics.frames.get(key) { self.nested(key, p, r, m(vis), rad.map(|v| v * k), k, sh); continue }
                     match pics.arts.get(key) { Some(a) => self.art(a, r, m(vis), rad.map(|v| v * k), *op, k, sh), None => self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) }
                 }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
@@ -1430,6 +1440,26 @@ impl Canvas {
         }
         self.clip.truncate(depth);
     }
+    /// İçteki sayfayı yerine çizer
+    fn nested(&mut self, key: &str, pane: &std::sync::Mutex<crate::cerceve::Pane>, r: R, vis: R, rad: Rad, k: f32, sh: &mut Shaper) {
+        let p = crate::cerceve::hold(pane);
+        let (Some(s), Some(n)) = (&p.scene, key[FRAME.len()..].parse::<Id>().ok()) else { return };
+        let at = self.rolls.get(&n).copied().unwrap_or(p.at);
+        let own: HashMap<_, _> = p.ids.iter().filter_map(|(i, v)| self.rolls.get(v).map(|a| (*i, *a))).collect();
+        let rolls = std::mem::replace(&mut self.rolls, own);
+        self.push(vis, rad);
+        if s.back.3 > 0 { self.rect(r, s.back, [0.0; 4]) }
+        let span = Some((r.y, r.y + r.h));
+        self.span = span;
+        self.draw(&s.list.items, sh, &s.pics, k, (r.x - at.0 * k).round(), (r.y - at.1 * k).round());
+        self.span = span;
+        self.draw(&s.list.fixed, sh, &s.pics, k, r.x.round(), r.y.round());
+        let max = ((s.w - r.w / k).max(0.0), (s.h - r.h / k).max(0.0));
+        let a = Area { node: n, r: R::new(0.0, 0.0, r.w / k, r.h / k), vis, fixed: false, at, max, user: (true, max.1 > 1.0), bare: false, seq: 0 };
+        for t in thumbs(&a, at).into_iter().flatten() { self.rect(R::new(r.x + t.x * k, r.y + t.y * k, t.w * k, t.h * k), Rgba(130, 130, 150, 150), [2.0 * k; 4]) }
+        self.pop();
+        self.rolls = rolls;
+    }
 }
 
 /// Bir öğenin boyadığı yer; içindekileri etkileyen öğeler (`Clip`, `Stick`…) için None
@@ -1453,6 +1483,8 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
     for (k, v) in &q.shots { if !p.shots.get(k).is_some_and(|o| Arc::ptr_eq(o, v)) { fresh.push(&k.0) } }
     for k in p.shots.keys() { if !q.shots.contains_key(k) { fresh.push(&k.0) } }
     for (k, v) in &q.films { if p.films.get(k) != Some(v) { fresh.push(k) } }
+    for (k, v) in &q.frames { if !p.frames.get(k).is_some_and(|o| Arc::ptr_eq(o, v)) { fresh.push(k) } }
+    for k in p.frames.keys() { if !q.frames.contains_key(k) { fresh.push(k) } }
     let still = |k: &Arc<str>| !fresh.contains(&k) && match (p.arts.get(k), q.arts.get(k)) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
     for (l, m, fixed) in [(&a.items, &b.items, false), (&a.fixed, &b.fixed, true)] {
         let one = Arc::ptr_eq(a, b);

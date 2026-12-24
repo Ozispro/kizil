@@ -104,7 +104,76 @@
     G.addEventListener('error', (e) => { queueMicrotask(() => { if (!e.defaultPrevented) link.send(1, '', { message: String(e.message), filename: String(e.filename || at), lineno: e.lineno | 0, colno: e.colno | 0 }); }); });
     document.addEventListener('error', (e) => { if (e.target instanceof HTMLScriptElement) link.send(1, '', null); }, true);
   }
+  // ---- içteki sayfalar (iframe): her biri başka bir betik motorundadır, konuşmanın tek yolu iletidir ----
+  let nested = null;
+  if (!WHO) {
+    const NEST = N.nest('who'), kids = new Map(), blanks = new Set(), talls = new WeakMap();
+    const barred = (k) => { throw new DOMException(`Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`, 'SecurityError'); };
+    const aimOf = (t) => { if (t === undefined || t === '/') return '/'; if (t === '*') return t; try { return new URL(String(t)).origin; } catch { throw new DOMException(`Failed to execute 'postMessage' on 'Window': Invalid target origin '${t}' in a call to 'postMessage'.`, 'SyntaxError'); } };
+    /** Karşıdaki sayfaya giden yol. Kapıların iletileri kime gittiği baştan belli olduğu için denetlenmez */
+    class Way extends Link {
+      constructor(go, side, source) { super(0, side); this.go = go; this.to = '*'; this.from = ''; this.get = (kind, data, ports) => dispatch(G, new MessageEvent('message', { data, ports, origin: this.from, source: source() })); }
+      put(m) { try { this.go(m[1] ? '*' : this.to, m); } catch (e) { throw e instanceof DOMException ? e : new DOMException(e?.message || 'Kopyalanamaz', 'DataCloneError'); } }
+      post(n, a, d, o, l) { if (!n) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present."); const w = typeof o === 'object' && o !== null; this.to = aimOf(w ? o.targetOrigin : o); this.send(0, '', d, w ? [...(o.transfer || [])] : [...(l || [])]); }
+    }
+    const EMPTY = /^\s*($|about:|javascript:)/i, blank = (e) => !e.hasAttribute('srcdoc') && EMPTY.test(e.getAttribute('src') || '');
+    const near = (e) => { const s = e.getAttribute('sandbox'); if (s !== null && !/allow-same-origin/i.test(s)) return false; if (blank(e) || e.hasAttribute('srcdoc')) return true; try { return new URL(e.src, document.baseURI).origin === location.origin; } catch { return false; } };
+    /** Adresi olmayan iç sayfanın belgesi buradadır; içine yazılan görünsün diye iç sayfaya gönderilir */
+    const flush = (f) => { f.tick = 0; const h = f.text ?? (f.doc.body?.childNodes.length || f.doc.head?.childNodes.length ? f.doc.documentElement.outerHTML : ''); if (h && h !== f.sent && f.el.isConnected && blank(f.el)) { f.sent = h; N.nest('html', f.el.$kz, h); } };
+    const watch = (f) => { if (f.tick) return; f.tick = 1; setTimeout(() => flush(f), 0); setTimeout(() => flush(f), 60); setTimeout(() => flush(f), 800); };
+    const docOf = (f) => {
+      const e = f.el, bare = blank(e), key = bare ? '' : e.getAttribute('srcdoc') ?? e.src;
+      if (!f.doc || f.key !== key) {
+        const d = e.hasAttribute('srcdoc') ? new DOMParser().parseFromString(key, 'text/html') : document.implementation.createHTMLDocument(''); f.doc = d; f.key = key; f.text = undefined;
+        const own = { defaultView: { get: () => f.win }, readyState: { get: () => 'complete' }, location: { get: () => f.win.location }, open: { value: () => { f.text = ''; return d; } }, write: { value: (...a) => { f.text = (f.text ?? '') + a.join(''); watch(f); } }, writeln: { value: (...a) => d.write(...a, '\n') }, close: { value: () => { if (f.text !== undefined) { const t = f.text; flush(f); try { d.body.innerHTML = t; } catch {} } } } };
+        for (const k in own) Object.defineProperty(d, k, { configurable: true, ...own[k] });
+        // Aynı sitenin sayfasını boyuna göre uzatan siteler yalnızca bunu sorar
+        const tall = () => talls.get(e) || 0; if (!bare) for (const x of [d.body, d.documentElement]) if (x) for (const k of ['scrollHeight', 'offsetHeight', 'clientHeight']) Object.defineProperty(x, k, { get: tall, configurable: true });
+      }
+      if (bare) watch(f); return f.doc;
+    };
+    const kid = (e) => {
+      let f = kids.get(e.$kz); if (f && f.el === e) return f; f = { el: e, doc: null, tick: 0 }; kids.set(e.$kz, f);
+      f.way = new Way((to, m) => N.nest('say', e.$kz, to, m), 'd', () => f.win);
+      const own = {
+        postMessage(d, o, l) { if (blank(e)) { if (o !== '*' && aimOf(o) !== '/' && aimOf(o) !== location.origin) return; const v = structuredClone(d); setTimeout(() => dispatch(f.win, new MessageEvent('message', { data: v, origin: location.origin, source: G })), 0); return; } f.way.post(arguments.length, 0, d, o, l); },
+        get closed() { return !e.isConnected; }, get parent() { return G; }, get top() { return G.top; }, get window() { return f.win; }, get self() { return f.win; }, get frames() { return f.win; }, get length() { return 0; }, get opener() { return null; }, focus() { e.focus(); }, blur() { e.blur(); }, close() {},
+        get frameElement() { return near(e) ? e : barred(); }, get document() { return near(e) ? docOf(f) : barred(); },
+        get location() { const go = (u) => { e.src = new URL(String(u), document.baseURI).href; }; return { replace: go, assign: go, reload() { const s = e.getAttribute('src'); e.setAttribute('src', ''); setTimeout(() => e.setAttribute('src', s || ''), 0); }, set href(u) { go(u); }, get href() { return !near(e) ? barred() : blank(e) ? 'about:blank' : e.hasAttribute('srcdoc') ? 'about:srcdoc' : e.src; }, get origin() { return near(e) ? location.origin : barred(); }, get pathname() { return near(e) ? new URL(this.href).pathname : barred(); }, get search() { return near(e) ? new URL(this.href).search : barred(); }, get hash() { return near(e) ? new URL(this.href).hash : barred(); }, toString() { return this.href; } }; }, set location(u) { this.location.replace(u); },
+      };
+      const loose = { __proto__: null };
+      // Başka kaynağın penceresinde yalnızca iletişim kurulabilir; kendi kaynağındaki, bizim genel nesnelerimizi gösterir
+      f.win = new Proxy(new EventTarget(), {
+        get: (t, k) => { if (k in own) return own[k]; if (typeof k === 'symbol' || k === 'then') return undefined; if (k in loose) return loose[k]; if (!near(e)) return barred(); if (k in t) return t[k].bind(t); const v = G[k]; return typeof v === 'function' && /^[a-z]/.test(k) ? v.bind(G) : v; },
+        set: (t, k, v) => { if (k === 'location') own.location = v; else if (!near(e)) barred(); else loose[k] = v; return true; }, has: (t, k) => k in own || k in loose || k in t || near(e) && k in G,
+      });
+      return f;
+    };
+    def(HTMLIFrameElement.prototype, 'contentWindow', function () { return this.isConnected ? kid(this).win : null; });
+    def(HTMLIFrameElement.prototype, 'contentDocument', function () { return this.isConnected && near(this) ? docOf(kid(this)) : null; });
+    const all = () => [...document.querySelectorAll('iframe')], named = (k) => typeof k !== 'string' ? null : /^\d+$/.test(k) ? all()[+k] : k && all().find((e) => e.getAttribute('name') === k || e.id === k);
+    Object.defineProperty(G, 'length', { get: () => all().length, configurable: true });
+    Object.defineProperty(G, 'frames', { value: new Proxy(G, { get: (t, k) => { if (typeof k === 'string' && (/^\d+$/.test(k) || !(k in G))) { const e = named(k); return e ? e.contentWindow : undefined; } const v = G[k]; return typeof v === 'function' && /^[a-z]/.test(String(k)) ? v.bind(G) : v; }, set: (t, k, v) => { G[k] = v; return true; } }), writable: true, configurable: true });
+    let above = null;
+    if (NEST) {
+      const [name, lone, ...ups] = NEST, outer = (top) => {
+        const way = new Way((to, m) => N.nest('up', to, m, top), top ? 't' : 'u', () => win), go = (u) => N.nest('go', new URL(String(u), document.baseURI).href, top);
+        const own = { postMessage(d, o, l) { way.post(arguments.length, 0, d, o, l); }, closed: false, length: 1, opener: null, focus() {}, blur() {}, close() {}, get window() { return win; }, get self() { return win; }, get frames() { return win; }, get parent() { return G.top; }, get top() { return G.top; }, get location() { return { replace: go, assign: go, set href(u) { go(u); }, get href() { return barred(); }, toString: barred }; } };
+        const win = new Proxy({}, { get: (t, k) => k in own ? own[k] : typeof k === 'symbol' || k === 'then' ? undefined : barred(), set: (t, k, v) => { if (k !== 'location') barred(); go(v); return true; }, has: (t, k) => k in own }); return { win, way };
+      };
+      above = outer(false); const top = ups.length > 1 ? outer(true) : above; give({ name, parent: above.win, top: top.win }); Object.defineProperty(G, 'frameElement', { get: () => null, configurable: true });
+      Object.defineProperty(location, 'ancestorOrigins', { value: Object.assign([...ups], { item: (i) => ups[i] ?? null, contains: (u) => ups.includes(u) }), configurable: true }); if (lone) give({ origin: 'null' });
+    }
+    nested = (n, kind, from, m) => {
+      if (n < 0) { if (kind === 'say') { above.way.from = from; above.way.got(m); } else if (kind === 'back') dispatch(G, new FocusEvent('focus')); return; }
+      const e = wrap(n); if (!e) return;
+      if (kind === 'load') { talls.set(e, +from || 0); dispatch(e, new Event('load')); }
+      else if (kind === 'say') { const f = kid(e); f.way.from = from; f.way.got(m); }
+      else if (kind === 'focus') { const o = document.activeElement; if (o !== e) { document.$_a = e; if (o && o !== document.body) dispatch(o, new FocusEvent('blur', { relatedTarget: e })); } dispatch(G, new FocusEvent('blur')); }
+    };
+  }
   { const old = more; more = (op, a, b, c, d) => {
+    if (op === 'nest') { try { nested?.(a, b, c, d); } catch (e) { report(e); } return; }
     if (op !== 'crew') return old(op, a, b, c, d); const l = a === 0 ? chief : crews.get(a); if (!l) return;
     try { if (b) l.got(b); else l.get(1, null), l.get(2); } catch (e) { report(e); }
   }; }

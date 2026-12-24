@@ -6,9 +6,10 @@
 //! ona aracılık eder: isteklerini denetler, sayfanın adresi adına yerine getirir, çizdiklerini pencereye verir.
 //! İletiler: 4 bayt uzunluk, 1 bayt tür, içerik (src/tel.rs).
 use crate::{
+    cerceve::{Nest, Perch, Up},
     css::Rgba,
     dom::Id,
-    net::{self, Flow, Kind, Live, Net, Req, Resp},
+    net::{self, Flow, Kind, Live, Net, Req, Resp, Within},
     page::{self, Act, Cmd, Ctx, Ev, Scene},
     paint::{It, List, Pics, Shots, R},
     tel::{In, Tel},
@@ -88,7 +89,7 @@ pub enum News {
 }
 
 /// Kutudaki sayfanın yeri. İstekler, çerezler ve kayıtlar hep bu adres adınadır; kutunun söylediği adrese bakılmaz
-struct Seat { url: Option<Url>, touch: Instant }
+struct Seat { url: Option<Url>, touch: Instant, /** başka sitenin içindeyse o site */ part: Option<Arc<str>> }
 
 /// Bir sekmenin kutusu; bırakılınca süreç kapanır
 pub struct Kutu {
@@ -133,7 +134,7 @@ impl Kutu {
         let (kid, mut w, mut r) = start().map_err(|e| give_up(&e.to_string())).ok()?;
         let mut table = ctx.fonts.table();
         for f in &mut table.0 { *f = kid.lend(f) }
-        let (kid, seat) = (Arc::new(Mutex::new(kid)), Arc::new(Mutex::new(Seat { url: None, touch: Instant::now() })));
+        let (kid, seat) = (Arc::new(Mutex::new(kid)), Arc::new(Mutex::new(Seat { url: None, touch: Instant::now(), part: None })));
         let (to, queue) = channel::<Vec<u8>>();
         let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); table.put(o); own().put(o) }));
         // Meşgul sayfa boruyu geç okur; pencere onu beklemesin
@@ -157,9 +158,10 @@ impl Kutu {
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
     }
     /// Sayfayı kutuya verir
-    pub fn take(&mut self, mut r: Resp, swap: bool, refresh: u32) {
+    pub fn take(&mut self, mut r: Resp, swap: bool, refresh: u32, perch: Option<Perch>, part: Option<Arc<str>>) {
         self.site = Some(site(&r.url));
-        hold(&self.seat).url = Some(r.url.clone());
+        { let mut s = hold(&self.seat); (s.url, s.part) = (Some(r.url.clone()), part); }
+        if perch.is_some() { self.send(&Cmd::Perch(perch)) }
         r.head.retain(|k, _| !k.starts_with("set-cookie"));
         self.send(&Cmd::Take(r, swap, refresh));
     }
@@ -211,14 +213,14 @@ impl Gate {
                 if !matches!(d.first(), Some(1 | 2 | 8)) || d[0] == 8 && d.len() > 126 { return None }
                 if let Some(w) = hold(&self.wires).get(&id) { let _ = w.send(d); }
             }
-            COOKIE => { let n = u32::get(&mut i)?; let t = self.ctx.net.cookie(&self.url()?); self.tell(n, vec![t]) }
-            BAKE => { let t = String::get(&mut i)?; self.ctx.net.set_cookie(&self.url()?, &t) }
+            COOKIE => { let n = u32::get(&mut i)?; let t = self.ctx.net.cookie(&self.url()?, &self.within()); self.tell(n, vec![t]) }
+            BAKE => { let t = String::get(&mut i)?; self.ctx.net.set_cookie(&self.url()?, &t, &self.within()) }
             SEED => {
                 let (n, session) = Tel::get(&mut i)?;
-                let l = self.ctx.seed(&self.tab, session, &self.url()?);
+                let l = self.ctx.seed(&(self.tab.clone(), self.within().part), session, &self.url()?);
                 self.tell(n, l.into_iter().flat_map(|(k, v)| [k, v]).collect());
             }
-            KEEP => { let (session, k, v): (bool, String, Option<String>) = Tel::get(&mut i)?; self.ctx.keep(&self.tab, session, &self.url()?, k, v) }
+            KEEP => { let (session, k, v): (bool, String, Option<String>) = Tel::get(&mut i)?; self.ctx.keep(&(self.tab.clone(), self.within().part), session, &self.url()?, k, v) }
             FILE => { let n = u32::get(&mut i)?; self.view.guests.file(n, i.rest().to_vec()) }
             FACE => {
                 let (n, (file, at), weight, fake, more) = Tel::get(&mut i)?;
@@ -231,6 +233,7 @@ impl Gate {
         Some(())
     }
     fn url(&self) -> Option<Url> { hold(&self.seat).url.clone() }
+    fn within(&self) -> Within { Within { frame: false, part: hold(&self.seat).part.clone() } }
     fn tell(&self, n: u32, l: Vec<String>) { let _ = self.to.send(frame(TOLD, |o| { n.put(o); l.put(o) })); }
 
     fn event(&mut self, e: Ev) -> Option<()> {
@@ -241,8 +244,20 @@ impl Gate {
         let e = match e {
             Ev::Commit { swap, .. } => { self.view = View::default(); Ev::Commit { url, own: false, swap } }
             Ev::Moved(u, new) => { if u.origin() != url.origin() { return None } hold(&self.seat).url = Some(u.clone()); Ev::Moved(u, new) }
-            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: None, ..r }, new) }
-            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: None, ..r }, swap, n))); } return Some(()) }
+            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, new) }
+            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, swap, n))); } return Some(()) }
+            Ev::Nest(n, x) => {
+                let x = match x {
+                    Nest::Open { req, html, lone, name, sandbox, size } => {
+                        if req.as_ref().is_some_and(|r| !web(&r.url)) || !(size.0.is_finite() && size.1.is_finite()) { return Some(()) }
+                        Nest::Open { req: req.map(|r| Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }), html, lone, name, sandbox, size: (size.0.clamp(1.0, 2e4), size.1.clamp(1.0, 2e4)) }
+                    }
+                    Nest::Size(w, h) if !(w.is_finite() && h.is_finite()) => return Some(()),
+                    x => x,
+                };
+                Ev::Nest(n, x)
+            }
+            Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, top)) }
             Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } self.view.shots.insert(k, Arc::new(p)); return Some(()) }
             Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
@@ -261,7 +276,7 @@ impl Gate {
         if r.kind == Kind::Page { return None }
         let script = r.kind == Kind::Fetch;
         let cross = r.url.origin() != url.origin();
-        r.from = Some(url);
+        (r.from, r.within) = (Some(url), self.within());
         if !script { (r.body, r.extra) = (None, None) }
         if live { let to = self.to.clone(); r.extra.get_or_insert_default().live = Some(Live(Arc::new(move |f| drop(to.send(frame(FLOW, |o| { id.put(o); f.put(o) })))))); }
         if matches!(r.url.scheme(), "ws" | "wss") {
@@ -527,6 +542,38 @@ mod tests {
         for x in ["8,harita,true,dosya,undefined,/w/a.js", "modül46", "bekledi16", "TypeError:_eyvah", "yok", "durdu", "DataCloneError", "SecurityError"] { assert!(t.contains(x), "{x}: {t}") }
     }
 
+    /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
+    /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
+    #[test]
+    fn frames() {
+        let (p, log) = serve(|q| {
+            let say = "<script>const say=t=>parent.postMessage(t,'*');document.cookie='ic=1';try{localStorage.k='v'}catch{}</script>";
+            let h = |x: &str| format!("Content-Type: text/html\r\n{x}");
+            match q {
+                "/ic" => (h("Set-Cookie: gizli=1; HttpOnly\r\n"), format!("{say}<body style=margin:0 onclick=\"say('tık '+event.clientX)\"><div style=height:900px></div><script>addEventListener('message',e=>say('yankı '+e.data+(e.source===parent)+(e.origin!==location.origin)));say('ic '+document.cookie+innerWidth+name)</script>")),
+                "/ayni" => (h(""), format!("{say}<body><script>say('ayni '+document.cookie.split('; ').sort())</script>")),
+                "/kum" => (h(""), format!("{say}<body><script>say('kum ['+document.cookie+']')</script>")),
+                "/yasak" => (h("X-Frame-Options: DENY\r\n"), format!("{say}<script>say('yasak')</script>")),
+                "/ata" => (h("Content-Security-Policy: frame-ancestors https://baska.test\r\n"), format!("{say}<script>say('ata')</script>")),
+                "/cerez" => (h(""), String::new()),
+                _ => (h(""), String::new()),
+            }
+        });
+        let (c, at, far) = (ctx(), format!("http://127.0.0.1:{p}/"), format!("http://localhost:{p}"));
+        let f = |x: &str| format!("<iframe width=200 height=60 {x}></iframe>");
+        let html = format!("<title>a</title><body style=margin:0><b style='position:absolute;left:40px;top:20px'>tıkla</b><iframe id=ic name=ad style='position:absolute;left:0;top:0;border:0' width=200 height=60 src={far}/ic></iframe><p id=o style=margin-top:80px></p>
+            <script>document.cookie='ana=1';let n=0;addEventListener('message',e=>{{o.textContent+=(e.origin===location.origin?'':e.origin==='{far}'?'uzak:':e.origin+':')+e.data+'; ';if(e.source===ic.contentWindow&&!n++){{ic.contentWindow.postMessage('gitmez','https://baska.test');ic.contentWindow.postMessage('gider','{far}')}}}})</script>{}{}{}{}{}{}{}",
+            f("src=/ayni"), f("sandbox src=/kum"), f("sandbox=allow-scripts src=/kum"), f("src=/yasak"), f("src=/ata"), f("srcdoc=\"<script>parent.postMessage('yazılı '+document.cookie,'*')</script>\""), f("src='data:text/html,<script>parent.postMessage(1+document.cookie,&quot;*&quot;)</script>'"));
+        let (t, l) = play_in(c.clone(), &at, &[], &html, &["tıkla"], "tık ", 20);
+        for x in ["uzak:ic ic=1200ad", "uzak:yankı gidertruetrue", "; ayni ana=1,ic=1", "null:kum [ic=1]", "yazılı ana=1", "null:1;", "uzak:tık 42"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
+        assert!(!t.contains("gitmez") && !t.contains("yasak") && !t.contains("ata;") && t.matches("kum").count() == 1, "{t}");
+        // İçteki sayfanın yazdıkları, aynı adres kendi sekmesinde açılınca görünmez
+        let read = "<body><script>document.body.append('['+document.cookie+localStorage.length+'] bitti')</script>";
+        let (t, _) = play_in(c, &format!("{far}/"), &[], read, &[], "bitti", 20);
+        assert!(t.contains("[0] bitti"), "{t}");
+        assert!(log.lock().unwrap().iter().any(|q| q.starts_with("GET /ic ") && !q.contains("Cookie:")), "{log:?}");
+    }
+
     #[test]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
@@ -625,10 +672,10 @@ mod tests {
         let far = |q: &str| Url::parse(&format!("http://127.0.0.1:{p}{q}")).unwrap();
         let gate = |seat: Option<Url>| {
             let ((to, told), (back, news), (out, seen)) = (channel(), channel(), channel());
-            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60) })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
+            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60), part: None })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
         };
         let ev = |e: Ev| frame(EV, |o| e.put(o))[4..].to_vec();
-        let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None }.put(o) })[4..].to_vec();
+        let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None, within: Within::default() }.put(o) })[4..].to_vec();
         // Sayfası olmayan kutu hiçbir şey isteyemez
         let (mut g, ..) = gate(None);
         assert!(g.heed(&ask(Kind::Image, far("/r.png"))).is_none() && g.heed(&ev(Ev::Title("x".into()))).is_none());
@@ -641,7 +688,7 @@ mod tests {
         assert!(matches!(seen.recv().unwrap(), Ev::Commit { url, own: false, .. } if url == page));
         // Dokunulmamış sayfa panoya yazamaz, dosya bırakamaz, sekme açamaz; hiçbir sayfa programın iç adreslerine gidemez
         for e in [Ev::Copy("x".into()), Ev::Keep { name: "a.exe".into(), data: vec![] }, Ev::Own(page.clone(), false)] { g.heed(&ev(e)).unwrap() }
-        let to = |u: &str| Req { url: Url::parse(u).unwrap(), kind: Kind::Page, body: None, from: None, extra: None };
+        let to = |u: &str| Req { url: Url::parse(u).unwrap(), kind: Kind::Page, body: None, from: None, extra: None, within: Within::default() };
         for e in [Ev::Open(to("https://a.test/"), true), Ev::Open(to("file:///etc/passwd"), false), Ev::Load(to("kizil:ayarlar"), false, 0)] { g.heed(&ev(e)).unwrap() }
         assert!(seen.try_recv().is_err() && news.try_recv().is_err());
         g.heed(&ev(Ev::Load(to("https://a.test/"), false, 0))).unwrap();

@@ -1162,7 +1162,7 @@ impl App {
             }
             "cerez-sil" | "kaydet" | "ayarlar" => {
                 if u.path() == "cerez-sil" {
-                    for c in [&self.ctx, &self.qctx] { c.net.jar.lock().unwrap().clear(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
+                    for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
                     if let Some(v) = self.tabs.iter().filter(|t| t.quiet).find_map(|t| t.web.as_ref()) { v.wipe() }
                     // Sistem motorunun profili ortaktır: açık bir görünüm yoksa ilk açılışta silinir
                     match self.tabs.iter().filter(|t| !t.quiet).find_map(|t| t.web.as_ref()) { Some(v) => v.wipe(), None => { self.s.v["wipe"] = json!(true); self.s.save() } }
@@ -1379,11 +1379,13 @@ impl App {
                     return self.redraw();
                 }
             }
+            // Bunları sekmenin işçisi kendisi kullanır (src/cerceve.rs)
+            Ev::Nest(..) | Ev::Up(_) => {}
             Ev::Film(k) => {
                 // Videonun yeni karesi: yalnızca videonun yeri çizilir
                 let Some(s) = self.tabs[i].scene.clone().filter(|_| self.seen(i)) else { return };
-                let Some(f) = s.pics.films.get(&k) else { return };
-                let now = paint::Pics { films: [(k, f.clone())].into(), ..Default::default() };
+                let mut now = paint::Pics::default();
+                if let Some(f) = s.pics.films.get(&k) { now.films.insert(k, f.clone()); } else if let Some(f) = s.pics.frames.get(&k) { now.frames.insert(k, f.clone()); self.tabs[i].fresh = true } else { return }
                 match paint::changed((&s.list, &paint::Pics::default()), (&s.list, &now)) { Some(l) => { let l = self.placed(i, l); self.hurt.extend(l); return self.redraw() } None => {} }
             }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),

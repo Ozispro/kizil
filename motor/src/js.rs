@@ -62,6 +62,8 @@ pub enum Job {
     Flow(u32, Flow),
     /// Arka plan işçisinin iletisi
     Crew(u32, Vec<u8>),
+    /// Sayfanın içindeki ya da (yoksa) dışındaki sayfadan: ne oldu, gönderenin kaynağı, ileti
+    Nest(Option<Id>, &'static str, String, Vec<u8>),
     /// Oynatıcının durumu değişti
     Film(Id),
     /// Ses kaynağının çalması bitti
@@ -350,6 +352,7 @@ impl Js {
                 self.gate([s("flow"), i.into(), s(k), v])?;
             }
             Job::Crew(i, b) => { self.gate([s("crew"), i.into(), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
+            Job::Nest(i, k, from, b) => { self.gate([s("nest"), n(i), s(k), s(&from), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
             Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
             Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
             Job::Key(k) => {
@@ -574,8 +577,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("push", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); ok!(page(|p| p.push(&u, r))?) }),
     ("back", |a| { let d = num(a, 0) as i32; page(|p| (p.out)(Ev::Hop(d)))?; ok!(true) }),
     ("pop", |a| { let u = text(a, 0)?; page(|p| if p.touched() { if let Ok(u) = Url::parse(&u) { p.gesture = Instant::now() - Duration::from_secs(60); p.follow(u.as_str(), true) } })?; ok!(true) }),
-    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr))?))),
-    ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t))?; ok!(true) }),
+    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
+    ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t, &p.within()))?; ok!(true) }),
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
@@ -618,6 +621,20 @@ pub const NATIVE: &[(&str, Native)] = &[
                 a.load(&decode_text(&r.body, if ct.contains("charset") { &ct } else { "charset=utf-8" }), u.as_str())?;
                 ok!(true)
             }
+            _ => Ok(V::Undef),
+        }
+    }),
+    // Sayfanın içindeki sayfalar
+    ("nest", |a| {
+        let op = text(a, 0)?;
+        match &*op {
+            "who" => page(|p| p.perch.as_ref().map_or(V::Null, |w| V::List([w.name.as_str(), if w.lone { "null" } else { "" }].into_iter().chain(w.above.iter().map(String::as_str)).map(s).collect()))),
+            // (düğüm, kime, ileti)
+            "say" => { let (n, to, b) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| p.say_in(n, to, b))?; ok!(true) }
+            // (kime, ileti, en dıştakine mi)
+            "up" => { let (to, b, top) = (text(a, 1)?, a.pack(2)?, yes(a, 3)); page(|p| (p.out)(Ev::Up(Up::Say { from: String::new(), to, body: b, top })))?; ok!(true) }
+            "html" => { let (n, h) = (id(a, 1), text(a, 2)?); page(|p| p.write_in(n, h))?; ok!(true) }
+            "go" => { let (u, top) = (text(a, 1)?, yes(a, 2)); page(|p| if let Some(u) = p.resolve(&u) { p.go_up(u, top) })?; ok!(true) }
             _ => Ok(V::Undef),
         }
     }),
@@ -678,8 +695,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("charset", |a| { let l = text(a, 0)?; Ok(opt(encoding_rs::Encoding::for_label(l.as_bytes()).map(|e| e.name().to_ascii_lowercase()))) }),
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
-    ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.tab, k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
-    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.tab, k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
+    ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.place(), k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
+    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.place(), k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
     // URL.createObjectURL ile adres verilen dosya ve adresin geri alınması
     ("hold", |a| { let (u, t, b) = (text(a, 0)?, text(a, 1)?, a.bytes(2).unwrap_or_default()); page(|p| p.blobs.put(u, t, b))?; ok!(true) }),
     ("revoke", |a| { let u = text(a, 0)?; page(|p| p.blobs.revoke(&u))?; ok!(true) }),

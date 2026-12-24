@@ -6,6 +6,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod ads;
 mod canvas;
+mod cerceve;
 mod css;
 mod dom;
 mod film;
@@ -82,7 +83,7 @@ fn shot(a: &[String]) {
     let p = page::start(ctx.clone(), false, move |e| drop(tx.send(e)));
     let t = Instant::now();
     p.send(page::Cmd::Size(w, h, 1.0)).unwrap();
-    p.send(page::Cmd::Go(net::Req { url: url::Url::parse(&a[0]).unwrap(), kind: net::Kind::Page, body: None, from: None, extra: None })).unwrap();
+    p.send(page::Cmd::Go(net::Req::new(url::Url::parse(&a[0]).unwrap(), net::Kind::Page, None))).unwrap();
     let (mut last, mut done) = (None, None);
     // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "^" Esc'e basar
     let mut todo: std::collections::VecDeque<String> = std::env::var("TIKLA").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(String::from).collect();
