@@ -1485,8 +1485,35 @@ impl Page {
         !d.nodes[n].kids.is_empty() && !d.shades.contains_key(&n) && d.nodes[n].kids.iter().all(|k| matches!(&d.nodes[*k].data, Data::Text(t) if !t.is_empty()))
     }
     /// Öğenin yazısı başka bir yazıyla değişti: stil kuralları bundan etkilenmez
-    fn retexted(&mut self, n: Id) {
-        if !self.stain(n, None) && !self.soft(n, false) { self.touch(false) }
+    fn retexted(&mut self, n: Id, old: &str) {
+        if !self.stain(n, None) && !self.recounted(n, old) && !self.soft(n, false) { self.touch(false) }
+    }
+    /// Yazıda yalnızca rakamlar değişti ve genişlik aynı kaldıysa (saat, sayaç) satırlar da
+    /// kutular da yerinde kalır: yazı kutu ağacında değiştirilir, yerleşim yapılmaz.
+    fn recounted(&mut self, n: Id, old: &str) -> bool {
+        let new = self.d().text(n);
+        if !same_shape(old, &new) { return false }
+        // Bundan sonra kutu ağacı saklanır; ilk seferinde tam yerleşim yapılır
+        self.moves = true;
+        if self.stale { return false }
+        let Some(tree) = &mut self.tree else { return false };
+        fn find<'a>(b: &'a mut layout::Bx, n: Id, old: &str, out: &mut Vec<&'a mut layout::Frag>) {
+            out.extend(b.frags.iter_mut().filter(|f| matches!(f, layout::Frag::Text { node, text, .. } if *node == n && text == old)));
+            b.kids.iter_mut().for_each(|k| find(k, n, old, out));
+        }
+        let mut found = vec![];
+        find(&mut tree.0, n, old, &mut found);
+        let [layout::Frag::Text { text, s, .. }] = &mut found[..] else { return false };
+        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        // Her sözcüğün genişliği aynı kalmalı: en dar genişlik sözcüklerden hesaplanır
+        let sh = &mut self.sh;
+        if !old.split(' ').zip(new.split(' ')).all(|(a, b)| a == b || (sh.width(f, s.size, s.spacing, a) - sh.width(f, s.size, s.spacing, b)).abs() < 0.01) { return false }
+        *text = new;
+        self.looks.clear();
+        (self.ready, self.slid) = (None, true);
+        let t = Instant::now() + Duration::from_millis(16);
+        self.due = Some(self.due.map_or(t, |d| d.min(t)));
+        true
     }
     /// Alt ağaçta kimliği (id) olan var mı
     fn named(&self, n: Id) -> bool {
@@ -2579,6 +2606,11 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
     e.decode(b).0.into_owned()
 }
 
+/// İki yazı yalnızca rakamlarda mı ayrılıyor
+fn same_shape(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a != b && a.bytes().zip(b.bytes()).all(|(x, y)| x == y || x.is_ascii_digit() && y.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2845,6 +2877,15 @@ mod tests {
     }
 
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
+    #[test]
+    fn counters() {
+        // Rakamları değişen yazı yerleşim yapılmadan güncellenir; ekrandaki yazı yine doğru olmalı
+        let html = "<p id=a>sayaç 1000</p><p>önce <b id=c>111</b> sonra</p><p id=o></p><script>let n=0;const go=()=>{n++;if(n==1)document.body.offsetWidth;a.textContent='sayaç '+(1000+n*7);c.textContent=''+111*n;if(n<8)setTimeout(go,40);else o.textContent='bitti'};setTimeout(go,60)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "bitti", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("sayaç 1056") && t.contains("önce 888 sonra"), "{t} {l:?}");
+    }
+
     #[test]
     fn site_habits() {
         let html = "<style>#f{display:flex;flex-wrap:wrap;width:300.75px}#f>div>div{width:100.25px;height:20px}</style><div id=a>Bir <b>iki</b><script>var x=1</script><p>Üç</p>dört<br>beş<ul><li>altı<li>yedi</ul><span hidden>gizli</span></div>\
