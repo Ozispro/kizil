@@ -27,7 +27,8 @@ jobs:
       - name: Sayfa denemeleri, bu kez kutunun içinde
         continue-on-error: true
         shell: bash
-        run: KUTULU=1 cargo test --release page::
+        run: |
+          KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
