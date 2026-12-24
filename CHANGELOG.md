@@ -26,6 +26,9 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 - Büyütülmüş ya da kaydırılmış sayfa parçaları (`transform: scale`, `matrix`) doğru yerde çizilir.
 - Yazı boyunu `rem` birimiyle veren sitelerde yazılar KızılFire'da gereğinden büyük çıkıyordu.
 - Sitelerin eski yöntemlerle kullandığı listeler, formlar ve tablolar KızılFire'da Chrome'daki gibi davranır.
+- Tarihi `2026-12-09 12:34` gibi yazan siteler KızılFire'da boş kalabiliyordu (crates.io gibi). Türkçe harfler betiklerin sıraladığı listelerde artık doğru yerinde.
+- Bazı sitelerde renkler eksik çıkıyor, yan yana durması gereken sütunlar alt alta kayıyordu.
+- Binlerce satırlık listeyi betikle dolaşan sayfalar çok daha hızlı.
 
 **Eksik**
 

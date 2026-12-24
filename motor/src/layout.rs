@@ -797,8 +797,9 @@ impl Layouter<'_> {
                     }
                 }
             }
-            hi = hi.max(line);
-            lo = lo.max(word);
+            // Yazı yukarı yuvarlanır ki küsurat yüzünden kırılmasın. Blokların genişliği olduğu gibi kalır: yan yana tam sığan sütunlar alta kaymaz
+            hi = hi.max(line).ceil();
+            lo = lo.max(word).ceil();
             b.inl = inl;
         } else {
             let mut fl = 0f32;
@@ -813,7 +814,7 @@ impl Layouter<'_> {
                 }
             }
         }
-        (lo.ceil(), hi.max(lo).ceil())
+        (lo, hi.max(lo))
     }
 
     /// Resim ve form öğelerinin kendi içerik boyutu
