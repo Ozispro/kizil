@@ -179,7 +179,10 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         let caps = SECURITY_CAPABILITIES { AppContainerSid: sid.0, Capabilities: null_mut(), CapabilityCount: 0, Reserved: 0 };
         // Ayar listesi değerlerin kendisini değil yerlerini tutar
         let jobs = [job.as_raw_handle()];
-        let mut t = Traits::new(5)?;
+        let mut t = Traits::new(6)?;
+        // Pencere, ekran ve pano çağrıları süreç doğarken kapanır: kapta sonradan kapatmaya izin verilmiyor
+        let shut = 1u64 << 28; // PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON
+        t.put(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &shut)?;
         t.put(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps)?;
         t.put(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass.as_slice())?;
         t.put(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
@@ -229,10 +232,10 @@ pub fn lock() -> Result<(), String> {
         let mut caps = [0usize; 512];
         ok(GetTokenInformation(t.as_raw_handle(), TokenCapabilities, caps.as_mut_ptr().cast(), size_of_val(&caps) as u32, &mut n)).map_err(say)?;
         if (*(caps.as_ptr() as *const TOKEN_GROUPS)).GroupCount != 0 { return Err("kabın yetkileri var".into()) }
-        // Bundan sonra pencere, ekran ve pano çağrılarının hiçbiri çekirdeğe ulaşmaz
+        // Pencere, ekran ve pano çağrılarının hiçbiri çekirdeğe ulaşmaz (`open`)
         let mut gui: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY = zeroed();
-        gui.Anonymous.Flags = 1; // DisallowWin32kSystemCalls
-        ok(SetProcessMitigationPolicy(ProcessSystemCallDisablePolicy, (&raw const gui).cast(), size_of_val(&gui))).map_err(|e| format!("win32k: {e}"))?;
+        ok(GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, (&raw mut gui).cast(), size_of_val(&gui))).map_err(|e| format!("win32k: {e}"))?;
+        if gui.Anonymous.Flags & 1 == 0 { return Err("pencere çağrıları açık".into()) } // DisallowWin32kSystemCalls
         // Kitaplıklar yalnızca sistem klasöründen yüklenir, tuş dinleyicileri sürece giremez
         let mut images: PROCESS_MITIGATION_IMAGE_LOAD_POLICY = zeroed();
         images.Anonymous.Flags = 0b111; // NoRemoteImages, NoLowMandatoryLabelImages, PreferSystem32Images
