@@ -25,7 +25,7 @@ for s in $LISTE; do
   wheel; sleep 3; both b; stop
   convert \( /tmp/a-7.png /tmp/a-8.png +append \) \( /tmp/b-7.png /tmp/b-8.png +append \) -append -resize 1920x -quality 50 "$O/${s//\//-}.jpg"
   # Hatalar, bozulan kod parçasıyla birlikte
-  awk '/^(betik|modül|alınamadı|okunamadı|motor değişiyor|uzun iş|ağır betik|sayfa kutusu|kutu:)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/own.txt | cut -c1-500 | sort | uniq -c | sort -rn | head -9
+  awk '/^(betik|modül|alınamadı|okunamadı|motor değişiyor|uzun iş|ağır betik|sayfa kutusu|kutu:)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/own.txt | cut -c1-500 | sort | uniq -c | sort -rn | head -14
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"
 for f in "$O"/*.jpg; do echo "RESIM $(basename "$f" .jpg) $(base64 -w0 "$f")"; done

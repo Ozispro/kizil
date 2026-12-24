@@ -3,18 +3,9 @@
 //! Linux: seccomp süzgeci. Süreç yalnızca belleğini, iş parçacıklarını, saati ve açık borularını kullanabilir.
 //! Listede olmayan her sistem çağrısı "bu çekirdekte yok" (ENOSYS) yanıtını alır.
 use seccompiler::{apply_filter_all_threads, BpfProgram, SeccompAction, SeccompCmpArgLen::{Dword, Qword}, SeccompCmpOp::{Eq, MaskedEq}, SeccompCondition, SeccompFilter, SeccompRule};
-use std::{collections::BTreeMap, fs::File, os::fd::FromRawFd};
+use std::{collections::BTreeMap, path::PathBuf};
 
-pub fn pipes() -> Option<(File, File)> {
-    unsafe {
-        let (r, w) = (libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3), libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3));
-        let none = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
-        if r < 0 || w < 0 || none < 0 || libc::dup2(none, 0) < 0 || libc::dup2(none, 1) < 0 { return None }
-        libc::close(none);
-        Some((File::from_raw_fd(r), File::from_raw_fd(w)))
-    }
-}
-pub fn quit(code: i32) -> ! { unsafe { libc::_exit(code) } }
+pub use crate::unix::{map, open, pipes, quit, Kid};
 
 pub fn tidy() {
     unsafe {
@@ -22,10 +13,8 @@ pub fn tidy() {
         libc::prctl(libc::PR_SET_NAME, c"kizil-kutu".as_ptr());
         // Pencerenin ekran, ses ve ağ bağlantıları buraya da geçmiş olabilir
         if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) != 0 { for i in 3..4096 { libc::close(i); } }
-        // Çöken sayfanın belleği diske yazılmaz
-        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        libc::setrlimit(libc::RLIMIT_CORE, &none);
     }
+    crate::unix::no_dumps();
     // Bellek biterse çekirdek önce sayfayı kapatsın, pencereyi değil
     let _ = std::fs::write("/proc/self/oom_score_adj", "300");
 }
@@ -79,19 +68,11 @@ pub fn lock() -> Result<(), String> {
     apply_filter_all_threads(&filter()?).map_err(|e| e.to_string())
 }
 
-pub fn leaks() -> Vec<&'static str> {
-    use std::{fs, net, os::unix::net::UnixDatagram, process::Command};
-    let mut l = vec![];
+pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
+    let mut l = crate::unix::leaks(own);
     let mut on = |name, out: bool| if out { l.push(name) };
-    on("dosya okuma", fs::read("/etc/passwd").is_ok() || fs::read("/proc/self/environ").is_ok());
-    on("klasör okuma", fs::read_dir("/").is_ok());
-    on("dosya yazma", fs::write(std::env::temp_dir().join("kizil-kutu"), b"x").is_ok());
-    on("dosya bilgisi", fs::metadata("/").is_ok() || fs::canonicalize("/etc/passwd").is_ok());
-    on("ağ", net::UdpSocket::bind((net::Ipv4Addr::LOCALHOST, 0)).is_ok() || net::TcpListener::bind((net::Ipv4Addr::LOCALHOST, 0)).is_ok());
-    on("yerel bağlantı", UnixDatagram::unbound().is_ok());
-    on("program açma", Command::new("/bin/true").spawn().is_ok());
     unsafe {
-        on("öteki süreçler", libc::kill(libc::getppid(), 0) == 0);
+        on("yerel yuva", libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) >= 0);
         on("bellek okuma", { let mut b = [0u8; 8]; let v = libc::iovec { iov_base: b.as_mut_ptr().cast(), iov_len: 8 }; libc::process_vm_readv(libc::getppid(), &v, 1, &v, 1, 0) >= 0 });
         on("izleme", libc::ptrace(libc::PTRACE_SEIZE, libc::getppid(), 0, 0) == 0);
         on("uçbirim", libc::ioctl(2, libc::TIOCGWINSZ, &mut std::mem::zeroed::<libc::winsize>()) == 0);

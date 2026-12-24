@@ -188,7 +188,7 @@ impl Fonts {
     pub fn from_table((files, faces): Table) -> Arc<Self> {
         use fontdb::{FaceInfo, Language, Source, Stretch::*, Style, Weight, ID};
         let none: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(vec![]);
-        let maps: Vec<_> = files.iter().map(|p| kutu::map(std::path::Path::new(p)).unwrap_or_else(|| none.clone())).collect();
+        let maps: Vec<_> = files.iter().map(|p| kutu::map(p).unwrap_or_else(|| none.clone())).collect();
         let mut db = fontdb::Database::new();
         for ((file, index), names, (style, weight, wide, monospaced)) in faces {
             db.push_face_info(FaceInfo {

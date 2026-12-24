@@ -7,7 +7,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-        Arc, Mutex, RwLock,
+        Arc, LazyLock, Mutex, RwLock,
     },
     time::{Duration, Instant},
 };
@@ -461,6 +461,8 @@ pub struct Net {
     hsts: Mutex<HashSet<String>>,
     /// https desteklemediği görülen siteler
     plain: Mutex<HashSet<String>>,
+    /// Kısa ad söylenen siteler: uzun adı robot sanıp geri çevirdiler
+    short: Mutex<HashSet<String>>,
     /// Gizli sekmelerin ağı aynı listeyi kullanır
     pub block: Arc<RwLock<Block>>,
     pub adblock: AtomicBool,
@@ -479,10 +481,14 @@ macro_rules! wide { () => { "Windows NT 10.0; Win64; x64" } }
 macro_rules! wide { () => { "Macintosh; Intel Mac OS X 10_15_7" } }
 #[cfg(not(any(windows, target_os = "macos")))]
 macro_rules! wide { () => { "X11; Linux x86_64" } }
-/// +Fire sitelerine giden ad: bu siteler yeteneği tarayıcının adından anlar, tanımadığına yarım sayfa verir
-const WIDE: &str = concat!("Mozilla/5.0 (", wide!(), ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
-pub fn agent(u: &Url) -> &'static str { if crate::web::fire(u) && u.host_str() != Some("phet.colorado.edu") { WIDE } else { UA } }
-pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
+macro_rules! own { () => { concat!("KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION")) } }
+/// Sitelere giden ad. Çok site tarayıcının yeteneğini adından anlar, tanımadığına yarım ya da boş sayfa verir (ups.com,
+/// microsoft.com, duolingo.com). Bu yüzden öteki tarayıcılardaki gibi, betik motorunun geldiği Chrome sürümü de yazar
+static WIDE: LazyLock<String> = LazyLock::new(|| format!("Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36 {}", wide!(), ates::chrome(), own!()));
+/// Yalnızca kendi adımız
+const BRIEF: &str = concat!("Mozilla/5.0 (compatible) ", own!());
+/// Kısa adla açılan sayfanın yanıtına konan başlık: kutudaki sayfa da kendini aynı adla tanıtsın
+const NAMED: &str = "kizil-kisa-ad";
 
 /// Bir siteye aynı anda en çok bu kadar bağlantı açılır, öteki tarayıcılardaki gibi: fazlasını bekleten ya da kesen siteler var (meb.gov.tr, mgm.gov.tr)
 const LANES: usize = 6;
@@ -499,9 +505,9 @@ const LULL: Duration = Duration::from_secs(30);
 /// Bir yanıtın tamamı en çok bu kadar sürer
 const WHOLE: Duration = Duration::from_secs(1800);
 
-/// Yanıtın açılmış hâli en çok bu kadar olur. `fire`: +Fire sayfası; YouTube'un tek betiği 4 MB'tan büyüktür
-fn limits(k: Kind, fire: bool) -> usize {
-    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script if fire => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch if fire => 32 << 20, Kind::Fetch => 12 << 20 }
+/// Yanıtın açılmış hâli en çok bu kadar olur. YouTube'un ve Scratch'in tek betiği 4 MB'tan büyüktür
+fn limits(k: Kind) -> usize {
+    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image | Kind::Script => 24 << 20, Kind::Fetch => 32 << 20 }
 }
 
 /// Güvenilen sertifika kurumları. Linux'ta sisteme eklenenler de sayılır: okul ve iş yeri ağları kendi
@@ -543,6 +549,7 @@ impl Net {
         self.idle.lock().unwrap().clear();
         self.hsts.lock().unwrap().clear();
         self.plain.lock().unwrap().clear();
+        self.short.lock().unwrap().clear();
     }
     pub(crate) fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
         Self::make(dns, roots, Arc::default(), cfg!(target_os = "linux"))
@@ -564,6 +571,7 @@ impl Net {
             jar: Mutex::default(),
             hsts: Mutex::default(),
             plain: Mutex::default(),
+            short: Mutex::default(),
             block,
             adblock: AtomicBool::new(true),
             https_only: AtomicBool::new(false),
@@ -743,10 +751,17 @@ impl Net {
         let method = match ex { Some(e) if !(e.method == "POST" && body.is_none() && r.body.is_some()) => e.method.as_str(), None if body.is_some() => "POST", _ => "GET" };
         let fetch = r.kind == Kind::Fetch;
         let own_accept = ex.and_then(|e| e.heads.iter().find(|h| h.0.eq_ignore_ascii_case("accept"))).map(|h| h.1.clone());
-        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery], agent(r.from.as_ref().filter(|_| sub).unwrap_or(u)),
-            match r.kind { Kind::Page => "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5", Kind::Style => "text/css,*/*;q=0.1", Kind::Image => "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", Kind::Script => "*/*", Kind::Fetch => own_accept.as_deref().unwrap_or("*/*") });
+        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery], self.agent(r.from.as_ref().filter(|_| sub).unwrap_or(u)),
+            match r.kind { Kind::Page => "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8", Kind::Style => "text/css,*/*;q=0.1", Kind::Image => "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", Kind::Script => "*/*", Kind::Fetch => own_accept.as_deref().unwrap_or("*/*") });
         if r.kind == Kind::Page {
             h += "Upgrade-Insecure-Requests: 1\r\n";
+        }
+        // İsteğin nereden ve ne için geldiği: siteler sahte istekleri bununla ayırır, göndermeyeni eski tarayıcı ya da robot sayan var
+        if tls {
+            let (dest, mode) = match r.kind { Kind::Page => ("document", "navigate"), Kind::Style => ("style", "no-cors"), Kind::Image => ("image", "no-cors"), Kind::Script => ("script", "no-cors"), Kind::Fetch => ("empty", "cors") };
+            let whence = match &r.from { None => "none", Some(_) if same => "same-origin", Some(_) if cross => "cross-site", Some(_) => "same-site" };
+            h += &format!("Sec-Fetch-Dest: {dest}\r\nSec-Fetch-Mode: {mode}\r\nSec-Fetch-Site: {whence}\r\n");
+            if !sub { h += "Sec-Fetch-User: ?1\r\n" }
         }
         // Başka siteye yalnızca kök adres gider; https'ten http'ye hiçbir şey gitmez
         if let Some(f) = r.from.as_ref().filter(|f| f.scheme().starts_with("http") && (tls || f.scheme() == "http")) {
@@ -790,7 +805,7 @@ impl Net {
             true
         };
         let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
-        let (most, first) = (limits(r.kind, r.from.as_ref().is_some_and(crate::web::fire)), patience(r.kind));
+        let (most, first) = (limits(r.kind), patience(r.kind));
         let public = (sub || body.is_some()) && r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
         let key = place(u);
         let again = body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS");
@@ -837,7 +852,17 @@ impl Net {
     pub fn set_cookie(&self, u: &Url, line: &str) {
         match &self.far { Some(l) => l.set_cookie(line), None => if let Ok(mut j) = self.jar.lock() { j.from_script(u, line) } }
     }
+    /// Bu sayfadan gidenlerde söylenen ad. PhET'in simülasyonları da yeteneği adından anlar, orada kendi adımız yeter
+    pub fn agent(&self, page: &Url) -> &'static str {
+        let h = page.host_str().unwrap_or("");
+        if h == "phet.colorado.edu" || self.short.lock().unwrap().contains(&site(h)) { BRIEF } else { &WIDE }
+    }
+    /// Açılan sayfa kısa adla mı gelmişti?
+    pub fn learn(&self, r: &Resp) {
+        if r.head.contains_key(NAMED) { self.short.lock().unwrap().insert(site(r.url.host_str().unwrap_or(""))); }
+    }
     pub async fn get(&self, r: Req) -> Result<Resp, String> {
+        if r.url.scheme() == "data" && r.kind != Kind::Page { return data(&r.url) }
         if let Some(l) = &self.far { return l.get(r).await }
         let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
         let r = self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
@@ -848,6 +873,7 @@ impl Net {
         let mut u = r.url.clone();
         let mut body = r.body.clone();
         let top = r.from.clone();
+        let mut refused = None;
         for _ in 0..12 {
             if !matches!(u.scheme(), "http" | "https") {
                 return Err(err("Bu adres türü açılamaz."));
@@ -885,7 +911,7 @@ impl Net {
                 if r.kind == Kind::Fetch { tokio::time::sleep(HOLD).await; drop(held) }
                 std::future::pending().await
             }).await;
-            let resp = match got {
+            let mut resp = match got {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
                     self.plain.lock().unwrap().insert(host);
@@ -902,6 +928,18 @@ impl Net {
                 }
             }
             if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
+                if r.kind != Kind::Page { return Ok(resp) }
+                // Uzun adı, bağlantının biçimi Chrome'unkine benzemediği için robot sayan siteler var; onlara yalnızca kendi adımızla bir kez daha sorulur
+                let name = site(u.host_str().unwrap_or(""));
+                if r.body.is_none() && (matches!(resp.status, 403 | 406 | 429 | 503) || resp.head.contains_key("cf-mitigated")) {
+                    if let Some(first) = refused { self.short.lock().unwrap().remove(&name); return Ok(first) }
+                    if self.short.lock().unwrap().insert(name.clone()) {
+                        if crate::noisy() { eprintln!("kısa adla yeniden: {name} ({})", resp.status) }
+                        refused = Some(resp);
+                        continue;
+                    }
+                }
+                if self.short.lock().unwrap().contains(&name) { resp.head.insert(NAMED.into(), "1".into()); }
                 return Ok(resp);
             }
             let Some(next) = resp.head.get("location").and_then(|l| u.join(l).ok()) else { return Ok(resp) };
@@ -922,7 +960,7 @@ impl Net {
 
     /// Betik isteği: başlıklar denetlenir, gerekiyorsa önce karşı siteden izin istenir
     pub async fn fetch(&self, mut r: Req) -> Result<Resp, String> {
-        if let Some(l) = &self.far { return l.get(r).await }
+        if self.far.is_some() || r.url.scheme() == "data" { return self.get(r).await }
         let Some(e) = r.extra.as_mut() else { return Err("istek hatalı".into()) };
         let token = |s: &str| !s.is_empty() && s.len() < 100 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
         if !token(&e.method) || matches!(e.method.as_str(), "CONNECT" | "TRACE" | "TRACK") { return Err("yöntem geçersiz".into()) }
@@ -1030,7 +1068,7 @@ impl Net {
                 let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s, 10).await.map_err(tls_error)?) } else { Box::new(s) };
                 let c = self.jar.lock().unwrap().get(&u2, false, false);
                 let hp = if u2.port().is_some() { format!("{host}:{port}") } else { host.clone() };
-                let mut m = format!("GET {} HTTP/1.1\r\nHost: {hp}\r\nUser-Agent: {UA}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n", &u2[url::Position::BeforePath..url::Position::AfterQuery]);
+                let mut m = format!("GET {} HTTP/1.1\r\nHost: {hp}\r\nUser-Agent: {}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n", &u2[url::Position::BeforePath..url::Position::AfterQuery], self.agent(r.from.as_ref().unwrap_or(&r.url)));
                 if !c.is_empty() {
                     m += &format!("Cookie: {c}\r\n");
                 }
@@ -1098,13 +1136,22 @@ fn tls_error(e: io::Error) -> io::Error {
 /// `trusted` okur), sistemin tanıdığı şifreler de daha çoktur. Sistem motoru sertifikayı yine kendisi denetler
 pub fn foreign(m: &str) -> bool { cfg!(windows) && m.starts_with("Sertifikayı tanınan bir kurum vermemiş") || !cfg!(target_os = "macos") && m.starts_with("Güvenli bağlantı kurulamadı") }
 
+/// `data:` adresinin içeriği; ağa çıkılmaz
+fn data(u: &Url) -> Result<Resp, String> {
+    let body = crate::page::data_url(&u[..url::Position::AfterQuery]).ok_or("Adres okunamadı.")?;
+    let t = u.path().split_once(',').map_or("", |x| x.0).trim_end_matches(";base64").trim();
+    let t = if t.is_empty() || t.starts_with(';') { format!("text/plain{t}") } else { t.into() };
+    Ok(Resp { url: u.clone(), status: 200, head: [("content-type".to_string(), t)].into(), body, file: None })
+}
+
 /// Sayfa olarak gösterilemeyen yanıt indirme sayılır
 fn as_file(h: &HashMap<String, String>) -> bool {
     if h.get("content-disposition").is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment")) {
         return true;
     }
     let t = h.get("content-type").map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
-    !(t.is_empty() || t.starts_with("text/") || t.starts_with("image/") || t.contains("html") || t.contains("xml") || t.contains("json") || t.contains("javascript"))
+    // Türü yazmayan ya da anlaşılmaz yazan yanıt sayfa sayılır
+    !(!t.contains('/') || t.contains("unknown") || t.starts_with('*') || t.starts_with("text/") || t.starts_with("image/") || t.contains("html") || t.contains("xml") || t.contains("json") || t.contains("javascript"))
 }
 
 /// Güvenli dosya adı: klasör ayırıcı, denetim karakteri, Windows'un ayırdığı adlar ve sondaki nokta temizlenir
@@ -1337,6 +1384,33 @@ mod tests {
         assert!(!j.get(&s, false, false).contains("a="));
     }
 
+    /// Uzun adı geri çeviren siteye bir kez de yalnızca kendi adımızla sorulur; ad o sitede öyle kalır
+    #[test]
+    fn short_name() {
+        let p = serve(|q| if q.contains("Chrome/") { b"HTTP/1.1 403 Olmaz\r\nContent-Length: 2\r\n\r\nno".to_vec() } else { b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec() });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let n = Net::new("system");
+        let u = Url::parse(&format!("http://127.0.0.1:{p}/")).unwrap();
+        assert!(n.agent(&u).contains("Chrome/1") && n.agent(&u).contains("KizilFire/"));
+        let r = rt.block_on(n.get(Req::new(u.clone(), Kind::Page, None))).unwrap();
+        assert_eq!((r.status, &r.body[..]), (200, &b"ok"[..]));
+        assert!(!n.agent(&u).contains("Chrome/") && n.agent(&u).contains("KizilFire/"));
+        // Kutudaki sayfa da aynı adı kullanır
+        let k = Net::new("system");
+        k.learn(&r);
+        assert_eq!(k.agent(&u), n.agent(&u));
+        // Her adı geri çeviren sitenin ilk yanıtı gösterilir
+        let p = serve(|_| b"HTTP/1.1 403 Olmaz\r\nContent-Length: 2\r\n\r\nno".to_vec());
+        let u = Url::parse(&format!("http://127.0.0.1:{p}/")).unwrap();
+        let n = Net::new("system");
+        assert_eq!(rt.block_on(n.get(Req::new(u.clone(), Kind::Page, None))).unwrap().status, 403);
+        assert!(n.agent(&u).contains("Chrome/"));
+        // data: adresi ağa çıkmaz
+        let r = rt.block_on(n.get(Req::new(Url::parse("data:text/css;base64,YXt9").unwrap(), Kind::Style, None))).unwrap();
+        assert_eq!((r.mime().as_str(), &r.body[..]), ("text/css", &b"a{}"[..]));
+        let odd = |t: &str| as_file(&[("content-type".to_string(), t.to_string())].into());
+        assert!(!odd("unknown/unknown") && !odd("html") && odd("application/zip") && odd("application/octet-stream"));
+    }
     #[test]
     fn quiet_is_apart() {
         let n = Net::new("system");
@@ -1381,7 +1455,7 @@ mod tests {
         let big = { let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::best()); e.write_all(&vec![0; 9 << 20]).unwrap(); e.finish().unwrap() };
         assert!(unpack(big, "gzip", 1 << 20).is_err());
         // YouTube'un tek betik dosyası 4 MB'tan büyüktür
-        assert!(limits(Kind::Script, true) > 10 << 20 && limits(Kind::Script, false) < 5 << 20 && limits(Kind::Page, true) == limits(Kind::Page, false));
+        assert!(limits(Kind::Script) > 10 << 20 && limits(Kind::Style) < 10 << 20);
         for (a, p) in [("http://192.168.1.1/", true), ("http://localhost:3/", true), ("http://[::1]/", true), ("http://0.0.0.0/", true), ("http://2130706433/", true), ("https://ornek.com/", false)] {
             assert_eq!(is_local(&u(a)), p, "{a}");
         }

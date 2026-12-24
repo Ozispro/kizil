@@ -1016,10 +1016,14 @@ impl Layouter<'_> {
             if s.clear != 0 {
                 top = top.max(fl.clear(oy + top, s.clear) - oy);
             }
-            let (mut x, mut avail) = (0f32, iw);
+            let (mut x, mut avail, mut wide) = (0f32, iw, None);
             if c.root() && !fl.0.is_empty() {
                 // Kendi alanını kuran kutu float'ın yanına sığar, sığmazsa altına iner
-                let need = self.intrinsic(c).0.min(iw);
+                let e = self.edges(&s, iw);
+                let known = !matches!(c.k, Kind::Image(_) | Kind::Control) && !matches!(s.w, Len::Fit | Len::MaxC | Len::MinC);
+                wide = self.px(&s, &s.w, Some(iw)).filter(|_| known).map(|w| if s.border_box { w.max(e[1] + e[3]) } else { w + e[1] + e[3] });
+                let sides = self.or0(&s, &s.m[3], iw) + self.or0(&s, &s.m[1], iw);
+                let need = match wide { Some(w) if c.k != Kind::Table => w + sides, w => self.intrinsic(c).0.min(iw).max(w.map_or(0.0, |w| w + sides)) };
                 loop {
                     let (l, r) = fl.band(oy + top, 1.0, ox, ox + iw);
                     if r - l >= need - 0.5 {
@@ -1033,11 +1037,12 @@ impl Layouter<'_> {
                 }
             }
             let ml = self.or0(&s, &s.m[3], iw);
-            self.block(c, avail, ih, None, None, fl, ox + x + ml, oy + top);
+            // Yazılı genişliğin yüzdesi float'ın yanında kalan yere değil, içinde bulunduğu kutuya göredir
+            self.block(c, if wide.is_some() { iw } else { avail }, ih, None, None, fl, ox + x + ml, oy + top);
             let (al, ar) = (matches!(s.m[3], Len::Auto), matches!(s.m[1], Len::Auto));
             let mr = self.or0(&s, &s.m[1], iw);
             let free = avail - c.w - ml - mr;
-            c.x = e[3] + x + ml + if al && ar { (free / 2.0).max(0.0) } else if al { free.max(0.0) } else if b.s.align == Align::Center && c.k == Kind::Table && self.dom.tag(b.node.unwrap_or(0)) == "center" { (free / 2.0).max(0.0) } else { 0.0 };
+            c.x = e[3] + x + ml + if al && ar { (free / 2.0).max(0.0) } else if al { free.max(0.0) } else if b.s.mid > 0 && !ar { if b.s.mid == 1 { free / 2.0 } else { free }.max(0.0) } else { 0.0 };
             c.y = e[0] + top;
             if b.base.is_none() {
                 b.base = c.base.map(|x| (x.0 + c.y, x.1 + c.y));
