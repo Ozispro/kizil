@@ -122,6 +122,14 @@ jobs:
           bash linux/paketle.sh
           desktop-file-validate linux/kizil.desktop
           dpkg-deb -I cikti/*.deb
+      - name: Pardus TYPHOON paketi
+        # Aynı kaynak, aynı motor, başka görünüm. Derlenemezse öteki dosyaların yayınını durdurmaz
+        continue-on-error: true
+        working-directory: motor
+        run: |
+          cargo test --release --features typhoon
+          cargo build --release --features typhoon
+          bash linux/paketle.sh typhoon
       - uses: actions/upload-artifact@v4
         with:
           name: yayin-linux

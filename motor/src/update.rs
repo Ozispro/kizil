@@ -18,6 +18,8 @@ use url::Url;
 
 const API: &str = "https://api.github.com/repos/Ozispro/kizil/releases/latest";
 const FILES: &str = "https://github.com/Ozispro/kizil/releases/download";
+/// Yayındaki dosyalardan bu sürüme ait olanın adının sonu. TYPHOON yalnızca TYPHOON'a güncellenir
+const END: &str = if crate::surum::TYPHOON { "Pardus-TYPHOON.deb" } else if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Pardus.deb" };
 /// Program dosyası bundan büyük olamaz
 const MAX: u64 = 300 << 20;
 
@@ -68,7 +70,9 @@ fn version(s: &str) -> Option<Ver> {
 fn show(v: Ver) -> String {
     format!("{}.{}.{}", v[0], v[1], v[2])
 }
+/// Yeni sürümün sayfası; TYPHOON'da doğrudan kendi paketi, yanlışlıkla öteki kurulmasın
 pub fn page(ver: &str) -> String {
+    if crate::surum::TYPHOON { return format!("{FILES}/v{ver}/Kizil-V.{ver}-{END}") }
     format!("https://github.com/Ozispro/kizil/releases/tag/v{ver}")
 }
 
@@ -76,8 +80,7 @@ pub fn page(ver: &str) -> String {
 fn newer(v: &Value, have: Ver) -> Result<Option<Release>, String> {
     let ver = v["tag_name"].as_str().and_then(|t| version(t.strip_prefix('v')?)).ok_or("GitHub yanıtı anlaşılamadı")?;
     if ver <= have || v["draft"] == true || v["prerelease"] == true { return Ok(None) }
-    let end = if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Pardus.deb" };
-    let name = format!("Kizil-V.{}-{end}", show(ver));
+    let name = format!("Kizil-V.{}-{END}", show(ver));
     let a = v["assets"].as_array().into_iter().flatten().find(|a| a["name"] == name.as_str() && a["state"] == "uploaded").ok_or("yeni sürümün dosyası henüz hazır değil")?;
     let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("yeni sürümün doğrulama kodu yok")?;
     let size = a["size"].as_u64().filter(|n| (1..=MAX).contains(n)).ok_or("yeni sürümün boyutu geçersiz")?;
@@ -232,8 +235,6 @@ mod tests {
     use serde_json::json;
     use std::{io::{Read, Write}, process::Command};
     use tokio_rustls::rustls;
-
-    const END: &str = if cfg!(windows) { "Windows.exe" } else if cfg!(target_os = "macos") { "Mac.zip" } else { "Pardus.deb" };
 
     fn hex(b: &[u8]) -> String {
         ring::digest::digest(&ring::digest::SHA256, b).as_ref().iter().map(|b| format!("{b:02x}")).collect()

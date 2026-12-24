@@ -4,7 +4,7 @@
 # Paketi gerçek Pardus deposuyla kurar, Xorg'da açar, dokunur, YouTube ve PhET'i dener.
 # Pardus kabının içinde, yetkili çalışır: dene.sh PAKET.deb ÇIKTI_KLASÖRÜ
 set -uo pipefail
-DEB=$1 O=$2 S=$(cd "$(dirname "$0")" && pwd)
+DEB=$1 O=$2 AD=$(dpkg-deb -f "$1" Package) S=$(cd "$(dirname "$0")" && pwd)
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 mkdir -p "$O" /tmp/s; . /etc/os-release
 say() { echo "### $*" | tee -a "$O/sonuc.txt"; }
@@ -21,9 +21,9 @@ fi
 # Önce yalnız paket: bağımlılıkları kendisi getirmeli
 if apt-get install -y -q "$DEB" >>"$O/apt.txt" 2>&1; then say "kurulum: tamam"; else say "kurulum: HATA"; tail -30 "$O/apt.txt"; exit 1; fi
 dpkg -l | awk '/webkit2gtk|gstreamer|bubblewrap|libc6:|gtk-3-0/{print $2,$3}' | tee "$O/paketler.txt"
-ldd /usr/bin/kizil | grep "not found" && say "eksik kütüphane var"
+ldd /usr/bin/$AD | grep "not found" && say "eksik kütüphane var"
 apt-get install -y -q --no-install-recommends xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-evdev x11-xserver-utils openbox xdotool x11-utils imagemagick pulseaudio pulseaudio-utils ffmpeg dbus gcc libc6-dev curl openssl procps sudo desktop-file-utils xinput python3 iproute2 >>"$O/apt.txt" 2>&1 || { say "deneme araçları kurulamadı"; tail -20 "$O/apt.txt"; exit 1; }
-desktop-file-validate /usr/share/applications/kizil.desktop && say "masaüstü dosyası: tamam"
+desktop-file-validate /usr/share/applications/$AD.desktop && say "masaüstü dosyası: tamam"
 
 # Sanal dokunmatik ekran, sanal ekran, sanal hoparlör
 gcc -O1 -o /tmp/dokun "$S/dokun.c" && mkfifo /tmp/d
@@ -90,8 +90,8 @@ colors() { convert "$O/$1.png" -crop 1920x900+0+150 +repage -format %k info:; }
 diffpx() { compare -metric AE -fuzz 5% "$O/$1.png" "$O/$2.png" null: 2>&1 | cut -d' ' -f1; }
 t() { echo "$*" >&9; }
 place() { xdotool windowsize "$ID" 1920 1080 windowmove "$ID" 0 0; sleep 2; }
-run() { as /usr/bin/kizil "$@" >>"$O/kizil.txt" 2>&1 & sleep 3; ID=$(xdotool search --onlyvisible --class kizil | head -1); [ -n "$ID" ] && place; sleep "${W:-6}"; }
-stop() { pkill -x kizil; sleep 2; pkill -9 -x kizil; sleep 1; }
+run() { as /usr/bin/$AD "$@" >>"$O/kizil.txt" 2>&1 & sleep 3; ID=$(xdotool search --onlyvisible --class $AD | head -1); [ -n "$ID" ] && place; sleep "${W:-6}"; }
+stop() { pkill -x $AD; sleep 2; pkill -9 -x $AD; sleep 1; }
 mem() { ps -eo rss,comm | awk '/kizil|WebKit/{s+=$1}END{printf "%d MB",s/1024}'; }
 name() { xdotool getwindowname "$ID"; }
 loud() { timeout 8 sudo -u okul env XDG_RUNTIME_DIR=/run/user/$U parec -d k.monitor --file-format=wav >/tmp/ses.wav 2>/dev/null; ffmpeg -hide_banner -i /tmp/ses.wav -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: //p'; }
@@ -99,9 +99,9 @@ loud() { timeout 8 sudo -u okul env XDG_RUNTIME_DIR=/run/user/$U parec -d k.moni
 # Ekran görüntüleri günlükten de okunabilsin
 images() { for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 960x -quality 50 jpg:- | base64 -w0)"; done; }
 
-T0=$(date +%s%N); as /usr/bin/kizil >>"$O/kizil.txt" 2>&1 &
+T0=$(date +%s%N); as /usr/bin/$AD >>"$O/kizil.txt" 2>&1 &
 ID=
-for _ in $(seq 100); do ID=$(xdotool search --onlyvisible --class kizil 2>/dev/null | head -1); [ -n "$ID" ] && break; sleep 0.1; done
+for _ in $(seq 100); do ID=$(xdotool search --onlyvisible --class $AD 2>/dev/null | head -1); [ -n "$ID" ] && break; sleep 0.1; done
 [ -n "$ID" ] && say "pencere: açıldı ($(( ($(date +%s%N)-T0)/1000000 )) ms)" || { say "pencere: AÇILMADI"; cat "$O/kizil.txt"; exit 1; }
 sleep 6; place; shot 01-ilk; say "ilk ekran: $(colors 01-ilk) renk, bellek $(mem)"
 stop

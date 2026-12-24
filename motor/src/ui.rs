@@ -12,6 +12,7 @@ use crate::{
     paint::{self, Canvas, It, R},
     store::{self, Store},
     text::{Fonts, Shaper},
+    surum,
     vault::{self, Vault},
     update::{self, News},
     web::{self, Setup, Shared, View, WebEv},
@@ -1744,6 +1745,7 @@ impl App {
             News::Offer(v) => (format!("Kızıl {v} çıktı"), "Güncellemeyi şimdi yüklemek ister misin?".to_string(), Some("Yükle")),
             News::Load(v, p) => (format!("Kızıl {v} yükleniyor"), format!("%{p}. Bu sırada gezinmeye devam edebilirsin."), None),
             News::Ready(v) => (format!("Kızıl {v} hazır"), "Yeniden başlatılsın mı? Sekmelerin geri açılır.".into(), Some("Yeniden başlat")),
+            News::Manual(v) if surum::TYPHOON => (format!("{} {v} çıktı", surum::NAME), "Yeni paketi indirmek ister misin?".into(), Some("İndir")),
             News::Manual(v) => (format!("Kızıl {v} çıktı"), "İndirme sayfasını açmak ister misin?".into(), Some("Sayfayı aç")),
             _ => return,
         };
@@ -2000,7 +2002,7 @@ impl App {
         if web && !own { self.icon(if tls && !risk { "kilit" } else { "uyari" }, bar.x + 18.0, bar.y + 17.0, 17.0, if tls { Rgba(60, 200, 130, 255) } else { Rgba(255, 170, 60, 255) }, false) } else { self.stamp_logo(bar.x + 9.0, bar.y + 8.0, 18.0) }
         let inner = R::new(x, bar.y, bar.w - 32.0 - 44.0, bar.h);
         if let Some(e) = edit {
-            self.field(&e, inner, "Ara ya da adres yaz");
+            self.field(&e, inner, surum::HINT);
         } else if web && !own || web {
             if !tls || risk { x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), if risk { "Parola yazma, bağlantı şifresiz" } else { "Şifresiz" }, 13.0, 600, Rgba(255, 170, 60, 255), false) }
             // Alan adı parlak, adresin kalanı soluk: sahte adresler kolay görülür
@@ -2010,7 +2012,7 @@ impl App {
             let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
             self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
         } else {
-            self.label(inner, "Ara ya da adres yaz", 14.0, 400, DIM, false);
+            self.label(inner, surum::HINT, 14.0, 400, DIM, false);
         }
         if web {
             let m = self.s.marked(&url);
@@ -3123,7 +3125,7 @@ impl ApplicationHandler<Msg> for App {
         let icon = paint::decode(own::LOGO.as_bytes(), 64, 64, &self.ctx.fonts.db).and_then(|p| Icon::from_rgba(p.into_flattened(), 64, 64).ok());
         let a = Window::default_attributes().with_title(VERSION).with_inner_size(winit::dpi::LogicalSize::new(1240.0, 800.0)).with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0)).with_theme(Some(Theme::Dark)).with_window_icon(icon);
         #[cfg(target_os = "linux")]
-        let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, "kizil", "kizil");
+        let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, surum::CLASS, surum::CLASS);
         let w = match ev.create_window(a) { Ok(w) => w, Err(e) => { store::log(&format!("pencere açılamadı: {e}")); return ev.exit() } };
         let w = Rc::new(w);
         w.set_ime_allowed(true);
@@ -3144,7 +3146,7 @@ impl ApplicationHandler<Msg> for App {
         // Bu sürümün ilk açılışı
         if self.s.str("seen", "") != VERSION {
             let v = env!("CARGO_PKG_VERSION");
-            self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else { format!("Hoş geldin. Sürüm {v}") }));
+            self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else if surum::TYPHOON { surum::HINT.into() } else { format!("Hoş geldin. Sürüm {v}") }));
             self.s.v["seen"] = json!(VERSION);
             self.s.save();
         }

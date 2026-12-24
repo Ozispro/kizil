@@ -117,7 +117,7 @@ impl Intro {
             x += wide[i] + gap;
         }
         let f = sh.pick(&"system-ui".into(), 400, false);
-        let engine = format!("{} v{}", crate::web::OWN, crate::ENGINE);
+        let engine = crate::surum::engine();
         for (i, (s, px, c)) in [(self.line.as_str(), 15.0 * k, Rgba(160, 160, 178, 255)), (&engine, 13.0 * k, Rgba(255, 107, 132, 255))].into_iter().enumerate() {
             let (l, at) = (sh.width(f, px, 0.0, s), 1.4 + 0.12 * i as f32);
             cv.text(sh, cx - l / 2.0, base + (34.0 + 24.0 * i as f32) * k, s, f, px, 0.0, fade(c, part(t, at, at + 0.3) * hide));

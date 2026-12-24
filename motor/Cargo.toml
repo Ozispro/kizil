@@ -10,6 +10,8 @@ description = "Kızıl: kendi motoru olan, gerektiğinde sistemin motoruna geçe
 [features]
 # Geliştirme: --cek ADRES dosya.png EN BOY
 cek = []
+# Pardus TYPHOON: aynı motor, başka ad ve görünüm (src/surum.rs). Ayrı paket olarak kurulur
+typhoon = []
 
 [dependencies]
 ab_glyph = "0.2"

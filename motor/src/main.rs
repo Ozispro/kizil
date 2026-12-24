@@ -22,6 +22,7 @@ mod paint;
 mod store;
 mod style;
 mod sound;
+mod surum;
 mod svg;
 mod text;
 mod ui;
@@ -33,7 +34,7 @@ mod web;
 #[global_allocator]
 pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 });
 
-pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
+pub use surum::VERSION;
 /// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
 pub const ENGINE: &str = "2.3.3 +Fire";
 /// Sayfa hataları uçbirime yazılsın mı? `KIZIL_GUNLUK=1 kizil` ile açılır: bozuk açılan bir site bildirilirken işe yarar.

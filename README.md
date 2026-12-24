@@ -18,6 +18,7 @@ V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski
 
 - **Windows:** `Kizil-V.0.4.4-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
 - **Pardus, Debian, Ubuntu:** `Kizil-V.0.4.4-Pardus.deb` dosyasına çift tıklayıp kur ya da `sudo apt install ./Kizil-V.0.4.4-Pardus.deb` yaz. Pardus 23+, Debian 12+ ve Ubuntu 24.04+, 64 bit. Akıllı tahtadaki Pardus ETAP 23'te kurulum için `etapadmin` hesabı gerekir. Diğer Linux'lar için `-Linux.tar.gz` (webkit2gtk-4.1 gerekir).
+- **Pardus TYPHOON:** `-Pardus-TYPHOON.deb`, Tayfun ve Kenan hocalar için özel sürüm. Motoru aynıdır (ekranda "KızılFire+ Engine 3.8 V12 TURBO" yazar), farkı görünümü ve yazılarıdır: kılavuzunda tarih ve İngilizce köşeleri var. Normal Kızıl'ın yanına kurulabilir, yalnızca TYPHOON paketine güncellenir.
 - **macOS:** `-Mac.zip`. Uygulama Apple'a onaylatılmadı; ilk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver.
 - **iPhone / iPad:** `-iOS.ipa` imzasızdır. Windows'ta [Sideloadly](https://sideloadly.io) ile kendi Apple hesabınla kurulur. Ücretsiz hesapta 7 günde bir yenilemek gerekir.
 
