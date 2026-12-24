@@ -136,11 +136,15 @@ P="const v=document.querySelector('video');onclick=()=>v.play();ondblclick=()=>v
 V="<!doctype html><title>V</title><body style='background:#113;height:900px'><video style='width:1200px;display:block'"
 for f in mp4 webm; do echo "$V src=v.$f></video><script>$P</script>"; done | { read -r a; read -r b; echo "$a" >/tmp/s/1.html; echo "$b" >/tmp/s/2.html; }
 echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=async()=>{const d=await(await fetch('f.mp4')).arrayBuffer();m.addSourceBuffer('video/mp4; codecs=\"avc1.64001e,mp4a.40.2\"').appendBuffer(d)}</script>" >/tmp/s/3.html
-for n in 1 2 3; do
+# Dördüncüsü YouTube'un yaptığı gibi: H.264 görüntü ile Opus ses ayrı dosyalardan, küçük parçalarla gelir
+ffmpeg -v error -i /tmp/s/v.mp4 -an -c copy -movflags frag_keyframe+empty_moov+default_base_moof -y /tmp/s/g.mp4
+ffmpeg -v error -i /tmp/s/v.webm -vn -c copy -y /tmp/s/s.webm
+echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=()=>{for(const [f,c] of [['g.mp4','video/mp4; codecs=\"avc1.64001e\"'],['s.webm','audio/webm; codecs=\"opus\"']]){const b=m.addSourceBuffer(c);fetch(f).then((r)=>r.arrayBuffer()).then(async(d)=>{for(let i=0;i<d.byteLength;i+=65536){b.appendBuffer(d.slice(i,i+65536));await new Promise((r)=>{b.onupdateend=r})}})}}</script>" >/tmp/s/4.html
+for n in 1 2 3 4; do
   W=3 run http://127.0.0.1:8099/$n.html
   if ! name | grep -q Apple; then xdotool mousemove 1779 81 click 1; sleep 5; fi
   xdotool mousemove 1600 600 click 1; sleep 3; shot 08-video$n-a; L=$(loud); shot 09-video$n-b
-  say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça): '$(name)', görüntü farkı $(diffpx 08-video$n-a 09-video$n-b), ses ${L:-yok}"
+  say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça, 4 YouTube gibi): '$(name)', görüntü farkı $(diffpx 08-video$n-a 09-video$n-b), ses ${L:-yok}"
   if [ $n = 3 ]; then
     [ -n "$E" ] && { t d 1896 83; sleep 2; shot 09-menu-video; t d 1500 900; sleep 1; }
     xdotool mousemove 600 500 click --repeat 2 --delay 120 1; sleep 3; shot 09-tamekran

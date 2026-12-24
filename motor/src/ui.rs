@@ -1292,10 +1292,12 @@ impl App {
                 let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
                 let site = web::key(&u);
                 let quiet = self.tabs[i].quiet;
-                let auto = must && self.s.str("engine", "auto") != "own" && self.chosen(&site, quiet) != Some(false) && !self.tabs[i].posted && web::available();
+                // YouTube gibi sitelerde KızılFire düğmeyle denenir; yürümezse seçim de geri alınır
+                let back = web::heavy(&u);
+                let auto = must && self.s.str("engine", "auto") != "own" && (back || self.chosen(&site, quiet) != Some(false)) && !self.tabs[i].posted && web::available();
                 if auto {
                     // Site bu sürüm için öğrenilir: bir dahaki sefere doğrudan doğru motorda açılır. Gizli sekmede diske yazılmaz
-                    if quiet { self.qsites.insert(site.clone(), true); } else { self.s.learn(&site); self.later() }
+                    if back { self.learn(i, &site, true) } else if quiet { self.qsites.insert(site.clone(), true); } else { self.s.learn(&site); self.later() }
                     self.tabs[i].nav = Nav::Same;
                     self.to_web(i, &u);
                     if here { self.tell(format!("{why}; {} ile açıldı", web::NAME)) }

@@ -283,6 +283,22 @@
     }, 1000);
   }
 
+  // YouTube: video başlamıyorsa ya da ortasında takılıp kalıyorsa sayfa öbür motorda aynı saniyeden açılır
+  if (/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+    let still = 0, was = -1;
+    const look = setInterval(() => {
+      const box = document.querySelector('.html5-video-player'), v = box && box.querySelector('video');
+      if (document.hidden || !box || !/^\/(watch|shorts\/|live\/|embed\/)/.test(location.pathname)) { still = 0; return; }
+      let says = ''; try { says = box.getPlayerResponse().playabilityStatus.status; } catch {}
+      const t = v ? v.currentTime : -1, stuck = says === 'LOGIN_REQUIRED' || !/ERROR|UNPLAYABLE/.test(says) && v && (v.error || !v.paused && !v.ended && v.readyState < 3 && t === was);
+      was = t; still = stuck ? still + 1 : 0;
+      if (still < (says === 'LOGIN_REQUIRED' || v && v.error ? 3 : 12)) return;
+      clearInterval(look);
+      if (t > 5 && location.pathname === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(t) + 's'); history.replaceState(history.state, '', u.href); } catch {}
+      N.need('Video KızılFire\'da oynatılamadı', 1);
+    }, 1000);
+  }
+
   more = (op, a, b, c, d) => {
     if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);
