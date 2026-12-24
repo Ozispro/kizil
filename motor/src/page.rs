@@ -1479,6 +1479,22 @@ impl Page {
     fn restyled(&mut self, n: Id, old: &str) {
         if !self.stain(n, Some("style")) && !self.nudged(n, old) && !self.soft(n, true) { self.touch(false) }
     }
+    /// Sınıf, kimlik ya da `data-`/`aria-` özniteliği değişti. Hiçbir seçici bunlarla öğenin dışına
+    /// uzanmıyorsa yalnızca öğe ve içindekiler yeniden hesaplanır.
+    fn renamed(&mut self, n: Id, k: &str, old: &str) -> bool {
+        let data = k.starts_with("data-") || k.starts_with("aria-");
+        if !(data || k == "class" || k == "id") { return false }
+        let Some(c) = &self.cascade else { return false };
+        let new = self.attr(n, k).unwrap_or_default();
+        let out = if data { c.reaches_out(k) } else {
+            let (a, b): (HashSet<&str>, HashSet<&str>) = (old.split_ascii_whitespace().collect(), new.split_ascii_whitespace().collect());
+            c.reaches_out(k) || a.symmetric_difference(&b).any(|x| c.reaches_out(x))
+        };
+        !out && self.soft(n, false)
+    }
+    fn reset(&mut self, n: Id, k: &str, old: &str, styles: bool) {
+        if !self.stain(n, Some(k)) && !(!styles && self.renamed(n, k, old)) { self.touch(styles) }
+    }
     /// Öğenin içinde yalnızca (boş olmayan) yazı var mı
     fn only_text(&self, n: Id) -> bool {
         let d = self.d();
@@ -2877,6 +2893,17 @@ mod tests {
     }
 
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
+    #[test]
+    fn class_changes() {
+        // Yalnızca değişen bölüm yeniden hesaplanır; kardeşe ve ataya uzanan seçiciler yine işlemeli
+        let html = "<style>.a b{display:none}.s+p{display:none}#h:has(.g) i{display:none}[data-k='1']{display:none}</style>\
+            <div id=x><b>gizlenecek</b>kalan</div><div id=y>ilk</div><p>kardeş</p><div id=h><i>atadan</i><span id=z>son</span></div><div id=d>veri</div><p id=o></p>\
+            <script>setTimeout(()=>{document.body.offsetWidth;x.className='a';y.classList.add('s');z.classList.add('g');d.dataset.k='1';o.textContent='bitti'},60)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "bitti", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("kalan ilk son bitti") && !t.contains("gizlenecek") && !t.contains("kardeş") && !t.contains("atadan") && !t.contains("veri"), "{t} {l:?}");
+    }
+
     #[test]
     fn counters() {
         // Rakamları değişen yazı yerleşim yapılmadan güncellenir; ekrandaki yazı yine doğru olmalı

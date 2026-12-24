@@ -387,6 +387,8 @@ pub struct Set {
     needs: Vec<Bloom>,
     /// Bir seçici `style` özniteliğine bakıyor
     reads_style: bool,
+    /// Öğenin kendisiyle içindekilerden ötesine bakan seçiciler (kardeş bağlaçları, `:has`, `:nth-child(… of …)`)
+    sideways: String,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
 impl Set {
@@ -410,7 +412,9 @@ impl Set {
                     c.any.push(i);
                 }
                 c.needs.push(r.sel.needs());
-                c.reads_style |= format!("{:?}", r.sel).contains("name: \"style\"");
+                let text = format!("{:?}", r.sel);
+                c.reads_style |= text.contains("name: \"style\"");
+                if ["'+'", "'~'", "Has", "Nth"].iter().any(|x| text.contains(x)) { c.sideways.push_str(&text) }
                 c.rules.push((*origin, i, r.clone()));
             }
         }
@@ -509,6 +513,11 @@ impl Cascade {
     fn cached_new(&self, d: &Dom, n: Id, parent: &Style) -> std::sync::Arc<Style> {
         self.kept.borrow_mut().remove(&n);
         self.cached(d, n, parent).0
+    }
+    /// Bu adlardan biri (sınıf, kimlik, öznitelik) değişince öğenin dışındakiler de etkilenebilir mi
+    pub fn reaches_out(&self, name: &str) -> bool {
+        let quoted = format!("\"{name}\"");
+        self.base.sideways.contains(&quoted) || self.shades.values().any(|s| s.sideways.contains(&quoted))
     }
     /// Bir seçici `style` özniteliğine bakıyorsa, o öznitelik değişince her şey yeniden hesaplanmalı
     pub fn reads_style(&self) -> bool {
