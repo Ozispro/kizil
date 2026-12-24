@@ -38,7 +38,10 @@
     const go = (e, d, out) => { if (out.length > 320 || d > 34) return; const s = getComputedStyle(e); if (s.display === 'none') { out.push(d + name(e) + ' gizli'); return; }
       const t = [...e.childNodes].map((n) => n.nodeType === 3 ? n.data.trim() : '').join('').slice(0, 24), b = box(e); out.push(d + name(e) + ' ' + b + (s.visibility === 'hidden' || +s.opacity === 0 ? ' saydam' : '') + (t && '"' + t + '"'));
       if (+b.split(',')[1] < innerHeight * 1.5) { let k = '', n = 0; for (const c of e.children) { n = c.localName === k ? n + 1 : 0; k = c.localName; if (n < 3) go(c, d + 1, out); } } };
-    setInterval(() => { const out = []; ++turn; if (document.body) go(document.body, 0, out); let l = ''; for (const x of [...out, null]) { if (x === null || l.length + x.length > 940) { N.log('yer ' + turn + ' ' + l); l = ''; } l += x + ' ¦ '; } }, 9000); }
+    const dump = (h, e) => { const out = []; ++turn; if (e) go(e, 0, out); let l = ''; for (const x of [...out, null]) { if (x === null || l.length + x.length > 940) { N.log(h + ' ' + turn + ' ' + l); l = ''; } l += x + ' ¦ '; } };
+    setInterval(() => dump('yer', document.body), 9000);
+    // Farenin altındaki parçanın içi
+    let was = null; addEventListener('mousemove', (e) => { let x = document.elementFromPoint(e.clientX, e.clientY); while (x && x.parentElement && x.getBoundingClientRect().height < 90) x = x.parentElement; if (x && x !== was) dump('altında', was = x); }, true); }
   if (N.noisy()) { const l = new Set(); unseen = (k) => { if (!l.has(k) && l.size < 3000) { l.add(k); N.log('eksik ' + k); } };
     const m = new Set(); Error.prepareStackTrace = (e, c) => { const l = c.map((x) => '    at ' + x), s = [String(e), ...l].join('\n'), k = s.slice(0, 200); if (!m.has(k) && m.size < 100) { m.add(k); N.log(['yakalanan ' + String(e).slice(0, 160), '    kod: ' + N.near(e), ...l].join('\n')); } return s; };
   }

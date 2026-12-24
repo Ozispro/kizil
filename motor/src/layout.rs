@@ -727,6 +727,7 @@ impl Layouter<'_> {
             let (mut line, mut word) = (0f32, 0f32);
             let inl = std::mem::take(&mut b.inl);
             let mut sp = 0f32;
+            let mut ends = vec![];
             for i in &inl {
                 match i {
                     Inl::Text(t, s, _) => {
@@ -779,12 +780,19 @@ impl Layouter<'_> {
                         lo = lo.max(word).max(a);
                         word = 0.0;
                     }
+                    // Satır içi öğenin iki yanındaki boşluk da yer tutar
                     Inl::Open(s, _) => {
-                        let e = self.edges(s, 0.0)[3] + self.or0(s, &s.m[3], 0.0);
+                        let e = self.edges(s, 0.0);
+                        ends.push(e[1] + self.or0(s, &s.m[1], 0.0));
+                        let e = e[3] + self.or0(s, &s.m[3], 0.0);
                         line += e;
                         word += e;
                     }
-                    Inl::Close => {}
+                    Inl::Close => {
+                        let e = ends.pop().unwrap_or(0.0);
+                        line += e;
+                        word += e;
+                    }
                 }
             }
             hi = hi.max(line);

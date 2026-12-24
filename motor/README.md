@@ -10,7 +10,7 @@ Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`; YouTube ve PhET
 - **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, paket ve kod siteleri, modern JavaScript kullanan siteler. Listede olmayan her site önce burada denenir.
 - **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) ve son çare olarak KızılFire'da açılamayan sayfa: WebGL, robot denetimi, boş kalan sayfa. Giriş sayfasında öteki motor yalnızca önerilir.
 
-Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir. YouTube bu düğmeyle KızılFire'da denenebilir; oynatıcısı deneme videosuyla çalıştı, sitenin tamamı gerçek bağlantıda henüz denenmedi.
+Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir. YouTube bu düğmeyle KızılFire'da denenebilir: gerçek sitede ana sayfa, arama ve video sayfası açılıyor, oynatıcısı deneme videosuyla çalıştı. Gerçek sitede video oynatma denenemedi (YouTube deneme makinelerinden oturum açmalarını istiyor).
 
 ## KızılFire'da neler çalışır, neler çalışmaz
 

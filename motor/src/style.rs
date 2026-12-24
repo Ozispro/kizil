@@ -1042,6 +1042,8 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     if let Some(i) = k.strip_prefix("padding-").and_then(side) { return Some(len(&s.p[i], "0px")) }
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-width")).and_then(side) { return Some(px(s.border(i))) }
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-color")).and_then(side) { return Some(col(s.bc[i].unwrap_or(s.color))) }
+    if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-style")).and_then(side) { return Some(if s.bs[i] { ["solid", "dashed", "dotted", "double"][s.bk[i].min(3) as usize] } else { "none" }.into()) }
+    if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-radius")).and_then(|k| ["top-left", "top-right", "bottom-right", "bottom-left"].iter().position(|x| k == *x)) { return Some(len(&s.radius[i], "0px")) }
     if let Some(i) = side(k) { return Some(len(&s.inset[i], "auto")) }
     Some(match k {
         "display" => match s.display { Display::None => "none", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
@@ -1072,7 +1074,26 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "float" | "css-float" => match s.float { 0 => "none", x if x < 0 => "left", _ => "right" }.into(),
         "overflow" | "overflow-x" | "overflow-y" => if s.scroll { "auto" } else if s.clip { "hidden" } else { "visible" }.into(),
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
-        "flex-direction" => if s.column { "column" } else { "row" }.into(),
+        "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
+        "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
+        "flex-grow" => s.grow.to_string(), "flex-shrink" => s.shrink.to_string(), "flex-basis" => len(&s.basis, "auto"), "order" => s.order.to_string(),
+        "letter-spacing" => if s.spacing == 0.0 { "normal".into() } else { px(s.spacing) },
+        "text-indent" => px(s.indent),
+        "white-space" => match s.white { White::Normal => "normal", White::Nowrap => "nowrap", White::Pre => "pre", White::PreWrap => "pre-wrap", White::PreLine => "pre-line" }.into(),
+        "text-transform" => ["none", "uppercase", "lowercase", "capitalize"][s.upper.min(3) as usize].into(),
+        "text-overflow" => if s.ellipsis { "ellipsis" } else { "clip" }.into(),
+        "vertical-align" => match &s.valign { VAlign::Base => "baseline".into(), VAlign::Top => "top".into(), VAlign::Middle => "middle".into(), VAlign::Bottom => "bottom".into(), VAlign::Sub => "sub".into(), VAlign::Super => "super".into(), VAlign::Shift(l) => len(l, "baseline") },
+        "border-collapse" => if s.collapse { "collapse" } else { "separate" }.into(),
+        "list-style-type" => s.list.to_string(), "list-style-position" => if s.list_inside { "inside" } else { "outside" }.into(),
+        "clear" => ["none", "left", "right", "both"][s.clear.min(3) as usize].into(),
+        "object-fit" => ["fill", "contain", "cover", "none"][s.fit.min(3) as usize].into(),
+        "background-repeat" => match s.bg_rep { (true, true) => "repeat", (true, false) => "repeat-x", (false, true) => "repeat-y", _ => "no-repeat" }.into(),
+        "background-size" => match &s.bg_size { BgSize::Auto => "auto".into(), BgSize::Cover => "cover".into(), BgSize::Contain => "contain".into(), BgSize::Fixed(a, b) => match (len(a, "auto"), len(b, "auto")) { (a, b) if b == "auto" => a, (a, b) => format!("{a} {b}") } },
+        "background-position" => { let o = |l: &Len| match l { Len::Pct(p) => format!("{p}%"), Len::Px(0.0) => "0%".into(), l => len(l, "0%") }; format!("{} {}", o(&s.bg_pos.0), o(&s.bg_pos.1)) }
+        "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
+        "box-shadow" if s.shadow.is_none() && s.inner.is_none() => "none".into(),
+        "text-shadow" if s.glow.is_none() => "none".into(),
+        "user-select" => "auto".into(),
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
         "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),

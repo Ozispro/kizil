@@ -10,7 +10,7 @@ use crate::{
     layout::{self, option_value, Layouter, Natural},
     net::{self, Kind, Net, Req, Resp},
     paint::{self, Builder, It, List, Pics, Shots, FILM, LIVE, R},
-    style::{self, Cascade, Set, Style},
+    style::{self, Cascade, Display, Pos, Set, Style},
     sound::{self, Sound},
     film::{Film, Note},
     svg::{self, Art, Look, Maker, Memo, Sprite},
@@ -1036,6 +1036,7 @@ impl Page {
 
     /// Yerleşimi hesaplar. Betikler ölçü sorunca da çağrılır; sonuç değişiklik yoksa yeniden kullanılır.
     fn lay(&mut self) -> Option<()> {
+        let from = Instant::now();
         if self.restyle { self.styles() }
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
@@ -1133,6 +1134,7 @@ impl Page {
         for k in want { self.want(k) }
         for u in self.sh.wants() { self.want_font(u) }
         (self.stale, self.slid) = (false, false);
+        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms, {} parça", from.elapsed().as_millis(), list.items.len()) }
         self.ready = Some(Laid { list, h, dark });
         Some(())
     }
@@ -1985,12 +1987,17 @@ impl Page {
         while let Some(p) = self.d().over(up[up.len() - 1]).filter(|p| self.d().is_elem(*p)) { up.push(p) }
         let mut s = Rc::new(Style::root());
         let c = self.cascade.as_ref()?;
+        let mut item = false;
         for x in up.into_iter().rev() {
+            item = matches!(s.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid);
             s = match self.looks.get(&x) {
                 Some(s) => s.clone(),
                 None => { let v = Rc::new(c.style(self.dom.as_ref()?, x, &s).0); self.looks.insert(x, v.clone()); v }
             };
         }
+        // Esnek kutunun çocuğu, yüzen ve yeri verilmiş öğe satır içi kalmaz
+        let to = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, Display::InlineGrid => Display::Grid, d => d };
+        if to != s.display && (item || s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed)) { let mut b = (*s).clone(); b.display = to; s = b.into() }
         let r = self.full.get(&n).copied().or(self.rects.get(&n).map(|r| (r[2], r[3])));
         style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
     }
@@ -2730,6 +2737,14 @@ mod tests {
             const a=k.animate([{opacity:0},{opacity:.5}],{duration:40,fill:'forwards'});w(a.playState,k.getAnimations().length);a.onfinish=()=>w('bitti',a.playState,k.style.opacity);const b=new Animation(new KeyframeEffect(k,{opacity:[0,1]},9e6),document.timeline);b.finished.catch(e=>w(e.name));b.play();b.cancel();\
             setTimeout(()=>{w(document.getAnimations().length);o.textContent='Rem '+L.join(', ')},200)</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Rem", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains("Rem 16px 24px 24 200, running 1, AbortError, bitti finished 0.5, 0"), "{u}: {t} {l:?}") }
+    }
+
+    /// Satır içi öğelerin iki yanındaki boşluk da kutunun genişliğine girer (yoksa yazı alta kayar); esnek kutunun çocuğu betiğe blok görünür
+    #[test]
+    fn inline_sides() {
+        let html = "<style>body{font:12px/18px serif}.f{display:flex;flex-wrap:wrap}#b:before{content:'•';margin:0 4px}i{margin:0 6px;padding:0 5px}</style><div class=f><span id=a>3,2 Mn</span><span id=b>7 yıl önce</span><span id=c>bir<i>iki üç</i>dört beş</span></div><p id=o></p>\
+            <script>const s=getComputedStyle(b);o.textContent=['Kenar',b.offsetHeight,c.offsetHeight,s.display,parseFloat(s.width)>20,s.whiteSpace].join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Kenar", 10); assert!(t.contains("Kenar 18 18 block true normal"), "{u}: {t} {l:?}") }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir

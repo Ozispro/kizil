@@ -11,7 +11,7 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 - **KızılFire v2.3.3 +Fire:** PhET simülasyonlarının betiklerini artık V8 çalıştırıyor. Gerçek sitedeki 123 simülasyonun hepsi Pardus 25'te tek tek açıldı: 117 tanesi KızılFire'da, çoğu 5-6 saniyede. "Kuvvet ve Hareket" 290 MB bellek kullandı, öteki motorda 1150 MB kullanıyordu. Parçalar fareyle ya da parmakla sürüklenir, ses çalışır, menüdeki Ekran görüntüsü dosyaya kaydedilir.
 - **Yedek plan:** Üç boyutlu altı simülasyon (Molekül Şekilleri, Molekül Şekilleri: Temel, Molekül Oluştur, Özkütle, Kaldırma Kuvveti, Kaldırma Kuvveti: Basit) doğrudan öteki motorla açılır. KızılFire'da açılamayan simülasyon da birkaç saniyede kendiliğinden ona geçer.
 - **Video ve ses:** KızılFire, YouTube ve PhET sayfalarında H.264 video ve AAC ses oynatıyor, tam ekranı destekliyor.
-- **YouTube (deneysel):** YouTube yine Chromium ya da WebKit ile açılır. Açıkken motor düğmesine basarsan KızılFire'da deneyebilirsin.
+- **YouTube (deneysel):** YouTube yine Chromium ya da WebKit ile açılır. Açıkken motor düğmesine basarsan KızılFire'da deneyebilirsin. Gerçek sitede ana sayfa, arama ve video sayfası KızılFire'da açıldı.
 - **Akıllı tahta:** Parmakla dokunma, kaydırma ve basılı tutma araç çubuğunda, menülerde ve KızılFire sayfalarında da çalışır.
 - **Okul ağı:** Linux'ta sisteme kurulu sertifikaları KızılFire da tanır; Windows'ta KızılFire'ın tanımadığı sertifikayı sistem tanıyorsa site öteki motorla kendiliğinden açılır. Ağ şifreli DNS'i engelliyorsa sayfalar artık beklemez.
 - **Kılavuz sadeleşti:** Aradığını yazıp bulabilir, Yerini göster ile düğmenin pencerede nerede olduğunu görebilirsin. Derste simülasyon ve video açma konusu eklendi. Yan yana düğmesinin artık yazısı var.
@@ -24,10 +24,12 @@ Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtad
 - Pardus paketi, ses ve video eklentilerini kendisi kurar.
 - Linux'ta internet kesilince WebKit sayfalarında İngilizce tek satır yerine açıklama ve Yeniden dene düğmesi çıkar.
 - Büyütülmüş ya da kaydırılmış sayfa parçaları (`transform: scale`, `matrix`) doğru yerde çizilir.
+- Yazı boyunu `rem` birimiyle veren sitelerde yazılar KızılFire'da gereğinden büyük çıkıyordu.
+- Sitelerin eski yöntemlerle kullandığı listeler, formlar ve tablolar KızılFire'da Chrome'daki gibi davranır.
 
 **Eksik**
 
-- YouTube'un kendi oynatıcısı KızılFire'da deneme videosuyla çalıştı, ama gerçek sitede video oynatma denenemedi. Bu yüzden varsayılan motoru değişmedi.
+- YouTube'un kendi oynatıcısı KızılFire'da deneme videosuyla çalıştı. Gerçek sitede video oynatma denenemedi, çünkü YouTube deneme makinelerinden oturum açmalarını istiyor. Bu yüzden varsayılan motoru değişmedi.
 - Video ve ses, YouTube ve PhET dışındaki sitelerde öteki motorla oynar. KızılFire'da WebGL (3B çizim), WebSocket, dosya yükleme ve `:hover` yok.
 - Program büyüdü: Windows dosyası 76 MB, Pardus paketi 24 MB.
 - Windows, macOS ve Pardus'ta otomatik denendi, gerçek bir akıllı tahtada denenmedi. Sorun görürsen Issues sayfasına yaz.

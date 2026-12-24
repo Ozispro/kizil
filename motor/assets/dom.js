@@ -10,7 +10,8 @@
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
   let mishap = null, keepFile = null, unseen = null;
   // Belge değiştikçe artar: canlı listeler kendini buna göre yeniler
-  let tick = 0; for (const k of ['put', 'off', 'fill', 'html', 'fold', 'set', 'del']) { const f = N[k]; N[k] = (a, b, c) => { tick++; return f(a, b, c); }; }
+  let tick = 0; for (const k of ['put', 'off', 'fill', 'html', 'fold']) { const f = N[k]; N[k] = (a, b, c) => { tick++; return f(a, b, c); }; }
+  for (const k of ['set', 'del']) { const f = N[k], L = new Set(['class', 'id', 'name', 'type', 'form', 'href']); N[k] = (a, b, c) => { if (L.has(b)) tick++; return f(a, b, c); }; }
   // Betiğin bastığı öğenin kendi işi; blob: bağlantısı dosya olarak verilir
   const press = (e) => { if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$kz); };
   const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || '', c = FIRE && N.near(e); N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e)).replace('\n', () => (c ? '\n    kod: ' + c : '') + '\n')); } catch {} if (mishap) try { mishap(e); } catch {} };
