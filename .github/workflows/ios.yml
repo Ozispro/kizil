@@ -2,10 +2,9 @@
 # Copyright (C) 2026 Ozispro
 # iOS sürümünü derler ve sanal iPhone'da açar. Hiçbir şey yayınlamaz
 name: iOS
+# iOS dalı (PR 17) birleşene kadar yalnızca elle: gereken ios/cekirdek ve .github/dene/ios.sh o dalda
 on:
   workflow_dispatch:
-  pull_request:
-    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
 permissions:
   contents: read
 concurrency:
