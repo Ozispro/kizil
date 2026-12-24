@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
+//! Sayfa kutusu. Web sayfası ayrı bir süreçte işlenir; bu kitaplık o süreci dosyalara, ağa, ekrana ve öteki süreçlere
+//! kapatır. Sayfa betik motorunda bir açık bulsa bile dışarıya yalnızca pencereyle konuştuğu iki borudan ulaşabilir;
+//! borudan geleni de pencere denetler (src/uzak.rs).
+//! Kutunun istediği `unsafe` satırlar bütün programda yalnızca buradadır (V8 köprüsününkiler `ates` içinde).
+//!
+//! Linux'ta (seccomp) ve macOS'ta (Seatbelt) süreç hazırlanır, sonra `lock` ile kendini kapatır. Windows'ta kapalı doğar
+//! (AppContainer); `lock` öyle doğduğunu denetler.
+use std::{ffi::OsString, fs::File, io, path::PathBuf, sync::Arc};
+
+#[cfg(unix)]
+mod unix;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod os;
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod os;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod os {
+    use super::*;
+    pub struct Kid;
+    impl Kid { pub fn lend(&self, p: &str) -> String { p.into() } pub fn stop(&mut self) {} pub fn end(&mut self) {} }
+    pub fn map(_: &str) -> Option<crate::Bytes> { None }
+    pub fn open(_: &[&str], _: &[(&str, OsString)], _: bool) -> io::Result<(Kid, File, File)> { Err(io::ErrorKind::Unsupported.into()) }
+    pub fn tidy() {}
+    pub fn pipes() -> Option<(File, File)> { None }
+    pub fn quit(code: i32) -> ! { std::process::exit(code) }
+    pub fn lock() -> Result<(), String> { Err("bu işletim sisteminde yok".into()) }
+    pub fn leaks(_: &[PathBuf]) -> Vec<&'static str> { vec![] }
+}
+
+/// Belleğe eşlenmiş dosya
+pub type Bytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// Kutudaki süreç
+pub struct Kid(os::Kid);
+impl Kid {
+    /// Çalışan programı `args` ile ikinci kez, kutuda başlatır: (süreç, ona yazılan, ondan okunan).
+    /// Ortamında yalnızca `env` bulunur; `loud`: hata çıktısı pencereninkine karışır
+    pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(Kid, File, File)> { os::open(args, env, loud).map(|(k, w, r)| (Kid(k), w, r)) }
+    /// Dosyayı kutuya yalnızca okunur olarak verir; kutu, dönen adı `map` ile açar
+    pub fn lend(&self, path: &str) -> String { self.0.lend(path) }
+    /// Süreci bitirir, bittiğini beklemez
+    pub fn stop(&mut self) { self.0.stop() }
+    /// Süreci bitirir ve ondan kalanları toplar
+    pub fn end(&mut self) { self.0.end() }
+}
+
+/// Kutudaki süreçte: pencereyle konuşulan borular (okunan, yazılan). Ölçünlü giriş ve çıkış boşa bağlanır:
+/// kitaplıkların yazacağı şeyler ileti sanılmaz
+pub fn pipes() -> Option<(File, File)> { os::pipes() }
+
+/// Süreci hiçbir temizlik yapmadan bitirir
+pub fn quit(code: i32) -> ! { os::quit(code) }
+
+/// Kutuya girecek sürecin ilk işi: pencereden kalmış açık dosya ve bağlantıları bırakır.
+/// Süreç daha hiçbir dosya açmamışken çağrılmalıdır
+pub fn tidy() { os::tidy() }
+
+/// Süreci kapatır; geri dönüşü yoktur, sonradan açılan iş parçacıkları da kapalı doğar
+pub fn lock() -> Result<(), String> { os::lock() }
+
+/// Kapanan süreç dışarı çıkmayı dener; başarabildikleri döner. Boş değilse kutuya güvenilmez.
+/// `own`: kullanıcının klasörleri (kendi klasörü, tarayıcının verileri …)
+pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> { os::leaks(own) }
+
+/// Dosyayı belleğe eşler. Aynı yazı tipini kullanan bütün süreçler tek kopyayı paylaşır; kapanan süreç de okuyabilir.
+/// Kutuda `name`, pencerenin `lend` ile verdiği addır
+pub fn map(name: &str) -> Option<Bytes> { os::map(name) }

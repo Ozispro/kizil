@@ -44,8 +44,12 @@ pub struct Face {
     /// Harf bu yüzde yoksa sırayla bakılacak yüzler (web yazı tiplerinin alfabe parçaları)
     more: Vec<u16>,
     /// Simge yazı tipi: "menu" gibi bir adın yerine geçen harf
-    icons: Option<Arc<HashMap<String, char>>>,
+    icons: Icons,
+    src: Src,
 }
+/// Yüz nereden geldi: (bilgisayardaki yazı tipi, kalınlık) ya da (sayfanın indirdiği dosya, kalınlık)
+#[derive(Clone)]
+enum Src { Sys(fontdb::ID, u16), Web(Arc<Vec<u8>>, u16) }
 
 /// Bir sayfanın yüklediği yazı tipi. Kullanan son sayfa ve görüntü kapanınca belleği geri verilir.
 pub struct Web { id: u16, fonts: Arc<Fonts> }
@@ -103,7 +107,7 @@ impl Fonts {
         let var = f.set_variation(b"wght", weight as f32);
         let (units, a, d, gap) = metrics(&f)?;
         let mut v = self.faces.write().unwrap();
-        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None })));
+        v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None, src: Src::Sys(id, weight) })));
         let i = (v.len() - 1) as u16;
         self.byid.lock().unwrap().insert((id, weight), i);
         Some(i)
@@ -155,6 +159,74 @@ impl Fonts {
     }
 }
 
+// ---- kutudaki sayfanın yazı tipleri ----
+
+/// Bilgisayardaki yazı tiplerinin listesi: dosyalar ve sırasıyla yüzler (dosyası, içindeki yeri, adları, eğikliği, kalınlığı, genişliği, eş aralıklı mı)
+pub type Table = (Vec<String>, Vec<((u32, u32), Vec<String>, (u8, u16, u16, bool))>);
+/// Yüzün öteki süreçte yeniden kurulabilen tanımı
+pub struct Def { /** sayfanın indirdiği dosya mı */ pub file: bool, /** dosyanın numarası ya da listedeki yeri */ pub at: u32, pub weight: u16, pub fake: bool, pub more: Vec<u16> }
+/// Kutunun gönderdiği yüzlerin buradaki karşılıkları
+#[derive(Default)]
+pub struct Guests { files: HashMap<u32, Arc<Vec<u8>>>, faces: HashMap<u16, (u16, Option<Arc<Web>>)> }
+
+impl Fonts {
+    /// Kutu dosya açamaz: listeyi pencere verir, dosyalar kutu kapanmadan önce belleğe eşlenir
+    pub fn table(&self) -> Table {
+        let (mut files, mut faces): (Vec<String>, Vec<_>) = (vec![], vec![]);
+        for f in self.db.faces() {
+            let p = match &f.source { fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.to_str().unwrap_or(""), _ => "" };
+            // Aynı dosyanın yüzleri art arda gelir
+            if files.last().is_none_or(|l| l != p) { files.push(p.into()) }
+            let style = match f.style { fontdb::Style::Normal => 0, fontdb::Style::Italic => 1, fontdb::Style::Oblique => 2 };
+            faces.push(((files.len() as u32 - 1, f.index), f.families.iter().map(|n| n.0.clone()).collect(), (style, f.weight.0, f.stretch.to_number(), f.monospaced)));
+        }
+        (files, faces)
+    }
+    pub fn from_table((files, faces): Table) -> Arc<Self> {
+        use fontdb::{FaceInfo, Language, Source, Stretch::*, Style, Weight, ID};
+        let none: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(vec![]);
+        let maps: Vec<_> = files.iter().map(|p| kutu::map(p).unwrap_or_else(|| none.clone())).collect();
+        let mut db = fontdb::Database::new();
+        for ((file, index), names, (style, weight, wide, monospaced)) in faces {
+            db.push_face_info(FaceInfo {
+                id: ID::dummy(), source: Source::Binary(maps.get(file as usize).unwrap_or(&none).clone()), index, post_script_name: String::new(), monospaced,
+                families: names.into_iter().map(|n| (n, Language::English_UnitedStates)).collect(),
+                style: [Style::Normal, Style::Italic, Style::Oblique][style.min(2) as usize], weight: Weight(weight),
+                stretch: [UltraCondensed, ExtraCondensed, Condensed, SemiCondensed, Normal, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded][(wide.clamp(1, 9) - 1) as usize],
+            });
+        }
+        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
+    }
+    pub fn peek(&self, i: u16) -> Option<Arc<Face>> { self.faces.read().unwrap().get(i as usize).cloned().flatten() }
+    /// `f` yüzünün tanımı; sayfanın dosyasıysa numarasını `file` verir
+    pub fn define(&self, f: &Face, file: &mut dyn FnMut(&Arc<Vec<u8>>) -> u32) -> Option<Def> {
+        let (file, at, weight) = match &f.src { Src::Sys(id, w) => (false, self.db.faces().position(|x| x.id == *id)? as u32, *w), Src::Web(b, w) => (true, file(b), *w) };
+        Some(Def { file, at, weight, fake: f.fake, more: f.more.clone() })
+    }
+}
+impl Guests {
+    pub fn file(&mut self, n: u32, b: Vec<u8>) { if self.files.len() < 200 { self.files.insert(n, Arc::new(b)); } }
+    /// Kutudaki `i` numaralı yüzü burada kurar
+    pub fn face(&mut self, fonts: &Arc<Fonts>, i: u16, d: Def) {
+        let more: Vec<u16> = d.more.iter().filter_map(|m| self.faces.get(m)).map(|m| m.0).collect();
+        let sys = if d.file { None } else { fonts.db.faces().nth(d.at as usize).map(|f| f.id).and_then(|id| fonts.open(id, d.weight)) };
+        if let (Some(p), true) = (sys, more.is_empty()) { self.faces.insert(i, (p, None)); return }
+        let base = match sys {
+            Some(p) => fonts.peek(p).map(|f| Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: d.fake, more, icons: None, src: f.src.clone() }),
+            None => self.files.get(&d.at).filter(|_| d.file).and_then(|b| {
+                let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
+                f.set_variation(b"wght", d.weight as f32);
+                let (units, asc, desc, gap) = metrics(&f)?;
+                Some(Face { font: Arc::new(f), units, asc, desc, gap, fake: d.fake, more, icons: None, src: Src::Web(b.clone(), d.weight) })
+            }),
+        };
+        if let Some(w) = base.and_then(|f| fonts.put(f)) { self.faces.insert(i, (w.id, Some(w))); }
+    }
+    pub fn local(&self, i: u16) -> u16 { self.faces.get(&i).map_or(0, |f| f.0) }
+    /// Görüntü bunları elinde tuttukça yüzler bırakılmaz
+    pub fn held(&self) -> Vec<Arc<Web>> { self.faces.values().filter_map(|f| f.1.clone()).collect() }
+}
+
 fn metrics(f: &FontVec) -> Option<(f32, f32, f32, f32)> {
     let units = f.units_per_em().filter(|u| *u > 0.0)?;
     let (a, d) = (f.ascent_unscaled() / units, -f.descent_unscaled() / units);
@@ -173,7 +245,8 @@ pub struct FaceRule {
     pub local: Vec<String>,
 }
 enum Load { Idle, Asked, Bad, Ready(Arc<Vec<u8>>, Icons, Vec<(u16, Arc<Web>)>) }
-type Icons = Option<Arc<HashMap<String, char>>>;
+/// Simge adları ve en uzun adın boyu
+pub type Icons = Option<Arc<(HashMap<String, char>, usize)>>;
 pub struct WebFace { rule: FaceRule, load: Load }
 
 /// woff ve woff2 dosyasını açar, okunabilir bir yazı tipi mi diye bakar
@@ -189,12 +262,15 @@ pub fn unwrap(b: Vec<u8>) -> Option<(Vec<u8>, Icons)> {
     let icons = icons(&b);
     Some((b, icons))
 }
+/// Kendi harfi olmayan bağlı simgeler (Swiper'ın okları) buradan başlayarak yazı tipindeki sırasıyla anılır
+const UNNAMED: u32 = 0x10_0000;
+
 /// Google simgeleri adlarını bağlı harflerle (ligature) simgeye çevirir; ad → simge tablosu çıkarır
 fn icons(b: &[u8]) -> Icons {
     use ttf_parser::gsub::SubstitutionSubtable as Sub;
     let f = ttf_parser::Face::parse(b, 0).ok()?;
     // Harfleri görünen sıradan yazı tiplerinde gerek yok
-    if f.glyph_index('a').and_then(|g| f.glyph_bounding_box(g)).is_some() { return None }
+    if f.glyph_index('a').and_then(|g| f.glyph_bounding_box(g)).is_some_and(|b| b.x_max > b.x_min && b.y_max > b.y_min) { return None }
     let (mut letter, mut sign) = (HashMap::new(), HashMap::new());
     for t in f.tables().cmap?.subtables.into_iter().filter(|t| t.is_unicode()) {
         t.codepoints(|c| if let (Some(g), Some(c)) = (t.glyph_index(c), char::from_u32(c)) {
@@ -207,13 +283,15 @@ fn icons(b: &[u8]) -> Icons {
         for (g, first) in &letter {
             let Some(set) = l.coverage.get(*g).and_then(|i| l.ligature_sets.get(i)) else { continue };
             for x in set {
-                let Some(c) = sign.get(&x.glyph) else { continue };
+                let c = sign.get(&x.glyph).copied().or_else(|| char::from_u32(UNNAMED + x.glyph.0 as u32).filter(|c| f.glyph_index(*c).is_none()));
+                let Some(c) = c else { continue };
                 let name: Option<String> = std::iter::once(Some(*first)).chain(x.components.into_iter().map(|g| letter.get(&g).copied())).collect();
-                if let Some(n) = name { o.insert(n, *c); }
+                if let Some(n) = name { o.insert(n, c); }
             }
         }
     }
-    (!o.is_empty()).then(|| Arc::new(o))
+    let most = o.keys().map(String::len).max()?;
+    Some(Arc::new((o, most)))
 }
 
 #[derive(Clone, Copy)]
@@ -265,11 +343,13 @@ impl Shaper {
         self.bitmaps.retain(|k, _| !dead.contains(&k.0));
     }
     /// Sayfanın @font-face kuralları; değişmeyenlerin dosyası yeniden indirilmez
-    pub fn set_web(&mut self, l: Vec<FaceRule>) {
-        if self.web.len() == l.len() && self.web.iter().zip(&l).all(|(a, b)| a.rule == *b) { return }
+    /// true: sayfanın yazı tipleri değişti
+    pub fn set_web(&mut self, l: Vec<FaceRule>) -> bool {
+        if self.web.len() == l.len() && self.web.iter().zip(&l).all(|(a, b)| a.rule == *b) { return false }
         let mut old = std::mem::take(&mut self.web);
         self.web = l.into_iter().map(|r| match old.iter().position(|w| w.rule == r) { Some(i) => old.swap_remove(i), None => WebFace { rule: r, load: Load::Idle } }).collect();
         self.repick();
+        true
     }
     fn repick(&mut self) {
         (self.picks, self.wish, self.wanted) = (HashMap::new(), HashMap::new(), vec![]);
@@ -301,7 +381,7 @@ impl Shaper {
         let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
         f.set_variation(b"wght", at as f32);
         let (units, asc, desc, gap) = metrics(&f)?;
-        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone() })?;
+        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone(), src: Src::Web(b.clone(), at) })?;
         made.push((key, m.clone()));
         Some(m.id)
     }
@@ -326,16 +406,24 @@ impl Shaper {
         }
         chain.extend(self.fonts.pick(&rest.join(",").into(), weight, italic));
         let f = self.fonts.face(*chain.first()?);
-        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone() })?;
+        let m = self.fonts.put(Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: f.fake, more: chain[1..].to_vec(), icons: f.icons.clone(), src: f.src.clone() })?;
         let id = m.id;
         self.made.push(m);
         if !wish.is_empty() { self.wish.insert(id, wish); }
         Some(id)
     }
-    /// Simge yazı tipinde "menu" gibi adları simgenin harfine çevirir
+    /// Simge yazı tipinde "menu" gibi adları simgenin harfine çevirir; en uzun ad önce gelir
     pub fn sign(&mut self, face: u16, t: &str) -> Option<String> {
         let m = self.face(face).icons.clone()?;
-        m.get(t.trim()).map(|c| c.to_string())
+        let (mut o, mut r, mut hit) = (String::new(), t, false);
+        while let Some(c) = r.chars().next() {
+            let n = (1..=m.1.min(r.len())).rev().find_map(|n| m.0.get(r.get(..n)?).map(|c| (n, *c)));
+            hit |= n.is_some();
+            let (n, c) = n.unwrap_or((c.len_utf8(), c));
+            o.push(c);
+            r = &r[n..];
+        }
+        hit.then_some(o)
     }
     pub fn face(&mut self, i: u16) -> &Arc<Face> {
         if self.gen != self.fonts.gen.load(Relaxed) { self.purge() }
@@ -362,7 +450,8 @@ impl Shaper {
         if !silent {
             let mut take = |i: u16, me: &mut Self| {
                 let f = me.face(i);
-                let id = f.font.glyph_id(look);
+                let mut id = f.font.glyph_id(look);
+                if let Some(n) = (look as u32).checked_sub(UNNAMED).filter(|n| id.0 == 0 && f.icons.is_some() && (*n as usize) < f.font.glyph_count()) { id = GlyphId(n as u16) }
                 let ok = id.0 != 0;
                 g = Glyph { face: i, id: id.0, adv: f.font.h_advance_unscaled(id) / f.units };
                 ok
@@ -452,5 +541,30 @@ impl Shaper {
         let b = Arc::new(b);
         self.bitmaps.insert(key, b.clone());
         b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Swiper'ın ok yazı tipi (MIT, Vladimir Kharlampidi). Simgelerinin kendi harfi yok, harfleri de tek noktadan ibaret
+    const ARROWS: &str = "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";
+
+    #[test]
+    fn signs_without_letters() {
+        // Haber sitelerinde bu adres boşlukla başlar
+        let got = unwrap(crate::page::data_url(&format!("data:application/font-woff;charset=utf-8;base64, {ARROWS}")).unwrap()).unwrap();
+        let mut sh = Shaper::new(Fonts::load());
+        let urls = vec!["oklar".to_string()];
+        sh.set_web(vec![FaceRule { family: "oklar".into(), weight: (400, 400), italic: false, ranges: vec![], urls: urls.clone(), local: vec![] }]);
+        sh.arrived(&urls, Some(got));
+        let f = sh.pick(&"oklar".into(), 400, false);
+        assert_eq!(sh.sign(f, "nex"), None);
+        let t: Vec<char> = sh.sign(f, "next prev").unwrap().chars().collect();
+        assert_eq!((t.len(), t[1]), (3, ' '));
+        let (a, b) = (sh.glyph(f, t[0]), sh.glyph(f, t[2]));
+        assert!(a.id != 0 && b.id != 0 && a.id != b.id && a.adv > 0.1, "{} {}", a.id, b.id);
+        assert!(!sh.outline(f, 44.0, &t[0].to_string()).unwrap().is_empty());
     }
 }

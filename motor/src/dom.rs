@@ -37,6 +37,33 @@ pub struct Dom {
     pub calm: HashSet<Id>,
     /// Tam ekran gösterilen öğe
     pub full: Option<Id>,
+    /// Üst katman: açık popover'lar ve kipli (modal) pencereler, açılış sırasıyla (öğe, kipli mi)
+    pub tops: Vec<(Id, bool)>,
+    pub log: Log,
+    /// Ağaç, sınıf ya da kimlik her değiştiğinde artar
+    pub ver: u64,
+}
+
+/// Son yerleşimden bu yana değişenler: yerleşim yalnızca bunların dokunduğu yeri yeniden hesaplar
+#[derive(Debug, Clone, Default)]
+pub struct Log {
+    /// (düğüm, öznitelik) → ilk eski değeri
+    pub attrs: HashMap<(Id, String), Option<String>>,
+    /// Çocukları değişen düğümler
+    pub kids: HashSet<Id>,
+    /// Yeni eklenen ya da yeri değişen düğümler
+    pub fresh: HashSet<Id>,
+    /// Yazısı değişen düğümler
+    pub texts: HashSet<Id>,
+    /// Belge baştan hesaplanacak
+    pub all: bool,
+}
+impl Log {
+    /// Tutulamayacak kadar çok değişiklik, belgenin tamamı demektir
+    fn full(&mut self) -> bool {
+        if !self.all && self.attrs.len() + self.kids.len() + self.fresh.len() + self.texts.len() > 60_000 { *self = Log { all: true, ..Log::default() } }
+        self.all
+    }
 }
 
 pub const MAX_NODES: usize = 250_000;
@@ -44,7 +71,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], log: Log { all: true, ..Log::default() }, ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
@@ -66,6 +93,7 @@ impl Dom {
             self.shades.remove(&x);
             self.inside.remove(&x);
             self.calm.remove(&x);
+            self.tops.retain(|t| t.0 != x);
             self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
             self.free.push(x);
         }
@@ -104,7 +132,7 @@ impl Dom {
             for k in self.nodes[self.inside.get(&from).copied().unwrap_or(from)].kids.clone() {
                 if self.full() { return None }
                 let x = self.make(self.nodes[k].data.clone());
-                self.append(to, x);
+                self.graft(to, x);
                 st.push((k, x));
             }
         }
@@ -113,6 +141,19 @@ impl Dom {
     pub fn detach(&mut self, n: Id) {
         if let Some(p) = self.nodes[n].parent.take() {
             self.nodes[p].kids.retain(|k| *k != n);
+            self.ver += 1;
+            if !self.log.full() { self.log.kids.insert(p); }
+        }
+    }
+    /// `n`, `p` altına girdi
+    fn moved(&mut self, p: Id, n: Id) {
+        self.ver += 1;
+        if !self.log.full() { self.log.kids.insert(p); self.log.fresh.insert(n); }
+    }
+    pub fn set_text(&mut self, n: Id, t: String) {
+        if let Data::Text(x) | Data::Comment(x) = &mut self.nodes[n].data {
+            *x = t;
+            if !self.log.full() { self.log.texts.insert(n); }
         }
     }
     /// Döngü oluşturacak eklemeyi reddeder.
@@ -129,8 +170,14 @@ impl Dom {
         let at = before.and_then(|b| kids.iter().position(|k| *k == b)).unwrap_or(kids.len());
         kids.insert(at, n);
         self.nodes[n].parent = Some(parent);
+        self.moved(parent, n);
     }
     pub fn append(&mut self, parent: Id, n: Id) {
+        self.graft(parent, n);
+        self.moved(parent, n);
+    }
+    /// Kendisi de yeni olan bir ağaca düğüm ekler: ağacın kökü bildirildiği için ayrıca bildirilmez
+    pub fn graft(&mut self, parent: Id, n: Id) {
         self.nodes[parent].kids.push(n);
         self.nodes[n].parent = Some(parent);
     }
@@ -150,6 +197,11 @@ impl Dom {
         }
     }
     pub fn set_attr(&mut self, n: Id, name: &str, v: Option<&str>) {
+        if matches!(name, "class" | "id") { self.ver += 1 }
+        if !self.log.full() {
+            let old = self.attr(n, name).map(String::from);
+            self.log.attrs.entry((n, name.into())).or_insert(old);
+        }
         if let Data::Elem { attrs, .. } = &mut self.nodes[n].data {
             attrs.retain(|a| a.0 != name || v.is_some());
             if let Some(v) = v {
@@ -238,6 +290,8 @@ impl Dom {
         let s = self.make(Data::Elem { tag: SHADE.into(), attrs: vec![] });
         self.nodes[s].parent = Some(host);
         self.shades.insert(host, s);
+        self.ver += 1;
+        if !self.log.full() { self.log.fresh.insert(host); }
         s
     }
     /// `<template shadowrootmode>`: belgede hazır yazılmış gölge ağaçları
@@ -292,7 +346,7 @@ impl Dom {
     /// Çizilen ağaçtaki üst öğe
     pub fn over(&self, n: Id) -> Option<Id> {
         let p = self.nodes[n].parent?;
-        if self.shades.is_empty() { return Some(p) }
+        if self.shades.is_empty() || self.tag(n) == SHADE { return Some(p) }
         if self.tag(p) == SHADE { return self.nodes[p].parent }
         self.slot_of(n).or(Some(p))
     }

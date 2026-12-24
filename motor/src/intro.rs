@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Yeni sürümün ilk açılışındaki animasyon: ışıklar çarpışır, logo parçalardan birleşir, perde açılır.
-use crate::{css::Rgba, own, paint::{self, Canvas, R}, text::Shaper};
+use crate::{css::Rgba, paint::{self, Canvas, R}, text::Shaper};
 use std::{sync::Arc, time::Instant};
 
 /// Süre (saniye)
@@ -39,7 +39,7 @@ impl Intro {
     }
     fn load(&mut self, size: u32, db: &Arc<fontdb::Database>) {
         if self.parts.0 == size { return }
-        let l: Vec<&str> = own::LOGO.lines().collect();
+        let l: Vec<&str> = crate::surum::logo().lines().collect();
         let pics = [&l[1..2], &l[2..3], &l[3..5]].map(|p| paint::decode(format!("{}{}</svg>", l[0], p.concat()).as_bytes(), size, size, db).unwrap_or_default());
         self.parts = (size, pics.into());
     }
@@ -117,7 +117,7 @@ impl Intro {
             x += wide[i] + gap;
         }
         let f = sh.pick(&"system-ui".into(), 400, false);
-        let engine = format!("{} v{}", crate::web::OWN, crate::ENGINE);
+        let engine = crate::surum::engine();
         for (i, (s, px, c)) in [(self.line.as_str(), 15.0 * k, Rgba(160, 160, 178, 255)), (&engine, 13.0 * k, Rgba(255, 107, 132, 255))].into_iter().enumerate() {
             let (l, at) = (sh.width(f, px, 0.0, s), 1.4 + 0.12 * i as f32);
             cv.text(sh, cx - l / 2.0, base + (34.0 + 24.0 * i as f32) * k, s, f, px, 0.0, fade(c, part(t, at, at + 0.3) * hide));

@@ -50,7 +50,7 @@ impl Vault {
     /// `new`: anahtar yoksa oluştur. Var olan dosyanın anahtarı kaybolduysa yenisi oluşturulmaz, dosya bozulmasın
     fn key(&mut self, new: bool) -> Result<&aead::LessSafeKey, String> {
         if self.key.is_none() {
-            let k = safe(new)?;
+            let k = safe("sifreler", new)?;
             self.key = Some(aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, &k).map_err(|_| LOCKED)?));
         }
         self.key.as_ref().ok_or_else(|| LOCKED.into())
@@ -118,9 +118,9 @@ impl Vault {
 
 /// Sistem kasasındaki 32 baytlık anahtar
 #[cfg(not(test))]
-fn safe(new: bool) -> Result<Vec<u8>, String> {
+fn safe(name: &str, new: bool) -> Result<Vec<u8>, String> {
     let say = |e: keyring::Error| format!("Bilgisayarının şifre kasasına ulaşılamadı ({e})");
-    let e = keyring::Entry::new("Kizil-Motor", "sifreler").map_err(say)?;
+    let e = keyring::Entry::new(crate::surum::data(), name).map_err(say)?;
     match e.get_secret() {
         Ok(k) if k.len() == 32 => Ok(k),
         Ok(_) | Err(keyring::Error::NoEntry) if new => {
@@ -134,8 +134,25 @@ fn safe(new: bool) -> Result<Vec<u8>, String> {
     }
 }
 #[cfg(test)]
-fn safe(_: bool) -> Result<Vec<u8>, String> {
+fn safe(_: &str, _: bool) -> Result<Vec<u8>, String> {
     Ok(vec![7; 32])
+}
+
+/// Kasadaki `name` anahtarıyla kapatır: tek kullanımlık sayı, sonra şifreli veri
+#[cfg(windows)]
+pub fn seal(name: &str, mut d: Vec<u8>) -> Result<Vec<u8>, String> {
+    let k = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, &safe(name, true)?).map_err(|_| LOCKED)?);
+    let mut n = [0u8; aead::NONCE_LEN];
+    ring::rand::SystemRandom::new().fill(&mut n).map_err(|_| "Rastgele sayı üretilemedi")?;
+    k.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(n), aead::Aad::empty(), &mut d).map_err(|_| "Şifrelenemedi")?;
+    Ok([&n[..], &d].concat())
+}
+#[cfg(windows)]
+pub fn open(name: &str, b: Vec<u8>) -> Option<Vec<u8>> {
+    let k = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, &safe(name, false).ok()?).ok()?);
+    let (n, d) = b.split_at_checked(aead::NONCE_LEN)?;
+    let mut d = d.to_vec();
+    Some(k.open_in_place(aead::Nonce::try_assume_unique_for_key(n).ok()?, aead::Aad::empty(), &mut d).ok()?.to_vec())
 }
 
 /// Tırnaklı alanları ve alan içindeki satır sonlarını destekleyen CSV okuyucu

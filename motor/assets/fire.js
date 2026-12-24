@@ -147,8 +147,9 @@
   };
   class MessagePort extends EventTarget {
     constructor() { super(); Object.defineProperties(this, { $_o: { value: null, writable: true }, $_q: { value: [], writable: true }, $go: { value: false, writable: true }, $_f: { value: null, writable: true } }); }
-    postMessage(d, t) { const o = this.$_o; if (!o) return; const ports = (Array.isArray(t) ? t : t?.transfer || []).filter((x) => x instanceof MessagePort), v = clone(d); const f = () => dispatch(o, new MessageEvent('message', { data: v, ports })); if (o.$go) soon(f); else o.$_q.push(f); }
-    start() { if (this.$go) return; this.$go = true; for (const f of this.$_q.splice(0)) soon(f); } close() { if (this.$_o) this.$_o.$_o = null; this.$_o = null; } get onmessage() { return this.$_f; } set onmessage(f) { this.$_f = f; this.start(); }
+    postMessage(d, t) { const o = this.$_o; if (!o) return; const l = Array.isArray(t) ? t : [...(t?.transfer || [])]; if (o.$far) return o.$far(d, l); o.$take(clone(d), l.filter((x) => x instanceof MessagePort)); }
+    $take(data, ports) { if (this.$go) soon(() => dispatch(this, new MessageEvent('message', { data, ports }))); else this.$_q.push([data, ports]); }
+    start() { if (this.$go) return; this.$go = true; for (const m of this.$_q.splice(0)) this.$take(...m); } close() { if (this.$_o) this.$_o.$_o = null; this.$_o = null; } get onmessage() { return this.$_f; } set onmessage(f) { this.$_f = f; this.start(); }
   }
   class MessageChannel { constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1.$_o = this.port2; this.port2.$_o = this.port1; } }
   const radio = new Map();
@@ -226,7 +227,7 @@
 
   // ---- küçük eksikler ----
   refl(simple.HTMLSourceElement, { src: ['src', 'u'], srcset: '', sizes: '', type: '', media: '' });
-  refl(HTMLElement, { inert: ['inert', 'b'], autofocus: ['autofocus', 'b'], nonce: '', enterKeyHint: '', inputMode: '' });
+  refl(HTMLElement, { autofocus: ['autofocus', 'b'], nonce: '', enterKeyHint: '', inputMode: '' });
   for (const k of 'Label Hidden Expanded Selected Checked Pressed Disabled Live Modal Current Busy Atomic Level Orientation Description RoleDescription HasPopup Invalid Required ReadOnly Placeholder KeyShortcuts ValueNow ValueMin ValueMax ValueText PosInSet SetSize MultiLine MultiSelectable AutoComplete Sort ColCount ColIndex RowCount RowIndex'.split(' ')) { const a = 'aria-' + k.toLowerCase(); def(Element.prototype, 'aria' + k, function () { return this.getAttribute(a); }, function (v) { v === null || v === undefined ? this.removeAttribute(a) : this.setAttribute(a, v); }); }
   const looks = (e) => getComputedStyle(e), edge0 = (e, k) => parseFloat(looks(e)['border-' + k + '-width'] || looks(e).getPropertyValue('border-' + k + '-width')) || 0;
   tell(Element.prototype, {
@@ -246,7 +247,7 @@
   give({
     visualViewport: screenBox, crossOriginIsolated: false, MediaStream: class MediaStream extends EventTarget {}, Selection: class Selection {},
     scheduler: { postTask: (f, o = {}) => new Promise((ok, no) => { if (o.signal && o.signal.aborted) return no(o.signal.reason); setTimeout(() => { try { ok(f()); } catch (e) { no(e); } }, o.delay || 0); }), yield: () => new Promise((ok) => setTimeout(ok, 0)) },
-    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
+    PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
 
   // ---- süre ölçümü ----
@@ -287,14 +288,15 @@
   if (/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
     let still = 0, was = -1;
     const look = setInterval(() => {
-      const box = document.querySelector('.html5-video-player'), v = box && box.querySelector('video');
-      if (document.hidden || !box || !/^\/(watch|shorts\/|live\/|embed\/)/.test(location.pathname)) { still = 0; return; }
+      // Ana sayfadaki önizlemeler de oynatıcıdır; yalnızca açılan videonunki izlenir
+      const path = location.pathname, box = /^\/(watch|shorts\/|live\/|embed\/)/.test(path) ? document.getElementById(path.startsWith('/shorts/') ? 'shorts-player' : 'movie_player') : null, v = box && box.querySelector('video');
+      if (document.hidden || !box) { still = 0; return; }
       let says = ''; try { says = box.getPlayerResponse().playabilityStatus.status; } catch {}
       const t = v ? v.currentTime : -1, stuck = says === 'LOGIN_REQUIRED' || !/ERROR|UNPLAYABLE/.test(says) && v && (v.error || !v.paused && !v.ended && v.readyState < 3 && t === was);
       was = t; still = stuck ? still + 1 : 0;
       if (still < (says === 'LOGIN_REQUIRED' || v && v.error ? 3 : 12)) return;
       clearInterval(look);
-      if (t > 5 && location.pathname === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(t) + 's'); history.replaceState(history.state, '', u.href); } catch {}
+      if (t > 5 && path === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(t) + 's'); history.replaceState(history.state, '', u.href); } catch {}
       N.need('Video KızılFire\'da oynatılamadı', 1);
     }, 1000);
   }
@@ -309,10 +311,11 @@
       acted = N.now();
       const [key, code, num, m, repeat, location] = b, e = document.$_a && document.$_a.isConnected ? document.$_a : document.body; if (a !== 'keyup' && desks.size) wake();
       const c = a === 'keypress' ? (key === 'Enter' ? 13 : key.charCodeAt(0)) : 0;
-      return !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
+      const ok = !e || fire(e, KeyboardEvent, a, { bubbles: true, cancelable: true, composed: true, view: G, key, code, keyCode: c || num, which: c || num, charCode: c, repeat, location, ctrlKey: !!(m & 1), shiftKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) });
+      if (ok && a === 'keydown' && key === 'Escape') escape(); return ok;
     }
     if (op === 'heard') { const f = hears.get(a); hears.delete(a); return void (f && f(b)); }
     if (op === 'hushed') { const s = live.get(a); live.delete(a); if (s) dispatch(s, new Event('ended')); return; }
-    if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; const ok = fire(e, PointerEvent, 'click', o); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }
+    if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; outside(e, o); const ok = fire(e, PointerEvent, 'click', o); if (ok) does(e); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }
     return SKIP;
   };

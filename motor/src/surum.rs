@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Ozispro
+//! Özel sürümler: aynı program, başka ad ve görünüm. Farkı, program dosyasının sonuna eklenen küçük bir JSON bölümü taşır
+//! (`dosya + JSON + JSON'un boyu + MARK`). Güncelleme yayındaki aynı dosyayı indirir, bölümü ona aktarır (`carry`);
+//! özel sürümün kendisi hiçbir yerde yayınlanmaz. Bölümü olmayan program bildiğimiz Kızıl'dır.
+use crate::page::html_escape as e;
+use serde_json::Value;
+use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::OnceLock};
+
+/// Yeni programın özel sürümleri tanıdığı da bu yazının içinde geçmesinden anlaşılır; derleyici onu parçalamasın diye `mark` ile okunur
+static MARK: [u8; 16] = *b"KIZIL-OZEL-SURUM";
+fn mark() -> &'static [u8; 16] { std::hint::black_box(&MARK) }
+const MAX: u64 = 1 << 20;
+
+/// Dosyanın sonundaki özel bölüm, olduğu gibi
+fn tail(p: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut f = fs::File::open(p)?;
+    let len = f.metadata()?.len();
+    if len < 24 { return Ok(None) }
+    f.seek(SeekFrom::End(-24))?;
+    let mut end = [0; 24];
+    f.read_exact(&mut end)?;
+    let (n, end_mark) = end.split_at(8);
+    let n = u64::from_le_bytes(n.try_into().unwrap_or_default());
+    if end_mark != mark() || n > MAX || n + 24 > len { return Ok(None) }
+    f.seek(SeekFrom::End(-24 - n as i64))?;
+    let mut b = vec![0; n as usize + 24];
+    f.read_exact(&mut b)?;
+    Ok(Some(b))
+}
+/// `from` özel sürümse bölümünü `to` dosyasının sonuna ekler. Özel sürümleri tanımayan program kabul edilmez: güncellenince sıradan Kızıl'a dönerdi
+pub fn carry(from: &Path, to: &Path) -> io::Result<()> {
+    let Some(t) = tail(from)? else { return Ok(()) };
+    if !fs::read(to)?.windows(MARK.len()).any(|w| w == mark()) { return Err(io::Error::other("yeni sürüm bu özel sürümü desteklemiyor")) }
+    let mut f = fs::OpenOptions::new().append(true).open(to)?;
+    f.write_all(&t)?;
+    f.sync_all()
+}
+
+fn skin() -> Option<&'static Value> {
+    static V: OnceLock<Option<Value>> = OnceLock::new();
+    V.get_or_init(|| {
+        let b = tail(&std::env::current_exe().ok()?).ok()??;
+        serde_json::from_slice(&b[..b.len() - 24]).ok().filter(Value::is_object)
+    }).as_ref()
+}
+pub fn special() -> bool { skin().is_some() }
+fn text(key: &str, plain: &'static str) -> &'static str {
+    skin().and_then(|v| v[key].as_str()).unwrap_or(plain)
+}
+pub fn name() -> &'static str { text("ad", "Kızıl") }
+/// Ekranda görünen sürüm. Dosyalara yazılan ve karşılaştırılan sürüm her zaman `crate::VERSION`
+pub fn version() -> &'static str {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| match text("sade", "") { "" => crate::VERSION.into(), n => format!("{n} V.{}", env!("CARGO_PKG_VERSION")) })
+}
+/// Veri klasörünün ve anahtarlıktaki kaydın adı: özel sürüm sıradan Kızıl'la aynı bilgisayarda durabilir
+pub fn data() -> &'static str { text("veri", "Kizil-Motor") }
+/// Pencere sınıfı; .desktop dosyasındaki StartupWMClass ile aynı olmalı
+#[cfg(target_os = "linux")]
+pub fn class() -> &'static str { text("sinif", "kizil") }
+pub fn logo() -> &'static str { text("logo", include_str!("../assets/logo.svg")) }
+/// Boş arama kutusunda yazan
+pub fn hint() -> &'static str { text("kutu", "Ara ya da adres yaz") }
+/// Başlangıç sayfasının üst rengi
+pub fn sky() -> &'static str { text("gok", "#26101a") }
+/// Kendi motorumuzun ekranda görünen adı
+pub fn own() -> &'static str { text("motor", crate::web::OWN) }
+/// Motorun adı ve sürümü birlikte
+pub fn engine() -> String {
+    match text("motor_uzun", "") { "" => format!("{} v{}", crate::web::OWN, crate::ENGINE), t => t.into() }
+}
+/// Kendi sayfalarımızda motorun adı
+pub fn dress(html: String) -> String {
+    if own() == crate::web::OWN { html } else { html.replace(own(), crate::web::OWN).replace(crate::web::OWN, own()) }
+}
+
+fn notes(v: &Value) -> impl Iterator<Item = &Value> {
+    v["konular"].as_array().into_iter().flatten()
+}
+fn note(id: &str) -> Option<(&'static Value, &'static Value)> {
+    let v = skin()?;
+    notes(v).find(|n| n["id"] == id).map(|n| (v, n))
+}
+const CSS: &str = "<style>.kose{display:flex;flex-wrap:wrap;gap:14px;max-width:900px;margin:18px auto 30px}.kose div{flex:1;min-width:250px;background:#10222b;border:1px solid #1d4250;border-radius:14px;padding:14px 18px;text-align:left}.kose h2{font-size:14px;margin:0 0 6px;color:#5fd6e6}.kose p{color:#d5e3e8;margin:4px 0;font-size:14px}</style>";
+fn corners(v: &Value, n: &Value) -> String {
+    let s = |v: &Value, k: &str| e(v[k].as_str().unwrap_or_default());
+    let q: String = url::form_urlencoded::byte_serialize(n["ara"].as_str().unwrap_or_default().as_bytes()).collect();
+    format!("{CSS}<div class=\"kose\"><div><h2>{}</h2><p><b>{}</b></p><p>{}</p><p><a href=\"kizil:ara?q={q}\">\"{}\" ara</a></p></div><div><h2>{}</h2><p><b>{}</b>: {}</p><p>{}</p></div></div>",
+        s(v, "kose1"), s(n, "baslik"), s(n, "bilgi"), s(n, "ara"), s(v, "kose2"), s(n, "en"), s(n, "tr"), s(n, "cumle"))
+}
+/// Kılavuz konusunun kutusundaki kısa başlık
+pub fn small(id: &str) -> String {
+    note(id).and_then(|(_, n)| n["baslik"].as_str()).map_or(String::new(), |t| format!("<small style=\"display:block;color:#5fd6e6\">{}</small>", e(t)))
+}
+/// Kılavuz konusunun altındaki köşeler
+pub fn lesson(id: &str) -> String {
+    note(id).map_or(String::new(), |(v, n)| corners(v, n))
+}
+/// Başlangıç sayfasında her gün başka bir köşe
+pub fn today() -> String {
+    let Some(v) = skin() else { return String::new() };
+    let day = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() / 86400) as usize;
+    // Bu sürümde olmayan bir özelliğin köşesi çıkmaz
+    let l: Vec<&Value> = notes(v).filter(|n| crate::guide::TOPICS.iter().any(|t| n["id"] == t.id)).collect();
+    if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[day % l.len()])) }
+}
+/// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
+pub fn make(a: &[String]) -> io::Result<()> {
+    let [json, from, to] = a else { return Err(io::Error::other("--ozel bolum.json program cikti")) };
+    let v = serde_json::from_slice::<Value>(&fs::read(json)?)?;
+    // Eksik köşe ekranda boş kutu bırakır
+    for t in crate::guide::TOPICS {
+        let n = notes(&v).find(|n| n["id"] == t.id).ok_or_else(|| io::Error::other(format!("konu yok: {}", t.id)))?;
+        for k in ["baslik", "bilgi", "ara", "en", "tr", "cumle"] {
+            if n[k].as_str().is_none_or(str::is_empty) { return Err(io::Error::other(format!("{}: {k} boş", t.id))) }
+        }
+    }
+    if v["logo"].as_str().is_some_and(|l| l.lines().count() != include_str!("../assets/logo.svg").lines().count()) { return Err(io::Error::other("logonun satırları açılış animasyonuna uymuyor")) }
+    if tail(Path::new(from))?.is_some() { return Err(io::Error::other("bu program zaten özel sürüm")) }
+    let mut b = serde_json::to_vec(&v)?;
+    let n = b.len() as u64;
+    if n > MAX { return Err(io::Error::other("bölüm çok büyük")) }
+    b.extend(n.to_le_bytes());
+    b.extend(mark());
+    fs::copy(from, to)?;
+    fs::OpenOptions::new().append(true).open(to)?.write_all(&b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carries() {
+        let d = std::env::temp_dir().join(format!("kizil-ozel-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (json, plain, mine, new) = (d.join("b.json"), d.join("sade"), d.join("ozel"), d.join("yeni"));
+        let body = [b"program ".as_slice(), &MARK, b" kod"].concat();
+        fs::write(&plain, &body).unwrap();
+        let topics: Vec<Value> = crate::guide::TOPICS.iter().map(|t| serde_json::json!({"id": t.id, "baslik": "a", "bilgi": "b", "ara": "c", "en": "d", "tr": "e", "cumle": "f"})).collect();
+        let args = |f: &Path, t: &Path| [&json, f, t].map(|p: &Path| p.to_string_lossy().into_owned()).to_vec();
+        fs::write(&json, serde_json::json!({"ad": "Kızıl DENEME", "konular": topics[1..]}).to_string()).unwrap();
+        assert!(make(&args(&plain, &mine)).is_err(), "eksik konu");
+        fs::write(&json, serde_json::json!({"ad": "Kızıl DENEME", "konular": topics}).to_string()).unwrap();
+        make(&args(&plain, &mine)).unwrap();
+        assert!(make(&args(&mine, &new)).is_err(), "iki bölüm eklenmez");
+        assert!(tail(&plain).unwrap().is_none());
+        // Bölüm yeni sürüme bir kez geçer, program baytları değişmez
+        let t = tail(&mine).unwrap().unwrap();
+        fs::write(&new, &body).unwrap();
+        carry(&mine, &new).unwrap();
+        assert_eq!(tail(&new).unwrap().unwrap(), t);
+        assert_eq!(fs::read(&new).unwrap(), [body.clone(), t].concat());
+        // Sıradan sürümün dosyasına dokunulmaz, bölümü tanımayan sürüm kurulmaz
+        fs::write(&new, "eski program, bölümü tanımaz").unwrap();
+        carry(&plain, &new).unwrap();
+        assert!(carry(&mine, &new).is_err());
+        assert_eq!(fs::read(&new).unwrap(), "eski program, bölümü tanımaz".as_bytes());
+        // Bozuk uzunluk
+        fs::write(&new, [b"x".as_slice(), &u64::MAX.to_le_bytes(), &MARK].concat()).unwrap();
+        assert!(tail(&new).unwrap().is_none());
+        assert!(!special() && today().is_empty());
+        let _ = fs::remove_dir_all(d);
+    }
+}

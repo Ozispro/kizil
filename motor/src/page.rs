@@ -3,18 +3,20 @@
 //! Sekme işçisi. Her sekmenin sayfası kendi iş parçacığında okunur, yerleştirilir ve çizim listesine çevrilir.
 //! Bir sayfa çökerse ya da takılırsa pencere ve öteki sekmeler etkilenmez.
 use crate::{
+    cerceve::{self, note, Down, Nest, Nests, Perch, Role, Up},
     canvas::{self, Board},
     css::{self, Env, Media, Rgba, Selector, Sheet},
     dom::{Data, Dom, Id, SHADE},
     html,
     layout::{self, option_value, Layouter, Natural},
     net::{self, Kind, Net, Req, Resp},
-    paint::{self, Builder, It, List, Pics, Shots, FILM, LIVE, R},
-    style::{self, Cascade, Display, Pos, Set, Style},
+    paint::{self, Builder, It, List, Pics, Shots, FILM, FRAME, LIVE, R},
+    style::{self, Cascade, Display, Looks, Pos, Set, Style},
     sound::{self, Sound},
     film::{Film, Note},
     svg::{self, Art, Look, Maker, Memo, Sprite},
     text::{Fonts, Shaper},
+    uzak::{self, Kutu, News},
 };
 use std::{
     cell::RefCell,
@@ -110,6 +112,18 @@ pub enum Cmd {
     Stop,
     /// Sekme kapandı
     Bye,
+    /// Kutudaki işçiye: açılacak sayfa, geçmişteki kaydın yerine mi, kaçıncı yönlendirme
+    Take(Resp, bool, u32),
+    /// Kutudaki işçiye: başka sayfaya geçiliyor
+    Leave,
+    /// Kutudan haber
+    Kutu(News),
+    /// İçteki sayfadan
+    Nest(Id, Down),
+    /// Dıştaki sayfadan ileti: gönderenin kaynağı ve içerik
+    Above(String, Vec<u8>),
+    /// Kutudaki işçiye: sayfa başka bir sayfanın içinde açılacak
+    Perch(Option<Perch>),
     #[cfg(test)]
     Boom,
     Net(u64, What),
@@ -127,6 +141,8 @@ pub enum What {
     Hushed(u32),
     /// Betiğin akan isteği
     Flow(u32, net::Flow),
+    /// Arka plan işçisinden ileti (işçide 0: sahibinden); boş: işçi çöktü
+    Crew(u32, Vec<u8>),
     /// Video oynatıcısının durumu değişti
     Film(Id),
     /// Engelleyicinin durdurduğu resim
@@ -137,7 +153,7 @@ pub enum What {
     /// Simge dosyası (SVG parçaları)
     Sprite(Arc<str>, Option<Arc<Dom>>),
     /// Yazı tipi dosyası (kuraldaki adresler, açılmış içerik)
-    Font(Vec<String>, Option<(Vec<u8>, Option<Arc<HashMap<String, char>>>)>),
+    Font(Vec<String>, Option<(Vec<u8>, crate::text::Icons)>),
 }
 
 pub enum Ev {
@@ -179,6 +195,17 @@ pub enum Ev {
     Turn(f32, f32),
     Spare(String, u8),
     Crash,
+    /// İçteki sayfayla ilgili istek (src/cerceve.rs)
+    Nest(Id, Nest),
+    /// Bu sayfayı içine alan sayfaya
+    Up(Up),
+    // ---- kutudaki işçiden penceredekine; pencereye ulaşmaz ----
+    /// Sayfa kendisi başka adrese gidiyor: `Cmd::Take` ile aynı sıra
+    Load(Req, bool, u32),
+    /// Açılan resim; sahneler ondan yalnızca anahtarıyla söz eder
+    Pic((Arc<str>, u32, u32), Vec<[u8; 4]>),
+    /// Sayfa arka plana geçti, çizdikleri bırakılabilir
+    Bare,
 }
 
 pub struct Scene {
@@ -208,8 +235,44 @@ pub struct Ctx {
     pub fonts: Arc<Fonts>,
     pub rt: tokio::runtime::Handle,
     pub js: AtomicBool,
-    /// Sitelerin localStorage alanı: kaynak → anahtar → değer. Diske yazılmaz.
+    /// Sitelerin localStorage alanı: kaynak → anahtar → değer. Diske hatir.rs yazar.
     pub shelf: std::sync::Mutex<HashMap<String, HashMap<String, String>>>,
+    /// Betikli web sayfaları kapalı bir süreçte açılsın (src/uzak.rs)
+    pub kutu: bool,
+}
+
+impl Ctx {
+    /// Sayfanın localStorage ya da sessionStorage alanı; ikincisi sekmeye özeldir. `at.1`: başka sitenin içindeyse o site
+    fn shelf<R>(&self, (tab, part): &(String, Option<Arc<str>>), session: bool, at: &Url, f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
+        let k = format!("{}{}{}", if session { tab } else { "" }, part.as_ref().map_or(String::new(), |p| format!("{p}|")), at.origin().ascii_serialization());
+        let mut m = self.shelf.lock().unwrap_or_else(|e| e.into_inner());
+        // Yer kalmayınca önce sekmelere ve gömülü sayfalara ait olanlar gider
+        if m.len() > 400 && !m.contains_key(&k) {
+            if let Some(o) = m.keys().min_by_key(|k| k.starts_with("http")).cloned() { m.remove(&o); }
+        }
+        f(m.entry(k).or_default())
+    }
+    pub fn seed(&self, tab: &(String, Option<Arc<str>>), session: bool, at: &Url) -> Vec<(String, String)> {
+        if let Some(l) = self.net.link() { return l.seed(session) }
+        self.shelf(tab, session, at, |m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+    /// `v` yoksa siler; ad da boşsa hepsini
+    pub fn keep(&self, tab: &(String, Option<Arc<str>>), session: bool, at: &Url, k: String, v: Option<String>) {
+        if let Some(l) = self.net.link() { return l.keep(session, k, v) }
+        if !session { net::KEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        self.shelf(tab, session, at, |m| match v {
+            None => if k.is_empty() { m.clear() } else { m.remove(&k); },
+            Some(v) => if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(k, v); }
+        })
+    }
+}
+
+/// Bilinen imleç adları (CSS)
+pub const CURSORS: [&str; 25] = ["pointer", "text", "move", "grab", "grabbing", "crosshair", "none", "wait", "help", "not-allowed", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "e-resize", "w-resize", "n-resize", "s-resize", "default", "progress", "zoom-in", "zoom-out", "all-scroll"];
+/// Sayfada çalışacak betik var mı
+fn active(s: &[u8]) -> bool {
+    let has = |w: &[u8]| s.windows(w.len()).any(|x| x == w);
+    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || has(b" onclick=")
 }
 
 /// Derin iç içe betiklerin yığını taşırmaması için ayrılan yer. Yalnızca adres alanıdır, kullanılmayan kısmı bellek tüketmez.
@@ -228,16 +291,56 @@ impl Drop for Worker {
     }
 }
 
-pub fn start(ctx: Arc<Ctx>, dark: bool, out: impl Fn(Ev) + Send + Clone + 'static) -> Worker {
+/// Arka plan işçisi (Worker): görünmeyen bir sayfa. Kendi iş parçacığında ve kendi betik motorunda, sahibinin sürecinde çalışır
+struct Crew { to: Worker, stop: Arc<AtomicBool> }
+impl Drop for Crew {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
+}
+/// İşçinin sahibi: iletileri oraya gider
+pub struct Boss { tx: Sender<Cmd>, gen: u64, id: u32, pub stop: Arc<AtomicBool>, pub name: String, pub url: String }
+/// Bir sayfanın aynı anda çalıştırabileceği işçi
+const CREW: usize = 32;
+
+/// İşçiyi başlatır. `at`: betiğin adresi, `home`: sahibinin adresi
+fn hire(ctx: Arc<Ctx>, boss: Boss, blobs: Blobs, tab: String, home: Url, at: Url, module: bool) -> Crew {
+    let (tx, rx) = channel();
+    let (back, stop) = (tx.clone(), boss.stop.clone());
+    let spawn = std::thread::Builder::new().name("isci".into()).stack_size(STACK).spawn(move || {
+        let mut p = Page::new(ctx, back, Box::new(|_| {}), false);
+        let (say, gen, id) = (boss.tx.clone(), boss.gen, boss.id);
+        (p.boss, p.blobs, p.tab, p.shown) = (Some(boss), blobs, tab, true);
+        let u = at.as_str().replace('&', "&amp;").replace('"', "&quot;");
+        // Göreli adresler betiğin yanından çözülür; sayfanın kendi hazırladığı betikte sahibinin adresinden
+        let base = if at.scheme().starts_with("http") { format!("<base href=\"{u}\">") } else { String::new() };
+        let me = Rc::new(RefCell::new(p));
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            me.borrow_mut().open(home, &format!("{base}<script{} src=\"{u}\"></script>", if module { " type=module" } else { "" }), false);
+            run(&me, &rx)
+        }));
+        let _ = catch_unwind(AssertUnwindSafe(move || drop(me)));
+        if r.is_err() { let _ = say.send(Cmd::Net(gen, What::Crew(id, vec![]))); }
+    });
+    drop(spawn);
+    Crew { to: Worker(tx), stop }
+}
+
+pub fn start(ctx: Arc<Ctx>, dark: bool, out: impl Fn(Ev) + Send + 'static) -> Worker { launch(ctx, dark, out, None) }
+/// `role`: başka bir sayfanın içinde açılıyorsa oradaki yeri
+pub fn launch(ctx: Arc<Ctx>, dark: bool, out: impl Fn(Ev) + Send + 'static, role: Option<Arc<Role>>) -> Worker {
     let (tx, rx) = channel();
     let back = tx.clone();
+    let nests = Nests::new(ctx.clone(), tx.clone(), dark, role.clone(), Box::new(out));
     let spawn = std::thread::Builder::new().name("sekme".into()).stack_size(STACK).spawn(move || {
         let mut size = (1000.0, 700.0, 1.0);
         let mut dark = dark;
         loop {
-            let twin = out.clone();
-            let mut p = Page::new(ctx.clone(), back.clone(), Box::new(out.clone()), dark);
-            p.twin = Box::new(move || Box::new(twin.clone()));
+            let hear = |n: &Nests| -> Box<dyn Fn(Ev) + Send> { let n = n.clone(); Box::new(move |e| n.hear(e)) };
+            let twin = nests.clone();
+            let mut p = Page::new(ctx.clone(), back.clone(), hear(&nests), dark);
+            p.twin = Box::new(move || hear(&twin));
+            (p.nests, p.role) = (Some(nests.clone()).filter(|_| !p.boxed), role.clone());
             (p.vw, p.vh, p.k) = size;
             let me = Rc::new(RefCell::new(p));
             let r = catch_unwind(AssertUnwindSafe(|| run(&me, &rx)));
@@ -246,7 +349,7 @@ pub fn start(ctx: Arc<Ctx>, dark: bool, out: impl Fn(Ev) + Send + Clone + 'stati
             let _ = catch_unwind(AssertUnwindSafe(move || drop(me)));
             match r {
                 Ok(()) => return,
-                Err(_) => out(Ev::Crash),
+                Err(_) => nests.hear(Ev::Crash),
             }
         }
     });
@@ -290,8 +393,43 @@ fn run(me: &Rc<RefCell<Page>>, rx: &Receiver<Cmd>) {
     }
 }
 
+/// Sayfanın içindeki sayfa: (yazılan içerik, adres, kısıtlar), boyu, gerçekten açık mı
+struct Inside { key: (Option<String>, String, Option<String>), size: (f32, f32), open: bool, done: bool }
+
 struct Page {
     ctx: Arc<Ctx>,
+    /// İçteki sayfaları tutan; yalnızca penceredeki işçide
+    nests: Option<Nests>,
+    /// Bu sayfa başka bir sayfanın içindeyse oradaki yeri, betiğinin bildiği ve kayıtlarının bölümü
+    role: Option<Arc<Role>>,
+    perch: Option<Perch>,
+    part: Option<Arc<str>>,
+    told: bool,
+    /// Belgedeki iframe'ler (belgenin sürümü, gizliler de açıldı mı) ve açılmış olanlar
+    framed: bool,
+    frames: HashMap<Id, Inside>,
+    frame_ids: Vec<Id>,
+    frame_ver: Option<(u64, bool)>,
+    /// Betiğin yazdığı iç sayfalar; uzakta olsa da hemen açılacaklar
+    blank: HashMap<Id, String>,
+    hasty: HashSet<Id>,
+    /// Farenin içinde olduğu iç sayfa, düğme onun içinde mi basılı, klavye hangisinde
+    inner: Option<Id>,
+    pulled: bool,
+    keys: Option<Id>,
+    pressed: Option<(f32, f32)>,
+    /// Açılan bağlantının hedefi
+    aim: Option<String>,
+    /// Sekmenin adı: sessionStorage alanı buna göre ayrılır
+    tab: String,
+    /// Bu işçi kutunun içinde
+    boxed: bool,
+    /// Sayfa kutudaysa kutusu: bu işçi yalnızca gezinmeyi yürütür, gerisini oraya iletir
+    far: Option<Kutu>,
+    /// Gidilen sitenin kutusu; yanıt beklenirken hazırlanır
+    next: Option<Kutu>,
+    /// Kutunun kapandığı duyulana kadar bekleyen sayfa
+    wait: Option<Resp>,
     tx: Sender<Cmd>,
     out: Box<dyn Fn(Ev) + Send>,
     sh: Shaper,
@@ -310,7 +448,7 @@ struct Page {
     imports: usize,
     sheets_left: usize,
     css_until: Instant,
-    sizes: HashMap<Arc<str>, Natural>,
+    sizes: Noted<Arc<str>, Natural>,
     bytes: HashMap<Arc<str>, Arc<Vec<u8>>>,
     asked: HashSet<Arc<str>>,
     /// Engelleyicinin durdurduğu resimler
@@ -326,7 +464,7 @@ struct Page {
     /// Betiğin yüklenmesini beklediği resimler
     eyes: Vec<(Id, Arc<str>)>,
     decoding: HashSet<(Arc<str>, u32, u32)>,
-    values: HashMap<Id, String>,
+    values: Noted<Id, String>,
     focus: Option<(Id, usize)>,
     vw: f32,
     vh: f32,
@@ -344,10 +482,23 @@ struct Page {
     /// Sayfanın içindeki kayan alanların yeri
     rolls: HashMap<Id, (f32, f32, u32)>,
     areas: HashMap<Id, Arc<paint::Area>>,
-    /// Alan kaydı ama yerler henüz yenilenmedi
-    slid: bool,
-    /// Kayan alanı olan sayfada son yerleşim; kaydırınca baştan hesaplanmaz
+    /// Son yerleşimin kutuları, sayfanın boyu ve koyu görünüp görünmediği. Sonraki yerleşim değişmeyen bölümlerini kullanır
     tree: Option<(layout::Bx, f32, bool, Env)>,
+    /// Bütün öğelerin biçimleri
+    looks: Looks,
+    /// Hangi resmi hangi öğeler gösteriyor; başka öğelere bakan simgeler (`<use>`)
+    shows: HashMap<Arc<str>, HashSet<Id>>,
+    uses: HashSet<Id>,
+    /// Yeni bir simge dosyası indi
+    iconic: bool,
+    /// Yazı tipleri her değiştiğinde artar
+    types_gen: u32,
+    basis: Option<Basis>,
+    /// Belgedeki değişiklikler biçimlere daha işlenmedi; biçim sayfaları yeniden dizilecek
+    unread: bool,
+    recast: bool,
+    /// Pencerenin görmediği bir yerleşim var
+    unsent: bool,
     parsed: HashMap<Arc<str>, Arc<Sheet>>,
     /// Betiğin kurduğu biçim sayfaları (CSSStyleSheet) ve onları kullanan kökler
     made: HashMap<u32, Arc<str>>,
@@ -359,6 +510,8 @@ struct Page {
     tr: bool,
     // ---- betik ----
     scripting: bool,
+    /// Belge betikler açıkken ayrıştırıldı: <noscript> içeriği düz yazıdır, betikler sonradan dursa da gösterilmez
+    mute: bool,
     /// Betikler sayfayı bozduysa aynı sayfa betiksiz yeniden açılır
     plain: bool,
     src: String,
@@ -366,6 +519,16 @@ struct Page {
     jobs: VecDeque<Job>,
     queue: VecDeque<(Id, Src)>,
     loose: Vec<Id>,
+    /// `async = false` denmiş betikler: ne zaman gelirlerse gelsinler eklendikleri sırayla çalışırlar
+    chain: VecDeque<(Id, Src)>,
+    ranked: HashSet<Id>,
+    /// document.write sürerken: yazılan betiğin sıradaki yeri
+    writes: Option<usize>,
+    /// Çalışan betiğin şimdiye dek sıraya yazdığı betik sayısı
+    wrote: usize,
+    /// Yüklendiği bildirilmiş ön yükleme bağlantıları ve daha bildirilmemiş olanlar
+    hinted: HashSet<(Id, Arc<str>)>,
+    hints: Vec<Id>,
     /// 0 betikler sırada, 1 belge hazır, 2 her şey yüklendi
     phase: u8,
     /// WebGL istenen çizim alanları
@@ -376,10 +539,14 @@ struct Page {
     kept: HashSet<Id>,
     ran: HashSet<Id>,
     ids: Option<HashMap<String, Id>>,
-    rects: HashMap<Id, [f32; 4]>,
+    /// Öğelerin son yerleşimdeki yerleri: ya hepsi (`listed`) ya da yalnızca sorulanlar (`sought`)
+    rects: HashMap<Id, Spot>,
+    listed: bool,
+    sought: HashSet<Id>,
     /// Büyütülmüş öğelerin kendi ölçüsü
     full: HashMap<Id, (f32, f32)>,
-    order: Vec<(R, Id, bool)>,
+    order: Vec<(R, Id, bool, Option<usize>)>,
+    held: Vec<paint::Held>,
     stale: bool,
     /// Bir işin içinde ölçü sorulunca yapılan yerleşim sayısı ve bunların tuttuğu süre
     forced: u32,
@@ -390,7 +557,6 @@ struct Page {
     rem: f32,
     restyle: bool,
     ready: Option<Laid>,
-    looks: HashMap<Id, Rc<Style>>,
     picks: HashMap<String, Option<Rc<Vec<Selector>>>>,
     born: Instant,
     until: Instant,
@@ -411,6 +577,10 @@ struct Page {
     fetched: usize,
     coming: usize,
     brought: HashSet<String>,
+    blobs: Blobs,
+    /// Sayfanın işçileri; sayfanın kendisi işçiyse sahibi
+    crews: HashMap<u32, Crew>,
+    pub boss: Option<Boss>,
     /// Betiklerin adresleri; import() çağrıları sıra numarasıyla gösterir
     bases: Vec<String>,
     /// Sayfanın içe aktarma haritası: (kapsam, ad, adres)
@@ -442,6 +612,8 @@ struct Page {
     reels: HashMap<Arc<str>, crate::film::Screen>,
     /// Akan istekler: betik vazgeçerse durdurulur
     flows: HashMap<u32, tokio::task::AbortHandle>,
+    /// Canlı bağlantılara (WebSocket) giden yol
+    pub wires: HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
     /// `out`un başka iş parçacığına verilebilen eşi
     twin: Box<dyn Fn() -> Box<dyn Fn(Ev) + Send> + Send>,
     /// createElementNS ile kurulan SVG düğümleri
@@ -456,19 +628,61 @@ struct Live { key: Arc<str>, w: f32, h: f32, look: Rc<Look>, vars: Arc<HashMap<A
 const BEAT: Duration = Duration::from_micros(16_667);
 
 /// Bir biçim sayfası; `scope` gölge köküdür (0: belge)
-struct Slot { key: u64, node: Id, scope: Id, sig: Arc<str>, media: String, src: String, sheet: Option<Arc<Sheet>> }
-type Sets = HashMap<Vec<usize>, (Vec<Arc<Sheet>>, Arc<Set>)>;
+struct Slot { key: u64, node: Id, scope: Id, sig: Arc<str>, media: String, src: String, sheet: Option<Arc<Sheet>>, /** içine aktarıldığı katman ve ondan önce adı geçmiş katmanlar */ layer: Arc<(String, Vec<String>)> }
+type Sheets = Vec<(Arc<Sheet>, Arc<(String, Vec<String>)>)>;
+type Sets = HashMap<Vec<usize>, (Sheets, Arc<Set>)>;
 struct Laid { list: List, h: f32, dark: bool }
+/// Öğenin sayfadaki yeri; ekrana sabit ve yapışkan olanlar kaydırmayla gezer
+struct Spot { r: [f32; 4], fixed: bool, stick: Option<usize> }
+/// Biçimlerin ve yerleşimin dayandığı, belgenin dışındaki koşullar. Biri değişirse hepsi baştan hesaplanır
+#[derive(PartialEq)]
+struct Basis { w: f32, h: f32, dark: bool, live: bool, ads: bool, mute: bool, full: Option<Id>, tops: Vec<(Id, bool)> }
+
+/// Değişen anahtarlarını not eden tablo: yerleşim yalnızca onlara bağlı öğelere yeniden bakar
+struct Noted<K, V> { map: HashMap<K, V>, news: HashSet<K> }
+impl<K, V> Default for Noted<K, V> { fn default() -> Self { Self { map: HashMap::new(), news: HashSet::new() } } }
+impl<K, V> std::ops::Deref for Noted<K, V> { type Target = HashMap<K, V>; fn deref(&self) -> &HashMap<K, V> { &self.map } }
+impl<K: Eq + std::hash::Hash + Clone, V> Noted<K, V> {
+    fn insert(&mut self, k: K, v: V) -> Option<V> { self.news.insert(k.clone()); self.map.insert(k, v) }
+    fn remove(&mut self, k: &K) -> Option<V> { self.news.insert(k.clone()); self.map.remove(k) }
+    fn extend(&mut self, l: impl IntoIterator<Item = (K, V)>) { for (k, v) in l { self.insert(k, v); } }
+}
+/// Yalnızca yazıcı için olan biçim ("print"); "not print" ise ekranı da kapsar
+fn paper(media: &str) -> bool { let m = media.to_ascii_lowercase(); m.split(',').all(|x| x.trim().starts_with("print")) }
 enum Src { Wait, Got(String), Mod, Bad }
 
 /// Sitenin betik kuralı (Content-Security-Policy). Yalnızca betiklerle ilgili bölümü uygulanır.
 #[derive(Default)]
-struct Csp(Option<Vec<String>>);
+struct Csp(Option<Vec<String>>, /** arka plan işçileri için olan */ Option<Vec<String>>, /** içindeki sayfalar için olan */ Option<Vec<String>>);
+/// Betiklerin hazırladığı dosyalar (`URL.createObjectURL`): resim, betik, modül, biçim ve yazı tipi olarak kullanılabilir
+#[derive(Clone, Default)]
+pub struct Blobs(Arc<Mutex<Vec<Blob>>>);
+pub struct Blob { url: String, mime: String, data: Vec<u8>, /** adresi geri alındı; önceden istenmiş olabilir, biraz daha durur */ gone: Option<Instant> }
+impl Blobs {
+    const MOST: usize = 96 << 20;
+    pub fn put(&self, url: String, mime: String, data: Vec<u8>) {
+        let mut l = self.0.lock().unwrap();
+        l.retain(|b| b.gone.is_none_or(|t| t.elapsed() < Duration::from_secs(10)));
+        if l.len() < 5000 && l.iter().map(|b| b.data.len()).sum::<usize>() + data.len() <= Self::MOST { l.push(Blob { url, mime, data, gone: None }) }
+    }
+    pub fn revoke(&self, url: &str) {
+        for b in self.0.lock().unwrap().iter_mut().filter(|b| b.url == url) { b.gone = Some(Instant::now()) }
+    }
+    /// Dosyayı ister: sayfanın kendi hazırladığıysa ağa çıkılmaz
+    async fn ask(&self, net: &Net, r: Req) -> Result<Resp, String> {
+        if r.url.scheme() != "blob" { return if r.kind == Kind::Fetch { net.fetch(r).await } else { net.get(r).await } }
+        let l = self.0.lock().unwrap();
+        let b = l.iter().find(|b| b.url == r.url.as_str()).ok_or("Dosya artık yok.")?;
+        Ok(Resp { url: r.url.clone(), status: 200, head: [("content-type".to_string(), b.mime.clone())].into(), body: b.data.clone(), file: None })
+    }
+}
+
 impl Csp {
     fn new(h: &str) -> Self {
         let d: Vec<Vec<String>> = h.split(';').map(|d| d.split_whitespace().map(|w| if w.starts_with("'nonce-") || w.starts_with("'sha") { w.to_string() } else { w.to_ascii_lowercase() }).collect()).collect();
         let get = |n: &str| d.iter().find(|d| d.first().is_some_and(|x| x == n)).map(|d| d[1..].to_vec());
-        Self(get("script-src-elem").or_else(|| get("script-src")).or_else(|| get("default-src")))
+        let rest = || get("script-src").or_else(|| get("default-src"));
+        Self(get("script-src-elem").or_else(rest), get("worker-src").or_else(|| get("child-src")).or_else(rest), get("frame-src").or_else(|| get("child-src")).or_else(|| get("default-src")))
     }
     fn inline(&self, nonce: &str) -> bool {
         let Some(l) = &self.0 else { return true };
@@ -476,29 +690,37 @@ impl Csp {
         // Özet (sha) ile izin verilenler denetlenemediği için engellenmez; yanlışlıkla siteyi bozmak yerine nonce'a bakılır
         !nonce.is_empty() && l.iter().any(|w| w.strip_prefix("'nonce-").and_then(|w| w.strip_suffix('\'')) == Some(nonce)) || l.iter().any(|w| w.starts_with("'sha")) || !strict && l.iter().any(|w| w == "'unsafe-inline'")
     }
+    /// İçine bu sayfa konabilir mi
+    fn frame(&self, u: &Url, page: &Url) -> bool { self.2.as_ref().is_none_or(|l| l.iter().any(|w| fits(w, u, page))) }
     fn from(&self, u: &Url, page: &Url, nonce: &str) -> bool {
         let Some(l) = &self.0 else { return true };
         if !nonce.is_empty() && l.iter().any(|w| w.strip_prefix("'nonce-").and_then(|w| w.strip_suffix('\'')) == Some(nonce)) || l.iter().any(|w| w == "'strict-dynamic'" || w.starts_with("'sha")) { return true }
-        let host = u.host_str().unwrap_or("");
-        l.iter().any(|w| match w.as_str() {
-            "'self'" => u.origin() == page.origin(),
-            "*" => true,
-            w if w.ends_with(':') => w.trim_end_matches(':') == u.scheme(),
-            w if w.starts_with('\'') => false,
-            w => {
-                let w = w.split_once("://").map_or(w, |x| x.1);
-                let (h, path) = w.split_once('/').map_or((w, ""), |(h, p)| (h, p));
-                let h = h.split(':').next().unwrap_or("");
-                (h == host || h.strip_prefix('*').is_some_and(|h| host.ends_with(h))) && (path.is_empty() || u.path()[1..].starts_with(path))
-            }
-        })
+        // Sayfanın kendi hazırladığı dosya 'self' sayılmaz, adıyla izin ister
+        if u.scheme() == "blob" { return l.iter().any(|w| w == "blob:") }
+        l.iter().any(|w| fits(w, u, page))
+    }
+}
+/// Adres, kuraldaki bu kaynağa uyuyor mu
+pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
+    let host = u.host_str().unwrap_or("");
+    match w {
+        "'self'" => u.origin() == page.origin(),
+        "*" => true,
+        w if w.ends_with(':') => w.trim_end_matches(':') == u.scheme(),
+        w if w.starts_with('\'') => false,
+        w => {
+            let w = w.split_once("://").map_or(w, |x| x.1);
+            let (h, path) = w.split_once('/').map_or((w, ""), |(h, p)| (h, p));
+            let h = h.split(':').next().unwrap_or("");
+            (h == host || h.strip_prefix('*').is_some_and(|h| host.ends_with(h))) && (path.is_empty() || u.path().get(1..).is_some_and(|p| p.starts_with(path)))
+        }
     }
 }
 
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -524,20 +746,22 @@ impl Page {
         // Sayfa önce olduğu gibi görünür, betikler sonra çalışır
         if self.phase == 0 && self.shown && self.last.is_none() && self.due.is_some() { return }
         if self.phase == 0 && (self.sheets_left == 0 || self.css_until <= now) {
-            while let Some((_, s)) = self.queue.front() {
-                if matches!(s, Src::Wait) { return }
-                let Some((n, s)) = self.queue.pop_front() else { return };
-                match s {
+            // Her betik, öncekinin işi (ve document.write ile araya koydukları) bitince çalışır
+            if !self.jobs.is_empty() || matches!(self.queue.front(), Some((_, Src::Wait))) { return }
+            if let Some((n, s)) = self.queue.pop_front() {
+                self.wrote = 0;
+                return match s {
                     Src::Got(s) => { let ext = self.attr(n, "src").is_some(); self.jobs.push_back(Job::Script(n, s)); if ext { self.jobs.push_back(Job::Loaded(n, true)) } }
                     Src::Mod => { self.jobs.push_back(Job::Run(n)); self.jobs.push_back(Job::Loaded(n, true)) }
                     _ => self.jobs.push_back(Job::Loaded(n, false)),
-                }
+                };
             }
             self.phase = 1;
             self.css_until = now;
             self.jobs.push_back(Job::Ready);
-        } else if self.phase == 1 && self.jobs.is_empty() && (self.busy == 0 && self.loose.is_empty() && self.sheets_left == 0 || now > self.load_by()) {
+        } else if self.phase == 1 && self.jobs.is_empty() && (self.framed() && self.busy == 0 && self.loose.is_empty() && self.chain.is_empty() && self.sheets_left == 0 || now > self.load_by()) {
             self.phase = 2;
+            if crate::noisy() { eprintln!("yüklendi: {:.1} sn, {}", self.born.elapsed().as_secs_f32(), if self.boxed { "kutuda V8" } else if self.fire { "V8" } else { "Boa" }) }
             self.jobs.push_back(Job::Load);
         }
         if self.jobs.is_empty() && self.next().is_some_and(|t| t <= now) {
@@ -553,6 +777,11 @@ impl Page {
             for (_, i) in &l { self.jobs.push_back(Job::Timer(*i)) }
             self.timers.retain_mut(|t| if t.0 + slow <= now { t.2.is_some_and(|d| { t.0 = now + d; true }) } else { true });
         }
+    }
+    /// İçteki sayfalar da yüklendi mi? Sayfanın kendisi onlardan sonra yüklenmiş sayılır
+    fn framed(&mut self) -> bool {
+        if self.dom.as_ref().is_some_and(|d| self.frame_ver != Some((d.ver, true))) && (self.last.is_some() || !self.shown) { self.frames() }
+        self.frames.values().all(|f| !f.open || f.done)
     }
     /// Bekleyen yerleşim ve kararlar
     fn settle(&mut self) {
@@ -583,24 +812,129 @@ impl Page {
             self.judge = None;
             self.verdict();
         }
+        // Gizli iç sayfalar en son açılır
+        if self.dom.as_ref().is_some_and(|d| (!self.scripting || self.phase > 0) && self.frame_ver != Some((d.ver, true))) { self.frames() }
+        if self.perch.is_some() && !self.told && self.dom.is_some() && (self.last.is_some() || !self.shown) && if self.scripting { self.phase == 2 && self.jobs.is_empty() } else { self.busy + self.sheets_left == 0 } {
+            self.told = true;
+            (self.out)(Ev::Up(Up::Load));
+        }
     }
     fn soon(&mut self, ms: u64) {
-        (self.stale, self.ready) = (true, None);
-        self.looks.clear();
+        (self.stale, self.unread) = (true, true);
+        self.later(ms);
+    }
+    fn later(&mut self, ms: u64) {
         let t = Instant::now() + Duration::from_millis(ms);
         self.due = Some(self.due.map_or(t, |d| d.min(t)));
+    }
+    /// Bilinen yerler artık geçerli değil
+    fn misplace(&mut self) {
+        (self.ready, self.listed) = (None, false);
+        self.rects.clear();
+        self.full.clear();
+        self.order.clear();
+        self.areas.clear();
+        self.held.clear();
+        self.sought.clear();
     }
 
     /// Alanın yeri değişti: yerleşim aynıdır, yalnızca çizim listesi yenilenir
     fn rolled(&mut self, n: Id) {
-        (self.ready, self.slid) = (None, true);
-        let t = Instant::now() + Duration::from_millis(15);
-        self.due = Some(self.due.map_or(t, |d| d.min(t)));
+        self.misplace();
+        self.later(15);
         if self.scripting && !self.jobs.iter().any(|j| matches!(j, Job::Roll(x) if *x == n)) { self.jobs.push_back(Job::Roll(n)) }
     }
 
+    // ---- kutu ----
+
+    /// Sayfa kutudayken gelenler: gezinmeyi bu işçi yürütür, gerisi kutuya gider. Some: bu işçinin de işi
+    fn relay(&mut self, c: Cmd) -> Option<Cmd> {
+        if self.nests.as_ref().is_some_and(|n| n.relay(&c)) { return None }
+        let Some(k) = &self.far else { return Some(c) };
+        match &c {
+            Cmd::Take(..) | Cmd::Own(..) | Cmd::Net(..) | Cmd::Kutu(..) | Cmd::Bye => return Some(c),
+            Cmd::Go(_) => { k.send(&Cmd::Leave); return Some(c) }
+            Cmd::Size(w, h, z) => (self.vw, self.vh, self.k) = (*w, *h, *z),
+            Cmd::Dark(d) => self.dark = *d,
+            Cmd::Show(b) => self.shown = *b,
+            Cmd::Stop => { self.trip += 1; self.next = None }
+            _ => {}
+        }
+        // Sayfası henüz verilmemiş kutu bunları `hand` ile alacak
+        if self.wait.is_none() { k.send(&c) }
+        None
+    }
+    fn news(&mut self, n: News) {
+        match n {
+            News::Ready(id, Ok(())) => {
+                if let Some(k) = self.next.as_mut().filter(|k| k.id == id) { k.ready = true }
+                if let Some(k) = self.far.as_mut().filter(|k| k.id == id) {
+                    k.ready = true;
+                    if let Some(p) = self.wait.take() { self.hand(p) }
+                }
+            }
+            News::Ready(id, Err(e)) => { uzak::give_up(&e); self.lost(id) }
+            News::Lost(id) => self.lost(id),
+            News::Load(id, r, swap, n) => if self.far.as_ref().is_some_and(|k| k.id == id) {
+                (self.swap, self.refresh) = (swap, n);
+                self.load(r);
+            }
+        }
+    }
+    /// Süreç bitti ya da kapatılamadı; bekleyen sayfa bu süreçte açılır
+    fn lost(&mut self, id: u64) {
+        let (next, far) = (self.next.take_if(|k| k.id == id), self.far.take_if(|k| k.id == id));
+        if [&next, &far].into_iter().flatten().any(|k| !k.ready) { uzak::give_up("süreç açılışta kapandı") }
+        if far.is_none() { return }
+        match self.wait.take() { Some(p) => self.page(p), None => (self.out)(Ev::Crash) }
+    }
+    fn kutu(&self) -> Option<Kutu> {
+        Kutu::open(&self.ctx, &self.tab, self.tx.clone(), (self.twin)())
+    }
+    /// Bu adresteki betikli sayfa kutuya mı girer?
+    fn boxable(&self, u: &Url) -> bool {
+        !self.boxed && uzak::usable(&self.ctx) && self.ctx.js.load(Relaxed) && matches!(u.scheme(), "http" | "https") && !crate::web::fire(u)
+    }
+    /// Sayfayı sitesinin kutusuna koyar; false: kutu açılamadı
+    fn put(&mut self, r: Resp) -> Result<(), Resp> {
+        if !self.far.as_ref().is_some_and(|k| k.holds(&r.url)) {
+            // Eski sayfanın süreci hemen kapanır, görüntüsü yenisi gelene kadar pencerede kalır
+            self.far = None;
+            self.far = self.next.take().or_else(|| self.kutu());
+        }
+        self.next = None;
+        let Some(ready) = self.far.as_ref().map(|k| k.ready) else { return Err(r) };
+        if self.dom.is_some() {
+            self.turn();
+            self.quit();
+            self.bare_page();
+        }
+        self.own = false;
+        if ready { self.hand(r) } else { self.wait = Some(r) }
+        Ok(())
+    }
+    fn hand(&mut self, r: Resp) {
+        let (perch, part) = (self.role.as_ref().map(|r| r.perch()), self.role.as_ref().and_then(|w| w.part(Some(&r.url))));
+        let Some(k) = &mut self.far else { return };
+        k.send(&Cmd::Size(self.vw, self.vh, self.k));
+        k.send(&Cmd::Dark(self.dark));
+        k.send(&Cmd::Show(self.shown));
+        k.take(r, std::mem::take(&mut self.swap), self.refresh, perch, part);
+    }
+
     fn cmd(&mut self, c: Cmd) {
+        let Some(c) = self.relay(c) else { return };
         match c {
+            Cmd::Kutu(n) => self.news(n),
+            Cmd::Take(r, swap, n) => {
+                self.trip += 1;
+                (self.swap, self.refresh, self.plain) = (swap, n, false);
+                self.page(r);
+            }
+            Cmd::Perch(p) => self.perch = p,
+            Cmd::Above(from, b) => if self.scripting { self.jobs.push_back(Job::Nest(None, "say", from, b)) },
+            Cmd::Nest(n, d) => self.inner(n, d),
+            Cmd::Leave => (self.judge, self.glance, self.leaving) = (None, None, true),
             Cmd::Go(r) => {
                 self.refresh = 0;
                 self.plain = false;
@@ -609,6 +943,7 @@ impl Page {
             }
             Cmd::Own(u, h) => {
                 self.trip += 1;
+                (self.far, self.next, self.wait) = (None, None, None);
                 self.open(u, &h, true);
             }
             Cmd::Size(w, h, k) => {
@@ -631,9 +966,10 @@ impl Page {
                 if b { self.soon(0) } else {
                     // Arka plandaki sekme çizilmiş hiçbir şey tutmaz
                     self.pics = HashMap::new();
+                    if self.boxed { (self.out)(Ev::Bare) }
                     self.last = None;
-                    self.tree = None;
-                    self.cascade = None;
+                    self.ready = None;
+                    self.bald();
                     self.sh.slim();
                 }
             }
@@ -646,6 +982,7 @@ impl Page {
                 if d != self.dark {
                     // Ortam sorguları yeniden değerlendirilsin
                     self.dark = d;
+                    if self.scripting { self.jobs.push_back(Job::Win("$tema")) }
                     self.remedia();
                     self.soon(0);
                 }
@@ -656,6 +993,7 @@ impl Page {
                 (self.busy, self.sheets_left) = (0, 0);
                 self.queue.iter_mut().for_each(|q| if matches!(q.1, Src::Wait) { q.1 = Src::Bad });
                 self.loose.clear();
+                self.chain.clear();
                 (self.out)(Ev::Progress(1.0));
                 self.soon(0);
             }
@@ -665,23 +1003,27 @@ impl Page {
                 self.rolled(n);
             },
             Cmd::Click { node, x, y, new } => {
+                let m = Mouse { kind: Act::Down, x, y, button: 0, held: 1, mods: new as u8, by: (0.0, 0.0), finger: 0 };
+                if self.through(&m) { self.through(&Mouse { kind: Act::Up, held: 0, ..m }); return }
                 let node = node.filter(|n| self.has(*n));
                 if self.scripting {
-                    self.fresh();
+                    self.placed();
                     let at = self.under(x, y);
                     self.jobs.push_back(Job::Click { at, hit: node, x, y, new });
                 } else if let Some(n) = node { self.click(n, x, new) } else { self.leave() }
             }
             Cmd::Drawn => self.flying = None,
-            Cmd::Mouse(m) => if self.scripting {
+            Cmd::Mouse(m) => if self.through(&m) {} else if self.fire {
                 // Art arda gelen hareketlerin yalnızca sonuncusu işlenir
                 if let (Act::Move, Some(Job::Mouse(o))) = (m.kind, self.jobs.back_mut()) { if o.kind == Act::Move && o.finger == m.finger { *o = m; return } }
                 self.jobs.push_back(Job::Mouse(m));
-            },
+            } else { self.point(m) },
+            c @ (Cmd::Press(_) | Cmd::Key(_) | Cmd::Text(_)) if self.keys.is_some_and(|n| self.frames.contains_key(&n)) => if let Some(n) = self.keys { (self.out)(Ev::Nest(n, Nest::Input(Box::new(c)))) },
             Cmd::Press(k) => if self.scripting { if k.down { self.meet() } self.jobs.push_back(Job::Press(k)) } else if k.down {
                 match (k.edit, k.text) { (Some(e), _) => self.key(e), (_, Some(t)) => self.type_in(&t), _ => {} }
             },
-            Cmd::Hover(x, y) => if self.scripting && !self.stale {
+            Cmd::Hover(x, y) => if self.scripting && !self.stale && self.shown {
+                self.placed();
                 let n = self.under(x, y);
                 if n != self.over { let o = std::mem::replace(&mut self.over, n); self.jobs.push_back(Job::Hover(o.filter(|o| self.has(*o)), n)) }
             },
@@ -698,8 +1040,155 @@ impl Page {
             }
             #[cfg(test)]
             Cmd::Boom => panic!("deneme"),
+            Cmd::Net(_, w @ What::Crew(0, _)) => self.got(w),
             Cmd::Net(g, w) if g == if matches!(w, What::Page(..)) { self.trip } else { self.gen } => self.got(w),
             Cmd::Net(..) => {}
+        }
+    }
+
+    // ---- içteki sayfalar ----
+
+    /// Bu sayfanın isteklerinin, çerezlerinin ve kayıtlarının bölümü
+    pub fn within(&self) -> net::Within { net::Within { frame: false, part: self.part.clone() } }
+    fn place(&self) -> (String, Option<Arc<str>>) { (self.tab.clone(), self.part.clone()) }
+    /// İçteki sayfaları yerleşime uydurur: yaklaşanlar açılır, belgeden çıkanlar kapanır. Gizliler sayfa yüklenince açılır
+    fn frames(&mut self) {
+        let Some(d) = self.dom.as_ref().filter(|_| !self.own && self.boss.is_none()) else { return };
+        let done = !self.scripting || self.phase > 0;
+        if self.frame_ver.is_none_or(|v| v.0 != d.ver) {
+            let mut l = vec![];
+            d.deep(0, &mut |d, n| { if d.tag(n) == "iframe" { l.push(n) } d.tag(n) != "template" });
+            l.sort();
+            self.frame_ids = l;
+        }
+        self.frame_ver = Some((d.ver, done));
+        if self.frame_ids.is_empty() && self.frames.is_empty() { return }
+        let out = |n: Id, x: Nest| (self.out)(Ev::Nest(n, x));
+        self.frames.retain(|n, _| { let on = self.frame_ids.binary_search(n).is_ok(); if !on { out(*n, Nest::Shut) } on });
+        let mut hidden = self.frames.values().filter(|f| f.open && f.size.0 * f.size.1 <= 4.0).count();
+        for &n in &self.frame_ids {
+            let r = self.areas.get(&n).filter(|a| a.r.w * a.r.h > 4.0);
+            let a = |k: &str| d.attr(n, k).map(String::from);
+            let key = (self.blank.get(&n).cloned().or_else(|| a("srcdoc")), a("src").unwrap_or_default().trim().to_string(), a("sandbox"));
+            let f = self.frames.get_mut(&n);
+            let size = r.map(|a| (a.r.w, a.r.h));
+            if let Some(f) = f.filter(|f| f.key == key) {
+                if let Some(z) = size.filter(|z| f.open && *z != f.size) { f.size = z; out(n, Nest::Size(z.0, z.1)) }
+                continue;
+            }
+            let hasty = self.hasty.contains(&n);
+            let near = hasty || r.is_some_and(|a| a.fixed || a.r.y + a.r.h > self.y - 1.5 * self.vh && a.r.y < self.y + 2.5 * self.vh);
+            let u = if key.0.is_some() { None } else if key.1.starts_with("data:") || key.1.starts_with("blob:") { Url::parse(&key.1).ok() } else { self.resolve(&key.1) };
+            let same = |u: &Url| { let mut a = u.clone(); a.set_fragment(None); let mut b = self.addr.clone(); b.set_fragment(None); a == b };
+            let blob = |u: &Url| self.blobs.0.lock().unwrap().iter().find(|b| b.url == u.as_str() && b.mime.contains("html")).map(|b| String::from_utf8_lossy(&b.data).into_owned());
+            let (req, html, lone) = match (&key.0, &u) {
+                (Some(h), _) => (None, Some(h.clone()), false),
+                (_, Some(u)) if matches!(u.scheme(), "http" | "https") => if same(u) || !self.csp.frame(u, &self.addr) { (None, None, false) } else { (Some(Req::new(u.clone(), Kind::Page, Some(self.addr.clone()))), None, false) },
+                (_, Some(u)) if u.scheme() == "blob" => (None, blob(u), false),
+                (_, Some(u)) if u.scheme() == "data" => (None, u.path().starts_with("text/html").then(|| data_url(u.as_str())).flatten().map(|b| String::from_utf8_lossy(&b).into_owned()), true),
+                _ => (None, None, false),
+            };
+            let open = req.is_some() || html.is_some();
+            if open && !near {
+                if r.is_some() || !done || hidden >= 3 || html.is_some() { continue }
+                hidden += 1;
+            }
+            let size = size.unwrap_or((if hasty { 300.0 } else { 0.0 }, if hasty { 150.0 } else { 0.0 }));
+            let was = self.frames.insert(n, Inside { key: key.clone(), size, open, done: false });
+            if open { out(n, Nest::Open { req, html, lone, name: a("name").unwrap_or_default(), sandbox: key.2, size: if size.0 > 0.0 { size } else { (300.0, 150.0) } }) }
+            else {
+                if was.is_some_and(|f| f.open) { out(n, Nest::Shut) }
+                if self.scripting { self.jobs.push_back(Job::Nest(Some(n), "load", String::new(), vec![])) }
+            }
+        }
+    }
+    /// İçteki sayfadan haber
+    fn inner(&mut self, n: Id, d: Down) {
+        if !self.frames.contains_key(&n) { return }
+        match d {
+            Down::Load(h) => if let Some(f) = self.frames.get_mut(&n) { f.done = true; if self.scripting { self.jobs.push_back(Job::Nest(Some(n), "load", h.to_string(), vec![])) } },
+            Down::Say { from, body } => if self.scripting { self.jobs.push_back(Job::Nest(Some(n), "say", from, body)) },
+            Down::Full(on) => { self.wide = Some(n).filter(|_| on); (self.out)(Ev::Full(on)) }
+        }
+    }
+    /// Betikten içteki sayfaya ileti; daha açılmadıysa hemen açılır
+    fn say_in(&mut self, n: Id, to: String, body: Vec<u8>) {
+        if !self.has(n) { return }
+        if self.frames.get(&n).is_none_or(|f| !f.open) { self.hasty.insert(n); self.frames() }
+        (self.out)(Ev::Nest(n, Nest::Say { to, body }));
+    }
+    /// Betik, adresi olmayan iç sayfanın belgesine yazdı
+    fn write_in(&mut self, n: Id, h: String) {
+        if !self.has(n) || h.len() > 8 << 20 { return }
+        self.blank.insert(n, h);
+        self.frame_ver = None;
+        self.frames();
+    }
+    fn go_up(&mut self, u: Url, top: bool) { (self.out)(Ev::Up(Up::Go(Req::new(u, Kind::Page, Some(self.addr.clone())), top))) }
+    /// Bağlantıyı ya da formu hedefinde açar
+    fn go(&mut self, r: Req, new: bool) {
+        let aim = self.aim.take().unwrap_or_default();
+        let low = aim.to_ascii_lowercase();
+        if !new && self.perch.is_some() && matches!(low.as_str(), "_top" | "_parent") { return (self.out)(Ev::Up(Up::Go(r, low == "_top"))) }
+        if !new && !aim.is_empty() && !aim.starts_with('_') && self.perch.as_ref().is_none_or(|p| p.name != aim) {
+            let d = self.dom.as_ref();
+            let hit = d.and_then(|d| { let mut hit = None; d.deep(0, &mut |d, n| { if d.tag(n) == "iframe" && d.attr(n, "name") == Some(&*aim) { hit = Some(n) } hit.is_none() }); hit });
+            let Some(n) = hit else { return (self.out)(Ev::Open(r, true)) };
+            let (size, sandbox) = (self.areas.get(&n).map_or((300.0, 150.0), |a| (a.r.w, a.r.h)), self.attr(n, "sandbox"));
+            let key = (self.attr(n, "srcdoc"), self.attr(n, "src").unwrap_or_default().trim().to_string(), sandbox.clone());
+            self.blank.remove(&n);
+            self.frames.insert(n, Inside { key, size, open: true, done: false });
+            return (self.out)(Ev::Nest(n, Nest::Open { req: Some(r), html: None, lone: false, name: aim, sandbox, size }));
+        }
+        (self.out)(Ev::Open(r, new))
+    }
+    /// Fare içteki sayfanın üstündeyse ona gider. true: bu sayfa görmez
+    fn through(&mut self, m: &Mouse) -> bool {
+        if self.frames.is_empty() { return false }
+        if !self.stale || m.kind == Act::Down { self.placed() }
+        let at = if m.kind == Act::Leave { None } else if self.pulled { self.inner } else { self.under(m.x, m.y).filter(|n| self.frames.get(n).is_some_and(|f| f.open)) };
+        let was = std::mem::replace(&mut self.inner, at);
+        let pass = |m: Mouse, n: Id| (self.out)(Ev::Nest(n, Nest::Input(Box::new(Cmd::Mouse(m)))));
+        if let Some(o) = was.filter(|_| was != at) {
+            pass(Mouse { kind: Act::Leave, ..m.clone() }, o);
+            // İçteki sayfa imleci değiştirmiş olabilir
+            self.cursor = "?";
+        }
+        match m.kind {
+            Act::Down => {
+                self.pulled = at.is_some();
+                if at != self.keys {
+                    self.keys = at;
+                    if at.is_some() && self.focus.take().is_some() { self.soon(0) }
+                    if self.scripting { self.jobs.push_back(Job::Nest(at, if at.is_some() { "focus" } else { "back" }, String::new(), vec![])) }
+                }
+            }
+            Act::Up if m.held == 0 => self.pulled = false,
+            _ => {}
+        }
+        let Some((n, a)) = at.and_then(|n| Some((n, self.areas.get(&n)?))) else { return false };
+        // Yapışkan ya da sabit öğe kaydırmayla gezer
+        let slip = self.rects.get(&n).and_then(|s| Some(self.spot(n)?[1] - s.r[1])).unwrap_or(0.0);
+        (self.out)(Ev::Nest(n, Nest::Input(Box::new(Cmd::Mouse(Mouse { x: m.x - a.r.x, y: m.y - a.r.y - slip, ..m.clone() })))));
+        // İçeri ilk girişi bu sayfa da bilir (mouseover)
+        m.kind != Act::Move || was == at
+    }
+    /// Betiksiz ya da Boa ile çalışan sayfada farenin ham hareketi: tıklama, sağ tık ve tekerlek
+    fn point(&mut self, m: Mouse) {
+        match m.kind {
+            Act::Move => if self.scripting { self.cmd(Cmd::Hover(m.x, m.y)) } else if !self.stale { self.placed(); let at = self.under(m.x, m.y); self.pointer(at) },
+            Act::Down if m.button == 2 => (self.out)(Ev::Context),
+            Act::Down => self.pressed = Some((m.x, m.y)).filter(|_| m.button == 0),
+            Act::Up => if self.pressed.take().is_some_and(|p| (p.0 - m.x).hypot(p.1 - m.y) < 6.0) {
+                let (y, vh) = (self.y, self.vh);
+                let node = self.last.as_ref().and_then(|(_, s)| {
+                    let at = |fx: bool| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(m.x, m.y - if fx { y } else { 0.0 } - s.list.stuck(h.3, if fx { 0.0 } else { y }, vh))).map(|h| h.1);
+                    at(true).or_else(|| at(false))
+                });
+                self.cmd(Cmd::Click { node, x: m.x, y: m.y, new: m.mods & 9 != 0 })
+            },
+            Act::Wheel => (self.out)(Ev::Turn(m.by.0, m.by.1)),
+            Act::Leave => {}
         }
     }
 
@@ -716,8 +1205,13 @@ impl Page {
         self.gen += 1;
         std::mem::replace(&mut self.life, Arc::new(tokio::sync::Semaphore::new(0))).close();
     }
-    fn load(&mut self, r: Req) {
+    fn load(&mut self, mut r: Req) {
+        if self.boss.is_some() { return }
+        if self.boxed { return (self.out)(Ev::Load(r, std::mem::take(&mut self.swap), self.refresh)) }
         (self.out)(Ev::Progress(0.1));
+        // Kutunun açılması ağın yanıtıyla aynı anda sürer
+        if self.boxable(&r.url) && self.next.is_none() && !self.far.as_ref().is_some_and(|k| k.holds(&r.url)) { self.next = self.kutu() }
+        if let Some(w) = &self.role { r.within = cerceve::within(w) }
         let n = self.ctx.net.clone();
         let from = r.url.clone();
         self.trip += 1;
@@ -735,11 +1229,11 @@ impl Page {
             What::Page(Ok(r), _) => self.page(r),
             What::Css(slot, t) => {
                 self.sheets_left = self.sheets_left.saturating_sub(1);
-                if let Some(n) = self.css.iter().find(|s| s.key == slot).map(|s| s.node).filter(|_| self.scripting && self.phase > 0) { self.jobs.push_back(Job::Loaded(n, t.is_some())) }
+                if let Some(n) = self.css.iter().find(|s| s.key == slot).map(|s| s.node).filter(|_| self.scripting) { self.jobs.push_back(Job::Loaded(n, t.is_some())) }
                 if let Some(t) = t {
                     self.sheet(slot, t, None);
                 }
-                self.cascade = None;
+                self.recast = true;
                 self.progress();
                 self.soon(if self.sheets_left == 0 { 0 } else { 80 });
             }
@@ -751,6 +1245,14 @@ impl Page {
                 }
                 if let Some(q) = self.queue.iter_mut().find(|q| q.0 == n && matches!(q.1, Src::Wait)) {
                     q.1 = t.map_or(Src::Bad, Src::Got);
+                } else if let Some(q) = self.chain.iter_mut().find(|q| q.0 == n && matches!(q.1, Src::Wait)) {
+                    q.1 = t.map_or(Src::Bad, Src::Got);
+                    while self.chain.front().is_some_and(|q| !matches!(q.1, Src::Wait)) {
+                        let Some((n, s)) = self.chain.pop_front() else { break };
+                        let ok = matches!(s, Src::Got(_));
+                        if let Src::Got(t) = s { self.jobs.push_back(Job::Script(n, t)) }
+                        self.jobs.push_back(Job::Loaded(n, ok));
+                    }
                 } else {
                     self.loose.retain(|l| *l != n);
                     match t { Some(t) => { self.jobs.push_back(Job::Script(n, t)); self.jobs.push_back(Job::Loaded(n, true)) } None => self.jobs.push_back(Job::Loaded(n, false)) }
@@ -766,10 +1268,11 @@ impl Page {
                 self.progress();
             }
             What::Heard(i, b) => { let l = b.map(|b| self.sound.keep(b)); self.jobs.push_back(Job::Heard(i, l)) }
+            What::Crew(i, b) => if i == 0 || self.crews.contains_key(&i) { self.jobs.push_back(Job::Crew(i, b)) },
             What::Hushed(i) => self.jobs.push_back(Job::Hushed(i)),
             What::Film(n) => if self.films.contains_key(&n) && !self.jobs.iter().any(|j| matches!(j, Job::Film(i) if *i == n)) { self.jobs.push_back(Job::Film(n)) },
             What::Flow(i, f) => {
-                if matches!(f, net::Flow::End(_)) { self.flows.remove(&i); } else if !self.flows.contains_key(&i) { return }
+                if matches!(f, net::Flow::End(_)) { self.flows.remove(&i); self.wires.remove(&i); } else if !self.flows.contains_key(&i) { return }
                 // Betik meşgulken gelen parçalar tek parçada verilir
                 match (f, self.jobs.back_mut()) { (net::Flow::Data(d), Some(Job::Flow(j, net::Flow::Data(b)))) if *j == i && b.len() < 4 << 20 => b.extend(d), (f, _) => self.jobs.push_back(Job::Flow(i, f)) }
             }
@@ -798,18 +1301,19 @@ impl Page {
             What::Sprite(k, d) => {
                 self.busy = self.busy.saturating_sub(1);
                 self.progress();
-                if let Some(d) = d { self.sprites.insert(k, d); self.soon(20) }
+                if let Some(d) = d { self.sprites.insert(k, d); self.iconic = true; self.soon(20) }
             }
             What::Pic(k, d) => {
                 self.decoding.remove(&k);
                 if let (Some(d), true) = (d, self.shown) {
-                    self.pics.insert(k, Arc::new(d));
+                    self.pic(k, d);
                     if self.decoding.is_empty() { self.send() } else if self.pics.len() % 6 == 0 { self.send() }
                 }
             }
             What::Font(u, got) => {
                 self.busy = self.busy.saturating_sub(1);
                 self.sh.arrived(&u, got);
+                self.types_gen += 1;
                 self.progress();
                 self.soon(if self.busy == 0 { 0 } else { 60 });
             }
@@ -818,15 +1322,29 @@ impl Page {
     }
 
     fn page(&mut self, r: Resp) {
+        let odd = r.odd();
         if let Some((name, size)) = r.file {
             self.leaving = false;
             (self.out)(Ev::Progress(1.0));
+            if odd && !(self.judged && !self.touched()) { return self.needs("Site KızılFire'a sayfa yerine dosya verdi") }
             let has = |k: &str, l: &[&str]| r.head.get(k).is_some_and(|v| { let v = v.trim().to_ascii_lowercase(); l.iter().any(|p| v.starts_with(p)) });
             let view = r.status == 200 && has("content-type", &["application/pdf", "video/", "audio/"]) && !has("content-disposition", &["attachment"]);
-            (self.out)(Ev::File { name, size, view, req: Req { url: r.url, kind: Kind::Page, body: None, from: None, extra: None } });
+            (self.out)(Ev::File { name, size, view, req: Req::new(r.url, Kind::Page, None) });
             return;
         }
         let mime = r.mime();
+        self.ctx.net.learn(&r);
+        if let Some(w) = self.role.clone() {
+            if !w.welcome(&r) {
+                let t = note(&format!("{} başka sayfaların içinde açılmıyor.", r.url.host_str().unwrap_or("Bu site")), Some(&r.url));
+                (self.far, self.next) = (None, None);
+                return self.open(r.url, &t, true);
+            }
+            (self.part, self.perch) = (w.part(Some(&r.url)), Some(w.perch()));
+            self.plain |= !w.scripts;
+        }
+        let r = if !self.plain && self.boxable(&r.url) && !mime.starts_with("image/") && active(&r.body) { match self.put(r) { Ok(()) => return, Err(r) => r } } else { r };
+        (self.far, self.next) = (None, None);
         let text = |b: &[u8]| decode_text(b, r.head.get("content-type").map(String::as_str).unwrap_or(""));
         let src = if mime.starts_with("image/") || mime.is_empty() && image::guess_format(&r.body).is_ok() {
             format!("<title>{0}</title><body style=\"margin:0;background:#0e0e12;display:flex;align-items:center;justify-content:center;min-height:100vh\"><img src=\"{0}\" style=\"max-width:100%\">", html_escape(r.url.as_str()))
@@ -852,27 +1370,14 @@ impl Page {
     fn open(&mut self, url: Url, src: &str, own: bool) {
         self.turn();
         self.quit();
-        let low = || { let s = src.as_bytes(); s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || src.contains("javascript:") || src.contains(" onclick=") };
-        self.scripting = !own && !self.plain && self.ctx.js.load(Relaxed) && low();
-        self.fire = self.scripting && crate::web::fire(&url);
+        self.scripting = !own && !self.plain && self.ctx.js.load(Relaxed) && active(src.as_bytes());
+        self.fire = self.scripting && (self.boxed || crate::web::fire(&url));
         // Betik çalışmayacaksa <noscript> içeriği gösterilir
         let mut dom = html::parse(src, self.scripting);
+        (self.told, self.framed) = (false, dom.find("iframe").is_some());
+        self.mute = self.scripting;
         self.src = if self.scripting { src.to_string() } else { String::new() };
-        self.sizes = HashMap::new();
-        self.bytes = HashMap::new();
-        self.pics = HashMap::new();
-        self.asked = HashSet::new();
-        self.ads = HashSet::new();
-        self.decoding = HashSet::new();
-        self.values = HashMap::new();
-        self.css = vec![];
-        self.sprites = HashMap::new();
-        (self.rolls, self.areas, self.tree) = Default::default();
-        (self.memo, self.arts, self.lives, self.stains, self.stamps, self.vector) = Default::default();
-        (self.sets, self.parsed, self.made, self.adopted) = Default::default();
-        (self.imports, self.sheets_left, self.busy, self.total) = (0, 0, 0, 0);
-        (self.focus, self.cascade, self.last) = (None, None, None);
-        self.y = 0.0;
+        self.bare_page();
         self.own = own;
         self.addr = url.clone();
         self.url = dom.find("base").and_then(|b| dom.attr(b, "href")).and_then(|h| url.join(h).ok()).filter(|b| !own && matches!(b.scheme(), "http" | "https") && url.scheme().starts_with("http")).unwrap_or(url.clone());
@@ -910,17 +1415,18 @@ impl Page {
         if let Some(u) = go.filter(|_| !own && self.refresh < 5).and_then(|u| self.url.join(&u).ok()).filter(|u| u.scheme().starts_with("http") && (!net::is_local(u) || net::is_local(&self.url))) {
             self.refresh += 1;
             self.swap = true;
-            self.load(Req { url: u, kind: Kind::Page, body: None, from: Some(self.url.clone()), extra: None });
+            self.load(Req::new(u, Kind::Page, Some(self.url.clone())));
             return;
         }
         self.css_until = Instant::now() + Duration::from_millis(2500);
         self.styles();
         if self.scripting { self.collect() }
-        if !own && page.scheme().starts_with("http") {
+        if !own && self.boss.is_none() && self.perch.is_none() && page.scheme().starts_with("http") {
             if let Some(u) = page.join(icon.as_deref().unwrap_or("/favicon.ico")).ok().filter(|u| u.scheme().starts_with("http")) {
                 let (n, db) = (self.ctx.net.clone(), self.ctx.fonts.db.clone());
+                let w = self.within();
                 self.task(async move {
-                    let r = n.get(Req { url: u, kind: Kind::Image, body: None, from: Some(page), extra: None }).await;
+                    let r = n.get(Req { url: u, kind: Kind::Image, body: None, from: Some(page), extra: None, within: w.clone() }).await;
                     let p = match r {
                         Ok(r) if r.status == 200 && r.body.len() < 1 << 20 => tokio::task::spawn_blocking(move || paint::decode(&r.body, ICON, ICON, &db)).await.ok().flatten(),
                         _ => None,
@@ -935,6 +1441,36 @@ impl Page {
         self.soon(0);
     }
 
+    /// Eski sayfadan kalan her şeyi bırakır
+    fn bare_page(&mut self) {
+        self.dom = None;
+        self.sizes = Noted::default();
+        self.bytes = HashMap::new();
+        self.pics = HashMap::new();
+        self.asked = HashSet::new();
+        self.ads = HashSet::new();
+        self.decoding = HashSet::new();
+        self.values = Noted::default();
+        self.css = vec![];
+        self.sprites = HashMap::new();
+        self.rolls = HashMap::new();
+        self.bald();
+        self.misplace();
+        (self.memo, self.arts, self.lives, self.stains, self.stamps, self.vector) = Default::default();
+        (self.sets, self.parsed, self.made, self.adopted) = Default::default();
+        (self.imports, self.sheets_left, self.busy, self.total) = (0, 0, 0, 0);
+        (self.focus, self.last) = (None, None);
+        self.y = 0.0;
+        (self.frames, self.frame_ids, self.frame_ver, self.blank, self.hasty) = Default::default();
+        (self.inner, self.pulled, self.keys, self.pressed) = (None, false, None, None);
+    }
+    /// Biçimleri ve kutuları bırakır; gerekince baştan kurulurlar
+    fn bald(&mut self) {
+        (self.cascade, self.tree, self.basis) = (None, None, None);
+        (self.looks, self.shows, self.uses) = Default::default();
+        (self.unread, self.stale) = (true, true);
+    }
+
     fn media(&self) -> Media {
         Media { w: self.vw, h: self.vh, dark: self.dark || self.own }
     }
@@ -942,7 +1478,7 @@ impl Page {
     fn styles(&mut self) {
         self.restyle = false;
         let Some(d) = self.dom.as_ref() else { return };
-        let mut l = vec![];
+        let (mut l, mut hints) = (vec![], vec![]);
         let mut roots = vec![0];
         if !d.shades.is_empty() { d.deep(0, &mut |d, n| { roots.extend(d.shades.get(&n)); d.tag(n) != "template" }) }
         for scope in roots {
@@ -954,7 +1490,11 @@ impl Page {
                 let rel = d.attr(n, "rel").unwrap_or("").to_ascii_lowercase();
                 let href = d.attr(n, "href").unwrap_or("");
                 if rel.split_whitespace().any(|r| r == "stylesheet") && !rel.contains("alternate") && !href.is_empty() && l.len() < 200 {
-                    l.push((n, scope, Arc::from(format!("l{href}")), d.attr(n, "media").unwrap_or("").to_string()));
+                    let media = d.attr(n, "media").unwrap_or("").to_string();
+                    if paper(&media) { hints.push((n, Arc::from(href))) }
+                    l.push((n, scope, Arc::from(format!("l{href}")), media));
+                } else if rel.split_whitespace().any(|r| matches!(r, "preload" | "prefetch" | "modulepreload")) && !href.is_empty() {
+                    hints.push((n, Arc::from(href)));
                 }
             }
             tag != "template"
@@ -970,21 +1510,22 @@ impl Page {
             if !rest.is_empty() { old.insert(node, rest); }
             if same.is_empty() {
                 self.slots += 1;
-                let m = media.to_ascii_lowercase();
-                // Yalnızca yazıcı için olan dosya indirilmez ("print"); "not print" ise ekranı da kapsar
-                if m.split(',').any(|x| !x.trim().starts_with("print")) { todo.push((self.slots, sig.clone())) }
-                same.push(Slot { key: self.slots, node, scope, sig, media, src: String::new(), sheet: None });
+                if !paper(&media) { todo.push((self.slots, sig.clone())) }
+                same.push(Slot { key: self.slots, node, scope, sig, media, src: String::new(), sheet: None, layer: Arc::default() });
             }
             self.css.append(&mut same);
         }
+        // Ön yükleme indirilmeden bitmiş sayılır: siteler onu en çok `onload="this.rel='stylesheet'"` ile, sayfayı
+        // bekletmeden biçim yüklemek için kullanır; dosyanın kendisi o zaman istenir. `media="print"` de böyledir
+        for h in hints { if self.scripting && self.hinted.len() < 500 && self.hinted.insert(h.clone()) { if self.phase > 0 { self.jobs.push_back(Job::Loaded(h.0, true)) } else { self.hints.push(h.0) } } }
         for (key, sig) in todo {
             if let Some(h) = sig.strip_prefix('l') { self.fetch_css(key, h) } else { self.sheet(key, sig[1..].to_string(), Some(&sig)) }
         }
-        self.cascade = None;
+        self.recast = true;
     }
     /// Pencere boyu ya da tema değişince ortam sorgulu sayfalar yeniden okunur
     fn remedia(&mut self) {
-        self.cascade = None;
+        self.recast = true;
         self.parsed.clear();
         let m = self.media();
         for s in &mut self.css {
@@ -1013,27 +1554,29 @@ impl Page {
         let keep = t.contains("@media") || t.contains("@container");
         self.css[i].sheet = Some(s);
         self.css[i].src = if keep { t } else { String::new() };
-        self.cascade = None;
-        let (node, scope, sig, media) = (self.css[i].node, self.css[i].scope, self.css[i].sig.clone(), self.css[i].media.clone());
+        self.recast = true;
+        let (node, scope, sig, media, up) = (self.css[i].node, self.css[i].scope, self.css[i].sig.clone(), self.css[i].media.clone(), self.css[i].layer.clone());
         for (k, u) in imports.into_iter().enumerate() {
             if self.imports < 20 {
                 // İçe aktarılan sayfa, aktaran kuraldan önce gelir
                 self.imports += 1;
                 self.slots += 1;
                 let key = self.slots;
-                self.css.insert(i + k, Slot { key, node, scope, sig: sig.clone(), media: media.clone(), src: String::new(), sheet: None });
-                self.fetch_css(key, &u);
+                let layer = (css::sublayer(&up.0, &u.layer), up.1.iter().cloned().chain(u.before.iter().map(|l| css::sublayer(&up.0, l))).collect());
+                self.css.insert(i + k, Slot { key, node, scope, sig: sig.clone(), media: media.clone(), src: String::new(), sheet: None, layer: layer.into() });
+                self.fetch_css(key, &u.url);
             }
         }
     }
     fn fetch_css(&mut self, slot: u64, href: &str) {
         let Ok(u) = self.url.join(href.trim()) else { return };
-        let (n, from) = (self.ctx.net.clone(), self.url.clone());
+        let (n, from, blobs) = (self.ctx.net.clone(), self.url.clone(), self.blobs.clone());
         self.sheets_left += 1;
         self.total += 1;
         let base = u.clone();
+        let w = self.within();
         self.task(async move {
-            let r = n.get(Req { url: u, kind: Kind::Style, body: None, from: Some(from), extra: None }).await;
+            let r = blobs.ask(&n, Req { url: u, kind: Kind::Style, body: None, from: Some(from), extra: None, within: w.clone() }).await;
             // Biçim dosyası gibi istenen ama öyle olmayan yanıt kullanılmaz
             What::Css(slot, r.ok().filter(|r| r.status == 200 && !r.mime().contains("html") && !r.mime().contains("json")).map(|r| absolute(&decode_text(&r.body, r.head.get("content-type").map(String::as_str).unwrap_or("")), &base)))
         });
@@ -1041,31 +1584,35 @@ impl Page {
 
     // ---- yerleşim ve çizim listesi ----
 
-    /// Yerleşimi hesaplar. Betikler ölçü sorunca da çağrılır; sonuç değişiklik yoksa yeniden kullanılır.
-    fn lay(&mut self) -> Option<()> {
-        let from = Instant::now();
+    /// Belgedeki değişiklikleri biçimlere işler; yerleşime dokunmaz
+    fn sync(&mut self) -> Option<()> {
+        if !self.unread { return self.dom.as_ref().map(|_| ()) }
         if self.restyle { self.styles() }
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
-        let dom = self.dom.take()?;
-        let mut env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
-        let m = self.media();
-        if self.cascade.is_none() {
+        if let Some(d) = self.dom.as_mut().filter(|d| !d.tops.is_empty()) { let l: Vec<_> = d.tops.iter().copied().filter(|t| d.live(t.0)).collect(); d.tops = l }
+        let (m, live) = (self.media(), self.rich());
+        let log = std::mem::take(&mut self.dom.as_mut()?.log);
+        let dom = self.dom.as_ref()?;
+        let now = Basis { w: self.vw, h: self.vh, dark: self.dark, live, ads: !self.own && self.ctx.net.adblock.load(Relaxed), mute: self.mute, full: dom.full, tops: dom.tops.clone() };
+        // Her şey baştan mı hesaplanacak: 2 kurallar da değişti, 1 yalnızca belge
+        let mut anew = 2 * (self.basis.as_ref() != Some(&now)) as u8;
+        self.basis = Some(now);
+        if self.recast || self.cascade.is_none() {
+            self.recast = false;
             let l = self.css.iter().filter(|s| css::media(&s.media, m)).filter_map(|s| s.sheet.as_ref()).flat_map(|s| s.faces.iter().cloned()).collect();
-            self.sh.set_web(l);
-        }
-        let mut css = self.cascade.take().unwrap_or_else(|| {
-            let mut by: HashMap<Id, Vec<Arc<Sheet>>> = HashMap::from([(0, vec![])]);
-            for s in self.css.iter().filter(|s| css::media(&s.media, m)) { if let Some(t) = &s.sheet { by.entry(s.scope).or_default().push(t.clone()) } }
+            if self.sh.set_web(l) { self.types_gen += 1 }
+            let mut by: HashMap<Id, Sheets> = HashMap::from([(0, vec![])]);
+            for s in self.css.iter().filter(|s| css::media(&s.media, m)) { if let Some(t) = &s.sheet { by.entry(s.scope).or_default().push((t.clone(), s.layer.clone())) } }
             let mut seen = Sets::new();
-            let mut set = |l: Vec<Arc<Sheet>>, ua: bool| -> Arc<Set> {
-                let mut k: Vec<usize> = l.iter().map(|s| Arc::as_ptr(s) as usize).collect();
+            let mut set = |l: Sheets, ua: bool| -> Arc<Set> {
+                let mut k: Vec<usize> = l.iter().flat_map(|s| [Arc::as_ptr(&s.0) as usize, Arc::as_ptr(&s.1) as *const u8 as usize]).collect();
                 k.push(ua as usize);
                 if let Some(s) = seen.get(&k) { return s.1.clone() }
                 let e = self.sets.remove(&k).unwrap_or_else(|| {
                     let u = if ua { style::ua(self.fire) } else { Sheet::default() };
-                    let mut v = vec![(0u8, &u)];
-                    v.extend(l.iter().map(|s| (1, &**s)));
+                    let mut v = vec![(0u8, &u, "", &[][..])];
+                    v.extend(l.iter().map(|(s, at)| (1, &**s, at.0.as_str(), &at.1[..])));
                     let s = Set::new(&v).into();
                     (l, s)
                 });
@@ -1076,80 +1623,144 @@ impl Page {
             let base = set(by.remove(&0).unwrap_or_default(), true);
             let shades = by.into_iter().map(|(n, l)| (n, set(l, false))).collect();
             self.sets = seen;
-            let mut c = Cascade::new(base, shades, env);
-            (c.dark, c.scripts) = (self.dark && !self.own, self.scripting);
-            c
-        });
-        // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
-        css.env = env;
-        if let Some(h) = dom.nodes[0].kids.iter().copied().find(|k| dom.is_elem(*k)) { env.rem = css.style(&dom, h, &Style::root()).0.size.max(1.0) }
-        css.env = env;
-        self.rem = env.rem;
-        let base = self.url.clone();
-        let own = self.own;
-        let key = move |s: &str| -> Arc<str> {
-            let s = s.trim();
-            if s.starts_with("data:") || s.starts_with("svg:") || s.starts_with("tuval:") || s.starts_with(LIVE) || s.starts_with(FILM) { return s.into() }
-            // İnternet sayfası programın iç adreslerini ya da dosyaları isteyemez
-            base.join(s).ok().filter(|u| u.scheme().starts_with("http") && !own).map_or("".into(), |u| u.as_str().into())
-        };
-        let mut areas = vec![];
-        let fire = self.fire;
-        if self.scripting { dom.deep(0, &mut |d, n| { match d.tag(n) {
-            "canvas" => areas.push((format!("tuval:{n}"), side(d, n, "width", 300) as f32, side(d, n, "height", 150) as f32)),
-            "svg" if fire => { let (w, h) = svg::natural(d, n); areas.push((format!("{LIVE}{n}"), w, h)); return false }
-            "video" if fire && d.attr(n, "poster").is_none_or(|p| p.trim().is_empty()) => if !self.sizes.contains_key(&*format!("{FILM}{n}")) { areas.push((format!("{FILM}{n}"), 300.0, 150.0)) },
-            _ => {}
-        } true }) }
-        for (k, w, h) in areas { self.sizes.insert(k.into(), Natural { w, h }); }
-        self.sizes.entry("".into()).or_insert(Natural { w: 0.0, h: 0.0 });
-        let kept = self.tree.take().filter(|_| !self.stale);
-        let (b, h, dark, env, mut want) = if let Some((b, h, dark, env)) = kept { (b, h, dark, env, vec![]) } else {
-            let mut l = Layouter { dom: &dom, css: &css, sh: &mut self.sh, env, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live: self.fire, ads: (!own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads }) };
-            let mut b = l.tree();
-            let env = l.env;
-            let h = l.page(&mut b);
-            (b, h, l.dark_page, env, l.wanted)
-        };
-        let mut bl = Builder::new(&dom, &mut self.sh, env, self.focus, &self.values, &self.sizes, &key);
-        bl.all = self.scripting.then(Vec::new);
-        bl.rolls = self.rolls.clone();
-        let (list, w2, all) = bl.run(&b);
-        want.extend(w2);
-        self.areas = list.areas.iter().map(|a| (a.node, a.clone())).collect();
-        for (n, r) in &mut self.rolls { if let Some(a) = self.areas.get(n) { (r.0, r.1) = a.at } }
-        if !list.areas.is_empty() { self.tree = Some((b, h, dark, env)) }
-        if let Some(all) = all {
-            self.rects.clear();
-            self.full.clear();
-            self.order.clear();
-            for paint::Place { r: mut q, node: n, fixed, seen, stick, size, extra } in all {
-                // Yapışkan öğe, kaydırılmış sayfada göründüğü yerdedir
-                let d = list.stuck(stick, self.y, self.vh);
-                q.y += d;
-                if let Some(mut q) = seen { q.y += d; self.order.push((q, n, fixed)) }
-                if extra && self.rects.contains_key(&n) { continue }
-                if let Some((w, h)) = size { let e = self.full.entry(n).or_insert((w, h)); *e = (e.0.max(w), e.1.max(h)) }
-                let e = self.rects.entry(n).or_insert([q.x, q.y + if fixed { self.y } else { 0.0 }, 0.0, 0.0]);
-                let (x1, y1) = ((e[0] + e[2]).max(q.x + q.w), (e[1] + e[3]).max(q.y + q.h + if fixed { self.y } else { 0.0 }));
-                (e[0], e[1]) = (e[0].min(q.x), e[1].min(q.y + if fixed { self.y } else { 0.0 }));
-                (e[2], e[3]) = (x1 - e[0], y1 - e[1]);
+            match &mut self.cascade {
+                Some(c) => match c.reset(base, shades) { Some(l) => for s in l { self.looks.rescope(dom, s) }, None => anew = 2 },
+                None => { self.cascade = Some(Cascade::new(base, shades, Env { rem: 16.0, vw: self.vw, vh: self.vh })); anew = 2 }
             }
         }
-        self.dom = Some(dom);
-        self.cascade = Some(css);
+        let css = self.cascade.as_mut()?;
+        (css.dark, css.scripts) = (self.dark && !self.own, self.mute);
+        // Çizim alanlarının ve canlı SVG'lerin boyu özniteliklerindedir
+        if self.scripting && (anew > 0 || log.all || !log.fresh.is_empty() || log.attrs.keys().any(|k| matches!(k.1.as_str(), "width" | "height" | "viewBox" | "viewbox" | "poster" | "style"))) {
+            let mut areas = vec![];
+            dom.deep(0, &mut |d, n| { match d.tag(n) {
+                "canvas" => areas.push((format!("tuval:{n}"), side(d, n, "width", 300) as f32, side(d, n, "height", 150) as f32)),
+                "svg" if live => { let (w, h) = svg::natural(d, n); areas.push((format!("{LIVE}{n}"), w, h)); return false }
+                "video" if live && d.attr(n, "poster").is_none_or(|p| p.trim().is_empty()) => if !self.sizes.contains_key(&*format!("{FILM}{n}")) { areas.push((format!("{FILM}{n}"), 300.0, 150.0)) },
+                _ => {}
+            } true });
+            for (k, w, h) in areas { if !self.sizes.get(&*k).is_some_and(|z| (z.w, z.h) == (w, h)) { self.sizes.insert(k.into(), Natural { w, h }); } }
+        }
+        if !self.sizes.contains_key("") { self.sizes.insert("".into(), Natural { w: 0.0, h: 0.0 }); }
+        // Sayfadaki bir simge değiştiyse onu kullanan öğeler de değişir
+        let drawn = |n: Id| { let mut hit = dom.up(n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some(); if !hit { dom.walk(n, &mut |d, x| { hit |= d.tag(x) == "svg"; !hit }) } hit };
+        let iconic = std::mem::take(&mut self.iconic) || !self.uses.is_empty() && (log.fresh.iter().any(|n| drawn(*n)) || log.kids.iter().chain(log.attrs.keys().map(|k| &k.0)).any(|n| dom.up(*n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some()));
+        if anew == 0 && !self.looks.absorb(css, dom, log) { anew = 1 }
+        // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
+        let html = dom.elem_kids(0).next();
+        if anew == 2 || html.is_some_and(|h| !self.looks.valid(h)) {
+            css.env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
+            let rem = html.map_or(16.0, |h| css.style(dom, h, &Style::root()).0.size.max(1.0));
+            css.env.rem = rem;
+            if rem != self.rem { (self.rem, anew) = (rem, 2) }
+        }
+        if anew > 0 {
+            if anew == 2 { self.looks = Looks::default() } else { self.looks.clear() }
+            self.tree = None;
+            self.shows.clear();
+            self.uses.clear();
+        }
+        // Değeri, resmi ya da simgesi değişen öğelerin kutusu yeniden kurulur
+        for n in self.values.news.drain() { if n < dom.nodes.len() { self.looks.soil(dom, n, true) } }
+        for k in self.sizes.news.drain() { for n in self.shows.get(&k).into_iter().flatten() { self.looks.soil(dom, *n, true) } }
+        if iconic { for n in &self.uses { self.looks.soil(dom, *n, true) } }
+        self.unread = false;
+        Some(())
+    }
+
+    /// Yerleşimi yeniler: değişmeyen kutular ve ölçüler önceki yerleşimden kalır
+    fn arrange(&mut self) -> Option<()> {
+        let from = Instant::now();
+        self.sync()?;
+        let styled = from.elapsed();
+        let (key, live) = (keyer(self.url.clone(), self.own), self.rich());
+        let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
+        let ads = (!self.own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads });
+        let mut l = Layouter { dom, css, looks: &mut self.looks, kept: HashMap::new(), shows: &mut self.shows, uses: &mut self.uses, gen: self.types_gen, light: false, tally: 0, sh: &mut self.sh, env: css.env, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || self.own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live, ads };
+        let mut b = l.tree(self.tree.take().map(|t| t.0));
+        let built = from.elapsed();
+        let h = l.page(&mut b);
+        let (env, dark, want) = (l.env, l.dark_page, l.wanted);
+        self.looks.settle();
+        self.tree = Some((b, h, dark, env));
+        self.misplace();
+        (self.stale, self.unsent) = (false, true);
         for k in want { self.want(k) }
         for u in self.sh.wants() { self.want_font(u) }
-        (self.stale, self.slid) = (false, false);
-        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms, {} parça", from.elapsed().as_millis(), list.items.len()) }
-        self.ready = Some(Laid { list, h, dark });
+        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms (biçim {}, kutular {})", from.elapsed().as_millis(), styled.as_millis(), (built - styled).as_millis()) }
         Some(())
+    }
+
+    /// Kutulardan çizim listesini ve bütün öğelerin yerlerini çıkarır
+    fn list(&mut self) {
+        let from = Instant::now();
+        self.misplace();
+        let key = keyer(self.url.clone(), self.own);
+        let (Some(dom), Some((b, h, dark, env))) = (&self.dom, &self.tree) else { return };
+        let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
+        bl.all = (self.scripting || self.framed || self.perch.is_some()).then(Vec::new);
+        bl.rolls = self.rolls.clone();
+        let (list, want, all) = bl.run(b);
+        let laid = Laid { h: *h, dark: *dark, list };
+        if let Some(css) = self.cascade.as_ref().filter(|_| crate::chatty() > 1) { eprintln!("kutular:"); outline(dom, css, b, (0.0, 0.0), 0, &mut 160) }
+        self.settle_places(&laid.list, all.unwrap_or_default());
+        self.listed = true;
+        self.ready = Some(laid);
+        for k in want { self.want(k) }
+        for u in self.sh.wants() { self.want_font(u) }
+        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("çizim listesi: {} ms", from.elapsed().as_millis()) }
+    }
+    /// Listenin söylediği yerleri not eder
+    fn settle_places(&mut self, list: &List, all: Vec<paint::Place>) {
+        let first = self.held.len();
+        self.held.extend(list.sticky());
+        for a in &list.areas {
+            if let Some(r) = self.rolls.get_mut(&a.node) { (r.0, r.1) = a.at }
+            self.areas.insert(a.node, a.clone());
+        }
+        for paint::Place { r: q, node: n, fixed, seen, stick, size, extra, veil } in all {
+            let stick = stick.map(|i| i + first);
+            if let Some(q) = seen { self.order.push((q, n, fixed, stick)) }
+            if veil || extra && self.rects.contains_key(&n) { continue }
+            if let Some((w, h)) = size { let e = self.full.entry(n).or_insert((w, h)); *e = (e.0.max(w), e.1.max(h)) }
+            let e = &mut self.rects.entry(n).or_insert(Spot { r: [q.x, q.y, 0.0, 0.0], fixed, stick }).r;
+            let (x1, y1) = ((e[0] + e[2]).max(q.x + q.w), (e[1] + e[3]).max(q.y + q.h));
+            (e[0], e[1]) = (e[0].min(q.x), e[1].min(q.y));
+            (e[2], e[3]) = (x1 - e[0], y1 - e[1]);
+        }
+    }
+    /// Öğenin yerini öğrenir. Tek tek sorulan öğeler için liste kurulmaz, kutu ağacında yalnızca onlara inilir
+    fn find(&mut self, n: Id) {
+        if self.listed || !self.sought.insert(n) { return }
+        if self.sought.len() > 24 { return self.list() }
+        let key = keyer(self.url.clone(), self.own);
+        let (Some(dom), Some((b, _, _, env))) = (&self.dom, &self.tree) else { return };
+        let mut only = HashSet::from([n]);
+        let mut x = dom.over(n);
+        while let Some(p) = x { x = dom.over(p).filter(|_| only.insert(p)) }
+        let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
+        (bl.all, bl.only) = (Some(vec![]), Some(&only));
+        bl.rolls = self.rolls.clone();
+        let (list, _, all) = bl.run(b);
+        let all = all.unwrap_or_default().into_iter().filter(|p| p.node == n).map(|p| paint::Place { seen: None, ..p }).collect();
+        self.settle_places(&list, all);
+    }
+    /// Öğenin sayfadaki şimdiki yeri; önce `find` ile öğrenilmiş olmalıdır
+    fn spot(&self, n: Id) -> Option<[f32; 4]> {
+        let s = self.rects.get(&n)?;
+        let [x, y, w, h] = s.r;
+        Some([x, y + self.slip(s.stick) + if s.fixed { self.y } else { 0.0 }, w, h])
+    }
+    fn slip(&self, i: Option<usize>) -> f32 {
+        i.and_then(|i| self.held.get(i)).map_or(0.0, |(s, span)| s.slip(span.unwrap_or((self.y, self.y + self.vh))))
     }
 
     fn show(&mut self) {
         if !self.shown { return }
-        if (self.stale || self.ready.is_none()) && self.lay().is_none() { return }
+        if (self.stale || self.tree.is_none()) && self.arrange().is_none() { return }
+        if self.ready.is_none() { self.list() }
         let Some(Laid { mut list, h, dark: dark_page }) = self.ready.take() else { return };
+        self.unsent = false;
         self.alive(std::mem::take(&mut list.lives));
         let Some(dom) = self.dom.as_ref() else { return };
         let mut links = HashMap::new();
@@ -1177,44 +1788,57 @@ impl Page {
         // Resimlerin ekrandaki yerleri: yakın olanlar açılır
         let spots: Vec<(R, Arc<str>)> = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(r, k, ..) = i { Some((*r, k.clone())) } else { None }).collect();
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
-        let live = on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
+        // Saydam kalan iç sayfanın arkasında dıştaki görünür
+        let back = if self.perch.is_some() && list.canvas.is_none() && !dark_page { Rgba(255, 255, 255, 0) } else { back };
+        let live = (self.scripting && !dom.tops.is_empty() || on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
         let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire };
         if self.scripting && self.phase == 0 { self.first = self.first.max(words_in(&scene.list).0) }
         self.last = Some((spots, Arc::new(scene)));
         self.pictures();
         self.send();
+        self.frames();
         if let Some(y) = self.leap.take() { (self.out)(Ev::Scroll(y + 8.0)) }
         // Görünürlük ve boyut gözcüleri yeni yerleşime baksın
         if self.types.contains("$bak") && !self.jobs.iter().any(|j| matches!(j, Job::Win("$bak"))) { self.jobs.push_back(Job::Win("$bak")) }
     }
     /// Sayfanın şimdiki boyu
-    fn tall(&mut self) -> f32 { self.fresh(); self.ready.as_ref().map(|l| l.h).or(self.last.as_ref().map(|l| l.1.h)).unwrap_or(self.vh) }
+    fn tall(&mut self) -> f32 { self.fresh(); self.tree.as_ref().map(|t| t.1).or(self.last.as_ref().map(|l| l.1.h)).unwrap_or(self.vh) }
     /// Betik sayfayı kaydırdı. Sayfa az önce uzadıysa önce yeni boyu pencereye gider
     fn leap_to(&mut self, y: f32) {
         let y = y.min((self.tall() - self.vh).max(0.0));
         if (self.y - y).abs() <= 0.5 { return }
         self.y = y;
-        if self.ready.is_some() || self.stale { self.leap = Some(y); if self.due.is_none() { self.soon(0) } } else { (self.out)(Ev::Scroll(y + 8.0)) }
+        if self.unsent || self.stale { self.leap = Some(y); if self.due.is_none() { self.later(0) } } else { (self.out)(Ev::Scroll(y + 8.0)) }
     }
+    /// Sesi, videoyu ve canlı SVG'yi olan sayfa: bunlar pencerenin kendi sürecinde çalışır, kutuda yoktur
+    fn rich(&self) -> bool { self.fire && !self.boxed }
     fn most(&self) -> usize { if self.fire { HEAVY / 2 * 5 } else { HEAVY } }
     /// Betik ölçü sorduğunda bekleyen değişiklikleri yerleştirir. Öğeleri tek tek ölçen sayfa doğru sonuç alır;
     /// yerleşimi ağır olan sayfa ise bir işin içinde en çok bu kadar bekletir
-    fn fresh(&mut self) {
+    fn fresh(&mut self) { if self.stale { self.catch_up(true) } }
+    /// `places`: yalnızca biçimler değil, yerler de gerekli
+    fn catch_up(&mut self, places: bool) {
         let more = self.forced < 12 || self.spent < Duration::from_millis(if self.fire { 2500 } else { 400 });
-        if (self.stale || self.slid) && more && self.shown {
-            self.forced += 1;
-            let t = Instant::now();
-            self.lay();
-            self.spent += t.elapsed();
-        }
+        if !more || !self.shown { return }
+        self.forced += 1;
+        let t = Instant::now();
+        if places { self.arrange() } else { self.sync() };
+        self.spent += t.elapsed();
+    }
+    /// Bütün öğelerin yerleri gerekli
+    fn placed(&mut self) {
+        self.fresh();
+        if !self.listed { self.list() }
     }
     fn rect(&mut self, n: Id) -> Option<[f32; 4]> {
         if !self.has(n) { return None }
         self.fresh();
-        if let Some(r) = self.rects.get(&n) { return Some(*r) }
+        self.find(n);
+        if let Some(r) = self.spot(n) { return Some(r) }
         // SVG'nin içindeki parçanın sayfadaki yeri
         let (_, Some(root)) = self.whereabouts(n) else { return None };
-        let (r, l) = (*self.rects.get(&root)?, self.lives.get(&root)?);
+        self.find(root);
+        let (r, l) = (self.spot(root)?, self.lives.get(&root)?);
         let (w, h) = (l.w, l.h);
         let b = self.maker(root, |mut m| { let b = m.bbox(n); let t = m.matrix(n, root, w, h); svg::moved(&b, &t) })?;
         Some([r[0] + b.x, r[1] + b.y, b.w, b.h])
@@ -1222,9 +1846,10 @@ impl Page {
     /// Sayfa noktasındaki en üst öğe
     fn under(&self, x: f32, y: f32) -> Option<Id> {
         let mut hit = None;
-        for (r, n, fixed) in self.order.iter().rev() {
-            if r.has(x, if *fixed { y - self.y } else { y }) && self.has(*n) {
-                let q = Some((*n, x - r.x, y - r.y - if *fixed { self.y } else { 0.0 }));
+        for (r, n, fixed, stick) in self.order.iter().rev() {
+            let y = y - self.slip(*stick) - if *fixed { self.y } else { 0.0 };
+            if r.has(x, y) && self.has(*n) {
+                let q = Some((*n, x - r.x, y - r.y));
                 if *fixed { hit = q; break }
                 hit = hit.or(q);
             }
@@ -1241,7 +1866,7 @@ impl Page {
     fn send(&mut self) {
         let Some((spots, s)) = self.last.take() else { return };
         // Çizim listesi paylaşılır, yalnızca resim tablosu yenilenir
-        let pics = Pics { shots: self.pics.clone(), arts: self.arts.clone(), films: self.reels.clone() };
+        let pics = Pics { shots: self.pics.clone(), arts: self.arts.clone(), films: self.reels.clone(), ..Default::default() };
         let s = Arc::new(Scene { list: s.list.clone(), pics, links: s.links.clone(), faces: s.faces.clone(), ..*s });
         if self.fire { self.flying = Some(Instant::now()) }
         (self.out)(Ev::Scene(s.clone()));
@@ -1253,12 +1878,13 @@ impl Page {
         if self.fetched > 60 { return }
         self.busy += 1;
         self.total += 1;
-        let (net, from, base) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone());
+        let (net, from, base, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone(), self.blobs.clone());
+        let w = self.within();
         self.task(async move {
             for u in &l {
-                let b = if u.starts_with("data:") { data_url(u) } else if let Some(url) = base.join(u).ok().filter(|u| u.scheme().starts_with("http")) {
-                    let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from.clone()), extra: Some(Box::new(net::Extra { method: "GET".into(), heads: vec![], ..Default::default() })) };
-                    tokio::time::timeout(Duration::from_secs(90), net.fetch(q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
+                let b = if u.starts_with("data:") { data_url(u) } else if let Some(url) = base.join(u).ok().filter(|u| matches!(u.scheme(), "http" | "https" | "blob")) {
+                    let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from.clone()), extra: Some(Box::new(net::Extra { method: "GET".into(), heads: vec![], ..Default::default() })), within: w.clone() };
+                    tokio::time::timeout(Duration::from_secs(90), blobs.ask(&net, q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
                 } else { None };
                 let Some(b) = b else { continue };
                 // Bozuk dosya okuyucuyu çökertse de yalnızca o yazı tipi atlanır
@@ -1268,25 +1894,27 @@ impl Page {
         });
     }
     fn want(&mut self, k: Arc<str>) {
-        if k.is_empty() || &*k == layout::SPRITE || k.starts_with("tuval:") || k.starts_with(LIVE) || k.starts_with(FILM) || !self.asked.insert(k.clone()) || self.asked.len() > 800 {
+        if k.is_empty() || &*k == layout::SPRITE || k.starts_with("tuval:") || k.starts_with(LIVE) || k.starts_with(FILM) || k.starts_with(FRAME) || !self.asked.insert(k.clone()) || self.asked.len() > 800 {
             return;
         }
         self.busy += 1;
         self.total += 1;
-        let (n, from, db) = (self.ctx.net.clone(), self.url.clone(), self.ctx.fonts.db.clone());
+        let (n, from, db, blobs) = (self.ctx.net.clone(), self.url.clone(), self.ctx.fonts.db.clone(), self.blobs.clone());
         if let Some(url) = k.strip_prefix(layout::SPRITE).and_then(|u| Url::parse(u).ok()) {
+            let w = self.within();
             return self.task(async move {
-                let r = n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await.ok().filter(|r| r.status == 200 && r.body.len() < 4 << 20);
+                let r = n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None, within: w.clone() }).await.ok().filter(|r| r.status == 200 && r.body.len() < 4 << 20);
                 What::Sprite(k, r.map(|r| Arc::new(html::parse(&String::from_utf8_lossy(&r.body), false))))
             });
         }
+        let w = self.within();
         self.task(async move {
             let b = if let Some(s) = k.strip_prefix("svg:") {
                 Some(s.as_bytes().to_vec())
             } else if k.starts_with("data:") {
                 data_url(&k)
             } else if let Ok(url) = Url::parse(&k) {
-                match n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await {
+                match blobs.ask(&n, Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None, within: w.clone() }).await {
                     Err(e) if e == net::BLOCKED => return What::Ad(k),
                     r => r.ok().filter(|r| r.status == 200).map(|r| r.body),
                 }
@@ -1300,6 +1928,15 @@ impl Page {
             What::Img(k, d)
         });
     }
+    /// Hazır resim. Kutudaysa pikseller hemen pencereye gider; burada yalnızca ilk iki rengi kalır (bkz. `bare`)
+    fn pic(&mut self, k: (Arc<str>, u32, u32), p: Vec<[u8; 4]>) {
+        let p = if self.boxed {
+            let two = p.first().into_iter().chain(p.iter().find(|c| **c != p[0])).copied().collect();
+            (self.out)(Ev::Pic(k.clone(), p));
+            two
+        } else { p };
+        self.pics.insert(k, Arc::new(p));
+    }
     /// Görünen yerin yakınındaki resimleri ekran boyutunda açar, uzaktakileri bırakır. Çizim alanı değiştiyse true
     fn pictures(&mut self) -> bool {
         let Some((spots, _)) = &self.last else { return false };
@@ -1311,13 +1948,13 @@ impl Page {
             if r.y + r.h > lo && r.y < hi && r.w > 0.5 && r.h > 0.5 {
                 let (w, h) = paint::pixels(&R::new(0.0, 0.0, r.w * self.k, r.h * self.k));
                 if w as u64 * h as u64 <= 24_000_000 {
-                    if k.starts_with(LIVE) || k.starts_with(FILM) { continue }
+                    if k.starts_with(LIVE) || k.starts_with(FILM) || k.starts_with(FRAME) { continue }
                     if k.starts_with("tuval:") { areas.push((k.clone(), w, h)) }
                     near.insert((k.clone(), w, h));
                 }
             }
         }
-        if self.pics.values().map(|v| v.len()).sum::<usize>() > 6_000_000 {
+        if self.pics.keys().map(|k| k.1 as usize * k.2 as usize).sum::<usize>() > 6_000_000 {
             self.pics.retain(|k, _| near.contains(k));
         }
         for k in areas {
@@ -1325,7 +1962,7 @@ impl Page {
             if !std::mem::take(&mut b.dirty) && self.pics.contains_key(&k) { continue }
             let p = b.shot(k.1, k.2);
             self.pics.retain(|q, _| q.0 != k.0);
-            if let Some(p) = p { self.pics.insert(k, Arc::new(p)); }
+            if let Some(p) = p { self.pic(k, p) }
             new = true;
         }
         for k in near {
@@ -1348,7 +1985,7 @@ impl Page {
 
     /// Yerleşimden çıkan <svg> öğeleri. Sayfanın CSS'i değişmiş olabileceğinden hepsine yeniden bakılır.
     fn alive(&mut self, l: Vec<(Id, f32, f32, Arc<Style>)>) {
-        if !self.fire { return }
+        if !self.rich() { return }
         let mut old = std::mem::take(&mut self.lives);
         for (n, w, h, s) in l {
             let look = Look::from(&s);
@@ -1407,7 +2044,7 @@ impl Page {
     }
     /// +Fire sayfasında değişiklik: yerleşimi ilgilendirmiyorsa yalnızca ilgili çizim yenilenir. true: gerisi gerekmez
     fn stain(&mut self, n: Id, attr: Option<&str>) -> bool {
-        if !self.fire { return false }
+        if !self.rich() { return false }
         let (live, root) = self.whereabouts(n);
         if root.is_some() || !live {
             let dom = self.dom.take();
@@ -1481,7 +2118,7 @@ impl Page {
         let mut c = if link.get() { "pointer" } else { "" };
         if let Some(v) = v {
             let v = v.rsplit(',').next().unwrap_or("").trim().to_string();
-            c = ["pointer", "text", "move", "grab", "grabbing", "crosshair", "none", "wait", "help", "not-allowed", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "e-resize", "w-resize", "n-resize", "s-resize", "default", "progress", "zoom-in", "zoom-out", "all-scroll"].into_iter().find(|k| *k == v || v.strip_prefix("-webkit-") == Some(k)).unwrap_or("default");
+            c = CURSORS.into_iter().find(|k| *k == v || v.strip_prefix("-webkit-") == Some(k)).unwrap_or("default");
         }
         if c != self.cursor { self.cursor = c; (self.out)(Ev::Cursor(c)) }
     }
@@ -1599,6 +2236,7 @@ impl Page {
         self.jobs.push_back(Job::Focus(new));
     }
     fn leave(&mut self) {
+        if !self.scripting { self.flip(None) }
         if let Some(o) = self.focus.take() { self.soon(0); self.moved(Some(o.0)) }
     }
     fn value(&self, n: Id) -> String {
@@ -1645,7 +2283,7 @@ impl Page {
             return self.follow(&f, false);
         }
         let from = (!self.own).then(|| self.url.clone());
-        (self.out)(Ev::Open(Req { url: u, kind: Kind::Page, body: None, from, extra: None }, new));
+        self.go(Req::new(u, Kind::Page, from), new);
     }
 
     fn click(&mut self, n: Id, x: f32, new: bool) {
@@ -1667,10 +2305,11 @@ impl Page {
                 let h = self.attr(n, "href").unwrap_or_default();
                 let new = new || self.attr(n, "target").is_some_and(|t| t == "_blank");
                 if self.fire && (h.starts_with("blob:") || h.starts_with("data:") && self.attr(n, "download").is_some()) { return self.jobs.push_back(Job::Keep(n)) }
+                self.aim = self.attr(n, "target");
                 self.follow(&h, new);
+                self.aim = None;
             }
             "video" => self.needs("Video"),
-            "iframe" => if let Some(u) = self.attr(n, "src") { self.follow(&u, true) },
             "label" => {
                 let t = {
                     let Some(d) = self.dom.as_ref() else { return };
@@ -1683,7 +2322,8 @@ impl Page {
                     if self.scripting { self.jobs.push_back(Job::Click { at: Some(t), hit: Some(t), x: 0.0, y: 0.0, new: false }) } else { self.click(t, 0.0, false) }
                 }
             }
-            "summary" => {
+            // Betikli sayfada dom.js açıp kapatır: `toggle` olayı da gerekir
+            "summary" => if !self.scripting {
                 if let Some(d) = self.dom.as_mut() {
                     if let Some(p) = d.nodes[n].parent {
                         let open = d.attr(p, "open").is_some();
@@ -1721,6 +2361,7 @@ impl Page {
                         self.focus = Some((n, if x == 0.0 || self.tag(n) == "textarea" || self.kind(n) == "password" { v.chars().count() } else { i }));
                         self.soon(0);
                     }
+                    _ if self.attr(n, "popovertarget").is_some() && self.form(n).is_none() => if !self.scripting { self.flip(Some(n)) },
                     "button" => if !self.scripting { self.needs("Bu düğme JavaScript istiyor") },
                     _ => if self.form(n).is_some() { self.submit(Some(n), n) } else if !self.scripting { self.needs("Bu düğme JavaScript istiyor") },
                 }
@@ -1787,7 +2428,9 @@ impl Page {
         if self.url.scheme() == "https" && u.scheme() == "http" && u.set_scheme("https").is_err() {
             return;
         }
-        (self.out)(Ev::Open(Req { url: u, kind: Kind::Page, body: post.then(|| q.into_bytes()), from: (!self.own).then(|| self.url.clone()), extra: None }, false));
+        self.aim = by.and_then(|b| self.attr(b, "formtarget")).or_else(|| self.attr(form, "target"));
+        let r = Req { body: post.then(|| q.into_bytes()), ..Req::new(u, Kind::Page, (!self.own).then(|| self.url.clone())) };
+        self.go(r, self.aim.as_deref() == Some("_blank"));
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut Vec<char>, &mut usize)) {
@@ -1808,7 +2451,21 @@ impl Page {
         let t: Vec<char> = t.chars().filter(|c| !c.is_control() || multi && *c == '\n').collect();
         self.edit(|v, p| { let n = t.len(); v.splice(*p..*p, t); *p += n });
     }
+    /// Betiksiz sayfada düğmenin (`popovertarget`) açtığı parça açılır ya da kapanır; `None` açık olanları kapatır.
+    /// Betikli sayfada bu işi dom.js yapar
+    fn flip(&mut self, by: Option<Id>) {
+        let Some(d) = self.dom.as_mut() else { return };
+        let t = by.and_then(|b| d.attr(b, "popovertarget").and_then(|t| d.by_id(t)).filter(|t| d.attr(*t, "popover").is_some()));
+        let act = by.and_then(|b| d.attr(b, "popovertargetaction")).unwrap_or("").to_ascii_lowercase();
+        let (old, open) = (d.tops.clone(), t.is_some_and(|t| d.tops.iter().any(|x| x.0 == t)));
+        // Düğme açık bir parçanın içindeyse o parça kalır
+        let l: Vec<_> = old.iter().copied().filter(|x| Some(x.0) != t && by.is_some_and(|b| d.up(b, |_, q| q == x.0).is_some())).collect();
+        d.tops = l;
+        if let Some(t) = t.filter(|_| if open { act == "show" } else { act != "hide" }) { d.tops.push((t, false)) }
+        if d.tops != old { self.soon(0) }
+    }
     fn key(&mut self, k: Key) {
+        if k == Key::Esc && !self.scripting { self.flip(None) }
         let Some((n, _)) = self.focus else { return };
         let multi = self.tag(n) == "textarea";
         match k {
@@ -1884,7 +2541,8 @@ impl Page {
                 let mut gone = vec![];
                 self.dm().release(k, &mut |x| gone.push(x));
                 for x in gone {
-                    self.values.remove(&x);
+                    self.looks.forget(x);
+                    self.values.map.remove(&x);
                     self.memo.gone(x);
                     self.vector.remove(&x);
                     self.ran.remove(&x);
@@ -1932,7 +2590,7 @@ impl Page {
     /// Öğenin gösterdiği resmin anahtarı (canvas'ta çizmek ve yüklenme olayı için)
     fn picture(&self, n: Id) -> Option<Arc<str>> {
         let s = self.attr(n, "src").filter(|s| !s.trim().is_empty())?;
-        if s.starts_with("data:") { return Some(s.as_str().into()) }
+        if s.starts_with("data:") || s.starts_with("blob:") { return Some(s.as_str().into()) }
         self.url.join(s.trim()).ok().filter(|u| u.scheme().starts_with("http")).map(|u| u.as_str().into())
     }
     /// Betik bir resmin yüklenmesini istiyor; belgede olmasa da indirilir
@@ -1991,38 +2649,34 @@ impl Page {
     /// getComputedStyle
     fn look(&mut self, n: Id, k: &str) -> Option<String> {
         if !self.has(n) || !self.d().is_elem(n) { return None }
-        self.fresh();
+        let big = style::sized(k);
+        if big { self.fresh() } else if self.unread { self.catch_up(false) }
+        let night = self.tree.as_ref().is_some_and(|t| t.2);
+        let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
         let mut up = vec![n];
-        while let Some(p) = self.d().over(up[up.len() - 1]).filter(|p| self.d().is_elem(*p)) { up.push(p) }
-        let mut s = Rc::new(Style::root());
-        let c = self.cascade.as_ref()?;
-        let mut item = false;
+        while let Some(p) = dom.over(up[up.len() - 1]).filter(|p| dom.is_elem(*p)) { up.push(p) }
+        let mut s = self.looks.root(night);
+        let (mut own, mut item) = (s.clone(), false);
         for x in up.into_iter().rev() {
             item = matches!(s.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid);
-            s = match self.looks.get(&x) {
-                Some(s) => s.clone(),
-                None => { let v = Rc::new(c.style(self.dom.as_ref()?, x, &s).0); self.looks.insert(x, v.clone()); v }
-            };
+            let l = self.looks.get(css, dom, x, &s);
+            (own, s) = (l.own.clone(), l.s.clone());
         }
+        let mut s = own;
         // Esnek kutunun çocuğu, yüzen ve yeri verilmiş öğe satır içi kalmaz
         let to = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, Display::InlineGrid => Display::Grid, d => d };
         if to != s.display && (item || s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed)) { let mut b = (*s).clone(); b.display = to; s = b.into() }
-        let r = self.full.get(&n).copied().or(self.rects.get(&n).map(|r| (r[2], r[3])));
+        let r = if big { self.find(n); self.full.get(&n).copied().or(self.rects.get(&n).map(|p| (p.r[2], p.r[3]))) } else { None };
         style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
-    }
-    fn shelf<R>(&self, session: bool, f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
-        let k = format!("{}{}", if session { format!("{:?} ", std::thread::current().id()) } else { String::new() }, self.addr.origin().ascii_serialization());
-        let mut m = self.ctx.shelf.lock().unwrap_or_else(|e| e.into_inner());
-        if m.len() > 400 && !m.contains_key(&k) { m.clear() }
-        f(m.entry(k).or_default())
     }
     fn fetch(&mut self, i: u32, method: String, u: String, heads: String, ctype: String, body: Option<String>) {
         let url = self.url.join(&u).map_err(|_| "adres geçersiz".to_string());
         let heads = heads.lines().filter_map(|l| l.split_once(": ").map(|(a, b)| (a.to_string(), b.to_string()))).collect();
         let (n, from) = (self.ctx.net.clone(), self.addr.clone());
+        let w = self.within();
         self.task(async move {
             What::Fetch(i, match url {
-                Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body: body.map(String::into_bytes), from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: None })) }).await,
+                Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body: body.map(String::into_bytes), from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, ..Default::default() })), within: w.clone() }).await,
                 Err(e) => Err(e),
             })
         });
@@ -2035,9 +2689,12 @@ impl Page {
         let begun = Arc::new(AtomicBool::new(false));
         let say = Arc::new(move |f| drop(tx.lock().map(|t| t.send(Cmd::Net(g, What::Flow(i, f))))));
         let live = { let (say, begun) = (say.clone(), begun.clone()); net::Live(Arc::new(move |f| { begun.store(true, Relaxed); say(f) })) };
+        let pipe = url.as_ref().ok().filter(|u| matches!(u.scheme(), "ws" | "wss")).map(|_| net::Pipe::new());
+        if let Some(p) = &pipe { self.wires.insert(i, p.to.clone()); }
         let at = url.as_ref().ok().filter(|_| crate::noisy()).map(|u| format!("{}{}", u.host_str().unwrap_or(""), u.path()));
+        let w = self.within();
         let h = self.ctx.rt.spawn(async move {
-            let r = match url { Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: Some(live) })) }).await, Err(e) => Err(e) };
+            let r = match url { Ok(url) => n.fetch(Req { url, kind: Kind::Fetch, body, from: Some(from), extra: Some(Box::new(net::Extra { method, heads, ctype, live: Some(live), pipe })), within: w.clone() }).await, Err(e) => Err(e) };
             if let Some(u) = at { eprintln!("ağ: {} {}", r.as_ref().map_or_else(|e| e.clone(), |r| r.status.to_string()), u.chars().take(120).collect::<String>()) }
             say(net::Flow::End(match r {
                 Ok(r) => { if !begun.load(Relaxed) { say(net::Flow::Head(r.status, r.url.to_string(), r.head)); if !r.body.is_empty() { say(net::Flow::Data(r.body)) } } None }
@@ -2136,17 +2793,22 @@ impl Page {
     fn quit(&mut self) {
         self.scripting = false;
         (self.jobs, self.queue, self.timers, self.loose) = (VecDeque::new(), VecDeque::new(), vec![], vec![]);
+        (self.chain, self.ranked, self.hinted, self.hints) = Default::default();
         (self.types, self.kept, self.ran) = (HashSet::new(), HashSet::new(), HashSet::new());
         (self.ids, self.judge, self.over, self.typed, self.restyle) = (None, None, None, false, false);
         (self.glance, self.glanced, self.leaving) = (None, false, false);
         (self.phase, self.heavy, self.files, self.faults, self.coming, self.says, self.first) = (0, 0, 0, 0, 0, 0, 0);
+        if self.boss.is_none() { self.blobs = Blobs::default() }
         (self.brought, self.bases, self.atlas, self.pass) = (HashSet::new(), vec![], vec![], String::new());
         self.solid = HashSet::new();
         (self.boards, self.stock, self.frame, self.eyes) = (HashMap::new(), HashMap::new(), None, vec![]);
         (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
         (self.films, self.reels) = (HashMap::new(), HashMap::new());
         self.flows.drain().for_each(|f| f.1.abort());
-        (self.rects, self.order, self.born, self.mem0, self.leap) = (HashMap::new(), vec![], Instant::now(), crate::MEM.allocated(), None);
+        self.wires.clear();
+        self.crews.clear();
+        self.misplace();
+        (self.born, self.mem0, self.leap) = (Instant::now(), crate::MEM.allocated(), None);
     }
     /// Betik motoru durduruldu; sayfa göründüğü hâliyle kalır
     fn give_up(&mut self) {
@@ -2168,16 +2830,40 @@ impl Page {
             _ => None,
         }
     }
+    pub fn hire(&mut self, id: u32, at: &str, name: String, module: bool) -> bool {
+        let Ok(at) = Url::parse(at) else { return false };
+        let near = at.scheme() == "blob" || at.scheme() == "data" || at.origin() == self.addr.origin();
+        if self.boss.is_some() || !self.fire || !near || id == 0 || self.crews.len() >= CREW || !Csp(self.csp.1.clone(), None, None).from(&at, &self.addr, "") { return false }
+        let boss = Boss { tx: self.tx.clone(), gen: self.gen, id, stop: Arc::default(), name, url: at.to_string() };
+        self.crews.insert(id, hire(self.ctx.clone(), boss, self.blobs.clone(), self.tab.clone(), self.addr.clone(), at, module));
+        true
+    }
+    /// İleti: 0 işçinin sahibine
+    pub fn pass_on(&mut self, id: u32, b: Vec<u8>) {
+        match (&self.boss, self.crews.get(&id)) {
+            (Some(o), _) if id == 0 => drop(o.tx.send(Cmd::Net(o.gen, What::Crew(o.id, b)))),
+            (_, Some(c)) => drop(c.to.0.send(Cmd::Net(0, What::Crew(0, b)))),
+            _ => {}
+        }
+    }
+    pub fn fire_crew(&mut self, id: u32) { self.crews.remove(&id); }
+    /// importScripts ve beklemeli istek: yanıt gelene kadar işçi durur. (durum, son adres, tür, içerik)
+    pub fn ask_now(&self, u: Url, kind: Kind) -> impl FnOnce() -> Result<Resp, String> + use<> {
+        let (net, from, blobs, rt) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone(), self.ctx.rt.clone());
+        let extra = (kind == Kind::Fetch).then(|| Box::new(net::Extra { method: "GET".into(), ..Default::default() }));
+        let w = self.within();
+        move || rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), blobs.ask(&net, Req { extra, within: w.clone(), ..Req::new(u, kind, Some(from)) })).await.unwrap_or_else(|_| Err("Süre doldu".into())) })
+    }
     fn fetch_script(&mut self, n: Id, h: &str) -> bool {
         let Ok(u) = self.url.join(h.trim()) else { return false };
         let nonce = self.attr(n, "nonce").unwrap_or_default();
-        if !matches!(u.scheme(), "http" | "https") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > self.most() { return false }
+        if !matches!(u.scheme(), "http" | "https" | "data" | "blob") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > self.most() { return false }
         let sum = self.attr(n, "integrity").unwrap_or_default();
-        let (net, from) = (self.ctx.net.clone(), self.addr.clone());
+        let (net, from, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone());
         self.total += 1;
         self.task(async move {
             let at = Some(&u).filter(|_| crate::noisy()).map(|u| format!("{} …{}", u.host_str().unwrap_or(""), u.path().chars().rev().take(70).collect::<Vec<_>>().into_iter().rev().collect::<String>()));
-            let r = tokio::time::timeout(Duration::from_secs(180), net.get(Req::new(u, Kind::Script, Some(from)))).await;
+            let r = tokio::time::timeout(Duration::from_secs(180), blobs.ask(&net, Req::new(u, Kind::Script, Some(from)))).await;
             if let Some(at) = at { eprintln!("ağ: betik {} {at}", match &r { Ok(Ok(r)) => format!("{} {} KB {}", r.status, r.body.len() >> 10, r.mime()), Ok(Err(e)) => e.clone(), Err(_) => "süre doldu".into() }) }
             What::Script(n, r.ok().and_then(Result::ok).filter(|r| r.status == 200 && !r.mime().contains("html") && intact(&sum, &r.body)).map(|r| decode_text(&r.body, r.head.get("content-type").filter(|c| c.contains("charset")).map_or("charset=utf-8", String::as_str))))
         });
@@ -2212,7 +2898,7 @@ impl Page {
             let to = if k == key { Some(u.clone()) } else if k.ends_with('/') && key.starts_with(k.as_str()) { Some(format!("{u}{}", &key[k.len()..])) } else { None };
             if let Some(to) = to.filter(|_| inside) { if best.as_ref().is_none_or(|b| b.0 < (scope.len(), k.len())) { best = Some(((scope.len(), k.len()), to)) } }
         }
-        best.map(|b| b.1).or(full).filter(|u| u.starts_with("http") || u.starts_with("data:"))
+        best.map(|b| b.1).or(full).filter(|u| ["http:", "https:", "data:", "blob:"].iter().any(|s| u.starts_with(s)))
     }
     /// Modül dosyasını bir kez ister. Başka kaynaktan yalnızca o site izin verirse okunur.
     fn bring(&mut self, u: &str) {
@@ -2220,14 +2906,15 @@ impl Page {
         self.coming += 1;
         self.total += 1;
         let key = u.to_string();
-        let ok = Url::parse(u).ok().filter(|u| u.scheme() == "data" || matches!(u.scheme(), "http" | "https") && self.csp.from(u, &self.addr, &self.pass) && self.brought.len() <= 3000);
-        let (net, from) = (self.ctx.net.clone(), self.addr.clone());
+        let ok = Url::parse(u).ok().filter(|u| u.scheme() == "data" || matches!(u.scheme(), "http" | "https" | "blob") && self.csp.from(u, &self.addr, &self.pass) && self.brought.len() <= 3000);
+        let (net, from, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone());
+        let w = self.within();
         self.task(async move {
             let sad = |w: String| if crate::noisy() { eprintln!("modül {key}: {w}") };
             let Some(url) = ok else { sad("izin yok".into()); return What::Module(key, None, false) };
             if url.scheme() == "data" { let got = data_url(url.as_str()).map(|b| (key.clone(), decode_text(&b, "charset=utf-8"))); return What::Module(key, got, false) }
-            let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from), extra: Some(Box::new(net::Extra { method: "GET".into(), ..Default::default() })) };
-            let r = match tokio::time::timeout(Duration::from_secs(180), net.fetch(q)).await {
+            let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from), extra: Some(Box::new(net::Extra { method: "GET".into(), ..Default::default() })), within: w.clone() };
+            let r = match tokio::time::timeout(Duration::from_secs(180), blobs.ask(&net, q)).await {
                 Ok(Ok(r)) if r.status == 200 && !r.mime().contains("html") => Some(r),
                 Ok(Ok(r)) => { sad(format!("{} {}", r.status, r.mime())); None }
                 Ok(Err(e)) => { sad(e); None }
@@ -2290,6 +2977,7 @@ impl Page {
         }
         sync.append(&mut late);
         self.queue = sync;
+        for n in std::mem::take(&mut self.hints) { self.jobs.push_back(Job::Loaded(n, true)) }
         // Satır içi olay öznitelikleri (onclick="…") de dinleyicidir
         let mut t = vec![];
         self.d().walk(0, &mut |d, n| { if let Data::Elem { attrs, .. } = &d.nodes[n].data { t.extend(attrs.iter().filter_map(|a| a.0.strip_prefix("on")).map(String::from)) } true });
@@ -2313,13 +3001,15 @@ impl Page {
             }
             if let Some(h) = self.attr(x, "src") {
                 self.ran.insert(x);
-                if self.fetch_script(x, &h) { self.loose.push(x) } else { self.jobs.push_back(Job::Loaded(x, false)) }
+                if !self.fetch_script(x, &h) { self.jobs.push_back(Job::Loaded(x, false)) } else if let (Some(k), 0) = (self.writes, self.phase) { self.queue.insert(k.min(self.queue.len()), (x, Src::Wait)); self.writes = Some(k + 1) } else if self.ranked.contains(&x) { self.chain.push_back((x, Src::Wait)) } else { self.loose.push(x) }
             } else {
                 let t = self.d().text(x);
                 if t.trim().is_empty() { continue }
                 self.ran.insert(x);
                 // Çalışan bir betiğin eklediği satır içi kod, onun yetkisiyle çalışır
-                if self.csp.inline(&self.attr(x, "nonce").unwrap_or_default()) { o.push((x, t)) }
+                if !self.csp.inline(&self.attr(x, "nonce").unwrap_or_default()) { continue }
+                // Yazılmış bir dosyanın ardından gelen satır içi betik o dosyayı bekler
+                match self.writes { Some(k) if k > 0 && self.phase == 0 => { self.queue.insert(k.min(self.queue.len()), (x, Src::Got(t))); self.writes = Some(k + 1) } _ => o.push((x, t)) }
             }
         }
         o
@@ -2331,7 +3021,7 @@ impl Page {
     }
     /// Sayfanın asıl içeriği 3B bir çizim mi?
     fn embeds(&self) -> Option<&'static str> {
-        self.solid.iter().any(|n| self.rects.get(n).is_some_and(|r| r[2] * r[3] >= self.vw * self.vh * 0.3)).then_some("Sayfada 3B çizim var")
+        self.solid.iter().any(|n| self.spot(*n).is_some_and(|r| r[2] * r[3] >= self.vw * self.vh * 0.3)).then_some("Sayfada 3B çizim var")
     }
     /// PhET simülasyonu mu? Yavaş tahtada açılması uzun sürebilir; açılıp açılmadığını fire.js'teki nöbetçi izler
     fn sim(&self) -> bool {
@@ -2339,7 +3029,7 @@ impl Page {
     }
     /// Yazısı az ama görünür içeriği olan sayfa mı: çizim alanı, resim ya da yazı kutusu?
     fn drawn(&self) -> bool {
-        self.boards.keys().any(|n| self.rects.get(n).is_some_and(|r| r[2] >= 200.0 && r[3] >= 100.0))
+        self.boards.keys().any(|n| self.spot(*n).is_some_and(|r| r[2] >= 200.0 && r[3] >= 100.0))
             || self.arts.iter().any(|(_, a)| a.ops.len() > 1 && a.w * a.h >= 5_000.0)
             || self.last.as_ref().is_some_and(|l| l.1.list.items.iter().any(|i| matches!(i, It::Img(r, ..) if r.w * r.h >= 20_000.0)) || l.1.list.hits.iter().any(|h| self.editable(h.1)))
     }
@@ -2348,8 +3038,18 @@ impl Page {
         let Some((_, s)) = self.last.clone() else { return false };
         // Çoğu sayfa çizilmeden elenir: ilk ekranda, onu örten bir kutunun üstünde yazı var
         let mut n = 0;
+        // Kutudaki resimlerin pikselleri pencerededir: iki rengi olan ekranı doldurmuş sayılır, düz olan boyanır
+        let mut plain = vec![];
         for (i, top) in s.list.items.iter().map(|i| (i, self.y)).chain(s.list.fixed.iter().map(|i| (i, 0.0))) {
             match i {
+                It::Img(r, k, ..) if k.starts_with(FRAME) && r.w * r.h > 20_000.0 => return false,
+                It::Img(r, k, v, ..) if self.boxed => {
+                    let r = r.and(v).and(&R::new(0.0, top, self.vw, self.vh));
+                    if r.w * r.h < self.vw * self.vh / 2000.0 { continue }
+                    let Some((_, p)) = self.pics.iter().find(|p| p.0.0 == *k) else { continue };
+                    if p.len() > 1 { return false }
+                    if let Some(c) = p.first() { plain.push((R::new(r.x * self.k, (r.y - top) * self.k, r.w * self.k, r.h * self.k), Rgba(c[0], c[1], c[2], c[3]))) }
+                }
                 It::Rect(r, c, _) if c.3 == 255 && r.w * r.h >= self.vw * self.vh * 0.9 => n = 0,
                 It::Text { base, text, c, .. } if c.3 > 60 && (0.0..self.vh).contains(&(base - top)) => n += text.trim().len(),
                 _ => {}
@@ -2361,11 +3061,12 @@ impl Page {
         c.rect(R::new(0.0, 0.0, c.w as f32, c.h as f32), s.back, [0.0; 4]);
         c.draw(&s.list.items, &mut self.sh, &s.pics, k, 0.0, -self.y * k);
         c.draw(&s.list.fixed, &mut self.sh, &s.pics, k, 0.0, 0.0);
+        for (r, p) in plain { c.rect(r, p, [0.0; 4]) }
         c.flat()
     }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
     fn verdict(&mut self) {
-        if self.own { return }
+        if self.own || self.perch.is_some() { return }
         let Some((_, s)) = &self.last else {
             if self.shown { self.judge = Some(Instant::now() + Duration::from_millis(500)) }
             return;
@@ -2381,7 +3082,7 @@ impl Page {
         self.src = String::new();
         let title = self.d().find("title").map(|t| self.d().text(t).to_lowercase()).unwrap_or_default();
         let any = |t: &str, l: &[&str]| l.iter().any(|x| t.contains(x));
-        let pass = { let mut hit = false; self.d().deep(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.rects.get(&x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
+        let pass = { let mut hit = false; self.d().deep(0, &mut |d, x| { hit |= d.tag(x) == "input" && d.attr(x, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")) && (!self.scripting || self.spot(x).is_some_and(|r| r[2] > 20.0 && r[3] > 8.0)); !hit }); hit };
         if any(&title, &["just a moment", "attention required", "bir dakika", "are you a robot", "robot check", "human verification", "security check"]) || n < 1500 && any(&low, &["verify you are human", "verify you're not a robot", "not a robot", "robot değil", "robot olmad", "insan olduğunuzu"]) {
             self.needs("Site robot denetimi yapıyor");
         } else if self.sim() {
@@ -2442,7 +3143,7 @@ pub fn html_escape(s: &str) -> String {
 
 /// Canlı SVG'deki <image>: açılmış ve küçültülmüş hâlleriyle. Gömülü olan hemen açılır, uzaktaki istenir
 fn stamp(h: &str, all: &mut HashMap<Arc<str>, Arc<Sprite>>, bytes: &HashMap<Arc<str>, Arc<Vec<u8>>>, base: &Url, db: &Arc<fontdb::Database>, wants: &mut Vec<Arc<str>>) -> Option<Arc<Sprite>> {
-    let k: Arc<str> = if h.starts_with("data:") { h.into() } else { base.join(h.trim()).ok().filter(|u| u.scheme().starts_with("http"))?.as_str().into() };
+    let k: Arc<str> = if h.starts_with("data:") || h.starts_with("blob:") { h.into() } else { base.join(h.trim()).ok().filter(|u| u.scheme().starts_with("http"))?.as_str().into() };
     if let Some(s) = all.get(&k) { return Some(s.clone()) }
     let b = match bytes.get(&k) {
         Some(b) => b.clone(),
@@ -2518,15 +3219,45 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
     e.decode(b).0.into_owned()
 }
 
+/// Resim adreslerini tam adrese çevirir
+fn keyer(base: Url, own: bool) -> impl Fn(&str) -> Arc<str> {
+    move |s: &str| {
+        let s = s.trim();
+        if s.starts_with("data:") || s.starts_with("blob:") && !own || s.starts_with("svg:") || s.starts_with("tuval:") || s.starts_with(LIVE) || s.starts_with(FILM) || s.starts_with(FRAME) { return s.into() }
+        // İnternet sayfası programın iç adreslerini ya da dosyaları isteyemez
+        base.join(s).ok().filter(|u| u.scheme().starts_with("http") && !own).map_or("".into(), |u| u.as_str().into())
+    }
+}
+
+/// Geliştirici günlüğü (KIZIL_GUNLUK=2): sayfanın üst kutuları. Yazı ve adres içermez; tek çocuğuyla aynı yeri kaplayan sarmalayıcı atlanır
+fn outline(d: &Dom, css: &Cascade, b: &layout::Bx, at: (f32, f32), deep: usize, left: &mut i32) {
+    let (x, y) = if b.s.pos == Pos::Fixed { (b.x, b.y) } else { (at.0 + b.x, at.1 + b.y) };
+    let same = b.kids.len() == 1 && (b.kids[0].w, b.kids[0].h) == (b.w, b.h);
+    if let Some(n) = b.node.filter(|_| *left > 0 && (!same || b.s.pos != Pos::Static)) {
+        *left -= 1;
+        let Data::Elem { attrs: l, .. } = &d.nodes[n].data else { return };
+        let class: String = l.iter().filter(|a| matches!(&*a.0, "class" | "id")).map(|a| format!(".{}", a.1)).collect::<String>().split_whitespace().collect::<Vec<_>>().join(".").chars().take(90).collect();
+        let more: Vec<&str> = l.iter().map(|a| &*a.0).filter(|a| !matches!(*a, "class" | "id" | "style" | "href" | "src")).take(6).collect();
+        eprintln!("kutu {:1$}{2}{class} {more:?} {3:?} {4:?} {x:.0},{y:.0} {5:.0}x{6:.0}", "", deep, d.tag(n), b.s.pos, b.s.display, b.w, b.h);
+        // Ekrana sabitlenmiş parça neden görünüyor? Yerini ve görünürlüğünü belirleyen kurallar
+        if b.s.pos == Pos::Fixed {
+            let of = ["display", "visibility", "opacity", "transform", "translate", "inset", "left", "right", "clip-path", "animation", "animation-name", "content-visibility", "z-index"];
+            let l: Vec<String> = css.raw(d, n).iter().filter(|r| of.contains(&&*r.0)).map(|r| format!("{}:{}", r.0, r.1.chars().take(60).collect::<String>())).collect();
+            eprintln!("kutu {:1$}  biçim {2}", "", deep, l.join("; "));
+        }
+    }
+    if deep < 16 { for k in &b.kids { if *left > 0 { outline(d, css, k, (x, y), deep + !same as usize, left) } } }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::OnceLock;
 
     fn ctx() -> (Arc<Ctx>, &'static tokio::runtime::Runtime) {
         static C: OnceLock<(tokio::runtime::Runtime, Arc<Fonts>)> = OnceLock::new();
         let (rt, f) = C.get_or_init(|| (tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap(), Fonts::load()));
-        (Arc::new(Ctx { net: Net::new("system"), fonts: f.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default() }), rt)
+        (Arc::new(Ctx { net: Net::new("system"), fonts: f.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: std::env::var_os("KUTULU").is_some() }), rt)
     }
     /// Sayfayı işçide açar; (sahne, çöktü mü, süre)
     fn open(html: &str, w: f32) -> (Option<Arc<Scene>>, bool, Duration) {
@@ -2624,7 +3355,7 @@ mod tests {
     }
 
     /// Küçük bir sunucu: yol → (başlıklar, gövde). Gelen isteklerin tamamını kaydeder.
-    fn serve(f: impl Fn(&str) -> (String, String) + Send + Sync + 'static) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    pub fn serve(f: impl Fn(&str) -> (String, String) + Send + Sync + 'static) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let p = l.local_addr().unwrap().port();
@@ -2646,7 +3377,7 @@ mod tests {
     }
     /// Sayfayı betikleriyle açar; `until` görünene ya da süre dolana kadar bekler. (son sahnenin metni, öteki olaylar)
     fn play(addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) { play_in(ctx().0, addr, head, html, clicks, until, secs) }
-    fn play_in(ctx: Arc<Ctx>, addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) {
+    pub fn play_in(ctx: Arc<Ctx>, addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) {
         let (tx, rx) = channel();
         let p = start(ctx, false, move |e| drop(tx.send(e)));
         p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
@@ -2660,7 +3391,7 @@ mod tests {
         while Instant::now() < end {
             let e = rx.recv_timeout(Duration::from_millis(400));
             if let (Err(_), Some(s), Some(c)) = (&e, &scene, next) {
-                if let Some((x, y)) = s.list.items.iter().find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(*c).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
+                if let Some((x, y)) = s.list.fixed.iter().chain(&s.list.items).find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(*c).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
                     let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
                     p.send(Cmd::Click { node, x, y, new: false }).unwrap();
                     next = clicks.next();
@@ -2686,15 +3417,18 @@ mod tests {
         (last, other)
     }
 
-    /// 3B isteyen simülasyon beklemeden öbür motora geçer; üç boyutlu kitaplığı olmayan sayfa yalnızca bunu desteklemediğimizi öğrenir
+    /// 3B simülasyon KızılFire'da çizilir; WebGL açılamayan bilgisayarda beklemeden öbür motora geçer
     #[test]
-    fn three_d_hands_over() {
-        let page = |three: &str| format!("<p id=o>.</p><script>{three}try{{o.textContent='sonuç '+document.createElement('canvas').getContext('webgl')}}catch(e){{o.textContent='hata '+e}}</script>");
+    fn three_d() {
+        let page = |three: &str| format!("<p id=o>.</p><canvas id=c width=40 height=30></canvas><script>{three}const g=c.getContext('webgl');if(!g)o.textContent='sonuç yok';else{{\
+            g.clearColor(1,.5,0,1);g.enable(g.SCISSOR_TEST);g.scissor(0,0,20,30);g.clear(g.COLOR_BUFFER_BIT);const k=document.createElement('canvas').getContext('2d');k.drawImage(c,0,0);\
+            o.textContent='sonuç '+[k.getImageData(10,10,1,1).data,k.getImageData(30,10,1,1).data,g.getError()].join(' ')}}</script>");
         let u = "https://phet.colorado.edu/sims/html/deneme/latest/deneme_tr.html";
-        let (_, l) = play(u, &[], &page("window.THREE={REVISION:'125'};"), &[], "gerek", 20);
-        assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}");
+        let (t, l) = play(u, &[], &page("window.THREE={REVISION:'125'};"), &[], "sonuç", 20);
+        if t.contains("yok") { assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}") } else { assert_eq!((t.as_str(), l.iter().any(|x| x.starts_with("gerek"))), ("sonuç 255,128,0,255 0,0,0,0 0", false), "{l:?}") }
+        // Üç boyutlu kitaplığı olmayan sayfa yalnızca desteklemediğimizi öğrenir
         let (t, l) = play(u, &[], &page(""), &[], "sonuç", 20);
-        assert!(t == "sonuç null" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
+        assert!(t == "sonuç yok" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
     }
 
     /// Yakalanmayan hata sayfaya bildirilir; açılırken hata verip takılan simülasyon öbür motora geçer
@@ -2808,6 +3542,118 @@ mod tests {
         for (h, blank) in [(html("opacity:0", ""), true), (html("", "<div id=o></div>"), true), (html("", "<div id=o><h2>Hoş geldiniz</h2></div>"), false), (html("", ""), false)] {
             let (_, l) = play("https://deneme.test/", &[], &h, &[], if blank { "gerek" } else { "" }, if blank { 10 } else { 3 });
             assert_eq!(l.iter().any(|x| x.starts_with("gerek")), blank, "{h} {l:?}");
+        }
+    }
+
+    /// Paketlenmiş sitelerde modüller birbirini çok derinden ister; bir betiğin taşması ötekileri durdurmaz
+    #[test]
+    fn deep_calls() {
+        let html = "<p id=o></p><script>const L=[],m={},c={};for(let i=0;i<2500;i++)m[i]=(m,e,q)=>{e.v=i<2499?q(i+1).v+1:1};function q(i){if(c[i])return c[i].exports;const x=c[i]={exports:{}};m[i].call(x.exports,x,x.exports,q);return x.exports}L.push(q(0).v)</script>\
+            <script>(function f(){f()})()</script><script>(function g(){[1].map(g)})()</script><script>const y={get a(){return this.a}};y.a</script><script>document.onclick=()=>document.body.click();document.body.click()</script>\
+            <script>Promise.resolve().then(function h(){h()});setTimeout(()=>{o.textContent='Derin '+L.join()+' sürüyor'},50)</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "sürüyor", 10);
+            assert!(t.contains("Derin 2500 sürüyor"), "{u}: {t} {l:?}");
+        }
+    }
+
+    /// Betikleri yarıda durdurulan sayfada <noscript> içeriği kod gibi yazılmaz
+    #[test]
+    fn stopped_scripts_hide_noscript() {
+        let (tx, rx) = channel();
+        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        let u = Url::parse("https://deneme.test/").unwrap();
+        let html = format!("<p>{}</p><noscript><style>.a{{b:c}}</style><b>gizli</b></noscript><script>for(;;);</script>", "Bu metin yerinde durur. ".repeat(40));
+        let head = [("content-type".to_string(), "text/html".to_string())].into();
+        p.send(Cmd::Net(0, What::Page(Ok(Resp { url: u.clone(), status: 200, head, body: html.into(), file: None }), u))).unwrap();
+        // Betikler durduktan sonra biçimler yeniden hesaplanır (sitelerde sonradan inen stil dosyası da bunu yapar)
+        let (mut stopped, mut t, end) = (false, String::new(), Instant::now() + Duration::from_secs(20));
+        while let Ok(e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            match e {
+                Ev::Need(_, false) if !stopped => { stopped = true; p.send(Cmd::Size(700.0, 600.0, 1.0)).unwrap() }
+                Ev::Scene(s) if stopped && s.w == 700.0 => { t = s.list.items.iter().filter_map(|i| if let It::Text { text, .. } = i { Some(text.to_string()) } else { None }).collect::<Vec<_>>().join(" "); break }
+                _ => {}
+            }
+        }
+        assert!(stopped && t.contains("yerinde") && !t.contains("gizli"), "{stopped} {t}");
+    }
+
+    /// Açılır parçalar ve kipli pencereler: kapalıyken görünmez, açılınca her şeyin üstünde durur, arkasını örter
+    #[test]
+    fn dialogs_and_popovers() {
+        let html = "<style>body{margin:0}#ust{position:fixed;inset:0 0 auto;height:30px;z-index:2147483647}#kap{overflow:hidden;opacity:.5;width:50px;height:20px}#m{inset:auto 0 0 auto;margin:0;width:200px;height:100px;border:0}#d{width:300px;height:100px;padding:0;border:0}</style>\
+            <div id=ust>üst</div><p style='margin:40px 0'><button popovertarget=m>Menü</button> <button id=pen>Pencere</button> <a href='/arka' id=ar style='position:absolute;left:0;top:500px'>arkadaki</a></p>\
+            <div id=kap><nav id=m popover>menü içi <button popovertarget=n>Alt</button><i id=n popover>en alt</i></nav></div>\
+            <dialog id=d><form method=dialog>pencere içi <button value=tamam>Tamam</button></form></dialog><details id=a name=g><summary>Aa</summary>aiçi</details><details id=b name=g open><summary>Bb</summary>biçi</details><p id=o></p>\
+            <script>const l=[],R=e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round).join()};for(const e of [m,n,d,a])for(const t of ['toggle','close','cancel'])e.addEventListener(t,x=>{l.push(e.id+t[0]+(x.newState||'')+(e.open||e.matches(':popover-open')?R(e):''));o.textContent=l.join(' ')});\
+            pen.onclick=()=>{d.showModal();l.push('kip'+d.matches(':modal')+d.closedBy)};d.onclick=e=>{l.push('tık'+(e.target===d))};d.addEventListener('close',()=>{l.push('=', d.returnValue);o.textContent=l.join(' ')})</script>";
+        for at in ["https://deneme.test/", "https://phet.colorado.edu/deneme"] {
+            let go = |clicks: &[&str], until: &str| play(at, &[], html, clicks, until, 15).0;
+            let t = go(&[], "Bb");
+            assert!(t.contains("biçi") && !["menü içi", "en alt", "pencere içi", "aiçi"].iter().any(|x| t.contains(x)), "{t}");
+            // Menü köşede açılır, içindeki alt menü onu kapatmaz; boş yere basınca ikisi de kapanır
+            let t = go(&["Menü", "Alt"], "ntopen");
+            assert!(t.contains("mtopen692,492,208,108 ntopen"), "{at} {t}");
+            let t = go(&["Menü", "Alt", "biçi"], "mtclosed");
+            assert!(t.contains("ntclosed mtclosed"), "{at} {t}");
+            let t = go(&["Menü", "Menü"], "mtclosed");
+            assert!(t.contains("mtopen692,492,208,108 mtclosed"), "{at} {t}");
+            // Pencere ortadadır, arkasındaki bağlantı çalışmaz
+            let t = go(&["Pencere", "arkadaki", "Tamam"], "tamam");
+            assert!(t.contains("dtopen300,250,300,100 tıktrue tıkfalse dc dtclosed = tamam") || t.contains("kiptruecloserequest dtopen300,250,300,100 tıktrue tıkfalse dc = tamam"), "{at} {t}");
+            let t = go(&["Aa"], "atopen");
+            assert!(t.contains("aiçi") && !t.contains("biçi"), "{at} {t}");
+        }
+    }
+
+    /// Uyumluluk paketleri (core-js) Promise'i ve baştakinin `then` işlevini değiştirir, işlerini queueMicrotask ile sıraya koyar
+    #[test]
+    fn replaced_promise() {
+        let html = "<p id=o></p><script>const L=[typeof PromiseRejectionEvent],T=Promise.prototype.then;\
+            function P(f){const s=this;s.l=[];const go=v=>{if('v' in s)return;s.v=v;queueMicrotask(()=>s.l.forEach(g=>g()))};f(go,go)}\
+            P.prototype.then=function(a){const s=this;return new P(ok=>{const r=()=>ok(a?a(s.v):s.v);'v' in s?queueMicrotask(r):s.l.push(r)})};P.prototype.catch=function(){return this.then()};P.resolve=v=>new P(ok=>ok(v));\
+            Promise.prototype.then=function(a,b){const t=this;return new P((y,n)=>T.call(t,y,n)).then(a,b)};window.Promise=P;\
+            queueMicrotask(()=>L.push('ara'));queueMicrotask(()=>{throw Error('bozuk')});try{queueMicrotask(5)}catch(e){L.push(e.name)}L.push('önce');\
+            P.resolve(5).then(v=>{L.push(v);return fetch('data:text/plain,a').then(()=>0,()=>0)}).then(()=>{L.push('son');setTimeout(()=>o.textContent='Söz '+L.join(' '))})</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Söz", 10);
+            assert!(t.contains("Söz function TypeError önce ara 5 son"), "{u}: {t} {l:?}");
+        }
+    }
+
+    /// Çöp toplayıcı: işi biten nesne hemen bırakılır, halkalar toplanır; yaşayanlara, zayıf bağlara ve süren yinelemelere dokunulmaz
+    #[test]
+    fn garbage() {
+        let html = "<p id=o></p><script>const L=[],tut=[];\
+            const m=new Map([['a',1]]);m.set('it',m.values());m.set('it',2);const st=new Set([1,2,3]);st.add(st.values());st.delete([...st][3]);let gez=m.entries();gez.next();gez=null;m.set('b',{});m.delete('a');L.push([...m.keys()].join(''),st.size);\
+            for(let i=0;i<150000;i++){const a={i,f(){return a.i}};a.ben=[a];if(i%1000==0)tut.push(a)}L.push(tut.every((a,k)=>a.ben[0]===a&&a.f()===k*1000)&&tut.length);\
+            let zincir=null;for(let i=0;i<200000;i++)zincir={sonraki:zincir,i};let n=0;for(let z=zincir;z;z=z.sonraki)n+=z.i;zincir=null;L.push(n);\
+            const w=new WeakMap,anahtar={},r=new WeakRef(anahtar);w.set(anahtar,{ic:anahtar,say:7});for(let i=0;i<70000;i++){const k={};k.k=k;w.set(k,[k])}L.push(w.get(anahtar).say,r.deref()===anahtar);\
+            function*uret(){try{let i=0;while(true)yield{i:i++}}finally{L.push('bitti')}}for(const x of uret())if(x.i>4)break;\
+            const uzun='satır;'.repeat(60000);let say=0;for(let i=-1;(i=uzun.indexOf(';',i+1))>=0;)say++;L.push(say,uzun.split(';').length,uzun.replaceAll('satır','a').length,uzun.lastIndexOf('s'),'aXbXc'.split('X',2).join('-'),'ığ—ığ'.indexOf('ığ',1),'abc'.includes('',9),'abc'.indexOf('',9));\
+            o.textContent='Cop '+L.join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Cop", 30);
+            assert!(t.contains("Cop itb 3 150 19999900000 7 true bitti 60000 60001 120000 359994 a-b 3 true 3"), "{u}: {t} {l:?}");
+        }
+    }
+
+    /// Map ve Set: rastgele ekleme, silme ve boşaltma sırasında süren gezintiler, standardın tarif ettiği yalın listeyle aynı sonucu verir
+    #[test]
+    fn collections() {
+        let html = "<p id=o></p><script>const L=[];class Yalin{constructor(){this.d=[]}yer(k){return this.d.findIndex(e=>e&&e[0]===k)}set(k,v){const i=this.yer(k);if(i<0)this.d.push([k,v]);else this.d[i][1]=v}delete(k){const i=this.yer(k);if(i<0)return false;this.d[i]=null;return true}clear(){this.d.fill(null)}*gez(){for(let i=0;i<this.d.length;i++)if(this.d[i])yield this.d[i].join()}}\
+            let r=7;const z=n=>(r=(r*1103515245+12345)%2147483648)>>8&&(r>>8)%n,m=new Map,st=new Set,y=new Yalin,gez=[];let fark=0,adim=0;\
+            for(let i=0;i<6000;i++){const k=z(3)?z(40):'a'+z(40),is=z(20);if(is<8){m.set(k,i);st.add(k);y.set(k,i)}else if(is<16){const a=m.delete(k),b=st.delete(k),c=y.delete(k);if(a!==c||b!==c)fark++}else if(is<17&&!z(9)){m.clear();st.clear();y.clear()}else if(is<18){gez.push([m.entries(),st.values(),y.gez()]);if(gez.length>5)gez.splice(z(6),1)}\
+            else for(const g of gez){if(g.bitti)continue;const a=g[0].next(),b=g[1].next(),c=g[2].next();adim++;if(c.done)g.bitti=1;if(a.done!==c.done||b.done!==c.done||!c.done&&(a.value.join()!==c.value||b.value!==a.value[0]))fark++}\
+            if(m.size!==y.d.filter(Boolean).length||m.size!==st.size||[...m].join(';')!==[...y.gez()].join(';')||m.has(k)!==(y.yer(k)>=0)||(m.get(k)??-1)!==(y.d[y.yer(k)]?.[1]??-1))fark++;if(i%50==0)y.d.length<4000||fark++}\
+            const kuyruk=new Map;for(let i=0;i<3000;i++)kuyruk.set(i,i);for(let i=0;i<9000;i++){const k=kuyruk.keys().next().value;if(k!==i)fark++;kuyruk.delete(k);kuyruk.set(i+3000,i)}\
+            const A=new Set([1,2,3,4,5]),B=new Set([4,5,6]);L.push(fark,adim>1000,kuyruk.size,[...A.difference(B)].join(''),[...A.intersection(B)].join(''),[...A.symmetricDifference(B)].join(''),A.isDisjointFrom(B),new Set([4]).isSubsetOf(B),new Map([[NaN,1],[0,2]]).get(NaN),new Map([[1.5+1.5,'uc']]).get(3),new Map([[-0,'sifir']]).get(0));o.textContent='Kume '+L.join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            // Boa bu kadarını yavaş makinede betik süresine sığdıramaz: orada üçte biri denenir
+            let html = &if u.contains("phet") { html.to_string() } else { html.replace("i<6000", "i<2000").replace("i<9000", "i<4000").replace("adim>1000", "adim>300") };
+            let (t, l) = play(u, &[], html, &[], "Kume", 30);
+            assert!(t.contains("Kume 0 true 3000 123 45 1236 false true 1 uc sifir"), "{u}: {t} {l:?}");
         }
     }
 
@@ -3061,9 +3907,10 @@ mod tests {
     fn modules() {
         let js = "Content-Type: text/javascript\r\n";
         let (p, log) = serve(move |q| (js.into(), match q {
-            "/ana.js" => "import yaz,{say as s} from './ortak.js';import * as T from 'paket/tas.js';import {geri} from '/dongu.js';yaz('ana'+s()+T.t+geri());const m=await import('./gec.js');yaz(m.default+import.meta.url.slice(-6));export {yaz}",
+            "/ana.js" => "import yaz,{say as s} from './ortak.js';import * as T from 'paket/tas.js';import {geri} from '/dongu.js';yaz('ana'+s()+T.t+geri());const m=await import('./gec.js');yaz(m.default+import.meta.url.slice(-6)+(await T.yan()).default);export {yaz}",
             "/ortak.js" => "let n=0;export const say=()=>++n;export default t=>{document.getElementById('o').textContent+=' '+t}",
-            "/v/tas.js" => "export const t='taş'",
+            "/v/tas.js" => "export const t='taş';export const yan=()=>import('./yan.js')",
+            "/v/yan.js" => "export default 'yandaki'",
             "/dongu.js" => "import {ikinci} from './dongu2.js';export const geri=()=>ikinci;",
             "/dongu2.js" => "import {geri} from './dongu.js';export const ikinci='döngü'",
             "/gec.js" => { std::thread::sleep(Duration::from_millis(200)); "import {say} from './ortak.js';export default 'geç'+say()" }
@@ -3071,11 +3918,73 @@ mod tests {
         }.into()));
         let h = "<p id=o></p><script type=importmap>{\"imports\":{\"paket/\":\"/v/\"}}</script><script nomodule src=/eski.js></script><script type=module src=/ana.js></script><script type=module>import {say} from '/ortak.js';import yaz from '/ortak.js';yaz('iç'+say());import('/yok.js').catch(()=>import('/ana.js')).then(()=>yaz('bitti'))</script>";
         let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 10);
-        assert!(t.contains("ana1taş") && t.contains("ana.js"), "{t}");
+        // `import()` sayfanın değil, onu çağıran dosyanın klasöründe arar
+        assert!(t.contains("ana1taş") && t.contains("ana.jsyandaki"), "{t}");
         // Her modül bir kez indirilir ve bir kez çalışır; eski tarayıcı betiği hiç istenmez
         let l = log.lock().unwrap();
         assert_eq!(l.iter().filter(|q| q.contains("/ortak.js")).count(), 1);
         assert!(!l.iter().any(|q| q.contains("/eski.js")) && (t.contains("iç2") || t.contains("iç1") || t.contains("iç3")), "{t}");
+    }
+
+    /// URL.createObjectURL ile hazırlanan dosyalar her yerde kullanılabilir
+    #[test]
+    fn blob_files() {
+        let h = "<p id=o></p><p id=k>k</p><script>const y=t=>{o.textContent+=t+' '},u=(t,m)=>URL.createObjectURL(new Blob([t],{type:m}));let n=0;const say=t=>{y(t);if(++n==4)y('bitti')};\
+            window.say=say;import(u('export default 5','text/javascript')).then(m=>say('modül'+m.default),()=>say('yok'));\
+            const s=document.createElement('script');s.src=u('say(\"betik\")','text/javascript');document.head.append(s);URL.revokeObjectURL(s.src);\
+            const l=document.createElement('link');l.rel='stylesheet';l.href=u('#k{color:rgb(1,2,3)}','text/css');l.onload=()=>say(getComputedStyle(k).color);document.head.append(l);\
+            const i=new Image();i.onload=()=>say('resim'+i.naturalWidth);i.src=u('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"7\" height=\"7\"></svg>','image/svg+xml');document.body.append(i)</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(["modül5", "betik", "rgb(1, 2, 3)", "resim7"].iter().all(|x| t.contains(x)), "{t}");
+    }
+
+    /// Betiğin sonradan eklediği betikler, ön yükleme ve document.write: siteler sıralarına güvenir
+    #[test]
+    fn script_order() {
+        let (p, _) = serve(move |q| {
+            let slow = |ms, b: &str| { std::thread::sleep(Duration::from_millis(ms)); b.to_string() };
+            match q {
+                "/bir.js" => ("Content-Type: text/javascript\r\n".into(), slow(400, "window.Bir=1;y('bir')")),
+                "/iki.js" => ("Content-Type: text/javascript\r\n".into(), "y('iki'+window.Bir)".into()),
+                "/yaz.js" => ("Content-Type: text/javascript\r\n".into(), slow(300, "y('yazılan')")),
+                "/son.js" => ("Content-Type: text/javascript\r\n".into(), "y('ardındaki')".into()),
+                "/gec.css" => ("Content-Type: text/css\r\n".into(), "#k{color:rgb(1,2,3)}".into()),
+                "/kagit.css" => ("Content-Type: text/css\r\n".into(), "#k{margin-left:7px}".into()),
+                _ => (String::new(), String::new()),
+            }
+        });
+        let h = "<link rel=preload as=style href=/gec.css onload=\"this.onload=null;this.rel='stylesheet'\"><link rel=stylesheet media=print href=/kagit.css onload=\"this.media='all'\"><p id=o></p><p id=k>k</p><script>const y=t=>{o.textContent+=t+' '};document.write('<script src=/yaz.js><\\/script>');document.write('<script>y(\"içteki\")<\\/script>')</script><script src=/son.js></script>\
+            <script>for(const u of ['/bir.js','/iki.js']){const s=document.createElement('script');y(s.async);s.async=false;s.src=u;document.head.append(s)}\
+            const t=setInterval(()=>{const c=getComputedStyle(k);if(o.textContent.includes('iki')&&c.color=='rgb(1, 2, 3)'&&c.marginLeft=='7px'){clearInterval(t);y('bitti')}},50)</script>";
+        let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 12);
+        assert!(t.contains("yazılan içteki ardındaki true true bir iki1 bitti"), "{t}");
+    }
+
+    #[test]
+    fn layers() {
+        let h = "<style>@layer sifir,temel,parca;@layer parca{.p{color:rgb(1,0,0)}#a{width:11px}}@layer temel{.p{color:rgb(2,0,0);margin-top:5px!important}}@layer sifir{.p{margin-top:7px!important;height:3px}}div.b{width:12px}\
+            @layer parca{@layer ic{.p{height:9px}}.p{height:8px}}@layer{.p{padding-left:4px}}.p{border-radius:3.40282e38px}</style><div id=a class='p b'>x</div><p id=o></p><script>const c=getComputedStyle(a);o.textContent=[c.color,c.marginTop,c.width,c.height,c.paddingLeft].join('|')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        // Sonraki katman öncekini, katmansız kural hepsini, `!important`ta ise ilk katman yener; iç katman üstündekinden zayıftır
+        assert!(t.contains("rgb(1, 0, 0)|7px|12px|8px|4px bitti"), "{t}");
+    }
+
+    /// Kitaplıkların her tarayıcıda bulduğu alışkanlıklar
+    #[test]
+    fn library_habits() {
+        let h = "<link rel=stylesheet href='data:text/css,%23k%7Bcolor:rgb(4,5,6)%7D'><p id=o></p><p id=k>a</p><script>const r=[];\
+            // zone.js: gözcünün yöntemleri `for in` ile bulunur
+            const m=[];for(const n in new MutationObserver(()=>{}))m.push(n);r.push(m.includes('observe'));\
+            r.push(Object.keys(document.querySelectorAll('p')).join());\
+            setTimeout(()=>{r.push(getComputedStyle(k).color);o.textContent=r.join('|')+' bitti'},300)</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("true|0,1|rgb(4, 5, 6) bitti"), "{t}");
+        // V8 ile açılan sayfanın ek nesneleri
+        let h = "<p id=o></p><script>const r=[];const f=new FontFace('D','url(x)');document.fonts.add(f);r.push(document.fonts.size,matchMedia('(min-width:1px)').matches,performance.getEntriesByType('navigation')[0].type,typeof navigator.serviceWorker.register,Notification.permission);\
+            getSelection().selectAllChildren(document.body);r.push(getSelection().rangeCount,new Intl.DateTimeFormat('tr',{month:'long',timeZone:'UTC'}).format(new Date(0)),[...new Intl.Segmenter('tr',{granularity:'word'}).segment('bir iki')].length,Intl.DateTimeFormat().resolvedOptions().timeZone);\
+            document.fonts.load('16px D').then(l=>{r.push(l.length,f.status);o.textContent=r.join('|')+' bitti'})</script>";
+        let (t, _) = play("https://www.youtube.com/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|1|loaded bitti"), "{t}");
     }
 
     #[test]
@@ -3143,6 +4052,149 @@ mod tests {
         assert!(gap < 100.0, "boşluk kaldı: {gap}");
         // Engelleyici kapalıyken sayfaya dokunulmaz
         assert!(run(false).0.iter().any(|l| l == "https://magaza.test/"));
+    }
+
+    /// Değişen bölümü yeniden kuran yerleşim, sayfayı baştan kuranla her adımda aynı sonucu vermelidir:
+    /// iki sayfaya aynı rastgele değişiklikler yapılır, biri hep baştan hesaplanır. `FARK=tohum,adet,adım` ile uzatılır
+    #[test]
+    fn piecewise_layout() {
+        const CSS: &str = "body{margin:8px;font:16px/1.3 sans-serif;--k:3px}.a{color:red}.b{padding:5px}.c{margin:10px 0}.d{display:flex;gap:4px}.e{float:left;width:80px}.f{position:relative;left:3px;top:4px}
+            .g{display:grid;grid-template-columns:1fr 2fr}.h{position:absolute;right:5px;top:5px}.i{display:inline-block;width:50%}.j{overflow:auto;height:60px}.k{font-size:1.3em;padding-left:var(--k,2px)}.l{text-decoration:underline;opacity:.5}
+            .m{display:none}.n{flex:1;min-width:0}.o{display:table}.p{position:sticky;top:0}.q{transform:translate(5px,5px) scale(1.5)}.r{height:50%}.s{max-width:120px;margin:0 auto}.t{counter-reset:k;color:inherit;padding:inherit}
+            .u::before{counter-increment:k;content:counter(k) '. '}.v{display:contents}.w{aspect-ratio:2;width:50px}.x{display:list-item;list-style:square inside}.y{white-space:pre}.z{flex-wrap:wrap;flex-direction:column;height:90px}
+            .A{position:fixed;bottom:0;left:0}.B{clear:both;text-align:center}.C{float:right;margin:4px}.D{display:inline-flex;align-items:flex-end}.E{border:2px solid;border-inherit:1px;box-sizing:border-box;width:60%}.F{--k:12px}.G{visibility:hidden}
+            .H{margin-top:-6px;overflow:hidden}.I{height:120px;width:30em}.J{flex:0 0 40%;align-self:center}.K{min-height:3em;line-height:2}.L{background:linear-gradient(red,blue);border-radius:10%}.M{list-style:decimal inside}
+            .a .b{font-weight:bold}.a>.c{border:1px solid}.b+.c{background:#eee}.c~.d{border-left:3px solid blue}.a:first-child{margin-left:7px}li:nth-child(2n){color:green}.d:last-child{padding:9px}:empty{min-height:3px}
+            .e:not(.f){letter-spacing:1px}.g:has(.h){padding-top:11px}[data-x]{text-transform:uppercase}[data-x='2']{width:70%}.a:has(>.b) .c{text-indent:4px}.f:nth-last-child(2){margin-bottom:8px}#i1{--k:20px;font-style:italic}
+            .n:only-child{height:40px}p:first-of-type{color:blue}.b:not(:has(p)) span{color:purple}.d>:nth-child(3n+1){margin-right:6px}#i2 .k,#i2~.k{font-size:9px}input::placeholder{color:pink}.a input::placeholder{color:navy}.L::after{content:attr(title) ' son';display:block}
+            ::slotted(.a){margin:3px}details[open]{padding:4px}.c :is(.k,.l)>b{font-size:20px}.a.b.c{width:auto}ul:empty+*{color:teal}.K:has(+.H){padding-bottom:13px}";
+        const CLASSES: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM";
+        struct Dice(u64);
+        impl Dice {
+            fn roll(&mut self, n: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 11) as usize % n.max(1) }
+            fn pick<'a>(&mut self, l: &[&'a str]) -> &'a str { l[self.roll(l.len())] }
+            fn class(&mut self) -> String { (0..self.roll(4)).map(|_| CLASSES.as_bytes()[self.roll(CLASSES.len())] as char).map(String::from).collect::<Vec<_>>().join(" ") }
+            fn words(&mut self) -> String { (0..1 + self.roll(9)).map(|_| self.pick(&["ev", "okul", "İstanbul", "a", "çok uzun bir yazı", "kitap", "1234567890", "x\ny"])).collect::<Vec<_>>().join(" ") }
+            fn sheet(&mut self) -> String {
+                let c: Vec<_> = (0..3).map(|_| CLASSES.as_bytes()[self.roll(CLASSES.len())] as char).collect();
+                let on = self.pick(&["", " ", ">", "+", "~", ",", ":host ", "::slotted(b),", ":empty,", " :nth-child(2),", "::before{content:'z'}"]);
+                format!("<style>.{}{on}.{}{{{}}}@media (min-width:600px){{.{}{{padding-right:6px}}}}</style>", c[0], c[1], self.pick(&["color:lime", "display:block", "margin-left:5px", "width:44%", "--k:9px", "font-weight:900", "position:relative"]), c[2])
+            }
+            fn html(&mut self, deep: usize) -> String {
+                let mut o = String::new();
+                for _ in 0..1 + self.roll(3) {
+                    let at = format!("class='{}'{}", self.class(), match self.roll(12) { 0 => " data-x=1", 1 => " data-x=2", 2 => " id=i1", 3 => " id=i2", 4 => " style='width:90px;margin:2px'", 5 => " title=t", _ => "" });
+                    let t = self.words();
+                    o += &match self.roll(if deep == 0 { 10 } else { 25 }) {
+                        0 | 1 => t,
+                        2 => format!("<br>{t}"),
+                        3 => format!("<img {at} src=r{}.png alt=resim>", self.roll(4)),
+                        4 => format!("<input {at} placeholder=yaz>"),
+                        5 => format!("<button {at}>{t}</button>"),
+                        6 => format!("<textarea {at}>{t}</textarea><select {at}><option>bir<option selected>iki</select>"),
+                        7 => format!("<svg {at} width=20 height=10><rect width=5 height=5 fill=red /></svg>"),
+                        8 => format!("<b>{t}</b><!-- -->"),
+                        9 => self.sheet(),
+                        24 => format!("<span {at}>{t}{}</span>", self.html(deep - 1)),
+                        11 => format!("<ul {at}><li>{t}<li {at}>{}</ul>", self.html(deep - 1)),
+                        12 => format!("<table {at}><tr><td>{t}<td {at}>{}<tr><td colspan=2>{t}</table>", self.html(deep - 1)),
+                        13 => format!("<details {at} {}><summary>{t}</summary>{}</details>", self.pick(&["", "open"]), self.html(deep - 1)),
+                        14 => format!("<p {at}>{t}</p>"),
+                        15 => format!("<div {at}><template shadowrootmode=open>{}<i>g</i><slot></slot><slot name=n></slot></template>{t}{}</div>", if self.roll(2) == 0 { self.sheet() } else { String::new() }, self.html(deep - 1)),
+                        _ => format!("<div {at}>{}</div>", self.html(deep - 1)),
+                    };
+                }
+                o
+            }
+        }
+        // Yuvarlama payıyla aynı: toplama sırası değişince son basamak oynayabilir
+        fn same(a: &dyn std::fmt::Debug, b: &dyn std::fmt::Debug) -> bool {
+            let cut = |s: String| s.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))).map(String::from).collect::<Vec<_>>();
+            let (a, b) = (cut(format!("{a:?}")), cut(format!("{b:?}")));
+            a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a == b || matches!((a.trim_end_matches("px").parse::<f64>(), b.trim_end_matches("px").parse::<f64>()), (Ok(a), Ok(b)) if (a - b).abs() < 0.02))
+        }
+        let run = |seed: u64, steps: usize| {
+            let mut z = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let body = (0..3).map(|_| z.html(3)).collect::<String>();
+            let html = format!("<!doctype html><html lang=tr><style>{CSS}</style><script></script><body>{body}</body>");
+            let make = || {
+                let mut p = Page::new(ctx().0, channel().0, Box::new(|_| {}), false);
+                (p.vw, p.vh) = (640.0, 480.0);
+                p.open(Url::parse("https://deneme.test/a/").unwrap(), &html, false);
+                p
+            };
+            let (mut a, mut b) = (make(), make());
+            // Arada yerleşimsiz birikenler olsun diye ölçüm her değişiklikten sonra yapılmaz
+            for step in 0..steps {
+                let mut did = vec![];
+                for _ in 0..1 + z.roll(3) {
+                    let d = a.d();
+                    let all: Vec<Id> = { let mut l = vec![]; let body = d.find("body").unwrap(); d.deep(body, &mut |d, x| { if d.tag(x) != SHADE { l.push(x) } true }); l };
+                    let elems: Vec<Id> = all.iter().copied().filter(|x| d.is_elem(*x)).collect();
+                    let (n, m) = (elems[z.roll(elems.len())], elems[z.roll(elems.len())]);
+                    let what = z.roll(17);
+                    let (class, words, html) = (z.class(), z.words(), z.html(2));
+                    let (k, r) = (z.roll(1000), z.roll(1000));
+                    let old = d.attr(n, "class").unwrap_or("").to_string();
+                    for p in [&mut a, &mut b] {
+                        let d = p.dm();
+                        match what {
+                            0 | 1 => d.set_attr(n, "class", Some(&class)),
+                            2 => d.set_attr(n, "class", Some(&format!("{old} {}", &CLASSES[k % CLASSES.len()..][..1]))),
+                            3 => d.set_attr(n, "style", [None, Some("width:50px"), Some("height:33px;color:orange"), Some("display:none"), Some("position:relative;top:9px"), Some("font-size:2em"), Some("margin-top:12px;padding:1%")][k % 7]),
+                            4 => { let (k, v) = [("id", Some("i1")), ("id", Some("i2")), ("id", None), ("data-x", Some("2")), ("data-x", None), ("hidden", Some("")), ("hidden", None), ("open", Some("")), ("open", None), ("title", Some("yeni")), ("width", Some("44")), ("colspan", Some("2")), ("value", Some("7")), ("start", Some("4")), ("slot", Some("n")), ("dir", Some("rtl")), ("src", Some("r2.png")), ("placeholder", Some("ad"))][k % 18]; d.set_attr(n, k, v) }
+                            5 | 6 => { let t: Vec<Id> = all.iter().copied().filter(|x| matches!(d.nodes[*x].data, Data::Text(_))).collect(); if !t.is_empty() { d.set_text(t[k % t.len()], words.clone()) } }
+                            7 => { p.empty(n); html::parse_into(p.dm(), n, &html) }
+                            8 | 9 => html::parse_into(d, n, &html),
+                            10 | 11 => if elems.len() > 6 && n != elems[0] { d.detach(n) },
+                            12 => if n != elems[0] && n != m { let l = d.nodes[m].kids.clone(); d.insert(m, n, l.get(k % (l.len() + 1)).copied()) },
+                            13 => { p.values.insert(n, if k % 2 == 0 { words.clone() } else { String::new() }); }
+                            14 => { p.sizes.insert(format!("https://deneme.test/a/r{}.png", k % 4).into(), Natural { w: (k % 90) as f32, h: (r % 70) as f32 }); }
+                            15 => { p.rolls.insert(n, (0.0, (k % 40) as f32, 1)); p.misplace() }
+                            _ => p.vw = [640.0, 640.0, 580.0, 700.0][k % 4],
+                        }
+                        if !p.d().live(n) && what != 10 && what != 11 { panic!("ağaç") }
+                        p.soon(0);
+                    }
+                    did.push(format!("{what} {n} {m} {k} {r} {class:?} {words:?} {html:?}"));
+                }
+                let near = format!("tohum {seed}, adım {step}: {did:#?}");
+                if z.roll(4) == 0 { a.sync(); let n = z.roll(a.d().nodes.len()); if a.has(n) && a.d().is_elem(n) { a.look(n, "color"); } }
+                a.arrange().unwrap();
+                b.bald();
+                b.arrange().unwrap();
+                let nodes: Vec<Id> = { let mut l = vec![]; a.d().deep(0, &mut |d, x| { if d.is_elem(x) && d.tag(x) != SHADE { l.push(x) } true }); l };
+                // Tek tek sorulan öğeler listeden okunanlarla aynı yerde bulunur
+                let few: Vec<Id> = (0..6).map(|_| nodes[z.roll(nodes.len())]).collect();
+                let one: Vec<_> = few.iter().map(|n| { a.find(*n); (a.spot(*n), a.full.get(n).copied(), a.areas.get(n).map(|x| (x.r, x.max))) }).collect();
+                a.list();
+                b.list();
+                for (n, one) in few.iter().zip(one) { let two = (a.spot(*n), a.full.get(n).copied(), a.areas.get(n).map(|x| (x.r, x.max))); assert!(same(&one, &two), "{n} {}: {one:?} {two:?} {near}", a.d().tag(*n)) }
+                let (x, y) = (a.ready.take().unwrap(), b.ready.take().unwrap());
+                // Hata çıkarsa: yeri ayrılan ilk öğeler ve sayfanın kendisi
+                let show = |a: &Page, b: &Page| {
+                    let mut s = String::new();
+                    for n in nodes.iter().filter(|n| !same(&a.spot(**n), &b.spot(**n))).take(9) { s += &format!("{n} {} {:?}: {:?} {:?}\n", a.d().tag(*n), a.d().attr(*n, "class"), a.spot(*n), b.spot(*n)) }
+                    a.d().xml(a.d().find("body").unwrap(), &mut s, 0);
+                    s
+                };
+                for (k, l, m) in [("sabit", &x.list.fixed, &y.list.fixed), ("akan", &x.list.items, &y.list.items)] {
+                    if let Some(i) = (0..l.len().max(m.len())).find(|i| !same(&l.get(*i), &m.get(*i))) { panic!("{k} {i}. parça\nparça parça: {:?}\nbaştan: {:?}\n{near}\n{}", l.get(i), m.get(i), show(&a, &b)) }
+                }
+                let rest = |l: &Laid| (l.h, l.dark, l.list.hits.clone(), l.list.areas.clone(), l.list.sticks.clone(), l.list.canvas);
+                assert!(same(&rest(&x), &rest(&y)), "{:?}\n{:?}\n{near}\n{}", rest(&x), rest(&y), show(&a, &b));
+                for n in &nodes { assert!(same(&(a.spot(*n), a.full.get(n)), &(b.spot(*n), b.full.get(n))), "{n} {}: {:?} {:?} {near}\n{}", a.d().tag(*n), a.spot(*n), b.spot(*n), show(&a, &b)) }
+                for _ in 0..8 {
+                    let n = nodes[z.roll(nodes.len())];
+                    let k = z.pick(&["color", "display", "width", "height", "font-size", "margin-top", "padding-left", "--k", "font-weight", "opacity", "text-indent", "letter-spacing"]);
+                    let (i, j) = (a.look(n, k), b.look(n, k));
+                    assert!(same(&i, &j), "{n} {} {k}: {i:?} {j:?} {near}\n{}", a.d().tag(n), show(&a, &b));
+                }
+            }
+        };
+        let of: Vec<u64> = std::env::var("FARK").ok().map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        let (from, count, steps) = (of.first().copied().unwrap_or(1), of.get(1).copied().unwrap_or(24), of.get(2).copied().unwrap_or(12) as usize);
+        for seed in from..from + count { run(seed, steps) }
     }
 
     #[test]

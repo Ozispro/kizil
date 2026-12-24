@@ -35,7 +35,10 @@ jobs:
           name: paket
           path: motor/cikti/*.deb
       # Yayındaki gibi: burada kalan test Linux dosyalarının yayınlanmasını engellerdi
-      - run: cargo test --release
+      - run: |
+          cargo test --release
+          cargo test --release -p ates
+          KUTULU=1 cargo test --release page::  # Sayfa sınamaları bir de kapalı kutunun içinde, V8 ile
         working-directory: motor
   dene:
     # Yayındaki sürüm derlemeyi beklemeden denenir
@@ -76,11 +79,12 @@ jobs:
         with:
           name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti
-  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta)
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [kiyas:a.com b.com] bu siteler KızılFire ve WebKit ile yan yana, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta), [profil:a.com b.com] motor bu sitelerde zamanı nerede harcıyor
   karar:
     runs-on: ubuntu-latest
     outputs:
       isler: ${{ steps.k.outputs.isler }}
+      profil: ${{ steps.k.outputs.profil }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,8 +97,27 @@ jobs:
           case $m in *'[youtube]'*) l="$l,\"youtube 0\"";; esac
           case $m in *'[siteler]'*) l="$l,\"siteler 0\",\"siteler 1\"";; esac
           case $m in *'[siteler:'*) a=${m#*'[siteler:'}; l="$l,\"siteler 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-')\"";; esac
+          # Sekizerli gruplar aynı anda, ayrı makinelerde
+          case $m in *'[kiyas:'*) a=${m#*'[kiyas:'}; while read -r g; do l="$l,\"kiyas 0 $g\""; done < <(printf %s "${a%%]*}" | tr -cd 'a-z0-9 ./-' | xargs -n8);; esac
           case $m in *'[yenile:'*) a=${m#*'[yenile:'}; a=$(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-'); l="$l,\"yenile yirmiuc $a\",\"yenile yirmibes $a\"";; esac
           echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
+          p=; case $m in *'[profil:'*) p=${m#*'[profil:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 .-');; esac
+          echo "profil=$p" | tee -a "$GITHUB_OUTPUT"
+  profil:
+    needs: karar
+    if: needs.karar.outputs.profil != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: profil-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: profil-
+      - run: bash .github/pardus/profil.sh "${{ needs.karar.outputs.profil }}"
+        timeout-minutes: 40
   uzun:
     needs: karar
     if: needs.karar.outputs.isler != '[]'

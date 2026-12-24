@@ -6,6 +6,7 @@
   'use strict';
   // Boa `source` içinde zaten kaçışlı `/` imini ikinci kez kaçırıyor
   if (!FIRE) { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
+  const { Promise } = G, first = Promise.prototype.then, settled = Promise.resolve();
   const custom = new Map(), roots = new Set(), W = new Map(), def = (o, k, get, set) => Object.defineProperty(o, k, { get, set: set || (() => {}), configurable: true, enumerable: true });
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
   let mishap = null, keepFile = null, unseen = null;
@@ -28,7 +29,7 @@
   class EventTarget {
     addEventListener(type, fn, o) {
       if (!fn) return;
-      const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? window, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
+      const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? G, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
       if (l.some((x) => x.fn === fn && x.capture === !!c.capture)) return;
       // Pencereye ve belgeye konan kaydırma dinleyicileri, tersi istenmedikçe kaydırmayı durduramaz
       const x = { fn, capture: !!c.capture, once: !!c.once, calm: c.passive ?? ((type === 'wheel' || type === 'touchstart' || type === 'touchmove') && (!(t instanceof Element) || top1(t))) };
@@ -38,10 +39,10 @@
       N.listen(t instanceof Node ? t.$kz : -1, String(type));
     }
     removeEventListener(type, fn, o) {
-      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? window), l = m && m.get(type);
+      const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? G), l = m && m.get(type);
       if (l) { const i = l.findIndex((x) => x.fn === fn && x.capture === cap); if (i >= 0) l.splice(i, 1); }
     }
-    dispatchEvent(ev) { const t = this ?? window, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
+    dispatchEvent(ev) { const t = this ?? G, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
   }
   const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
   // Belgenin kendisini kaydıran öğe
@@ -52,7 +53,12 @@
   const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
   // Dışarıdaki dinleyici, gölge ağacının içindeki hedefi ev sahibi olarak görür
   const aim = (t, p) => { while (t instanceof Node) { const r = t.getRootNode(); if (!(r instanceof ShadowRoot)) return t; for (let x = p; x instanceof Node; x = x instanceof ShadowRoot ? x.host : x.parentNode) if (x === r) return t; t = r.host; } return t; };
+  // Eski sayfaların işlevleri olayı `window.event`ten okur
+  let nowEv;
   function call(t, ev, cap) {
+    const was = nowEv; nowEv = ev; try { callIn(t, ev, cap); } finally { nowEv = was; }
+  }
+  function callIn(t, ev, cap) {
     ev.currentTarget = t;
     const m = L.get(t), l = m && m.get(ev.type);
     if (l) for (const x of [...l]) {
@@ -107,7 +113,7 @@
   const WheelEvent = evc('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaMode: 0 });
   const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = function (k) { return !!this[{ Control: 'ctrlKey', Shift: 'shiftKey', Alt: 'altKey', Meta: 'metaKey' }[k]]; };
   const FocusEvent = evc('FocusEvent', UIEvent, { relatedTarget: null }), InputEvent = evc('InputEvent', UIEvent, { data: null, inputType: '' }), SubmitEvent = evc('SubmitEvent', Event, { submitter: null });
-  const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: null }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
+  const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: null }), PromiseRejectionEvent = evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
   const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { ...mods, touches: [], targetTouches: [], changedTouches: [] });
 
   // ---- düğümler ----
@@ -145,6 +151,7 @@
       getOwnPropertyDescriptor(t, k) { const a = now(); return typeof k === 'string' && digits.test(k) && +k < a.length ? { value: a[k], writable: false, enumerable: true, configurable: true } : Reflect.getOwnPropertyDescriptor(t, k); },
     });
   };
+  const roster = live; // fire.js'de `live` başka bir şeydir
   const kin = (e) => { const l = []; for (const i of N.kids(e.$kz)) if (N.kind(i) === 1) l.push(wrap(i)); return l; };
   const shadeOf = (i) => { const s = N.shade(i, false); return s >= 0 && s !== null ? s : null; };
   let idle = null;
@@ -254,7 +261,7 @@
     };
     return new Proxy(api, { get: (t, k) => (typeof k !== 'string' ? k === Symbol.iterator ? () => rd().keys() : k === Symbol.toStringTag ? 'CSSStyleDeclaration' : undefined : k in t ? t[k] : alien(k) ? undefined : k === 'cssText' ? N.attr(e.$kz, 'style') || '' : k === 'length' ? rd().size : /^\d+$/.test(k) ? t.item(+k) : t.getPropertyValue(k)), set: (t, k, v) => { if (k === 'cssText') e.setAttribute('style', v); else if (typeof k === 'string') t.setProperty(k, v); return true; }, has: (_, k) => typeof k === 'string' && !alien(k) });
   };
-  const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
+  const EVS = ('click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended' + (FIRE ? ' abort beforeinput beforematch beforetoggle cancel canplay canplaythrough close command cuechange drag dragend dragenter dragleave dragover dragstart drop durationchange emptied formdata invalid loadeddata loadedmetadata loadstart playing progress ratechange scrollend securitypolicyviolation seeked seeking slotchange stalled suspend timeupdate volumechange waiting auxclick selectstart selectionchange animationcancel animationiteration animationstart transitionrun transitionstart transitioncancel copy cut paste offline online storage unhandledrejection rejectionhandled languagechange messageerror afterprint beforeprint' : '')).split(' ');
   const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$kz, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) { N.listen(this instanceof Node ? this.$kz : -1, t); if (t === 'wheel' && this instanceof Element) N.listen(-1, '!wheel'); } }); });
   const inline = (s) => { if (!N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
   class DOMRectList extends Array { static get [Symbol.species]() { return Array; } item(i) { return this[i >>> 0] ?? null; } }
@@ -268,8 +275,8 @@
   class Element extends Node {
     get tagName() { const t = N.tag(this.$kz); return N.svg(this.$kz) ? t : t.toUpperCase(); } get nodeName() { return this.tagName; } get localName() { return N.tag(this.$kz); } get namespaceURI() { return N.svg(this.$kz) ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml'; }
     getAttribute(k) { return N.attr(this.$kz, String(k).toLowerCase()) ?? N.attr(this.$kz, String(k)); }
-    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (k === 'src' && this instanceof HTMLImageElement) N.watch(this.$kz); if (k.startsWith('on') && EVS.includes(k.slice(2))) this[k] = inline(v); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); }
-    removeAttribute(k) { k = String(k).toLowerCase(); const o = N.attr(this.$kz, k); if (o === null) return; N.del(this.$kz, k); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, null, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); }
+    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (k === 'src' && this instanceof HTMLImageElement) N.watch(this.$kz); if (k.startsWith('on') && EVS.includes(k.slice(2))) this[k] = inline(v); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
+    removeAttribute(k) { k = String(k).toLowerCase(); const o = N.attr(this.$kz, k); if (o === null) return; N.del(this.$kz, k); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, null, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o, addedNodes: [], removedNodes: [] }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
     hasAttribute(k) { return this.getAttribute(k) !== null; } hasAttributes() { return N.names(this.$kz).length > 0; } getAttributeNames() { return N.names(this.$kz); }
     toggleAttribute(k, f) { const h = this.hasAttribute(k); if (f === undefined ? h : !f) { this.removeAttribute(k); return false; } this.setAttribute(k, ''); return true; }
     getAttributeNS(_, k) { return this.getAttribute(k); } setAttributeNS(_, k, v) { this.setAttribute(k, v); } removeAttributeNS(_, k) { this.removeAttribute(k); } hasAttributeNS(_, k) { return this.hasAttribute(k); }
@@ -316,11 +323,11 @@
     get dataset() { return this.$_d ||= data(this); }
     get innerText() { return this.firstElementChild ? N.shown(this.$kz) : N.get(this.$kz); } set innerText(v) { this.textContent = v; } get outerText() { return this.innerText; }
     get offsetWidth() { return Math.round(wide(this)); } get offsetHeight() { return Math.round(tall(this)); } get offsetTop() { return Math.round(box(this)[1] - (this.offsetParent ? box(this.offsetParent)[1] : 0)); } get offsetLeft() { return Math.round(box(this)[0] - (this.offsetParent ? box(this.offsetParent)[0] : 0)); } get offsetParent() { return this === document.body || !N.rect(this.$kz) ? null : document.body; }
-    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); if (dispatch(this, e)) press(this); }
+    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }); if (dispatch(this, e)) { press(this); does(this); } }
     focus() { if (document.activeElement === this) return; const o = document.activeElement; document.$_a = this; if (o && o !== document.body) dispatch(o, new FocusEvent('blur')); N.focus(this.$kz); dispatch(this, new FocusEvent('focus')); dispatch(this, new FocusEvent('focusin', { bubbles: true })); } blur() { if (document.activeElement !== this) return; document.$_a = null; N.focus(-1); dispatch(this, new FocusEvent('blur')); dispatch(this, new FocusEvent('focusout', { bubbles: true })); }
-    get isContentEditable() { return false; } get contentEditable() { return 'inherit'; } get draggable() { return false; } attachInternals() { return { setFormValue() {}, setValidity() {} }; } showPopover() { this.setAttribute('open', ''); } hidePopover() { this.removeAttribute('open'); }
+    get isContentEditable() { return false; } get contentEditable() { return 'inherit'; } get draggable() { return false; } attachInternals() { return { setFormValue() {}, setValidity() {} }; }
   }
-  refl(HTMLElement, { title: '', lang: '', dir: '', hidden: ['hidden', 'b'], tabIndex: ['tabindex', 'n'], accessKey: '', role: '' });
+  refl(HTMLElement, { title: '', lang: '', dir: '', hidden: ['hidden', 'b'], inert: ['inert', 'b'], tabIndex: ['tabindex', 'n'], accessKey: '', role: '' });
   const el = (name, base = HTMLElement, o) => { const C = { [name]: class extends base {} }[name]; if (o) refl(C, o); return C; };
   const HTMLAnchorElement = el('HTMLAnchorElement', HTMLElement, { href: ['href', 'u'], target: '', rel: '', download: '', type: '' });
   ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin'].forEach((k) => def(HTMLAnchorElement.prototype, k, function () { try { return new URL(this.href)[k]; } catch { return ''; } }, function (v) { try { const u = new URL(this.href); u[k] = v; this.href = u.href; } catch {} })); HTMLAnchorElement.prototype.toString = function () { return this.href; };
@@ -347,11 +354,13 @@
   class HTMLFormElement extends HTMLElement {
     constructor(k, i) { super(k, i); return new Proxy(this, { get: (t, k, r) => (k in t || typeof k !== 'string' || k[0] === '$' ? Reflect.get(t, k, r) : r.elements[k]) }); }
     get elements() { return this.$_el ||= live(() => { const l = [...this.querySelectorAll('button,fieldset,input,object,output,select,textarea')].filter((e) => e.type !== 'image' && (!e.hasAttribute('form') || e.getAttribute('form') === this.id)); if (this.id) for (const e of document.querySelectorAll(`[form="${CSS.escape(this.id)}"]`)) if (!l.includes(e)) l.push(e); return l; }, HTMLFormControlsCollection); } [Symbol.iterator]() { return this.elements[Symbol.iterator](); }
-    get length() { return this.elements.length; } submit() { N.submit(this.$kz, -1); } requestSubmit(b) { if (dispatch(this, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b || null }))) N.submit(this.$kz, b ? b.$kz : -1); } reset() { for (const e of this.elements) { if (!(e instanceof Field)) continue; if (e.type === 'checkbox' || e.type === 'radio') e.checked = e.defaultChecked; else if (e.type !== 'submit') e.value = e.defaultValue || ''; } dispatch(this, new Event('reset', { bubbles: true })); } checkValidity() { return [...this.elements].every((e) => !(e instanceof Field) || e.checkValidity()); } reportValidity() { return this.checkValidity(); } } refl(HTMLFormElement, { action: ['action', 'u'], method: '', name: '', target: '', enctype: '', noValidate: ['novalidate', 'b'] });
+    get length() { return this.elements.length; } submit() { N.submit(this.$kz, -1); } requestSubmit(b) { if (dispatch(this, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b || null })) && !shuts(this, b)) N.submit(this.$kz, b ? b.$kz : -1); } reset() { for (const e of this.elements) { if (!(e instanceof Field)) continue; if (e.type === 'checkbox' || e.type === 'radio') e.checked = e.defaultChecked; else if (e.type !== 'submit') e.value = e.defaultValue || ''; } dispatch(this, new Event('reset', { bubbles: true })); } checkValidity() { return [...this.elements].every((e) => !(e instanceof Field) || e.checkValidity()); } reportValidity() { return this.checkValidity(); } } refl(HTMLFormElement, { action: ['action', 'u'], method: '', name: '', target: '', enctype: '', noValidate: ['novalidate', 'b'] });
   const HTMLImageElement = el('HTMLImageElement', HTMLElement, { src: ['src', 'u'], srcset: '', sizes: '', alt: '', loading: '', decoding: '', crossOrigin: '', useMap: '', referrerPolicy: '' }); def(HTMLImageElement.prototype, 'currentSrc', function () { return this.src; });
   { const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'); def(HTMLImageElement.prototype, 'src', d.get, function (v) { d.set.call(this, v); }); const nat = (i) => (e) => { const v = N.natural(e.$kz); return v ? Math.round(v[i]) : 0; }, nw = nat(0), nh = nat(1); def(HTMLImageElement.prototype, 'naturalWidth', function () { return nw(this); }); def(HTMLImageElement.prototype, 'naturalHeight', function () { return nh(this); }); def(HTMLImageElement.prototype, 'complete', function () { const v = N.natural(this.$kz); return !v || !!v[2]; }); def(HTMLImageElement.prototype, 'width', function () { return Math.round(box(this)[2]) || parseInt(this.getAttribute('width'), 10) || nw(this); }, function (v) { this.setAttribute('width', v); }); def(HTMLImageElement.prototype, 'height', function () { return Math.round(box(this)[3]) || parseInt(this.getAttribute('height'), 10) || nh(this); }, function (v) { this.setAttribute('height', v); }); HTMLImageElement.prototype.decode = function () { return new Promise((ok, no) => { if (this.complete) return this.naturalWidth || !this.src ? ok() : no(new DOMException('Resim açılamadı', 'EncodingError')); this.addEventListener('load', () => ok(), { once: true }); this.addEventListener('error', () => no(new DOMException('Resim açılamadı', 'EncodingError')), { once: true }); }); }; }
-  const HTMLScriptElement = el('HTMLScriptElement', HTMLElement, { src: ['src', 'u'], type: '', async: ['async', 'b'], defer: ['defer', 'b'], noModule: ['nomodule', 'b'], charset: '', crossOrigin: '', integrity: '' }); def(HTMLScriptElement.prototype, 'text', function () { return this.textContent; }, function (v) { this.textContent = v; }); HTMLScriptElement.supports = (t) => ['classic', 'module', 'importmap'].includes(t);
-  const HTMLLinkElement = el('HTMLLinkElement', HTMLElement, { href: ['href', 'u'], rel: '', type: '', media: '', as: '', crossOrigin: '' }), HTMLStyleElement = el('HTMLStyleElement', HTMLElement, { media: '', type: '' }); const sheetOf = function () { return this.isConnected ? this.$sheet ||= new CSSStyleSheet({}, this) : null; }; def(HTMLStyleElement.prototype, 'sheet', sheetOf); def(HTMLLinkElement.prototype, 'sheet', sheetOf); def(HTMLStyleElement.prototype, 'styleSheet', () => undefined);
+  const HTMLScriptElement = el('HTMLScriptElement', HTMLElement, { src: ['src', 'u'], type: '', defer: ['defer', 'b'], noModule: ['nomodule', 'b'], charset: '', crossOrigin: '', integrity: '' }); def(HTMLScriptElement.prototype, 'text', function () { return this.textContent; }, function (v) { this.textContent = v; }); HTMLScriptElement.supports = (t) => ['classic', 'module', 'importmap'].includes(t);
+  // Betiğin eklediği betik geldiği anda çalışır; `async = false` ise eklenme sırasını bekler
+  def(HTMLScriptElement.prototype, 'async', function () { return this.hasAttribute('async') || !!this.$_as; }, function (v) { this.$_as = false; v ? this.setAttribute('async', '') : this.removeAttribute('async'); if (!v) N.rank(this.$kz); });
+  const HTMLLinkElement = el('HTMLLinkElement', HTMLElement, { href: ['href', 'u'], rel: '', type: '', media: '', as: '', crossOrigin: '' }), HTMLStyleElement = el('HTMLStyleElement', HTMLElement, { media: '', type: '' }); const sheetOf = function () { return this.isConnected || this instanceof HTMLStyleElement && this.getRootNode() instanceof SideDocument ? this.$sheet ||= new CSSStyleSheet({}, this) : null; }; def(HTMLStyleElement.prototype, 'sheet', sheetOf); def(HTMLLinkElement.prototype, 'sheet', sheetOf); def(HTMLStyleElement.prototype, 'styleSheet', () => undefined);
   const HTMLIFrameElement = el('HTMLIFrameElement', HTMLElement, { src: ['src', 'u'], name: '', width: '', height: '', allow: '' }); def(HTMLIFrameElement.prototype, 'contentWindow', () => null); def(HTMLIFrameElement.prototype, 'contentDocument', () => null);
   class HTMLMediaElement extends HTMLElement { play() { if (!this.muted && !this.autoplay && !this.hasAttribute('muted')) N.need('Video ve ses'); return Promise.reject(new DOMException('Video desteklenmiyor', 'NotSupportedError')); } pause() {} load() {} canPlayType() { return ''; } get paused() { return true; } get duration() { return NaN; } get readyState() { return 0; } addTextTrack() { return {}; } } HTMLMediaElement.prototype.currentTime = 0; HTMLMediaElement.prototype.volume = 1; HTMLMediaElement.prototype.muted = false; refl(HTMLMediaElement, { src: ['src', 'u'], autoplay: ['autoplay', 'b'], loop: ['loop', 'b'], controls: ['controls', 'b'], preload: '' });
   // ---- canvas (2B): komutlar birikir, iş bitince toplu olarak çizilir ----
@@ -432,8 +441,93 @@
   [['width', 300], ['height', 150]].forEach(([k, d]) => def(HTMLCanvasElement.prototype, k, function () { const v = parseInt(this.getAttribute(k), 10); return v >= 0 ? v : d; }, function (v) { this.setAttribute(k, Math.max(0, v | 0)); }));
   const OffscreenCanvas = function (w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.convertToBlob = () => new Promise((r) => c.toBlob(r)); return c; };
   class HTMLTemplateElement extends HTMLElement { get content() { if (!this.$_t) { this.$_t = document.createDocumentFragment(); N.fold(this.$kz, this.$_t.$kz); N.kids(this.$kz).forEach((i) => N.put(this.$_t.$kz, i, -1)); } return this.$_t; } set innerHTML(v) { const c = this.content; N.html(c.$kz, str(v)); if (c.$cn) relist(c); } get innerHTML() { return N.inner(this.content.$kz); } }
-  const HTMLDetailsElement = el('HTMLDetailsElement', HTMLElement, { open: ['open', 'b'] });
-  class HTMLDialogElement extends HTMLElement { show() { this.setAttribute('open', ''); } showModal() { this.show(); } close(v) { this.returnValue = v; this.removeAttribute('open'); dispatch(this, new Event('close')); } } refl(HTMLDialogElement, { open: ['open', 'b'] });
+  // ---- üst katman: açılır parçalar (`popover`) ve kipli pencereler ----
+  const ToggleEvent = evc('ToggleEvent', Event, { oldState: '', newState: '', source: null }), CommandEvent = evc('CommandEvent', Event, { source: null, command: '' });
+  // Açılış sırasıyla { e: öğe, t: 'modal' | 'auto' | 'hint' | 'manual', by: açan düğme, was: önceki odak }
+  let tops = [];
+  const raised = () => N.top(...tops.map((t) => t.e.$kz * 2 + (t.t === 'modal' ? 1 : 0)));
+  const drop = (f) => { const l = tops.filter((t) => !f(t)); if (l.length < tops.length) { tops = l; raised(); } };
+  const tidy = () => drop((t) => !t.e.isConnected || t.t === 'modal' && !t.e.open);
+  const topOf = (e) => tops.find((t) => t.e === e), folds = (t) => t.t === 'auto' || t.t === 'hint';
+  const popKind = (e) => { const v = e.getAttribute('popover'); return v === null ? null : /^(auto)?$/i.test(v) ? 'auto' : /^hint$/i.test(v) ? 'hint' : 'manual'; };
+  const within = (a, x) => { for (; x; x = x.parentNode || x.host) if (x === a) return true; return false; };
+  const wrong = (m, n = 'InvalidStateError') => { throw new DOMException(m, n); };
+  // `toggle` sonraki işte gelir; o arada birkaç kez açılıp kapanan öğe için bir kez
+  const flips = new Map();
+  const flip = (e, from, to, by = null) => { const f = flips.get(e); if (f) { f.to = to; f.by = by; return; } const n = { from, to, by }; flips.set(e, n); setTimeout(() => { flips.delete(e); dispatch(e, new ToggleEvent('toggle', { oldState: n.from, newState: n.to, source: n.by })); }, 0); };
+  const before = (e, open, by = null) => dispatch(e, new ToggleEvent('beforetoggle', { cancelable: open, oldState: open ? 'closed' : 'open', newState: open ? 'open' : 'closed', source: by }));
+  // Öğenin ya da onu açan düğmenin içinde durduğu açık parçalar
+  const around = (...l) => { const k = new Set(), up = (x) => { if (x) for (const t of tops) if (!k.has(t.e) && within(t.e, x)) { k.add(t.e); up(t.e.parentNode); up(t.by); } }; l.forEach(up); return k; };
+  const foldAll = (keep, back) => { for (const t of [...tops].reverse()) if (folds(t) && !keep.has(t.e)) hidePop(t.e, back); };
+  const inFocus = (e, was) => { const a = document.activeElement; if (was && was !== document.body && was.isConnected && (!a || a === document.body || within(e, a))) was.focus(); else if (a && within(e, a)) a.blur(); };
+  const showPop = (e, by = null) => {
+    const t = popKind(e); if (t === null) wrong('Öğenin popover özniteliği yok', 'NotSupportedError');
+    tidy(); if (topOf(e)) return; if (!e.isConnected || e instanceof HTMLDialogElement && e.open) wrong('Bu öğe şimdi açılamaz');
+    if (!before(e, true, by) || !e.isConnected || topOf(e) || popKind(e) !== t) return;
+    if (t !== 'manual') foldAll(around(e.parentNode, by), false);
+    tops.push({ e, t, by, was: document.activeElement }); raised(); flip(e, 'closed', 'open', by);
+    const f = e.hasAttribute('autofocus') ? e : e.querySelector('[autofocus]'); if (f) f.focus();
+  };
+  const hidePop = (e, back = true) => {
+    const t = topOf(e); if (!t || t.t === 'modal') return;
+    // Bunun içinden açılmış olanlar önce kapanır
+    if (folds(t)) for (const x of [...tops].reverse()) if (x !== t && folds(x) && around(x.e.parentNode, x.by).has(e)) hidePop(x.e, back);
+    before(e, false); if (!tops.includes(t)) return;
+    drop((x) => x === t); flip(e, 'open', 'closed'); if (back) inFocus(e, t.was);
+  };
+  const togglePop = (e, o, by) => { const f = typeof o === 'boolean' ? o : o?.force, was = topOf(e), on = !!was && was.t !== 'modal'; if (on && f !== true) hidePop(e); else if (!on && f !== false) showPop(e, by ?? o?.source); else if (popKind(e) === null) wrong('Öğenin popover özniteliği yok', 'NotSupportedError'); return !!topOf(e); };
+  Object.assign(HTMLElement.prototype, { showPopover(o) { showPop(this, o?.source); }, hidePopover() { if (popKind(this) === null) wrong('Öğenin popover özniteliği yok', 'NotSupportedError'); hidePop(this); }, togglePopover(o) { return togglePop(this, o); } });
+  def(HTMLElement.prototype, 'popover', function () { return popKind(this); }, function (v) { v === null || v === undefined ? this.removeAttribute('popover') : this.setAttribute('popover', v); });
+
+  const HTMLDetailsElement = el('HTMLDetailsElement', HTMLElement, { open: ['open', 'b'], name: '' });
+  class HTMLDialogElement extends HTMLElement {
+    show() { if (this.open) return topOf(this) ? wrong('Pencere zaten açık') : undefined; if (!before(this, true) || this.open) return; this.setAttribute('open', ''); this.$was = document.activeElement; flip(this, 'closed', 'open'); aimIn(this); }
+    showModal(by = null) {
+      tidy(); if (this.open && topOf(this)) return; if (this.open || !this.isConnected || topOf(this)) wrong('Bu pencere şimdi açılamaz');
+      if (!before(this, true, by) || this.open || !this.isConnected) return;
+      foldAll(around(this.parentNode, by), false); this.setAttribute('open', ''); this.$was = document.activeElement;
+      tops.push({ e: this, t: 'modal', by, was: null }); raised(); flip(this, 'closed', 'open', by); aimIn(this);
+    }
+    close(v) { if (!this.open) return; before(this, false); if (!this.open) return; this.removeAttribute('open'); if (v !== undefined) this.returnValue = v; drop((t) => t.e === this); setTimeout(() => dispatch(this, new Event('close')), 0); flip(this, 'open', 'closed'); inFocus(this, this.$was); this.$was = null; }
+    requestClose(v) { if (this.open && dispatch(this, new Event('cancel', { cancelable: true }))) this.close(v); }
+    get returnValue() { return this.$rv ?? ''; } set returnValue(v) { this.$rv = String(v); }
+    get closedBy() { const v = (this.getAttribute('closedby') || '').toLowerCase(); return /^(any|closerequest|none)$/.test(v) ? v : topOf(this) ? 'closerequest' : 'none'; } set closedBy(v) { this.setAttribute('closedby', v); }
+  }
+  refl(HTMLDialogElement, { open: ['open', 'b'] });
+  const aimIn = (e) => { const f = e.querySelector('[autofocus]') || [...e.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].find((x) => !x.disabled && x.type !== 'hidden' && x.getAttribute('tabindex') !== '-1'); (f || e).focus(); };
+  // Dışına basılan parça kapanır. Onu açan düğme dışarısı sayılmaz: düğme kendisi kapatır
+  const outside = (x, o) => {
+    if (!tops.length) return; tidy(); const keep = around(x); for (const t of tops) if (t.by && within(t.by, x)) { keep.add(t.e); for (const k of around(t.by)) keep.add(k); }
+    foldAll(keep, false);
+    const m = tops.findLast((t) => t.t === 'modal'); if (!m || m.e !== x || m.e.closedBy !== 'any') return;
+    const r = m.e.getBoundingClientRect(); if (o.clientX < r.left || o.clientX > r.right || o.clientY < r.top || o.clientY > r.bottom) m.e.requestClose();
+  };
+  const escape = () => { if (!tops.length) return; tidy(); const t = tops.findLast((t) => folds(t) || t.t === 'modal' && t.e.closedBy !== 'none'); if (t) t.t === 'modal' ? t.e.requestClose() : hidePop(t.e); };
+  // Basılan düğmenin betiksiz işi: `command`, `popovertarget`; başlığın (`summary`) altını açıp kapaması
+  const COMMANDS = { 'show-modal': (e, b) => e.showModal?.(b), close: (e, b) => e.close?.(b.hasAttribute('value') ? b.value : undefined), 'request-close': (e, b) => e.requestClose?.(b.hasAttribute('value') ? b.value : undefined), 'toggle-popover': (e, b) => togglePop(e, undefined, b), 'show-popover': (e, b) => showPop(e, b), 'hide-popover': (e) => hidePop(e) };
+  const aimed = (b, a, k) => { if (b[k] && b[k].isConnected) return b[k]; const i = b.getAttribute(a), r = b.getRootNode(); return i && r.getElementById ? r.getElementById(i) : null; };
+  const does = (x) => {
+    const b = x instanceof Element && x.closest('a[href],button,input,select,textarea,label,summary'); if (!b) return;
+    if (b.localName === 'summary') { const d = b.parentNode; if (d instanceof HTMLDetailsElement && [...d.children].find((c) => c.localName === 'summary') === b) d.open = !d.open; return; }
+    if (b.localName !== 'button' && !/^(button|submit|reset|image)$/.test(b.type) || b.disabled) return;
+    const cmd = b.getAttribute('command') || '', t = aimed(b, 'commandfor', '$cf'), kind = (b.getAttribute('type') || '').toLowerCase();
+    if (b.closest('form') && (kind === 'submit' || kind === 'reset' || kind !== 'button' && !cmd)) return;
+    if (t) { const c = cmd.toLowerCase(); if ((cmd.startsWith('--') || c in COMMANDS) && dispatch(t, new CommandEvent('command', { cancelable: true, source: b, command: cmd })) && !cmd.startsWith('--')) COMMANDS[c](t, b); return; }
+    const p = aimed(b, 'popovertarget', '$pt'); if (!p || popKind(p) === null) return;
+    const how = (b.getAttribute('popovertargetaction') || '').toLowerCase(), on = !!topOf(p);
+    if (on && how !== 'show') hidePop(p); else if (!on && how !== 'hide') showPop(p, b);
+  };
+  // Açılıp kapanan `<details>` haber verir, aynı adlı kardeşini kapatır; türü değişen açık parça kapanır
+  const sprung = (e, k, o) => {
+    if (k === 'popover') { const t = topOf(e); if (t && t.t !== 'modal' && popKind(e) !== t.t) { drop((x) => x === t); flip(e, 'open', 'closed'); } return; }
+    const on = e.open; if (!(e instanceof HTMLDetailsElement) || on === (o !== null)) return;
+    flip(e, on ? 'closed' : 'open', on ? 'open' : 'closed');
+    if (on && e.name) for (const d of e.getRootNode().querySelectorAll('details[open]')) if (d !== e && d.name === e.name) d.open = false;
+  };
+  // `<form method=dialog>` pencereyi kapatır, hiçbir yere gönderilmez
+  const shuts = (f, b) => { if (((b && b.getAttribute('formmethod')) || f.getAttribute('method') || '').toLowerCase() !== 'dialog') return false; const d = f.closest('dialog'); if (d) d.close(b ? b.value : undefined); return true; };
+  for (const [k, a, p] of [['commandForElement', 'commandfor', '$cf'], ['popoverTargetElement', 'popovertarget', '$pt']]) for (const C of [HTMLButtonElement, HTMLInputElement]) def(C.prototype, k, function () { return aimed(this, a, p); }, function (v) { this[p] = v; v ? this.setAttribute(a, v.id || '') : this.removeAttribute(a); });
+  for (const C of [HTMLButtonElement, HTMLInputElement]) { def(C.prototype, 'popoverTargetAction', function () { const v = (this.getAttribute('popovertargetaction') || '').toLowerCase(); return v === 'show' || v === 'hide' ? v : 'toggle'; }, function (v) { this.setAttribute('popovertargetaction', v); }); refl(C, { command: '' }); }
   const HTMLLabelElement = el('HTMLLabelElement', HTMLElement, { htmlFor: 'for' }), HTMLMetaElement = el('HTMLMetaElement', HTMLElement, { name: '', content: '', httpEquiv: 'http-equiv' });
   const having = (e, ...t) => kin(e).filter((x) => t.includes(x.localName)), trs = (e) => having(e, 'tr'), rowAt = (e, l, i) => { const r = document.createElement('tr'), at = l[i]; if (at) at.parentNode.insertBefore(r, at); else { const p = l.length ? l[l.length - 1].parentNode : e; p.appendChild(r); } return r; };
   class HTMLTableElement extends HTMLElement {
@@ -486,7 +580,9 @@
     deleteRule(i) { if (i >= this.cssRules.length) throw new DOMException('Sıra sınır dışında', 'IndexSizeError'); this.cssRules.splice(i, 1); this.$dirty(); } removeRule(i = 0) { this.deleteRule(i); }
     replaceSync(t) { if (this.$_e) throw new DOMException('Yalnızca betikle kurulan sayfa değiştirilir', 'NotAllowedError'); this.$_l = null; Object.defineProperty(this, '$_t', { value: String(t), writable: true, configurable: true }); dirty.delete(this); N.sheet(this.$_i, this.$_t); } replace(t) { try { this.replaceSync(t); return Promise.resolve(this); } catch (e) { return Promise.reject(e); } }
   }
-  const adopt = (C) => def(C.prototype, 'adoptedStyleSheets', function () { return this.$ad || (this.adoptedStyleSheets = [], this.$ad); }, function (v) { const l = [...v], put = () => N.adopt(this.$kz, l.map((s) => s.$_i).join()); if (l.some((s) => !(s instanceof CSSStyleSheet) || s.$_e)) throw new TypeError('CSSStyleSheet bekleniyordu'); for (const k of ['push', 'splice', 'unshift', 'pop', 'shift']) Object.defineProperty(l, k, { value: (...a) => { const r = Array.prototype[k].apply(l, a); put(); return r; } }); if (this.$ad || l.length) put(); this.$ad = l; }); adopt(ShadowRoot);
+  // Sayfanın kendi listesinde görünmeyen biçimler (FontFace ile eklenen yazı tipleri)
+  const underlay = [];
+  const adopt = (C) => def(C.prototype, 'adoptedStyleSheets', function () { return this.$ad || (this.adoptedStyleSheets = [], this.$ad); }, function (v) { const l = [...v], put = () => N.adopt(this.$kz, [...l.map((s) => s.$_i), ...(this === document ? underlay : [])].join()); if (l.some((s) => !(s instanceof CSSStyleSheet) || s.$_e)) throw new TypeError('CSSStyleSheet bekleniyordu'); for (const k of ['push', 'splice', 'unshift', 'pop', 'shift']) Object.defineProperty(l, k, { value: (...a) => { const r = Array.prototype[k].apply(l, a); put(); return r; } }); if (this.$ad || l.length) put(); this.$ad = l; }); adopt(ShadowRoot);
 
   // ---- belge ----
   class TreeWalker {
@@ -504,7 +600,7 @@
   class Document extends Node {
     get nodeType() { return 9; } get nodeName() { return '#document'; } get documentElement() { return this.querySelector('html'); } get head() { return this.querySelector('head'); } get body() { return this.querySelector('body'); } set body(v) {} get scrollingElement() { return this.documentElement; } get parentNode() { return null; } get ownerDocument() { return null; }
     get title() { return (this.querySelector('title')?.textContent || '').trim(); } set title(v) { let t = this.querySelector('title'); if (!t && this.head) this.head.appendChild(t = this.createElement('title')); if (t) t.textContent = v; N.title(str(v)); }
-    createElement(t, o, calm) { t = String(t).toLowerCase(); if (!/^[a-z][^\s/>]*$/i.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); const i = N.make(t, false); return calm === KEY ? plain(i, t) : wrap(i); } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
+    createElement(t, o, calm) { t = String(t).toLowerCase(); if (!/^[a-z][^\s/>]*$/i.test(t)) throw new DOMException('Geçersiz öğe adı', 'InvalidCharacterError'); const i = N.make(t, false); if (calm === KEY) return plain(i, t); const n = wrap(i); if (t === 'script') n.$_as = true; return n; } createElementNS(ns, t) { return wrap(N.make(String(t), String(ns).endsWith('svg'))); }
     createTextNode(s) { return new Text(str(s)); } createComment(s) { return new Comment(s); } createDocumentFragment() { return new DocumentFragment(); } createEvent(t) { return new (({ customevent: CustomEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, uievents: UIEvent, keyboardevent: KeyboardEvent })[String(t).toLowerCase()] || Event)(''); } createAttribute(n) { return new Attr(null, String(n)); }
     createRange() { return new Range(); } createTreeWalker(r, w, f) { return new TreeWalker(r, w, f); } createNodeIterator(...a) { return new NodeIterator(...a); }
     importNode(n, d) { return n.cloneNode(d); } adoptNode(n) { n.remove && n.remove(); return n; }
@@ -515,7 +611,7 @@
     // `document.all` hep bir nesnedir: Google'ın denetleyicisi boş değeri `değer !== document.all` diye ayırır
     get timeline() { return this.$_tl ||= Object.defineProperty({}, 'currentTime', { get: () => performance.now(), enumerable: true }); } getAnimations() { return [...moving]; }
     get all() { return every(this, '*'); } get forms() { return every(this, 'form'); } get images() { return every(this, 'img'); } get links() { return every(this, 'a[href],area[href]'); } get scripts() { return every(this, 'script'); } get anchors() { return every(this, 'a[name]'); } get embeds() { return every(this, 'embed'); } get plugins() { return every(this, 'embed'); } get applets() { return live(() => []); }
-    write(...a) { const h = a.join(''), at = cur || this.body?.lastChild; const t = this.createElement('div'); t.innerHTML = h; const l = [...t.childNodes]; if (cur && cur.isConnected) cur.after(...l); else if (this.body) this.body.append(...l); } writeln(...a) { this.write(...a, '\n'); } open() { return this; } close() {}
+    write(...a) { const h = a.join(''), at = cur || this.body?.lastChild; const t = this.createElement('div'); t.innerHTML = h; const l = [...t.childNodes]; N.writes(true, t.$kz); try { if (cur && cur.isConnected) cur.after(...l); else if (this.body) this.body.append(...l); } finally { N.writes(false, -1); } } writeln(...a) { this.write(...a, '\n'); } open() { return this; } close() {}
     execCommand() { return false; } queryCommandSupported() { return false; } elementFromPoint(x, y) { const e = wrap(N.at(x, y)); return e && roots.size ? aim(e, this) : e; } elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); return e ? [e] : []; } getSelection() { return window.getSelection(); } exitFullscreen() { return Promise.resolve(); } startViewTransition(f) { f && f(); return { ready: Promise.resolve(), finished: Promise.resolve(), updateCallbackDone: Promise.resolve() }; }
   }
   // Canlandırmaların ara kareleri çizilmez; süresi dolunca sayfa haberini alır, istediyse son hâli öğede kalır
@@ -601,7 +697,7 @@
     constructor(u, b) { const p = N.parse(str(u), b === undefined ? '' : str(b)); if (!p) throw new TypeError(`Geçersiz adres: ${u}`); this.$_v = p; }
     get searchParams() { if (!this.$_q) { this.$_q = new URLSearchParams(this.search); this.$_q.$_u = (s) => { this.$_v = N.parse(this.$_v[0].replace(/[?#].*$/, '') + (s ? '?' + s : '') + this.hash, '') || this.$_v; }; } return this.$_q; }
     get username() { return ''; } get password() { return ''; } toString() { return this.$_v[0]; } toJSON() { return this.$_v[0]; }
-    static canParse(u, b) { return !!N.parse(str(u), b === undefined ? '' : str(b)); } static parse(u, b) { try { return new URL(u, b); } catch { return null; } } static createObjectURL() { return 'blob:kizil'; } static revokeObjectURL() {}
+    static canParse(u, b) { return !!N.parse(str(u), b === undefined ? '' : str(b)); } static parse(u, b) { try { return new URL(u, b); } catch { return null; } } static createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; if (o instanceof Blob && o.size < 1 << 25) N.hold(u, o.type, o.$_b); return u; } static revokeObjectURL(u) { N.revoke(str(u)); }
   }
   const setPart = (v, k, x) => { const [, pr, , hn, po, pa, se, ha] = v, o = { protocol: pr, hostname: hn, port: po, pathname: pa, search: se, hash: ha }; x = String(x); if (k === 'href') return N.parse(x, ''); if (k === 'host') { const [a, b] = x.split(':'); o.hostname = a; o.port = b || ''; } else o[k] = x; if (o.search && o.search[0] !== '?') o.search = '?' + o.search; if (o.hash && o.hash[0] !== '#') o.hash = '#' + o.hash; if (!o.protocol.endsWith(':')) o.protocol += ':'; return N.parse(`${o.protocol}//${o.hostname}${o.port ? ':' + o.port : ''}${o.pathname[0] === '/' ? '' : '/'}${o.pathname}${o.search}${o.hash}`, ''); };
   PARTS.forEach((k, i) => def(URL.prototype, k, function () { return this.$_v[i]; }, i === 8 ? undefined : function (x) { this.$_v = setPart(this.$_v, k, x) || this.$_v; this.$_q = null; }));
@@ -614,7 +710,9 @@
   const timer = (f, ms, rep, a) => { const i = ++tn; T.set(i, { f: typeof f === 'function' ? f : () => (0, eval)(String(f)), a, rep }); N.timer(i, Math.max(rep ? 10 : 0, +ms || 0), rep); return i; };
   const setTimeout = (f, ms, ...a) => timer(f, ms, false, a), setInterval = (f, ms, ...a) => timer(f, ms, true, a), clear = (i) => { if (T.delete(i)) N.untimer(i); };
   const raf = (f) => timer(() => f(N.now()), 16, false, []);
-  const queueMicrotask = (f) => { Promise.resolve().then(f).catch(report); };
+  // Sitelerin uyumluluk paketi (core-js) Promise'i kendininkiyle değiştirir ve işlerini queueMicrotask ile sıraya koyar.
+  // Burada baştaki `then` kullanılır; sayfanınki kullanılsa ikisi birbirini sonsuza dek çağırırdı
+  const queueMicrotask = (f) => { if (typeof f !== 'function') throw new TypeError('queueMicrotask bir işlev ister'); Reflect.apply(first, settled, [() => { try { f(); } catch (e) { report(e); } }]); };
 
   // ---- ağ ----
   class Headers { constructor(i) { this.$_h = new Map(); if (i) (i instanceof Headers ? [...i] : Array.isArray(i) ? i : Object.entries(i)).forEach(([k, v]) => this.append(k, v)); } get(k) { return this.$_h.get(String(k).toLowerCase()) ?? null; } set(k, v) { k = String(k); v = String(v).trim(); if (!/^[\w!#$%&'*+.^`|~-]+$/.test(k) || /[\0\r\n]/.test(v)) throw new TypeError('Başlık geçersiz'); this.$_h.set(k.toLowerCase(), v); } append(k, v) { const o = this.get(k); this.set(k, o === null ? v : o + ', ' + v); } has(k) { return this.$_h.has(String(k).toLowerCase()); } delete(k) { this.$_h.delete(String(k).toLowerCase()); } forEach(f, t) { this.$_h.forEach((v, k) => f.call(t, v, k, this)); } entries() { return this.$_h.entries(); } keys() { return this.$_h.keys(); } values() { return this.$_h.values(); } [Symbol.iterator]() { return this.$_h.entries(); } }
@@ -650,7 +748,7 @@
   EVS.concat('loadend', 'loadstart', 'progress', 'timeout', 'abort').forEach((t) => { if (!('on' + t in XMLHttpRequest.prototype)) XMLHttpRequest.prototype['on' + t] = null; });
 
   // ---- çeşitli ----
-  class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = 0; } }
+  class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 }[n] || 0; } }
   const storage = (w) => { const l = N.seed(w), m = new Map(); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); N.keep(w, String(k), null); }, clear: () => { m.clear(); N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
   class MutationObserver { constructor(f) { this.$_f = f; this.$_t = []; } observe(n, c) { this.$_t.push([n, c || {}]); obs.add(this); } disconnect() { this.$_t = []; obs.delete(this); } takeRecords() { return []; } }
   // Görünürlük gözcüsü: kaydırınca, boyut değişince ve belge yenilenince ölçer
@@ -733,11 +831,19 @@
   const speech = Object.assign(new EventTarget(), { pending: false, speaking: false, paused: false, onvoiceschanged: null, getVoices: () => [], cancel() {}, pause() {}, resume() {}, speak(u) { setTimeout(() => dispatch(u, Object.assign(new Event('error'), { error: 'synthesis-unavailable', utterance: u })), 0); } });
   const Window = function () {}; // id'si olan öğelere adıyla da erişilir: <button id=b> → b
   Object.setPrototypeOf(Window.prototype, new Proxy(EventTarget.prototype, { get: (t, k, r) => (k in t || typeof k !== 'string' ? Reflect.get(t, k, r) : wrap(N.byid(k)) ?? (unseen ? unseen(k) : undefined)), has: (t, k) => k in t || typeof k === 'string' && (N.byid(k) >= 0 || !!(unseen && unseen(k))) })); Object.setPrototypeOf(G, Window.prototype); const window = G; handlers(Window.prototype);
-  const add = { window: G, self: G, top: G, parent: G, frames: G, document, location, history, navigator, console, performance: perf, crypto, customElements, CSS, localStorage: storage(false), sessionStorage: storage(true), screen: { get width() { return N.size()[0]; }, get height() { return N.size()[1]; }, get availWidth() { return N.size()[0]; }, get availHeight() { return N.size()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } }, setTimeout, setInterval, clearTimeout: clear, clearInterval: clear, requestAnimationFrame: raf, cancelAnimationFrame: clear, requestIdleCallback: (f) => setTimeout(() => f({ didTimeout: false, timeRemaining: () => 10 }), 1), cancelIdleCallback: clear, queueMicrotask, fetch, atob, btoa, matchMedia: media, getComputedStyle: computed, getSelection: () => ({ toString: () => '', rangeCount: 0, isCollapsed: true, removeAllRanges() {}, addRange() {}, getRangeAt: () => new Range(), anchorNode: null, focusNode: null, type: 'None' }), alert: (s) => N.toast(str(s ?? '')), confirm: () => false, prompt: () => null, print() {}, open: (u) => { if (u) N.pop(String(new URL(String(u), document.baseURI))); return null; }, close() {}, stop() {}, focus() {}, blur() {}, postMessage(d) { setTimeout(() => dispatch(G, new MessageEvent('message', { data: d, origin: location.origin, source: G })), 0); }, scrollTo: (x, y) => N.scrollTo(typeof x === 'object' && x ? +x.top || 0 : +y || 0), scrollBy: (x, y) => N.scrollTo(N.scroll()[0] + (typeof x === 'object' && x ? +x.top || 0 : +y || 0)), structuredClone: (v) => clone(v, new Map()), reportError: report, origin: location.origin, isSecureContext: location.protocol === 'https:', name: '', closed: false, opener: null, frameElement: null, length: 0, status: '', NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
-    Window, EventTarget, DocumentType, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, SubmitEvent, MessageEvent, ErrorEvent, ProgressEvent, HashChangeEvent, PopStateEvent, AnimationEvent, TransitionEvent, StorageEvent, TouchEvent, Node, Element, SVGElement, HTMLElement, CharacterData, Text, Comment, Document, HTMLDocument: Document, DocumentFragment, Attr, NamedNodeMap, TreeWalker, NodeIterator, ShadowRoot, CSSStyleSheet, StyleSheet: CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, File, FileList: class FileList {}, FileReader, DOMTokenList, DOMRect, DOMException, DOMParser, XMLSerializer, Range, KeyframeEffect, Animation, NodeList, HTMLCollection, HTMLFormControlsCollection, HTMLOptionsCollection, DOMRectList, XMLHttpRequest, Headers, Request, Response, FormData, Blob, URL, URLSearchParams, MutationObserver, IntersectionObserver, ResizeObserver, PerformanceObserver, AbortController, AbortSignal, TextEncoder, TextDecoder, Image, Option, HTMLAnchorElement, HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLSelectElement, HTMLOptionElement, HTMLFormElement, HTMLImageElement, HTMLScriptElement, HTMLLinkElement, HTMLStyleElement, HTMLIFrameElement, HTMLMediaElement, CanvasRenderingContext2D, CanvasGradient, CanvasPattern, Path2D, ImageData, OffscreenCanvas, DOMMatrix, DOMMatrixReadOnly: DOMMatrix, HTMLVideoElement, HTMLAudioElement, HTMLCanvasElement, HTMLTemplateElement, HTMLDetailsElement, HTMLDialogElement, HTMLLabelElement, HTMLMetaElement, HTMLTableElement, HTMLTableRowElement, ...simple };
-  if (!FIRE) Object.assign(add, { speechSynthesis: speech, SpeechSynthesisUtterance });
+  const add = { window: G, self: G, top: G, parent: G, frames: G, document, location, history, navigator, console, performance: perf, crypto, customElements, CSS, localStorage: storage(false), sessionStorage: storage(true), screen: { get width() { return N.size()[0]; }, get height() { return N.size()[1]; }, get availWidth() { return N.size()[0]; }, get availHeight() { return N.size()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } }, setTimeout, setInterval, clearTimeout: clear, clearInterval: clear, requestAnimationFrame: raf, cancelAnimationFrame: clear, requestIdleCallback: (f) => setTimeout(() => f({ didTimeout: false, timeRemaining: () => 10 }), 1), cancelIdleCallback: clear, queueMicrotask, fetch, atob, btoa, matchMedia: media, getComputedStyle: computed, getSelection: () => ({ toString: () => '', rangeCount: 0, isCollapsed: true, removeAllRanges() {}, addRange() {}, getRangeAt: () => new Range(), anchorNode: null, focusNode: null, type: 'None' }), alert: (s) => N.toast(str(s ?? '')), confirm: () => false, prompt: () => null, print() {}, open: (u) => { if (u) N.pop(String(new URL(String(u), document.baseURI))); return null; }, close() {}, stop() {}, focus() {}, blur() {}, postMessage(d) { setTimeout(() => dispatch(G, new MessageEvent('message', { data: d, origin: location.origin, source: G })), 0); }, scrollTo: (x, y) => N.scrollTo(typeof x === 'object' && x ? +x.top || 0 : +y || 0), scrollBy: (x, y) => N.scrollTo(N.scroll()[0] + (typeof x === 'object' && x ? +x.top || 0 : +y || 0)), structuredClone: (v) => clone(v, new Map()), reportError: report, origin: location.origin, isSecureContext: location.protocol === 'https:' || /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost)$/.test(location.hostname), name: '', closed: false, opener: null, frameElement: null, length: 0, status: '', NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+    Window, EventTarget, DocumentType, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, SubmitEvent, MessageEvent, ErrorEvent, PromiseRejectionEvent, ProgressEvent, HashChangeEvent, PopStateEvent, AnimationEvent, TransitionEvent, StorageEvent, TouchEvent, ToggleEvent, CommandEvent, Node, Element, SVGElement, HTMLElement, CharacterData, Text, Comment, Document, HTMLDocument: Document, DocumentFragment, Attr, NamedNodeMap, TreeWalker, NodeIterator, ShadowRoot, CSSStyleSheet, StyleSheet: CSSStyleSheet, CSSRule, CSSStyleRule, CSSMediaRule, File, FileList: class FileList {}, FileReader, DOMTokenList, DOMRect, DOMException, DOMParser, XMLSerializer, Range, KeyframeEffect, Animation, NodeList, HTMLCollection, HTMLFormControlsCollection, HTMLOptionsCollection, DOMRectList, XMLHttpRequest, Headers, Request, Response, FormData, Blob, URL, URLSearchParams, MutationObserver, IntersectionObserver, ResizeObserver, PerformanceObserver, AbortController, AbortSignal, TextEncoder, TextDecoder, Image, Option, HTMLAnchorElement, HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLSelectElement, HTMLOptionElement, HTMLFormElement, HTMLImageElement, HTMLScriptElement, HTMLLinkElement, HTMLStyleElement, HTMLIFrameElement, HTMLMediaElement, CanvasRenderingContext2D, CanvasGradient, CanvasPattern, Path2D, ImageData, OffscreenCanvas, DOMMatrix, DOMMatrixReadOnly: DOMMatrix, HTMLVideoElement, HTMLAudioElement, HTMLCanvasElement, HTMLTemplateElement, HTMLDetailsElement, HTMLDialogElement, HTMLLabelElement, HTMLMetaElement, HTMLTableElement, HTMLTableRowElement, ...simple };
+  // PhET bunu görünce konuşan bir ses var sanıp seslendirme düğmeleri gösterir
+  if (location.hostname !== 'phet.colorado.edu') Object.assign(add, { speechSynthesis: speech, SpeechSynthesisUtterance });
   for (const k in add) Object.defineProperty(G, k, { value: add[k], writable: true, configurable: true, enumerable: false });
-  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: false });
+  def(G, 'event', () => nowEv);
+  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: !!N.crew('who') });
+  // Tarayıcı nesnelerinin üyeleri sayılabilir: zone.js (Angular) ve benzerleri sarmalayacakları yöntemleri `for in` ile bulur
+  const PLAIN = new Set(['constructor', 'prototype', 'name', 'length']);
+  for (const C of new Set(Object.values(add))) if (typeof C === 'function' && C.prototype) for (const o of [C.prototype, C]) for (const k of Object.getOwnPropertyNames(o)) {
+    if (PLAIN.has(k) || k[0] === '$') continue;
+    const d = Object.getOwnPropertyDescriptor(o, k); if (!d.enumerable && d.configurable) { d.enumerable = true; Object.defineProperty(o, k, d); }
+  }
   def(G, 'innerWidth', () => N.size()[0], () => {}); def(G, 'innerHeight', () => N.size()[1], () => {}); def(G, 'outerWidth', () => N.size()[0]); def(G, 'outerHeight', () => N.size()[1]); def(G, 'devicePixelRatio', () => N.size()[2]); ['scrollY', 'pageYOffset'].forEach((k) => def(G, k, () => N.scroll()[0])); ['scrollX', 'pageXOffset', 'screenX', 'screenY', 'screenLeft', 'screenTop'].forEach((k) => def(G, k, () => 0));
   const scrollX = 0; let sy; def(globalThis, '$sy', () => 0); delete globalThis.$sy;
 
@@ -820,12 +926,12 @@
     if (op === 'ready') { state = 'interactive'; dispatch(document, new Event('readystatechange')); dispatch(document, new Event('DOMContentLoaded', { bubbles: true })); return; }
     if (op === 'load') { state = 'complete'; dispatch(document, new Event('readystatechange')); dispatch(G, new Event('load')); dispatch(G, new Event('pageshow')); return; }
     if (op === 'fetch') { const f = F.get(a); F.delete(a); if (f) try { f(b, c[0], c[1], d); } catch (e) { report(e); } return; }
-    if (op === 'mouse') { const e = wrap(a), o = { clientX: b[0], clientY: b[1], x: b[0], y: b[1], pageX: b[0], pageY: b[1] + N.scroll()[0], button: b[2], ctrlKey: !!b[3] }; if (!e) return true; let ok = true; for (const t of c) { const v = mouse(t, o); v.isTrusted = true; ok = dispatch(e, v); } return ok; }
+    if (op === 'mouse') { const e = wrap(a), o = { clientX: b[0], clientY: b[1], x: b[0], y: b[1], pageX: b[0], pageY: b[1] + N.scroll()[0], button: b[2], ctrlKey: !!b[3] }; if (!e) return true; let ok = true; for (const t of c) { if (t === 'click') outside(e, o); const v = mouse(t, o); v.isTrusted = true; ok = dispatch(e, v); } if (ok && c.at(-1) === 'click') does(e); return ok; }
     if (op === 'hover') { const o = a < 0 ? null : wrap(a), e = b < 0 ? null : wrap(b); if (o) { dispatch(o, mouse('mouseout', { relatedTarget: e })); for (let x = o; x instanceof Element && !(e && x.contains(e)); x = x.parentNode) call(x, Object.assign(new MouseEvent('mouseleave'), { target: x }), null); } if (e) { dispatch(e, mouse('mouseover', { relatedTarget: o })); for (let x = e; x instanceof Element && !(o && x.contains(o)); x = x.parentNode) call(x, Object.assign(new MouseEvent('mouseenter'), { target: x }), null); } return; }
-    if (op === 'key') { const e = document.$_a && document.$_a.isConnected ? document.$_a : document.body; if (!e) return true; const v = new KeyboardEvent(b, { bubbles: true, cancelable: true, key: c, code: c.length === 1 ? 'Key' + c.toUpperCase() : c, keyCode: d, which: d }); v.isTrusted = true; return dispatch(e, v); }
+    if (op === 'key') { const e = document.$_a && document.$_a.isConnected ? document.$_a : document.body; if (!e) return true; const v = new KeyboardEvent(b, { bubbles: true, cancelable: true, key: c, code: c.length === 1 ? 'Key' + c.toUpperCase() : c, keyCode: d, which: d }); v.isTrusted = true; const ok = dispatch(e, v); if (ok && b === 'keydown' && c === 'Escape') escape(); return ok; }
     if (op === 'input') { const e = wrap(a); if (e) { const v = new (b === 'input' ? InputEvent : Event)(b, { bubbles: true }); if (b === 'click') v.composed = true; v.isTrusted = true; dispatch(e, v); } return; }
     if (op === 'focus') { const o = document.$_a, e = a < 0 ? null : wrap(a); if (o === e) return; document.$_a = e; if (o) { dispatch(o, new FocusEvent('blur')); dispatch(o, new FocusEvent('focusout', { bubbles: true })); } if (e) { dispatch(e, new FocusEvent('focus')); dispatch(e, new FocusEvent('focusin', { bubbles: true })); } return; }
-    if (op === 'submit') return dispatch(wrap(a), new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b < 0 ? null : wrap(b) }));
+    if (op === 'submit') { const f = wrap(a), by = b < 0 ? null : wrap(b); return dispatch(f, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by })) && !shuts(f, by); }
     if (a === '$bak') return looks();
     if (op === 'win') { const v = new Event(a); dispatch(a === 'scroll' ? document : G, a === 'scroll' ? new Event('scroll', { bubbles: true }) : v); looks(); return; }
     if (op === 'roll') { dispatch(wrap(a), new Event('scroll')); looks(); return; }

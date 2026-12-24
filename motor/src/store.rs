@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! Ayarlar, yer imleri, geçmiş ve oturum (tek JSON dosyası). Çerez ve parola diske yazılmaz.
+//! Ayarlar, yer imleri, geçmiş ve oturum (tek JSON dosyası). Çerezler (hatir.rs) ve parolalar (vault.rs) burada durmaz.
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
@@ -19,7 +19,7 @@ fn base() -> PathBuf {
     b.unwrap_or_else(std::env::temp_dir)
 }
 pub fn data() -> PathBuf {
-    std::env::var_os("KIZIL_DATA").map_or_else(|| base().join("Kizil-Motor"), PathBuf::from)
+    std::env::var_os("KIZIL_DATA").map_or_else(|| base().join(crate::surum::data()), PathBuf::from)
 }
 /// İndirme klasörü. Linux'ta adı dile göre değişir (Pardus'ta "İndirilenler"), ayar dosyasından okunur.
 pub fn downloads() -> PathBuf {

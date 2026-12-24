@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Kullanım kılavuzu (`kizil:kilavuz`): konu listesi, arama, resimli kısa adımlar ve "Yerini göster".
-use crate::{own::shell, page::html_escape as e, ui::svg_icon, web};
+use crate::{own::shell, page::html_escape as e, surum, ui::svg_icon, web};
 
 /// Özelliğin penceredeki yeri
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Place { Addr, New, Split, Star, Engine, Row(&'static str) }
+pub enum Place { Addr, New, Split, Star, Pin, Down, Tab, Engine, Row(&'static str) }
 
 pub struct Topic {
     pub id: &'static str,
@@ -37,6 +37,12 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "sekme", icon: "arti", title: "Yeni sekme aç, sekme kapat", words: "tab artı çarpı bağlantı link uyuyan ram bellek", place: Some(Place::New), say: "Yeni sekme için artıya bas",
         steps: &["Açmak için sekmelerin yanındaki <b>artıya</b> bas.", "Kapatmak için sekmenin <b>çarpısına</b> bas."],
         tips: &["Bağlantıyı yeni sekmede açmak için <kbd>__CTRL__</kbd> basılıyken tıkla.", "Kızıl'ı yeniden açınca sekmelerin geri gelir. İstemezsen Ayarlar'dan <b>Açık sekmeleri hatırla</b>'yı kapat.", "Arka planda en çok üç __MOTOR__ sekmesi açık kalır. Ötekiler uyur, tıklayınca yeniden yüklenir."] },
+    Topic { id: "sekmesabit", icon: "igne", title: "Sekmeyi sabitle", words: "pin pinle iğne sabit sekme küçült hep açık kapanmasın raptiye", place: Some(Place::Tab), say: "Sekmeye sağ tıkla, Sekmeyi sabitle'yi seç",
+        steps: &["Üstteki <b>sekmeye</b> sağ tıkla. Akıllı tahtada parmağını basılı tut.", "<b>Sekmeyi sabitle</b>'ye bas. Sekme küçülür ve en sola geçer."],
+        tips: &["Sabitlenen sekme yanlışlıkla kapanmaz ve Kızıl'ı yeniden açınca geri gelir.", "Geri almak için ona sağ tıkla, <b>Sekmenin sabitlemesini kaldır</b>'a bas.", "Gizli sekmeler ve başlangıç sayfası sabitlenmez."] },
+    Topic { id: "sitesabit", icon: "igne", title: "Siteyi araç çubuğuna sabitle", words: "pin pinle iğne kısayol simge düğme sık girdiğim site raptiye", place: Some(Place::Pin), say: "Bir site açıkken iğne burada çıkar",
+        steps: &["Sabitlemek istediğin siteyi aç.", "Adres kutusunun içindeki <b>iğneye</b> bas. Sitenin simgesi sağ üste gelir.", "Siteye gitmek için o <b>simgeye</b> bas."],
+        tips: &["Kaldırmak ya da yerini değiştirmek için simgeye sağ tıkla.", "Sığmayan siteler simgelerin yanındaki <b>okun</b> içinde durur. Pencere çok darsa simgeler gizlenir."] },
     Topic { id: "gerigetir", icon: "yenile", title: "Kapattığım sekmeyi geri getir", words: "yanlışlıkla kapandı kapatılan geri al kayboldu", place: Some(Place::Row("Kapatılan sekmeyi aç")), say: "Son kapattığın sekme geri gelir",
         steps: &[MENU, "<b>Kapatılan sekmeyi aç</b>'a bas."],
         tips: &["Yeniden basarsan bir önceki de gelir. Program kapanınca bu liste sıfırlanır."] },
@@ -49,9 +55,9 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "gecmis", icon: "saat", title: "Geçmişe bak ya da sil", words: "eski siteler önceden girdiğim temizle history", place: Some(Place::Row("Geçmiş")), say: "Girdiğin siteler burada",
         steps: &[MENU, "<b>Geçmiş</b>'e bas.", "Birini silmek için <b>Sil</b>'e, hepsi için <b>Geçmişi temizle</b>'ye bas."],
         tips: &["Hiç tutulmasın istersen <a href=\"kizil:ayarlar\">Ayarlar</a>'dan <b>Geçmişi tut</b>'u kapat."] },
-    Topic { id: "indir", icon: "indir", title: "İndirdiğim dosyayı bul", words: "indirilenler download indirme klasör nerede", place: Some(Place::Row("İndirilenler")), say: "İndirdiğin dosyalar burada",
-        steps: &[MENU, "<b>İndirilenler</b>'e bas.", "Dosyanın yanındaki <b>Klasörde göster</b>'e bas."],
-        tips: &["Liste yalnızca program açıkken indirdiklerini gösterir. Eski dosyalar bilgisayarının indirme klasöründe durur.", "Dosya program çalıştırabiliyorsa Kızıl uyarır. Siteye güvenmiyorsan <b>Vazgeç</b> de."] },
+    Topic { id: "indir", icon: "indir", title: "İndirdiğim dosyayı bul", words: "indirilenler download indirme klasör nerede durdur iptal", place: Some(Place::Down), say: "İndirdiğin dosyalar burada",
+        steps: &["Sağ üstteki <b>aşağı oka</b> bas. Son indirdiklerin açılır.", "Açmak için <b>dosyanın adına</b> bas.", "Dosyanın klasörünü görmek için yanındaki <b>klasör simgesine</b> bas."],
+        tips: &["Dosya inerken okun altında kırmızı çizgi dolar. Bitince kırmızı nokta çıkar.", "KızılFire ile inen dosyayı durdurmak için yanındaki <b>çarpıya</b> bas.", "Hepsi <a href=\"kizil:indirilenler\">İndirilenler</a> sayfasında. Orada <b>Klasörde göster</b> ve <b>Listeden sil</b> de var; listeden silmek dosyayı silmez.", "Program olabilecek dosyalar tıklayınca çalışmaz, klasörü açılır.", "Gizli sekmede indirdiklerin son gizli sekme kapanınca listeden çıkar, dosyaları kalır.", "Dosya program çalıştırabiliyorsa Kızıl uyarır. Siteye güvenmiyorsan <b>Vazgeç</b> de."] },
     Topic { id: "sifre", icon: "anahtar", title: "Şifrelerimi kaydet", words: "parola giriş hesap csv otomatik doldur kayıtlı şifreler", place: Some(Place::Row("Kayıtlı şifreler")), say: "Şifrelerini buradan ekle",
         steps: &[MENU, "<b>Kayıtlı şifreler</b>'e bas.", "<b>Elle ekle</b> bölümünü doldur, <b>Kaydet</b>'e bas."],
         tips: &["O siteye girince adres kutusunda <b>anahtar</b> çıkar. Basınca şifren doldurulur.", "Başka tarayıcıdan getirmek için şifrelerini CSV dosyası olarak İndirilenler klasörüne kaydet, sonra bu sayfada <b>Aktar</b>'a bas. İş bitince <b>Dosyayı sil</b> de, çünkü o dosyayı herkes okuyabilir.", "Kızıl, siteye giriş yapınca şifreyi kendiliğinden kaydetmez.", "Şifreler bu bilgisayarda şifrelenmiş durur. __KASA__"] },
@@ -66,13 +72,13 @@ pub const TOPICS: &[Topic] = &[
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
     Topic { id: "motor", icon: "uyari", title: "Site bozuk ya da açılmıyor", words: "çalışmıyor hata sorun motor kızılfire chromium webkit düğmeler yavaş beyaz ekran giriş oturum tanımıyor", place: Some(Place::Engine), say: "Bir site açıkken motor düğmesi burada çıkar",
         steps: &["Adres kutusunun sağındaki <b>KızılFire</b> ya da <b>__MOTOR__</b> yazan düğmeye bas.", "Site öteki motorla açılır ve Kızıl bunu hatırlar."],
-        tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "KızılFire oturumları program kapanınca silinir. Hep açık kalsın istediğin siteyi __MOTOR__'a al.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
+        tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
     Topic { id: "reklam", icon: "kalkan", title: "Reklamlar ve gizlilik", words: "adblock engelle izleyici çerez sil oturum kapat dns https güvenlik", place: Some(SETTINGS), say: "Reklam ve gizlilik ayarları burada",
         steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Güvenlik ve gizlilik</b> bölümünden seç.", "Alttaki <b>Kaydet</b>'e bas."],
-        tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
+        tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Bir siteye girince Kızıl'ı kapatıp açsan da girişin açık kalır. İstemezsen <b>Oturumları hatırla</b>'yı kapat.", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
     Topic { id: "guncelle", icon: "yukari", title: "Kızıl'ı güncelle", words: "yeni sürüm versiyon update yükle animasyon", place: Some(SETTINGS), say: "Şimdi denetle düğmesi Ayarlar'ın içinde",
-        steps: &["Yeni sürüm çıkınca üstte bir pencere açılır.", "__YUKLE__"],
-        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Güncellemeleri denetle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
+        steps: &["__YUKLE__"],
+        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Kendiliğinden güncelle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
     Topic { id: "kisayol", icon: "klavye", title: "Klavye kısayolları", words: "tuş ctrl alt hızlı tam ekran f11", place: None, say: "", steps: &[], tips: &[] },
 ];
 
@@ -114,10 +120,10 @@ fn picture(p: Place) -> String {
     let b = |n: &str, on: bool| format!("<span class=\"b{}\">{}</span>", if on { " on" } else { "" }, icon(n, 20, if on { "#ffffff" } else { "#77778a" }));
     let row = if let Place::Row(r) = p { Some(r) } else { None };
     let menu = row.map_or(String::new(), |r| format!("<div class=\"mn\"><i></i><i></i><b>{}</b><i></i></div>", e(r)));
-    format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span><span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
-        b("arti", p == Place::New), b("geri", false), b("ileri", false), b("yenile", false), b("ev", false),
-        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { "Ara ya da adres yaz" } else { "ornek.com" }, b("yildiz", p == Place::Star),
-        if p == Place::Engine { " on" } else { "" }, format!("<span class=\"yn{}\">{}Yan yana</span>", if p == Place::Split { " on" } else { "" }, icon("yan", 18, if p == Place::Split { "#ffffff" } else { "#77778a" })), b("menu", row.is_some()))
+    format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1{}\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span><span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
+        if p == Place::Tab { " on" } else { "" }, b("arti", p == Place::New), b("geri", false), b("ileri", false), b("yenile", false), b("ev", false),
+        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { surum::hint() } else { "ornek.com" }, format!("{}{}", b("igne", p == Place::Pin), b("yildiz", p == Place::Star)),
+        if p == Place::Engine { " on" } else { "" }, format!("<span class=\"yn{}\">{}Yan yana</span>", if p == Place::Split { " on" } else { "" }, icon("yan", 18, if p == Place::Split { "#ffffff" } else { "#77778a" })), format!("{}{}", b("indir", p == Place::Down), b("menu", row.is_some())))
 }
 
 const CSS: &str = "<style>.wrap{max-width:900px}form{display:flex;gap:8px;background:#1a1a24;border:1px solid #34343f;border-radius:26px;padding:5px 5px 5px 8px;margin:18px 0 24px}form input{flex:1;min-width:0;background:none!important;border:0!important}form button{border-radius:22px}
@@ -136,7 +142,7 @@ pub fn page(k: &str, q: &str) -> String {
     let (note, l): (String, Vec<&Topic>) = if q.trim().is_empty() { ("Ne yapmak istiyorsun? Yaz ya da aşağıdan seç.".into(), TOPICS.iter().collect()) }
         else if hits.is_empty() { (format!("\"{}\" için bir şey bulunamadı. Bütün konular aşağıda.", e(q)), TOPICS.iter().collect()) }
         else { (format!("\"{}\" için bulunanlar. <a href=\"kizil:kilavuz\">Bütün konuları göster</a>", e(q)), hits) };
-    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title)).collect();
+    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title, surum::small(t.id))).collect();
     shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><h1>Kılavuz</h1><p>{note}</p><form action=\"kizil:kilavuz\"><input type=\"text\" name=\"q\" value=\"{}\" placeholder=\"Örnek: ekranı ikiye böl\"><button>Bul</button></form><div class=\"g\">{tiles}</div></div>", e(q)))
 }
 
@@ -146,7 +152,7 @@ fn topic(t: &Topic) -> String {
     let tips: String = t.tips.iter().map(|s| fill(s)).filter(|s| !s.is_empty()).map(|s| format!("<li>{s}</li>")).collect();
     let tips = if tips.is_empty() { tips } else { format!("<div class=\"tp\"><h2>Bilmen iyi olur</h2><ul>{tips}</ul></div>") };
     let keys = if t.id == "kisayol" { format!("<table>{}</table>", keys()) } else { String::new() };
-    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}</div>", t.title, fill(&steps), fill(&keys)))
+    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}{}</div>", t.title, fill(&steps), fill(&keys), surum::lesson(t.id)))
 }
 
 /// Sisteme göre değişen yerler
@@ -157,7 +163,7 @@ fn fill(s: &str) -> String {
         .replace("__KASA__", if win { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık yoksa şifre kaydedilemez." })
         .replace("__REKLAM__", if win { "Kapatıp açtıysan Kızıl'ı yeniden başlat." } else if mac { "WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir." } else { "" })
         .replace("__DNS__", if mac { "WebKit, Mac'in kendi DNS'ini kullanır." } else { "" })
-        .replace("__YUKLE__", if win { "<b>Yükle</b>'ye bas. İnince <b>Yeniden başlat</b> de; sekmelerin geri açılır." } else { "<b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." })
+        .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar ve indirir. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
 }
 
 fn keys() -> String {
@@ -200,13 +206,13 @@ mod tests {
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Güncellemeleri denetle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
     }
     #[test]
     fn finds_topics() {
-        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol")] {
+        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol")] {
             assert_eq!(search(q).first().map(|t| t.id), Some(id), "{q}");
         }
         assert!(search("qwxz").is_empty() && search("").is_empty());
