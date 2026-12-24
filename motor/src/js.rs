@@ -334,7 +334,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         let mut p = me.borrow_mut();
         if !p.scripting { return }
         p.until = Instant::now() + LONGEST;
-        p.forced = 0;
+        (p.forced, p.spent) = (0, Duration::ZERO);
     }
     let boot = matches!(j, Job::Boot);
     if boot {

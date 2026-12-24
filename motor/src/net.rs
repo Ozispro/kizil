@@ -472,8 +472,17 @@ const WIDE: &str = concat!("Mozilla/5.0 (", wide!(), ") AppleWebKit/537.36 (KHTM
 pub fn agent(u: &Url) -> &'static str { if crate::web::fire(u) && u.host_str() != Some("phet.colorado.edu") { WIDE } else { UA } }
 pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
 
-fn limits(k: Kind) -> usize {
-    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch => 12 << 20 }
+/// Sunucunun yanıta başlaması için beklenen süre. Başlayan indirme, veri geldiği sürece kesilmez: yavaş okul
+/// internetinde birkaç megabaytlık bir simülasyon dakikalar sürebilir
+fn patience(k: Kind) -> Duration { Duration::from_secs(match k { Kind::Page | Kind::Fetch => 60, _ => 20 }) }
+/// Başlayan yanıtta hiç veri gelmeden geçebilecek süre
+const LULL: Duration = Duration::from_secs(30);
+/// Bir yanıtın tamamı en çok bu kadar sürer
+const WHOLE: Duration = Duration::from_secs(1800);
+
+/// Yanıtın açılmış hâli en çok bu kadar olur. `fire`: +Fire sayfası; YouTube'un tek betiği 4 MB'tan büyüktür
+fn limits(k: Kind, fire: bool) -> usize {
+    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script if fire => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch if fire => 32 << 20, Kind::Fetch => 12 << 20 }
 }
 
 /// Güvenilen sertifika kurumları. Linux'ta sisteme eklenenler de sayılır: okul ve iş yeri ağları kendi
@@ -557,7 +566,7 @@ impl Net {
             let mut head = format!("POST {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\n\r\n", sv.path, sv.host, q.len()).into_bytes();
             head.extend(&q);
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None).await {
+                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await {
                     if h.0 == 200 {
                         if keep { self.keep(key, s) }
                         return parse(&b);
@@ -567,7 +576,7 @@ impl Net {
             let ips = if sv.ips.is_empty() { system(&sv.host).await? } else { sv.ips.clone() };
             let s = race(ips, 443).await.ok_or_else(|| err("DNS sunucusuna ulaşılamadı"))?;
             let mut s: Stream = Box::new(self.secure_tls(&sv.host, s).await?);
-            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None).await?;
+            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await?;
             if h.0 != 200 {
                 return Err(err("DNS sunucusu isteği reddetti"));
             }
@@ -641,7 +650,8 @@ impl Net {
         v.push((key, Instant::now(), s));
     }
 
-    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>) -> R<Resp> {
+    /// `heard`: sunucu yanıta başlayınca doğru olur
+    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>, heard: &AtomicBool) -> R<Resp> {
         let tls = u.scheme() == "https";
         let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
         let port = u.port_or_known_default().unwrap_or(80);
@@ -688,7 +698,7 @@ impl Net {
 
         let key = format!("{} {host} {port}", u.scheme());
         let page = r.kind == Kind::Page;
-        let stop = |st: u16, h: &HashMap<String, String>| page && (200..300).contains(&st) && as_file(h);
+        let stop = |st: u16, h: &HashMap<String, String>| { heard.store(true, Relaxed); page && (200..300).contains(&st) && as_file(h) };
         // Akan yanıt: yönlendirme değilse ve betik okuyabilecekse parçalar beklemeden verilir
         let live = ex.and_then(|e| e.live.as_ref()).filter(|_| method != "OPTIONS");
         let begun = AtomicBool::new(false);
@@ -701,11 +711,11 @@ impl Net {
             true
         };
         let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
-        let long = Duration::from_secs(if live.is_some() { 1800 } else { 60 });
+        let (most, first) = (limits(r.kind, r.from.as_ref().is_some_and(crate::web::fire)), patience(r.kind));
         let mut got = None;
         if body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok(Ok(x)) = timeout(if live.is_some() { long } else { Duration::from_secs(20) }, exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop, tap)).await {
+                if let Ok(x) = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first.min(Duration::from_secs(20))).await {
                     got = Some((x, s));
                 } else if begun.load(Relaxed) { return Err(err("Yanıt yarıda kesildi.")) }
             }
@@ -726,7 +736,7 @@ impl Net {
             }
             let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
             let mut s: Stream = if tls { Box::new(self.secure_tls(host, s).await.map_err(tls_error)?) } else { Box::new(s) };
-            let x = timeout(long, exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop, tap)).await.map_err(|_| err("Site yanıt vermedi."))??;
+            let x = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first).await?;
             got = Some((x, s));
         }
         let Some((((status, head, cookies), body, keep), s)) = got else { return Err(err("Bağlantı kurulamadı.")) };
@@ -779,13 +789,20 @@ impl Net {
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
-            let wait = if raised && !must { 6 } else if r.extra.as_ref().is_some_and(|e| e.live.is_some()) { 1800 } else { 90 };
-            let got = timeout(Duration::from_secs(wait), self.once(&r, &up, body.as_deref())).await.unwrap_or_else(|_| Err(err("Site yanıt vermedi.")));
+            let heard = AtomicBool::new(false);
+            let got = {
+                let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
+                let late = || Err(err("Site yanıt vermedi."));
+                // Şifreli denemede sunucu birkaç saniyede ses vermezse şifresize dönülür
+                if raised && !must {
+                    match timeout(Duration::from_secs(6), &mut work).await { Ok(x) => x, Err(_) if heard.load(Relaxed) => timeout(WHOLE, work).await.unwrap_or_else(|_| late()), Err(_) => late() }
+                } else { timeout(WHOLE, work).await.unwrap_or_else(|_| late()) }
+            };
             let resp = match got {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
                     self.plain.lock().unwrap().insert(host);
-                    self.once(&r, &u, body.as_deref()).await?
+                    self.once(&r, &u, body.as_deref(), &heard).await?
                 }
                 Err(e) if raised && self.https_only.load(Relaxed) => return Err(err(format!("Bu site güvenli bağlantıyı desteklemiyor ve \"yalnızca HTTPS\" açık. ({e})"))),
                 Err(e) => return Err(e),
@@ -1139,11 +1156,12 @@ fn allowed(h: &HashMap<String, String>, from: Option<&Url>) -> bool {
 /// Akan yanıtın alıcısı: önce gövdesiz çağrılır (parçalar istenmiyorsa `false`), sonra her parçayla
 type Tap<'a> = &'a (dyn Fn(u16, &HashMap<String, String>, Option<Vec<u8>>) -> bool + Sync);
 /// İsteği gönderir, yanıtı okur. (başlık, gövde, bağlantı yeniden kullanılabilir mi)
-async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>) -> R<(Head, Vec<u8>, bool)> {
-    s.write_all(msg).await?;
-    s.flush().await?;
+async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, first: Duration) -> R<(Head, Vec<u8>, bool)> {
+    let late = |_| err("Site yanıt vermedi.");
+    for part in msg.chunks(1 << 16) { timeout(LULL, s.write_all(part)).await.map_err(late)?? }
+    timeout(LULL, s.flush()).await.map_err(late)??;
     let mut buf = Vec::with_capacity(8192);
-    let head = header(s, &mut buf).await?;
+    let head = timeout(first, header(s, &mut buf)).await.map_err(late)??;
     let (st, h, _) = &head;
     if stop(*st, h) {
         return Ok((head, vec![], false));
@@ -1154,12 +1172,12 @@ async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &
     let mut b = Body::new(buf, mode);
     let mut raw = vec![];
     if let Some(t) = tap.filter(|t| t(*st, h, None)) {
-        // Uzun süre hiç veri gelmezse bağlantı kopmuş sayılır
-        while let Some(d) = timeout(Duration::from_secs(45), b.next(s)).await.map_err(|_| err("Site yanıt vermedi."))?? { t(*st, h, Some(d)); }
+        while let Some(d) = timeout(LULL, b.next(s)).await.map_err(late)?? { t(*st, h, Some(d)); }
         let keep = b.clean && !h.get("connection").is_some_and(|c| c.to_ascii_lowercase().contains("close"));
         return Ok((head, raw, keep));
     }
-    while let Some(d) = b.next(s).await? {
+    // Uzun süre hiç veri gelmezse bağlantı kopmuş sayılır
+    while let Some(d) = timeout(LULL, b.next(s)).await.map_err(late)?? {
         raw.extend(d);
         if raw.len() > max {
             return Err(err("Sayfa izin verilenden büyük."));
@@ -1274,6 +1292,8 @@ mod tests {
         assert_eq!(t.as_str(), "https://a.com/?id=3");
         let big = { let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::best()); e.write_all(&vec![0; 9 << 20]).unwrap(); e.finish().unwrap() };
         assert!(unpack(big, "gzip", 1 << 20).is_err());
+        // YouTube'un tek betik dosyası 4 MB'tan büyüktür
+        assert!(limits(Kind::Script, true) > 10 << 20 && limits(Kind::Script, false) < 5 << 20 && limits(Kind::Page, true) == limits(Kind::Page, false));
         for (a, p) in [("http://192.168.1.1/", true), ("http://localhost:3/", true), ("http://[::1]/", true), ("http://0.0.0.0/", true), ("http://2130706433/", true), ("https://ornek.com/", false)] {
             assert_eq!(is_local(&u(a)), p, "{a}");
         }

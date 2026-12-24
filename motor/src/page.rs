@@ -379,7 +379,9 @@ struct Page {
     full: HashMap<Id, (f32, f32)>,
     order: Vec<(R, Id, bool)>,
     stale: bool,
+    /// Bir işin içinde ölçü sorulunca yapılan yerleşim sayısı ve bunların tuttuğu süre
     forced: u32,
+    spent: Duration,
     restyle: bool,
     ready: Option<Laid>,
     looks: HashMap<Id, Rc<Style>>,
@@ -490,7 +492,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -731,7 +733,7 @@ impl Page {
             What::Script(n, t) => {
                 self.heavy += t.as_ref().map_or(0, String::len);
                 self.files += t.is_some() as usize;
-                if self.heavy > HEAVY || self.files > MANY {
+                if self.heavy > self.most() || self.files > MANY {
                     self.needs("Bu site ağır");
                 }
                 if let Some(q) = self.queue.iter_mut().find(|q| q.0 == n && matches!(q.1, Src::Wait)) {
@@ -746,7 +748,7 @@ impl Page {
                 self.coming = self.coming.saturating_sub(1);
                 self.heavy += got.as_ref().map_or(0, |g| g.1.len());
                 self.files += 1;
-                if self.heavy > HEAVY || self.files > MANY { self.needs("Bu site ağır") }
+                if self.heavy > self.most() || self.files > MANY { self.needs("Bu site ağır") }
                 if self.scripting { self.jobs.push_back(Job::Module(u, got, json)) }
                 self.progress();
             }
@@ -1162,11 +1164,16 @@ impl Page {
         // Görünürlük ve boyut gözcüleri yeni yerleşime baksın
         if self.types.contains("$bak") && !self.jobs.iter().any(|j| matches!(j, Job::Win("$bak"))) { self.jobs.push_back(Job::Win("$bak")) }
     }
-    /// Betik ölçü sorduğunda bekleyen değişiklikleri yerleştirir (bir iş içinde sınırlı sayıda)
+    fn most(&self) -> usize { if self.fire { HEAVY / 2 * 5 } else { HEAVY } }
+    /// Betik ölçü sorduğunda bekleyen değişiklikleri yerleştirir. Öğeleri tek tek ölçen sayfa doğru sonuç alır;
+    /// yerleşimi ağır olan sayfa ise bir işin içinde en çok bir iki saniye bekletir
     fn fresh(&mut self) {
-        if (self.stale && self.forced < 12 || self.slid && self.forced < 200) && self.shown {
+        let more = self.forced < 12 || self.spent < Duration::from_millis(if self.fire { 2500 } else { 1000 });
+        if (self.stale || self.slid) && more && self.shown {
             self.forced += 1;
+            let t = Instant::now();
             self.lay();
+            self.spent += t.elapsed();
         }
     }
     fn rect(&mut self, n: Id) -> Option<[f32; 4]> {
@@ -1219,7 +1226,7 @@ impl Page {
             for u in &l {
                 let b = if u.starts_with("data:") { data_url(u) } else if let Some(url) = base.join(u).ok().filter(|u| u.scheme().starts_with("http")) {
                     let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from.clone()), extra: Some(Box::new(net::Extra { method: "GET".into(), heads: vec![], ..Default::default() })) };
-                    tokio::time::timeout(Duration::from_secs(15), net.fetch(q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
+                    tokio::time::timeout(Duration::from_secs(90), net.fetch(q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
                 } else { None };
                 let Some(b) = b else { continue };
                 // Bozuk dosya okuyucuyu çökertse de yalnızca o yazı tipi atlanır
@@ -1807,7 +1814,7 @@ impl Page {
     }
 }
 
-/// Bundan fazla betik (bayt, dosya) isteyen siteler tam motorda açılır
+/// Bundan fazla betik (bayt, dosya) isteyen siteler tam motorda açılır; +Fire'da sınır bunun iki buçuk katıdır
 const HEAVY: usize = 24_000_000;
 const MANY: usize = 900;
 
@@ -2126,12 +2133,14 @@ impl Page {
     fn fetch_script(&mut self, n: Id, h: &str) -> bool {
         let Ok(u) = self.url.join(h.trim()) else { return false };
         let nonce = self.attr(n, "nonce").unwrap_or_default();
-        if !matches!(u.scheme(), "http" | "https") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > HEAVY { return false }
+        if !matches!(u.scheme(), "http" | "https") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > self.most() { return false }
         let sum = self.attr(n, "integrity").unwrap_or_default();
         let (net, from) = (self.ctx.net.clone(), self.addr.clone());
         self.total += 1;
         self.task(async move {
-            let r = tokio::time::timeout(Duration::from_secs(20), net.get(Req::new(u, Kind::Script, Some(from)))).await;
+            let at = Some(&u).filter(|_| crate::noisy()).map(|u| format!("{} …{}", u.host_str().unwrap_or(""), u.path().chars().rev().take(70).collect::<Vec<_>>().into_iter().rev().collect::<String>()));
+            let r = tokio::time::timeout(Duration::from_secs(180), net.get(Req::new(u, Kind::Script, Some(from)))).await;
+            if let Some(at) = at { eprintln!("ağ: betik {} {at}", match &r { Ok(Ok(r)) => format!("{} {} KB {}", r.status, r.body.len() >> 10, r.mime()), Ok(Err(e)) => e.clone(), Err(_) => "süre doldu".into() }) }
             What::Script(n, r.ok().and_then(Result::ok).filter(|r| r.status == 200 && !r.mime().contains("html") && intact(&sum, &r.body)).map(|r| decode_text(&r.body, r.head.get("content-type").filter(|c| c.contains("charset")).map_or("charset=utf-8", String::as_str))))
         });
         true
@@ -2180,7 +2189,7 @@ impl Page {
             let Some(url) = ok else { sad("izin yok".into()); return What::Module(key, None, false) };
             if url.scheme() == "data" { let got = data_url(url.as_str()).map(|b| (key.clone(), decode_text(&b, "charset=utf-8"))); return What::Module(key, got, false) }
             let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from), extra: Some(Box::new(net::Extra { method: "GET".into(), ..Default::default() })) };
-            let r = match tokio::time::timeout(Duration::from_secs(20), net.fetch(q)).await {
+            let r = match tokio::time::timeout(Duration::from_secs(180), net.fetch(q)).await {
                 Ok(Ok(r)) if r.status == 200 && !r.mime().contains("html") => Some(r),
                 Ok(Ok(r)) => { sad(format!("{} {}", r.status, r.mime())); None }
                 Ok(Err(e)) => { sad(e); None }
@@ -2662,6 +2671,13 @@ mod tests {
             let (t, l) = play(u, &[], html, &[], "Olcu", 10);
             assert!(t.contains("Olcu 100/25/200/50 0/0/200/50 200/50/200/50 100/25/200/50 1,2,3,4,5,a,true") && t.contains("Buyudu"), "{u}: {t} {l:?}");
         }
+    }
+
+    /// Öğelerini tek tek değiştirip ölçen betik her seferinde doğru sonucu alır
+    #[test]
+    fn many_measures() {
+        let html = "<div id=d></div><p id=o></p><script>let n=0;for(let i=1;i<=60;i++){d.style.width=i+'px';n+=d.offsetWidth===i}o.textContent='Olcu '+n</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Olcu", 10); assert!(t.contains("Olcu 60"), "{u}: {t} {l:?}") }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
