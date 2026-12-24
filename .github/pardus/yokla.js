@@ -36,7 +36,7 @@
   T('kapalı', () => { const f = [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && /fixed/.test(getComputedStyle(e).position); }); f.slice(0, 3).forEach((e) => w('üstte', name(e), rect(e), css(e, 'opacity', 'visibility', 'zIndex', 'pointerEvents'))); });
   T('zincir', () => {
     // Ekrandan çok geniş kalan öğenin üstündekiler
-    const e = [...document.querySelectorAll('body *')].find((x) => x.offsetWidth > 20000); if (!e) return;
+    const e = [...document.querySelectorAll('body *')].find((x) => x.offsetWidth > 20000) || document.querySelector('.swiper-initialized'); if (!e) return;
     for (let k = e, i = 0; k && i < 14; k = k.parentElement, i++) w('geniş', name(k), rect(k), css(k, 'display', 'width', 'minWidth', 'maxWidth', 'flex', 'overflowX', 'gridTemplateColumns', 'gridTemplateAreas', 'position'), k.children.length, 'kural', inside(k));
   });
   T('sütun', () => {
