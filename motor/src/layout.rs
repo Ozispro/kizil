@@ -216,6 +216,10 @@ impl Layouter<'_> {
         let mut b = Bx::new(Some(html), s.clone(), kind);
         let kids = self.children(html, &s, None, None, 0);
         self.fill(&mut b, kids);
+        // <html> kendi taşmasını belirtmemişse gövdenin kaydırması da sayfanındır (YouTube: `body{overflow-y:scroll}`); belirtmişse gövde içinde kaydırılan bir kutudur
+        let still = |b: &mut Bx| if b.rolls() { Arc::make_mut(&mut b.s).roll = (false, false) };
+        still(&mut b);
+        if !s.scroll && !s.clip { b.kids.iter_mut().filter(|k| k.node.is_some_and(|n| self.dom.tag(n) == "body")).for_each(still) }
         b
     }
 
@@ -725,6 +729,7 @@ impl Layouter<'_> {
             let (mut line, mut word) = (0f32, 0f32);
             let inl = std::mem::take(&mut b.inl);
             let mut sp = 0f32;
+            let mut ends = vec![];
             for i in &inl {
                 match i {
                     Inl::Text(t, s, _) => {
@@ -777,12 +782,19 @@ impl Layouter<'_> {
                         lo = lo.max(word).max(a);
                         word = 0.0;
                     }
+                    // Satır içi öğenin iki yanındaki boşluk da yer tutar
                     Inl::Open(s, _) => {
-                        let e = self.edges(s, 0.0)[3] + self.or0(s, &s.m[3], 0.0);
+                        let e = self.edges(s, 0.0);
+                        ends.push(e[1] + self.or0(s, &s.m[1], 0.0));
+                        let e = e[3] + self.or0(s, &s.m[3], 0.0);
                         line += e;
                         word += e;
                     }
-                    Inl::Close => {}
+                    Inl::Close => {
+                        let e = ends.pop().unwrap_or(0.0);
+                        line += e;
+                        word += e;
+                    }
                 }
             }
             hi = hi.max(line);

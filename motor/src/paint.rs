@@ -605,7 +605,7 @@ impl<'a> Builder<'a> {
         let held = self.area;
         // Yapışkan öğenin gezebileceği boy: kayan alanda içeriğin tamamı
         let mut tall = b.h;
-        let clip = (s.clip || b.rolls()) && !b.node.is_some_and(|n| matches!(self.dom.tag(n), "html" | "body"));
+        let clip = (s.clip || b.rolls()) && !b.node.is_some_and(|n| { let t = self.dom.tag(n); t == "html" || t == "body" && !b.rolls() });
         if clip {
             let c = (R::new(x + s.border(3), y + s.border(0), b.w - s.border(1) - s.border(3), b.h - s.border(0) - s.border(2)), self.radius(b), None);
             let mut c: Cut = c;

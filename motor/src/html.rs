@@ -209,6 +209,8 @@ impl Builder {
                     self.close(&["td", "th"], &T);
                     self.close(&["tr"], &T);
                     self.close(&["caption", "colgroup"], &T);
+                    // Yazılmasa da satırlar bir <tbody>'nin içindedir
+                    if self.dom.tag(self.cur()) == "table" { self.open("tbody", vec![], false) }
                 }
                 "td" | "th" => {
                     self.close(&["td", "th"], &["tr", "table", "template"]);
@@ -288,8 +290,10 @@ pub fn parse(src: &str, scripts: bool) -> Dom {
 
 /// innerHTML için: `into` altına ekler.
 pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
-    let frag = parse(&format!("<body>{src}"), true);
-    let body = frag.find("body").unwrap_or(0);
+    // Tablonun içine yazılan satırlar da bir <tbody>'nin içinde durur
+    let table = dom.tag(into) == "table";
+    let frag = parse(&format!("<body>{}{src}", if table { "<table>" } else { "" }), true);
+    let body = frag.find(if table { "table" } else { "body" }).unwrap_or(0);
     fn copy(from: &Dom, n: Id, to: &mut Dom, p: Id, depth: usize) {
         for k in &from.nodes[n].kids {
             if to.full() || depth > MAX_DEPTH {
@@ -477,8 +481,8 @@ mod tests {
     fn tree() {
         assert_eq!(body("<p>bir<p>iki<div>x</div>"), "<p>bir</p><p>iki</p><div>x</div>");
         assert_eq!(body("<ul><li>a<li>b<ul><li>c</ul><li>d</ul>"), "<ul><li>a</li><li>b<ul><li>c</li></ul></li><li>d</li></ul>");
-        assert_eq!(body("<table><td>1<td>2<tr><td>3</table>son"), "<table><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></table>son");
-        assert_eq!(body("<table>kaçak<tr><td>x</table>"), "kaçak<table><tr><td>x</td></tr></table>");
+        assert_eq!(body("<table><td>1<td>2<tr><td>3</table>son"), "<table><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>son");
+        assert_eq!(body("<table>kaçak<tr><td>x</table>"), "kaçak<table><tbody><tr><td>x</td></tr></tbody></table>");
         assert_eq!(body("a < b && c &lt; d &amp;&copy;&#8364;&#x41; &ampx &notit;"), "a < b && c < d &©€A &x ¬it;");
         assert_eq!(body("y<script>if(a<b)'</p>'</script>x"), "y<script>if(a<b)'</p>'</script>x");
         assert_eq!(body("<!-- <p> --><a href=x>1<a>2</a></div></b>"), "<a>1</a><a>2</a>");

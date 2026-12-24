@@ -334,7 +334,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         let mut p = me.borrow_mut();
         if !p.scripting { return }
         p.until = Instant::now() + LONGEST;
-        p.forced = 0;
+        (p.forced, p.spent) = (0, Duration::ZERO);
     }
     let boot = matches!(j, Job::Boot);
     if boot {
@@ -480,10 +480,10 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
-    ("scroll", |_| { let v = page(|p| { let h = p.last.as_ref().map_or(p.vh, |l| l.1.h); [p.y, h] })?; list(v.map(|v| V::Num(v as f64))) }),
+    ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.fresh(); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
-    ("scrollTo", |a| { let y = num(a, 0).max(0.0) as f32; page(|p| if (p.y - y).abs() > 0.5 { p.y = y; (p.out)(Ev::Scroll(y + 8.0)) })?; ok!(true) }),
+    ("scrollTo", |a| { let y = num(a, 0).max(0.0) as f32; page(|p| p.leap_to(y))?; ok!(true) }),
     ("media", |a| { let q = text(a, 0)?; ok!(page(|p| css::media(&q, p.media()))?) }),
     ("supports", |a| ok!(css::supports(&text(a, 0)?))),
     ("agent", |_| Ok(s(&page(|p| net::agent(&p.addr))?))),
@@ -507,7 +507,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),
     // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
-    ("noisy", |_| ok!(crate::noisy())),
+    ("noisy", |_| ok!(crate::chatty() as f64)),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
     ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
 ];

@@ -74,7 +74,7 @@ jobs:
         with:
           name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti
-  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana
   karar:
     runs-on: ubuntu-latest
     outputs:
@@ -89,6 +89,7 @@ jobs:
           case $m in *'[hepsi]'*) for n in 0 1 2 3 4 5; do l="$l,\"phet-hepsi $n\""; done;; esac
           case $m in *'[phet:'*) a=${m#*'[phet:'}; l="$l,\"phet-hepsi 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 -')\"";; esac
           case $m in *'[youtube]'*) l="$l,\"youtube 0\"";; esac
+          case $m in *'[siteler]'*) l="$l,\"siteler 0\",\"siteler 1\"";; esac
           echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
   uzun:
     needs: karar
