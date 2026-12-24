@@ -2814,6 +2814,7 @@ dependencies = [
  "ttf-parser",
  "url",
  "web-audio-api",
+ "webkit2gtk",
  "webpki-roots",
  "winit",
  "winresource",

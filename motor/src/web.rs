@@ -280,8 +280,18 @@ impl Shared {
         #[cfg(target_os = "linux")]
         let x = {
             use gtk::prelude::WidgetExt;
+            use webkit2gtk::WebViewExt;
             use wry::WebViewExtUnix;
-            v.webview().connect_button_press_event(move |_, _| { f8(WebEv::Focus); gtk::glib::Propagation::Proceed });
+            let w = v.webview();
+            w.connect_button_press_event(move |_, _| { f8(WebEv::Focus); gtk::glib::Propagation::Proceed });
+            // İnternet kesilince WebKit tek satır İngilizce yazı gösterir; yerine açıklama ve Yeniden dene düğmesi konur
+            w.connect_load_failed(|v, _, u, e| {
+                use gtk::gio::{IOErrorEnum, TlsError};
+                if e.matches(webkit2gtk::NetworkError::Cancelled) || !(e.is::<webkit2gtk::NetworkError>() || e.is::<IOErrorEnum>() || e.is::<TlsError>() || e.is::<gtk::gio::ResolverError>()) { return false }
+                let m = if e.matches(IOErrorEnum::ProxyNotAllowed) { "Reklam engelleyici bu adresi engelledi." } else if e.is::<TlsError>() { "Sitenin güvenlik sertifikası geçersiz; bağlantı güvenli değil." } else { "Siteye ulaşılamadı. Adresi ve internet bağlantını denetle." };
+                v.load_alternate_html(&crate::own::failed(u, m), u, None);
+                true
+            });
             x11::with(win, |x, main| x.newest(main)).flatten()
         };
         if std::mem::take(&mut self.wipe) {
@@ -368,7 +378,7 @@ impl View {
 /// Bizim motorun henüz kaldıramadığı bilinen uygulama siteleri; doğrudan sistem motorunda açılır.
 /// Listede olmayanlar sorun çıkınca kendiliğinden öğrenilir.
 pub fn heavy(u: &url::Url) -> bool {
-    const SITES: &str = " youtube.com youtu.be google.com google.com.tr gmail.com instagram.com facebook.com messenger.com whatsapp.com threads.net x.com twitter.com t.co tiktok.com telegram.org discord.com discord.gg snapchat.com reddit.com pinterest.com linkedin.com twitch.tv kick.com netflix.com disneyplus.com primevideo.com blutv.com exxen.com gain.tv puhutv.com tabii.com hbomax.com max.com mubi.com spotify.com soundcloud.com deezer.com icloud.com live.com office.com outlook.com sharepoint.com teams.com bing.com skype.com zoom.us notion.so notion.com trello.com slack.com figma.com canva.com chatgpt.com openai.com claude.ai claude.com anthropic.com copilot.com perplexity.ai deepl.com amazon.com amazon.com.tr trendyol.com hepsiburada.com n11.com ciceksepeti.com gittigidiyor.com sahibinden.com letgo.com dolap.com aliexpress.com temu.com shein.com ebay.com ebay.co.uk etsy.com booking.com airbnb.com airbnb.com.tr skyscanner.com.tr trivago.com.tr obilet.com enuygun.com biletix.com passo.com.tr thy.com turkishairlines.com flypgs.com yemeksepeti.com getir.com migros.com.tr a101.com.tr sokmarket.com.tr mediamarkt.com.tr teknosa.com vatanbilgisayar.com turkiye.gov.tr eba.gov.tr osym.gov.tr ziraatbank.com.tr isbank.com.tr garantibbva.com.tr yapikredi.com.tr akbank.com vakifbank.com.tr halkbank.com.tr qnb.com.tr denizbank.com teb.com.tr enpara.com papara.com paypal.com binance.com tradingview.com roblox.com minecraft.net epicgames.com steampowered.com steamcommunity.com ea.com riotgames.com chess.com lichess.org duolingo.com kahoot.it kahoot.com quizlet.com khanacademy.org udemy.com coursera.org scratch.mit.edu replit.com codepen.io stackblitz.com dropbox.com mega.nz wetransfer.com box.com turkcell.com.tr vodafone.com.tr turktelekom.com.tr openstreetmap.org waze.com yandex.com yandex.com.tr maps.me speedtest.net trt.net.tr beinsports.com.tr ";
+    const SITES: &str = " youtube.com youtube-nocookie.com youtu.be google.com google.com.tr gmail.com instagram.com facebook.com messenger.com whatsapp.com threads.net x.com twitter.com t.co tiktok.com telegram.org discord.com discord.gg snapchat.com reddit.com pinterest.com linkedin.com twitch.tv kick.com netflix.com disneyplus.com primevideo.com blutv.com exxen.com gain.tv puhutv.com tabii.com hbomax.com max.com mubi.com spotify.com soundcloud.com deezer.com icloud.com live.com office.com outlook.com sharepoint.com teams.com bing.com skype.com zoom.us notion.so notion.com trello.com slack.com figma.com canva.com chatgpt.com openai.com claude.ai claude.com anthropic.com copilot.com perplexity.ai deepl.com amazon.com amazon.com.tr trendyol.com hepsiburada.com n11.com ciceksepeti.com gittigidiyor.com sahibinden.com letgo.com dolap.com aliexpress.com temu.com shein.com ebay.com ebay.co.uk etsy.com booking.com airbnb.com airbnb.com.tr skyscanner.com.tr trivago.com.tr obilet.com enuygun.com biletix.com passo.com.tr thy.com turkishairlines.com flypgs.com yemeksepeti.com getir.com migros.com.tr a101.com.tr sokmarket.com.tr mediamarkt.com.tr teknosa.com vatanbilgisayar.com turkiye.gov.tr eba.gov.tr osym.gov.tr ziraatbank.com.tr isbank.com.tr garantibbva.com.tr yapikredi.com.tr akbank.com vakifbank.com.tr halkbank.com.tr qnb.com.tr denizbank.com teb.com.tr enpara.com papara.com paypal.com binance.com tradingview.com roblox.com minecraft.net epicgames.com steampowered.com steamcommunity.com ea.com riotgames.com chess.com lichess.org duolingo.com kahoot.it kahoot.com quizlet.com khanacademy.org udemy.com coursera.org scratch.mit.edu replit.com codepen.io stackblitz.com dropbox.com mega.nz wetransfer.com box.com turkcell.com.tr vodafone.com.tr turktelekom.com.tr openstreetmap.org waze.com yandex.com yandex.com.tr maps.me speedtest.net trt.net.tr beinsports.com.tr ";
     let Some(h) = u.host_str() else { return false };
     let s = net::site(h);
     // Betiksiz de çalışan özel sürümler bizim motorda kalır

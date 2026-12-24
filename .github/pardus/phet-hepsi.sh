@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ozispro
-# PhET'in bütün simülasyonlarını tek tek açar: hangi motorda, kaç saniyede, hangi hatayla. PARCA/PARCALAR: listeyi böler
+# PhET'in bütün simülasyonlarını tek tek açar: hangi motorda, kaç saniyede, hangi hatayla. PARCA/PARCALAR: listeyi böler. LISTE: yalnız bunlar
 # dene.sh gibi çalışır: phet-hepsi.sh PAKET.deb ÇIKTI_KLASÖRÜ
 source <(sed '/^T0=/,$d' "$(dirname "$0")/dene.sh")
 [ -n "$E" ] || { say "dokunmatik ekran kurulamadı"; exit 1; }
@@ -26,6 +26,7 @@ number-line-integers number-line-operations number-pairs number-play ohms-law pe
 projectile-data-lab projectile-motion projectile-sampling-distributions proportion-playground quadrilateral quantum-coin-toss quantum-measurement ratio-and-proportion
 reactants-products-and-leftovers resistance-in-a-wire rutherford-scattering sound-waves states-of-matter states-of-matter-basics trig-tour
 under-pressure unit-rates vector-addition vector-addition-equations wave-interference wave-on-a-string waves-intro"
+[ -n "${LISTE:-}" ] && L=$LISTE && PARCALAR=1
 n=0
 for a in $L; do
   n=$((n + 1)); [ $((n % ${PARCALAR:-1})) = "${PARCA:-0}" ] || continue
@@ -38,7 +39,8 @@ for a in $L; do
   t d 770 540; sleep 4; shot $a-2; d=$(diffpx $a $a-2)
   say "$a: $([ "$c" -ge 300 ] && echo açıldı || echo AÇILMADI) ($s sn), $w, '$(name)', renk $c $(colors $a-2), dokunma $d, bellek $(mem)"
   grep -aE "^(betik|modül|yakalanmayan|motor değişiyor)" -A5 "$O/kizil.txt" | sed 's|https://phet.colorado.edu/sims/html/||g' | cut -c1-420 | head -16
-  [ $G = 2 ] && { n0=$(grep -an "^iskelet" "$O/kizil.txt" | tail -1 | cut -d: -f1); tail -n +${n0:-1} "$O/kizil.txt" | grep -a "^isk" | cut -c1-600 | head -95; }
+  grep -a "konsol: tanı" "$O/kizil.txt" | cut -c9-900
+  [ $G = 2 ] && [ -n "${ISKELET:-}" ] && { n0=$(grep -an "^iskelet" "$O/kizil.txt" | tail -1 | cut -d: -f1); tail -n +${n0:-1} "$O/kizil.txt" | grep -a "^isk" | cut -c1-600 | head -95; }
   stop
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"

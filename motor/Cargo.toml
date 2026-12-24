@@ -50,6 +50,7 @@ wry = { version = "0.58", features = ["devtools"] }
 # Debian/Pardus: libwebkit2gtk-4.1-dev ve libgtk-3-dev gerekir
 wry = { version = "0.58", features = ["devtools"] }
 gtk = "0.19"
+webkit2gtk = "3"
 x11rb = "0.13"
 # Kayıtlı şifrelerin anahtarı masaüstünün anahtarlığında durur (GNOME, KDE)
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }

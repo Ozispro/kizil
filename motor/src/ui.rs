@@ -784,6 +784,8 @@ impl App {
         t.web = None;
         if matches!(nav, Nav::New) { t.hist.truncate(at) }
         (t.base, t.off, t.tx, t.scene, t.eng, t.own, t.sel) = (at, None, None, None, true, false, None);
+        // Başlığı olmayan sayfada öncekinin adı kalmasın
+        if t.url != u.as_str() { t.title = u.host_str().unwrap_or(u.as_str()).to_string() }
         t.url = u.to_string();
         let quiet = self.tabs[i].quiet;
         if quiet && self.qweb.is_none() {
@@ -875,7 +877,7 @@ impl App {
                 if n.is_empty() || t.web.is_none() { return }
                 t.title = n.clone();
                 let u = t.url.clone();
-                if !t.quiet { self.s.visit(&u, &n); self.later() }
+                if !t.quiet && n != own::FAILED { self.s.visit(&u, &n); self.later() }
                 if here { self.name() }
             }
             WebEv::Load(done, u) => {
@@ -1342,10 +1344,12 @@ impl App {
             }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),
             Ev::Error(u, m) => {
+                let t = &self.tabs[i];
+                if net::foreign(&m) && !t.posted && self.s.str("engine", "auto") != "own" && self.chosen(&web::key(&u), t.quiet) != Some(false) && web::available() { return self.to_web(i, &u) }
                 self.tabs[i].load = 1.0;
                 self.send(i, Cmd::Own(u.clone(), own::error(u.as_str(), &m)));
             }
-            Ev::File { view: true, ref req, ref name, .. } if !self.tabs[i].posted && self.s.str("engine", "auto") != "own" && web::available() => { let u = req.url.clone(); self.tabs[i].title = name.clone(); self.to_web(i, &u) }
+            Ev::File { view: true, ref req, ref name, .. } if !self.tabs[i].posted && self.s.str("engine", "auto") != "own" && web::available() => { let u = req.url.clone(); self.to_web(i, &u); self.tabs[i].title = name.clone(); self.name() }
             Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet, data: None }) } }
             Ev::Keep { name, data } => if self.asks.len() < 5 { if let Ok(u) = Url::parse(&self.tabs[i].url) { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size: data.len() as u64, req: Req::new(u, Kind::Page, None), quiet, data: Some(data) }) } },
             Ev::Menu { node, at, opts } => {

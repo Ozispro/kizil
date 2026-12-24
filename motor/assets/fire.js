@@ -270,6 +270,27 @@
     }, 1000);
   }
 
+  // GEÇİCİ-BAŞ: boş kalan simülasyonun hangi parçasının ölçüsü bozuk
+  if (location.pathname.includes('/area-builder/')) {
+    const show = b => b ? [b.minX, b.minY, b.maxX, b.maxY].map(v => typeof v === 'number' ? +v.toFixed(2) : String(v)).join(',') : String(b);
+    const odd = b => !!b && ([b.minX, b.minY, b.maxX, b.maxY].some(v => v !== v) || b.minX === -Infinity || b.maxX === Infinity && b.minX !== Infinity && b.maxX !== -Infinity);
+    const info = n => Object.keys(n).filter(k => /^(string|number|boolean)$/.test(typeof n[k])).map(k => k + '=' + String(n[k]).slice(0, 50)).join(' ').slice(0, 260);
+    const diag = () => { try {
+      const j = G.phet.joist, d = j.display || j.sim.display, root = d._rootNode || d.rootNode; let c = 0;
+      console.log('tanı ekran ' + (d.width || (d.size && d.size.width)) + 'x' + (d.height || (d.size && d.size.height)));
+      const go = (n, p, z) => {
+        if (c > 40) return; let s, l, b; try { s = n.selfBounds; l = n.localBounds; b = n.bounds; } catch (e) { c++; return console.log('tanı ' + p + ' HATA ' + e); }
+        if (z < 3 || odd(s) || odd(l) || odd(b)) {
+          c++; let x = ''; try { const h = n._shape || n.shape, i = n._image; if (h && h.getSVGPath) x += ' yol ' + h.getSVGPath().slice(0, 160); if (i) x += ' resim ' + i.tagName + ' ' + i.width + 'x' + i.height; } catch (e) { x += ' ' + e; }
+          console.log('tanı ' + (odd(s) ? 'BOZUK ' : odd(l) ? 'bozuk ' : '') + p + ' öz ' + show(s) + ' yerel ' + show(l) + ' dış ' + show(b) + ' görünür ' + n.visible + ' ' + String(n.matrix).replace(/\s+/g, ' ').slice(0, 120) + x + ' | ' + info(n));
+        }
+        (n._children || n.children || []).forEach((k, i) => go(k, p + '/' + i, z + 1));
+      };
+      go(root, 'k', 0);
+    } catch (e) { console.log('tanı olmadı ' + e); } };
+    addEventListener('pointerup', () => setTimeout(diag, 1500), true);
+  }
+  // GEÇİCİ-SON
   more = (op, a, b, c, d) => {
     if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);

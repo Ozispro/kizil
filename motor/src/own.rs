@@ -141,7 +141,13 @@ pub fn licenses() -> String {
     shell("Lisanslar", &format!("<div class=\"wrap\"><h1>Lisanslar</h1><pre style=\"white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;color:#c4c4d0\">{}</pre></div>", e(&t)))
 }
 
+pub const FAILED: &str = "Sayfa açılamadı";
+/// WebKit'in tek satırlık İngilizce hata sayfasının yerine
+#[cfg(target_os = "linux")]
+pub fn failed(url: &str, msg: &str) -> String {
+    format!("<!doctype html><meta charset=utf-8><title>{FAILED}</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f14;color:#f3f3f7;font:17px/1.5 sans-serif}}div{{max-width:640px;padding:24px}}h1{{font-size:30px;margin:0 0 12px}}p{{color:#c4c4d0;overflow-wrap:anywhere}}a{{display:inline-block;margin-top:10px;padding:12px 24px;border-radius:12px;background:#ff2f4f;color:#fff;text-decoration:none}}</style><div><h1>{FAILED}</h1><p>{}</p><p>{}</p><a href=\"{}\">Yeniden dene</a></div>", e(msg), e(url), e(url))
+}
 pub fn error(url: &str, msg: &str) -> String {
     let u: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
-    shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
+    shell(FAILED, &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
 }

@@ -126,6 +126,13 @@ pub fn private(ip: &IpAddr) -> bool {
         IpAddr::V6(a) => a.to_ipv4_mapped().map_or(a.is_loopback() || a.is_unspecified() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80, |v| private(&IpAddr::V4(v))),
     }
 }
+/// Başka cihazların bulunduğu yerel ağ adresi (bu bilgisayarın kendisi değil)
+fn lan(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || (a.octets()[0] == 100 && a.octets()[1] & 0xC0 == 64),
+        IpAddr::V6(a) => a.to_ipv4_mapped().map_or(a.segments()[0] & 0xfe00 == 0xfc00, |v| lan(&IpAddr::V4(v))),
+    }
+}
 fn local_name(n: &str) -> bool {
     !n.contains('.') || [".local", ".lan", ".home", ".internal", ".localhost", ".home.arpa"].iter().any(|s| n.ends_with(s))
 }
@@ -436,7 +443,8 @@ impl Resp {
 pub struct Net {
     server: RwLock<Option<Server>>,
     cache: Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>,
-    down: Mutex<Option<Instant>>,
+    /// Şifreli DNS'e art arda kaç kez ulaşılamadı, ne zamana kadar denenmeyecek
+    down: Mutex<(u32, Option<Instant>)>,
     tls: TlsConnector,
     idle: Mutex<Vec<(String, Instant, Stream)>>,
     pub jar: Mutex<Jar>,
@@ -530,7 +538,7 @@ impl Net {
     pub fn set_dns(&self, id: &str) {
         *self.server.write().unwrap() = server(id);
         self.cache.lock().unwrap().clear();
-        *self.down.lock().unwrap() = None;
+        *self.down.lock().unwrap() = (0, None);
     }
     pub fn dns_name(&self) -> String {
         self.server.read().unwrap().as_ref().map_or("sistem (şifresiz)".into(), |s| s.host.clone())
@@ -569,45 +577,54 @@ impl Net {
         timeout(Duration::from_secs(4), work).await.map_err(|_| err("DNS yanıt vermedi"))?
     }
 
-    async fn resolve(&self, name: &str) -> R<Vec<IpAddr>> {
+    /// Şifreli DNS'in yanıtı; ulaşılamıyorsa None. Okul ağı onu hep engelliyorsa gittikçe seyrek ve kısa süre denenir:
+    /// yoksa her dakika bir sayfa dört saniye beklerdi
+    async fn hidden(&self, sv: &Server, name: &str) -> Option<(Vec<IpAddr>, u32)> {
+        let (n, until) = *self.down.lock().unwrap();
+        if until.is_some_and(|t| t > Instant::now()) { return None }
+        let ask = async {
+            match self.doh(sv, name, 1).await {
+                Ok(a) if a.0.is_empty() => self.doh(sv, name, 28).await,
+                r => r,
+            }
+        };
+        let r = timeout(Duration::from_millis(if n == 0 { 8000 } else { 800 }), ask).await.unwrap_or_else(|_| Err(err("DNS yanıt vermedi")));
+        // "DNS hatası" sunucunun bu ad için verdiği yanıttır: sunucuya ulaşılmıştır
+        let lost = r.as_ref().is_err_and(|e| !e.to_string().starts_with("DNS hatası"));
+        let mut d = self.down.lock().unwrap();
+        // Aynı anda sorulan adlar bir kez sayılır
+        if lost && d.0 == n { *d = (n + 1, Some(Instant::now() + Duration::from_secs(60 << n.min(3)))) } else if !lost { *d = (0, None) }
+        r.ok()
+    }
+
+    /// `tls`: bağlantı sertifikayla doğrulanacak
+    async fn resolve(&self, name: &str, tls: bool) -> R<Vec<IpAddr>> {
         if let Ok(ip) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
         let name = name.to_ascii_lowercase();
         let sv = self.server.read().unwrap().clone();
         let Some(sv) = sv.filter(|_| !local_name(&name)) else { return system(&name).await };
-        if let Some((v, t)) = self.cache.lock().unwrap().get(&name) {
-            if *t > Instant::now() {
-                return Ok(v.clone());
-            }
-        }
-        let down = self.down.lock().unwrap().is_some_and(|t| t > Instant::now());
-        let r = if down { Err(err("")) } else {
-            match self.doh(&sv, &name, 1).await {
-                Ok(a) if a.0.is_empty() => self.doh(&sv, &name, 28).await,
-                r => r,
-            }
-        };
-        let (mut v, ttl) = match r {
-            Ok(r) => r,
+        let known = self.cache.lock().unwrap().get(&name).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
+        let mut v = if let Some(v) = known { v } else {
             // Şifreli DNS'e ulaşılamıyorsa internetsiz bırakma
-            Err(_) => {
-                *self.down.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
-                (system(&name).await?, 30)
+            let (v, ttl) = match self.hidden(&sv, &name).await { Some(r) => r, None => (system(&name).await?, 30) };
+            let mut c = self.cache.lock().unwrap();
+            if c.len() > 4000 {
+                c.clear();
             }
+            c.insert(name, (v.clone(), Instant::now() + Duration::from_secs(ttl.clamp(30, 3600) as u64)));
+            v
         };
-        // İnternetteki bir ad yerel ağdaki cihazı gösteriyorsa saldırı olabilir (DNS rebinding)
-        if v.iter().any(private) {
-            v.retain(|i| !private(i));
+        // İnternetteki bir ad yerel ağdaki cihazı gösteriyorsa saldırı olabilir (DNS rebinding). Şifreli bağlantıda cihaz o adın
+        // sertifikasını gösteremeyeceği için tehlike yoktur; okul ağları kendi sunucularını böyle gösterebilir
+        let bad = |i: &IpAddr| private(i) && !(tls && lan(i));
+        if v.iter().any(bad) {
+            v.retain(|i| !bad(i));
             if v.is_empty() {
                 return Err(err("Bu ad yerel ağınızdaki bir cihaza yönlendiriyor; güvenlik için engellendi."));
             }
         }
-        let mut c = self.cache.lock().unwrap();
-        if c.len() > 4000 {
-            c.clear();
-        }
-        c.insert(name, (v.clone(), Instant::now() + Duration::from_secs(ttl.clamp(30, 3600) as u64)));
         Ok(v)
     }
 
@@ -698,7 +715,7 @@ impl Net {
             let tunnel = test_tunnel(host, port).await;
             #[cfg(not(feature = "cek"))]
             let tunnel: Option<TcpStream> = None;
-            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host).await? };
+            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
             let from_public = r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
             if (sub || body.is_some()) && from_public && ips.iter().any(private) {
@@ -873,21 +890,21 @@ impl Net {
         let mut h = [0; 4];
         c.read_exact(&mut h).await?;
         if h[1] != 1 { return c.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await }
-        let ips = match h[3] {
-            1 => Ok(vec![IpAddr::from(c.read_u32().await?.to_be_bytes())]),
-            4 => Ok(vec![IpAddr::from(c.read_u128().await?.to_be_bytes())]),
-            _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?;
-                let n = String::from_utf8_lossy(&b).to_ascii_lowercase();
-                // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
-                if self.strict && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) {
-                    self.blocked.fetch_add(1, Relaxed);
-                    c.read_u16().await?;
-                    return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await;
-                }
-                self.resolve(&n).await
-            }
+        let to = match h[3] {
+            1 => Ok(IpAddr::from(c.read_u32().await?.to_be_bytes())),
+            4 => Ok(IpAddr::from(c.read_u128().await?.to_be_bytes())),
+            _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?; Err(String::from_utf8_lossy(&b).to_ascii_lowercase()) }
         };
         let port = c.read_u16().await?;
+        let ips = match to {
+            Ok(ip) => Ok(vec![ip]),
+            // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
+            Err(n) if self.strict && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) => {
+                self.blocked.fetch_add(1, Relaxed);
+                return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+            }
+            Err(n) => self.resolve(&n, port == 443).await,
+        };
         let s = match ips { Ok(v) if !v.is_empty() => race(v, port).await, _ => { return c.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await } };
         let Some(mut s) = s else { return c.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await };
         let _ = s.set_nodelay(true);
@@ -904,7 +921,7 @@ impl Net {
                 let u2 = up;
                 let host = u2.host_str().ok_or_else(|| err("Adres geçersiz."))?.to_string();
                 let port = u2.port_or_known_default().unwrap_or(443);
-                let s = race(self.resolve(&host).await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
+                let s = race(self.resolve(&host, u2.scheme() == "https").await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
                 let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s).await.map_err(tls_error)?) } else { Box::new(s) };
                 let c = self.jar.lock().unwrap().get(&u2, false, false);
                 let hp = if u2.port().is_some() { format!("{host}:{port}") } else { host.clone() };
@@ -971,6 +988,10 @@ fn tls_error(e: io::Error) -> io::Error {
     let m = if s.contains("Expired") || s.contains("expired") { "Sitenin güvenlik sertifikasının süresi dolmuş." } else if s.contains("NotValidForName") || s.contains("not valid for name") { "Sertifika bu siteye ait değil; bağlantı araya girilmiş olabilir." } else if s.contains("UnknownIssuer") { "Sertifikayı tanınan bir kurum vermemiş; bağlantı güvenli değil." } else if s.contains("ertificate") { "Sitenin güvenlik sertifikası geçersiz." } else { return err(format!("Güvenli bağlantı kurulamadı. ({s})")) };
     err(m)
 }
+
+/// Bağlantıyı sistemin kendisi kurabilir mi? Windows okul ya da iş yeri sertifikasını kendi deposunda tutar (Linux'unkini
+/// `trusted` okur), sistemin tanıdığı şifreler de daha çoktur. Sistem motoru sertifikayı yine kendisi denetler
+pub fn foreign(m: &str) -> bool { cfg!(windows) && m.starts_with("Sertifikayı tanınan bir kurum vermemiş") || !cfg!(target_os = "macos") && m.starts_with("Güvenli bağlantı kurulamadı") }
 
 /// Sayfa olarak gösterilemeyen yanıt indirme sayılır
 fn as_file(h: &HashMap<String, String>) -> bool {
@@ -1310,6 +1331,31 @@ mod tests {
         assert!(rt.block_on(n.get(Req { url: u("file:///etc/passwd"), kind: Kind::Page, body: None, from: None, extra: None })).is_err());
     }
 
+    /// Okul ağı: şifreli DNS engelliyse gittikçe seyrek denenir; yerel adres yalnızca sertifikalı bağlantıda kabul edilir
+    #[test]
+    fn school_network() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let n = Net::new("cloudflare");
+        // Hiçbir şeyin dinlemediği bir adres
+        n.server.write().unwrap().as_mut().unwrap().ips = vec![IpAddr::from([127, 0, 0, 9])];
+        let sv = n.server.read().unwrap().clone().unwrap();
+        rt.block_on(async {
+            let mut l = tokio::task::JoinSet::new();
+            for x in ["a.test", "b.test", "c.test"] { let (n, sv) = (n.clone(), sv.clone()); l.spawn(async move { n.hidden(&sv, x).await.is_none() }); }
+            while let Some(r) = l.join_next().await { assert!(r.unwrap()) }
+        });
+        let left = |n: &Net| { let d = *n.down.lock().unwrap(); (d.0, d.1.map_or(0, |t| (t - Instant::now()).as_secs())) };
+        assert!(matches!(left(&n), (1, 50..=60)), "{:?}", left(&n));
+        for k in 1..6 { n.down.lock().unwrap().1 = None; assert!(rt.block_on(n.hidden(&sv, "a.test")).is_none()); assert_eq!(left(&n).0, k + 1) }
+        assert!(matches!(left(&n).1, 400..=480));
+        let known = |h: &str, ip: [u8; 4]| drop(n.cache.lock().unwrap().insert(h.into(), (vec![ip.into()], Instant::now() + Duration::from_secs(60))));
+        known("okul.example.com", [10, 1, 2, 3]);
+        known("tuzak.example.com", [127, 0, 0, 1]);
+        assert_eq!(rt.block_on(n.resolve("okul.example.com", true)).unwrap(), [IpAddr::from([10, 1, 2, 3])]);
+        assert!(rt.block_on(n.resolve("okul.example.com", false)).unwrap_err().to_string().contains("yerel ağ"));
+        assert!(rt.block_on(n.resolve("tuzak.example.com", true)).is_err());
+    }
+
     /// Geçersiz sertifika hiçbir koşulda kabul edilmez; geçerli olan çalışır.
     #[test]
     fn certificates() {
@@ -1328,11 +1374,13 @@ mod tests {
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let req = |h: &str| Req { url: u(&format!("https://{h}:{p}/")), kind: Kind::Page, body: None, from: None, extra: None };
-        assert!(rt.block_on(Net::new("system").get(req("localhost"))).unwrap_err().contains("ertifika"));
+        let m = rt.block_on(Net::new("system").get(req("localhost"))).unwrap_err();
+        assert!(m.contains("tanınan bir kurum") && foreign(&m) == cfg!(windows));
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert).unwrap();
         let n = Net::with_roots("system", roots);
         assert_eq!(rt.block_on(n.get(req("localhost"))).unwrap().body, b"ok");
-        assert!(rt.block_on(n.get(req("127.0.0.1"))).unwrap_err().contains("ait değil"));
+        let m = rt.block_on(n.get(req("127.0.0.1"))).unwrap_err();
+        assert!(m.contains("ait değil") && !foreign(&m));
     }
 }
