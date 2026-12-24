@@ -147,8 +147,9 @@
   };
   class MessagePort extends EventTarget {
     constructor() { super(); Object.defineProperties(this, { $_o: { value: null, writable: true }, $_q: { value: [], writable: true }, $go: { value: false, writable: true }, $_f: { value: null, writable: true } }); }
-    postMessage(d, t) { const o = this.$_o; if (!o) return; const ports = (Array.isArray(t) ? t : t?.transfer || []).filter((x) => x instanceof MessagePort), v = clone(d); const f = () => dispatch(o, new MessageEvent('message', { data: v, ports })); if (o.$go) soon(f); else o.$_q.push(f); }
-    start() { if (this.$go) return; this.$go = true; for (const f of this.$_q.splice(0)) soon(f); } close() { if (this.$_o) this.$_o.$_o = null; this.$_o = null; } get onmessage() { return this.$_f; } set onmessage(f) { this.$_f = f; this.start(); }
+    postMessage(d, t) { const o = this.$_o; if (!o) return; const l = Array.isArray(t) ? t : [...(t?.transfer || [])]; if (o.$far) return o.$far(d, l); o.$take(clone(d), l.filter((x) => x instanceof MessagePort)); }
+    $take(data, ports) { if (this.$go) soon(() => dispatch(this, new MessageEvent('message', { data, ports }))); else this.$_q.push([data, ports]); }
+    start() { if (this.$go) return; this.$go = true; for (const m of this.$_q.splice(0)) this.$take(...m); } close() { if (this.$_o) this.$_o.$_o = null; this.$_o = null; } get onmessage() { return this.$_f; } set onmessage(f) { this.$_f = f; this.start(); }
   }
   class MessageChannel { constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1.$_o = this.port2; this.port2.$_o = this.port1; } }
   const radio = new Map();

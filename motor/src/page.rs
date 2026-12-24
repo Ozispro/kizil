@@ -134,6 +134,8 @@ pub enum What {
     Hushed(u32),
     /// Betiğin akan isteği
     Flow(u32, net::Flow),
+    /// Arka plan işçisinden ileti (işçide 0: sahibinden); boş: işçi çöktü
+    Crew(u32, Vec<u8>),
     /// Video oynatıcısının durumu değişti
     Film(Id),
     /// Engelleyicinin durdurduğu resim
@@ -272,6 +274,41 @@ impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.0.send(Cmd::Bye);
     }
+}
+
+/// Arka plan işçisi (Worker): görünmeyen bir sayfa. Kendi iş parçacığında ve kendi betik motorunda, sahibinin sürecinde çalışır
+struct Crew { to: Worker, stop: Arc<AtomicBool> }
+impl Drop for Crew {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
+}
+/// İşçinin sahibi: iletileri oraya gider
+pub struct Boss { tx: Sender<Cmd>, gen: u64, id: u32, pub stop: Arc<AtomicBool>, pub name: String, pub url: String }
+/// Bir sayfanın aynı anda çalıştırabileceği işçi
+const CREW: usize = 32;
+
+/// İşçiyi başlatır. `at`: betiğin adresi, `home`: sahibinin adresi
+fn hire(ctx: Arc<Ctx>, boss: Boss, blobs: Blobs, tab: String, home: Url, at: Url, module: bool) -> Crew {
+    let (tx, rx) = channel();
+    let (back, stop) = (tx.clone(), boss.stop.clone());
+    let spawn = std::thread::Builder::new().name("isci".into()).stack_size(STACK).spawn(move || {
+        let mut p = Page::new(ctx, back, Box::new(|_| {}), false);
+        let (say, gen, id) = (boss.tx.clone(), boss.gen, boss.id);
+        (p.boss, p.blobs, p.tab, p.shown) = (Some(boss), blobs, tab, true);
+        let u = at.as_str().replace('&', "&amp;").replace('"', "&quot;");
+        // Göreli adresler betiğin yanından çözülür; sayfanın kendi hazırladığı betikte sahibinin adresinden
+        let base = if at.scheme().starts_with("http") { format!("<base href=\"{u}\">") } else { String::new() };
+        let me = Rc::new(RefCell::new(p));
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            me.borrow_mut().open(home, &format!("{base}<script{} src=\"{u}\"></script>", if module { " type=module" } else { "" }), false);
+            run(&me, &rx)
+        }));
+        let _ = catch_unwind(AssertUnwindSafe(move || drop(me)));
+        if r.is_err() { let _ = say.send(Cmd::Net(gen, What::Crew(id, vec![]))); }
+    });
+    drop(spawn);
+    Crew { to: Worker(tx), stop }
 }
 
 pub fn start(ctx: Arc<Ctx>, dark: bool, out: impl Fn(Ev) + Send + Clone + 'static) -> Worker {
@@ -496,6 +533,9 @@ struct Page {
     coming: usize,
     brought: HashSet<String>,
     blobs: Blobs,
+    /// Sayfanın işçileri; sayfanın kendisi işçiyse sahibi
+    crews: HashMap<u32, Crew>,
+    pub boss: Option<Boss>,
     /// Betiklerin adresleri; import() çağrıları sıra numarasıyla gösterir
     bases: Vec<String>,
     /// Sayfanın içe aktarma haritası: (kapsam, ad, adres)
@@ -568,7 +608,7 @@ enum Src { Wait, Got(String), Mod, Bad }
 
 /// Sitenin betik kuralı (Content-Security-Policy). Yalnızca betiklerle ilgili bölümü uygulanır.
 #[derive(Default)]
-struct Csp(Option<Vec<String>>);
+struct Csp(Option<Vec<String>>, /** arka plan işçileri için olan */ Option<Vec<String>>);
 /// Betiklerin hazırladığı dosyalar (`URL.createObjectURL`): resim, betik, modül, biçim ve yazı tipi olarak kullanılabilir
 #[derive(Clone, Default)]
 pub struct Blobs(Arc<Mutex<Vec<Blob>>>);
@@ -596,7 +636,8 @@ impl Csp {
     fn new(h: &str) -> Self {
         let d: Vec<Vec<String>> = h.split(';').map(|d| d.split_whitespace().map(|w| if w.starts_with("'nonce-") || w.starts_with("'sha") { w.to_string() } else { w.to_ascii_lowercase() }).collect()).collect();
         let get = |n: &str| d.iter().find(|d| d.first().is_some_and(|x| x == n)).map(|d| d[1..].to_vec());
-        Self(get("script-src-elem").or_else(|| get("script-src")).or_else(|| get("default-src")))
+        let rest = || get("script-src").or_else(|| get("default-src"));
+        Self(get("script-src-elem").or_else(rest), get("worker-src").or_else(|| get("child-src")).or_else(rest))
     }
     fn inline(&self, nonce: &str) -> bool {
         let Some(l) = &self.0 else { return true };
@@ -628,7 +669,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -929,6 +970,7 @@ impl Page {
             }
             #[cfg(test)]
             Cmd::Boom => panic!("deneme"),
+            Cmd::Net(_, w @ What::Crew(0, _)) => self.got(w),
             Cmd::Net(g, w) if g == if matches!(w, What::Page(..)) { self.trip } else { self.gen } => self.got(w),
             Cmd::Net(..) => {}
         }
@@ -948,6 +990,7 @@ impl Page {
         std::mem::replace(&mut self.life, Arc::new(tokio::sync::Semaphore::new(0))).close();
     }
     fn load(&mut self, r: Req) {
+        if self.boss.is_some() { return }
         if self.boxed { return (self.out)(Ev::Load(r, std::mem::take(&mut self.swap), self.refresh)) }
         (self.out)(Ev::Progress(0.1));
         // Kutunun açılması ağın yanıtıyla aynı anda sürer
@@ -1008,6 +1051,7 @@ impl Page {
                 self.progress();
             }
             What::Heard(i, b) => { let l = b.map(|b| self.sound.keep(b)); self.jobs.push_back(Job::Heard(i, l)) }
+            What::Crew(i, b) => if i == 0 || self.crews.contains_key(&i) { self.jobs.push_back(Job::Crew(i, b)) },
             What::Hushed(i) => self.jobs.push_back(Job::Hushed(i)),
             What::Film(n) => if self.films.contains_key(&n) && !self.jobs.iter().any(|j| matches!(j, Job::Film(i) if *i == n)) { self.jobs.push_back(Job::Film(n)) },
             What::Flow(i, f) => {
@@ -1150,7 +1194,7 @@ impl Page {
         self.css_until = Instant::now() + Duration::from_millis(2500);
         self.styles();
         if self.scripting { self.collect() }
-        if !own && page.scheme().starts_with("http") {
+        if !own && self.boss.is_none() && page.scheme().starts_with("http") {
             if let Some(u) = page.join(icon.as_deref().unwrap_or("/favicon.ico")).ok().filter(|u| u.scheme().starts_with("http")) {
                 let (n, db) = (self.ctx.net.clone(), self.ctx.fonts.db.clone());
                 self.task(async move {
@@ -2512,13 +2556,15 @@ impl Page {
         (self.ids, self.judge, self.over, self.typed, self.restyle) = (None, None, None, false, false);
         (self.glance, self.glanced, self.leaving) = (None, false, false);
         (self.phase, self.heavy, self.files, self.faults, self.coming, self.says, self.first) = (0, 0, 0, 0, 0, 0, 0);
-        (self.brought, self.blobs, self.bases, self.atlas, self.pass) = (HashSet::new(), Blobs::default(), vec![], vec![], String::new());
+        if self.boss.is_none() { self.blobs = Blobs::default() }
+        (self.brought, self.bases, self.atlas, self.pass) = (HashSet::new(), vec![], vec![], String::new());
         self.solid = HashSet::new();
         (self.boards, self.stock, self.frame, self.eyes) = (HashMap::new(), HashMap::new(), None, vec![]);
         (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
         (self.films, self.reels) = (HashMap::new(), HashMap::new());
         self.flows.drain().for_each(|f| f.1.abort());
         self.wires.clear();
+        self.crews.clear();
         self.misplace();
         (self.born, self.mem0, self.leap) = (Instant::now(), crate::MEM.allocated(), None);
     }
@@ -2541,6 +2587,29 @@ impl Page {
             "module" => Some(true),
             _ => None,
         }
+    }
+    pub fn hire(&mut self, id: u32, at: &str, name: String, module: bool) -> bool {
+        let Ok(at) = Url::parse(at) else { return false };
+        let near = at.scheme() == "blob" || at.scheme() == "data" || at.origin() == self.addr.origin();
+        if self.boss.is_some() || !self.fire || !near || id == 0 || self.crews.len() >= CREW || !Csp(self.csp.1.clone(), None).from(&at, &self.addr, "") { return false }
+        let boss = Boss { tx: self.tx.clone(), gen: self.gen, id, stop: Arc::default(), name, url: at.to_string() };
+        self.crews.insert(id, hire(self.ctx.clone(), boss, self.blobs.clone(), self.tab.clone(), self.addr.clone(), at, module));
+        true
+    }
+    /// İleti: 0 işçinin sahibine
+    pub fn pass_on(&mut self, id: u32, b: Vec<u8>) {
+        match (&self.boss, self.crews.get(&id)) {
+            (Some(o), _) if id == 0 => drop(o.tx.send(Cmd::Net(o.gen, What::Crew(o.id, b)))),
+            (_, Some(c)) => drop(c.to.0.send(Cmd::Net(0, What::Crew(0, b)))),
+            _ => {}
+        }
+    }
+    pub fn fire_crew(&mut self, id: u32) { self.crews.remove(&id); }
+    /// importScripts ve beklemeli istek: yanıt gelene kadar işçi durur. (durum, son adres, tür, içerik)
+    pub fn ask_now(&self, u: Url, kind: Kind) -> impl FnOnce() -> Result<Resp, String> + use<> {
+        let (net, from, blobs, rt) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone(), self.ctx.rt.clone());
+        let extra = (kind == Kind::Fetch).then(|| Box::new(net::Extra { method: "GET".into(), ..Default::default() }));
+        move || rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), blobs.ask(&net, Req { extra, ..Req::new(u, kind, Some(from)) })).await.unwrap_or_else(|_| Err("Süre doldu".into())) })
     }
     fn fetch_script(&mut self, n: Id, h: &str) -> bool {
         let Ok(u) = self.url.join(h.trim()) else { return false };

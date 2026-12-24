@@ -3,6 +3,7 @@
 //! "+Fire": KızılFire'ın V8 köprüsü. Sayfanın gördüğü nesneler (assets/dom.js) ve onların Rust'taki karşılıkları
 //! (src/js.rs) Boa'da da V8'de de aynıdır; bu kitaplık yalnızca dili çalıştırır ve değerleri çevirir.
 //! V8'in istediği `unsafe` satırlar bütün programda yalnızca buradadır.
+use v8::{ValueDeserializerHelper, ValueSerializerHelper};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -10,7 +11,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
     sync::{
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -27,6 +28,8 @@ pub enum V {
     List(Vec<V>),
     /// Betikte ArrayBuffer olur
     Bytes(Vec<u8>),
+    /// Başka bir betik motorunda kopyalanmış değer (`Args::pack`); betikte yeniden kurulur
+    Packed(Vec<u8>),
 }
 impl From<bool> for V { fn from(v: bool) -> Self { V::Bool(v) } }
 impl From<f64> for V { fn from(v: f64) -> Self { V::Num(v) } }
@@ -57,6 +60,10 @@ pub trait Args {
     fn bytes(&mut self, i: usize) -> Option<Vec<u8>>;
     /// Betiği hemen çalıştırır; içindeki hata sayfaya bildirilir, işlevi durdurmaz
     fn run(&mut self, src: &str, at: &str) -> Result<(), Halt>;
+    /// Betiği hemen çalıştırır; içindeki hata çağırana gider
+    fn load(&mut self, src: &str, at: &str) -> Result<(), Halt> { self.run(src, at) }
+    /// Değerin başka bir betik motoruna taşınabilen kopyası
+    fn pack(&mut self, _: usize) -> Result<Vec<u8>, Halt> { Ok(vec![]) }
     /// Hatanın çıktığı yerdeki kod parçası; bilinmiyorsa boş
     fn near(&mut self, _: usize) -> String { String::new() }
 }
@@ -94,7 +101,7 @@ struct State {
 
 // ---- süre bekçisi ----
 
-struct Slot { until: Arc<AtomicU64>, h: v8::IsolateHandle }
+struct Slot { until: Arc<AtomicU64>, h: v8::IsolateHandle, stop: Option<Arc<AtomicBool>> }
 static WATCH: Mutex<(Vec<Slot>, bool)> = Mutex::new((vec![], false));
 fn clock() -> u64 {
     static BORN: OnceLock<Instant> = OnceLock::new();
@@ -103,14 +110,14 @@ fn clock() -> u64 {
 /// Yerel işlev çağırmadan dönen döngüyü de durdurur
 fn watch(until: Arc<AtomicU64>, h: v8::IsolateHandle) {
     let Ok(mut w) = WATCH.lock() else { return };
-    w.0.push(Slot { until, h });
+    w.0.push(Slot { until, h, stop: None });
     if std::mem::replace(&mut w.1, true) { return }
     let _ = std::thread::Builder::new().name("bekci".into()).stack_size(128 << 10).spawn(|| loop {
         std::thread::sleep(Duration::from_millis(500));
         let Ok(mut w) = WATCH.lock() else { return };
         // Sahibi bırakılmış girişler düşer
         w.0.retain(|s| Arc::strong_count(&s.until) > 1);
-        for s in &w.0 { let u = s.until.load(Relaxed); if u != 0 && u < clock() { s.h.terminate_execution(); } }
+        for s in &w.0 { let u = s.until.load(Relaxed); if u != 0 && u < clock() || s.stop.as_ref().is_some_and(|x| x.load(Relaxed)) { s.h.terminate_execution(); } }
         if w.0.is_empty() { w.1 = false; return }
     });
 }
@@ -139,7 +146,21 @@ fn put<'s>(s: Scope<'_, 's, '_>, v: V) -> v8::Local<'s, v8::Value> {
         V::Str(t) => word(s, &t).into(),
         V::List(l) => { let l: Vec<_> = l.into_iter().map(|v| put(s, v)).collect(); v8::Array::new_with_elements(s, &l).into() }
         V::Bytes(b) => { let b = v8::ArrayBuffer::new_backing_store_from_vec(b).make_shared(); v8::ArrayBuffer::with_backing_store(s, &b).into() }
+        V::Packed(b) => unpack(s, &b),
     }
+}
+struct Plain;
+impl v8::ValueSerializerImpl for Plain {
+    fn throw_data_clone_error<'s>(&self, s: &mut v8::PinScope<'s, '_>, m: v8::Local<'s, v8::String>) { let e = v8::Exception::type_error(s, m); s.throw_exception(e); }
+    fn get_wasm_module_transfer_id(&self, _: &mut v8::PinScope<'_, '_>, _: v8::Local<v8::WasmModuleObject>) -> Option<u32> { None }
+}
+impl v8::ValueDeserializerImpl for Plain {}
+fn unpack<'s>(s: Scope<'_, 's, '_>, b: &[u8]) -> v8::Local<'s, v8::Value> {
+    let c = s.get_current_context();
+    v8::tc_scope!(let t, s);
+    let d = v8::ValueDeserializer::new(t, Box::new(Plain), b);
+    let r = if d.read_header(c) == Some(true) { d.read_value(c) } else { None };
+    r.unwrap_or_else(|| { t.reset(); v8::undefined(t).into() })
 }
 fn take(s: Scope<'_, '_, '_>, v: v8::Local<v8::Value>) -> V {
     if v.is_boolean() { V::Bool(v.is_true()) } else if v.is_null() { V::Null } else if let Some(n) = v.number_value(s).filter(|_| v.is_number()) { V::Num(n) } else if v.is_string() { V::Str(v.to_rust_string_lossy(s)) } else { V::Undef }
@@ -204,6 +225,16 @@ impl Args for Call<'_, '_, '_, '_> {
     fn run(&mut self, src: &str, at: &str) -> Result<(), Halt> {
         let Some(st) = state(self.s) else { return Err(Halt::Stop) };
         run(self.s, &st, src, at).map_err(|_| Halt::Stop)
+    }
+    fn load(&mut self, src: &str, at: &str) -> Result<(), Halt> {
+        let (o, t) = (origin(self.s, at, false), v8::String::new(self.s, src));
+        t.and_then(|t| v8::Script::compile(self.s, t, Some(&o))).and_then(|x| x.run(self.s)).map(drop).ok_or(Halt::Thrown)
+    }
+    fn pack(&mut self, i: usize) -> Result<Vec<u8>, Halt> {
+        let (c, v) = (self.s.get_current_context(), self.a.get(i as i32));
+        let w = v8::ValueSerializer::new(self.s, Box::new(Plain));
+        w.write_header();
+        match w.write_value(c, v) { Some(true) => Ok(w.release()), _ => Err(Halt::Thrown) }
     }
     fn near(&mut self, i: usize) -> String {
         let e = self.a.get(i as i32);
@@ -401,6 +432,12 @@ impl Vm {
         let h = Box::into_raw(Box::new(iso.thread_safe_handle()));
         iso.add_near_heap_limit_callback(full, h as *mut c_void);
         Ok(Self { ctx, gate, st, until, limit, iso, full: h })
+    }
+
+    /// Arka plan işçisi: süresi sınırsızdır, sahibi `stop` ile durdurur
+    pub fn leash(&mut self, stop: Arc<AtomicBool>) {
+        self.limit = Duration::from_secs(1 << 30);
+        if let Ok(mut w) = WATCH.lock() { if let Some(x) = w.0.iter_mut().find(|x| Arc::ptr_eq(&x.until, &self.until)) { x.stop = Some(stop) } }
     }
 
     fn arm(&self) {

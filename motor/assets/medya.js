@@ -87,13 +87,13 @@
   class XHR extends EventTarget {
     constructor() { super(); Object.defineProperty(this, '$kz', { value: { st: 0, h: new Headers(), r: null, l: [], n: 0, total: 0, id: 0, text: '', d: null, out: undefined, tick: 0, on: false } }); this.status = 0; this.statusText = this.responseURL = ''; this.responseType = ''; this.timeout = 0; this.withCredentials = false; this.upload = new EventTarget(); }
     get readyState() { return this.$kz.st; }
-    open(m, u, a = true) { if (!a) throw new DOMException('Eşzamanlı istek desteklenmiyor', 'InvalidAccessError'); this.abort(); const s = this.$kz; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
+    open(m, u, a = true) { if (!a && !(WHO && /^get$/i.test(m))) throw new DOMException('Eşzamanlı istek desteklenmiyor', 'InvalidAccessError'); this.abort(); const s = this.$kz; s.now = !a; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
     $go(n) { this.$kz.st = n; dispatch(this, new Event('readystatechange')); } $ev(t) { const s = this.$kz; dispatch(this, new ProgressEvent(t, { loaded: s.n, total: s.total, lengthComputable: s.total > 0 })); }
     setRequestHeader(k, v) { if (this.$kz.st !== 1 || this.$kz.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); this.$kz.h.append(k, v); } getResponseHeader(k) { return this.$kz.r?.get(k) ?? null; } getAllResponseHeaders() { return this.$kz.r ? [...this.$kz.r].map(([k, v]) => `${k}: ${v}\r\n`).join('') : ''; } overrideMimeType() {}
     abort() { const s = this.$kz; if (s.id) { stopFlow(s.id); s.id = 0; } if (s.on) { s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; s.n = 0; this.$go(4); this.$ev('abort'); this.$ev('loadend'); s.st = 0; } }
     $fail(t) { const s = this.$kz; s.id = 0; s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; this.$go(4); this.$ev(t); this.$ev('loadend'); }
     send(b) {
-      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
+      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); if (s.now) return this.$wait(); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
       if (this.timeout > 0) s.late = setTimeout(() => { stopFlow(s.id); this.$fail('timeout'); }, this.timeout);
       s.id = flow(s.m, s.u, s.h, /^(GET|HEAD)$/.test(s.m) ? null : b, (k, a, url, h) => {
         if (k === 'head') { this.status = a; this.responseURL = url; s.r = new Headers(heads(h)); s.total = s.r.has('content-encoding') ? 0 : +s.r.get('content-length') || 0; s.d = new TextDecoder2(/charset=["']?([\w-]+)/i.exec(s.r.get('content-type') || '')?.[1] || 'utf-8'); this.$go(2); }
@@ -101,6 +101,12 @@
         else if (k === 'end') { s.id = 0; s.on = false; clear(s.late); if (texty()) s.text += s.d.decode(); if (s.st !== 3) this.$go(3); this.$ev('progress'); this.$go(4); this.$ev('load'); this.$ev('loadend'); }
         else this.$fail('error');
       });
+    }
+    // Beklemeli istek: yalnızca arka plan işçisinde
+    $wait() {
+      const s = this.$kz, r = N.crew('ask', s.u); if (!r) { s.st = 4; throw new DOMException('İstek yapılamadı', 'NetworkError'); }
+      const v = new Uint8Array(r[3]); this.status = r[0]; this.responseURL = r[1]; s.r = new Headers({ 'content-type': r[2] }); s.n = s.total = v.length; if (/^(|text|json)$/.test(this.responseType)) s.text = plain.decode(v); else s.l = [v];
+      this.$go(4); this.$ev('load'); this.$ev('loadend');
     }
     get responseText() { if (!/^(|text)$/.test(this.responseType)) throw new DOMException('Yanıt metin değil', 'InvalidStateError'); return this.$kz.text; }
     get response() { const s = this.$kz, t = this.responseType; if (t === '' || t === 'text') return s.text; if (s.st !== 4 || !this.status) return null; if (s.out !== undefined) return s.out; if (t === 'json') { try { s.out = JSON.parse(s.text); } catch { s.out = null; } return s.out; } const b = join(s.l); s.l = []; return s.out = t === 'blob' ? new Blob([b], { type: s.r.get('content-type') || '' }) : t === 'document' ? new DOMParser().parseFromString(plain.decode(b), 'text/html') : b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer; }

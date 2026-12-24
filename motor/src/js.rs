@@ -13,7 +13,7 @@ mod boa;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/isci.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -58,6 +58,8 @@ pub enum Job {
     Heard(u32, Option<Vec<V>>),
     /// Akan yanıtın bir parçası
     Flow(u32, Flow),
+    /// Arka plan işçisinin iletisi
+    Crew(u32, Vec<u8>),
     /// Oynatıcının durumu değişti
     Film(Id),
     /// Ses kaynağının çalması bitti
@@ -75,7 +77,7 @@ impl Job {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
             Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
-            Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
+            Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
     }
@@ -206,18 +208,18 @@ pub struct Js {
 }
 
 impl Js {
-    fn new(fire: bool) -> Result<Self, String> {
+    fn new(fire: bool, stop: Option<Arc<AtomicBool>>) -> Result<Self, String> {
         // Geliştirirken dom.js yeniden derlemeden denenebilsin
         #[cfg(feature = "cek")]
         let own = std::env::var("DOMJS").ok().and_then(|p| std::fs::read_to_string(p).ok());
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("isci.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
-        let d: Box<dyn Dil> = if fire { Box::new(Vm::new(NATIVE, &pre.replacen("/*+FIRE*/", extra.as_deref().unwrap_or(FIRE), 1), HOOKS, MEMORY, LONGEST)?) } else { Box::new(boa::Boa::new(pre)?) };
+        let d: Box<dyn Dil> = if fire { { let mut v = Vm::new(NATIVE, &pre.replacen("/*+FIRE*/", extra.as_deref().unwrap_or(FIRE), 1), HOOKS, MEMORY, LONGEST)?; if let Some(x) = stop { v.leash(x) } Box::new(v) } } else { Box::new(boa::Boa::new(pre)?) };
         Ok(Self { d, waits: vec![], ready: HashMap::new() })
     }
     fn gate(&mut self, a: impl Into<Vec<V>>) -> Done<Option<V>> {
@@ -342,6 +344,7 @@ impl Js {
                 };
                 self.gate([s("flow"), i.into(), s(k), v])?;
             }
+            Job::Crew(i, b) => { self.gate([s("crew"), i.into(), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
             Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
             Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
             Job::Key(k) => {
@@ -407,7 +410,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
     {
         let mut p = me.borrow_mut();
         if !p.scripting { return }
-        p.until = Instant::now() + LONGEST;
+        p.until = Instant::now() + if p.boss.is_some() { Duration::from_secs(1 << 30) } else { LONGEST };
         (p.forced, p.spent) = (0, Duration::ZERO);
     }
     let boot = matches!(j, Job::Boot);
@@ -415,8 +418,8 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         TOTAL.with(|m| m.borrow_mut().clear());
         HERE.with(|h| *h.borrow_mut() = Rc::downgrade(me));
         let _ = catch_unwind(AssertUnwindSafe(|| *js = None));
-        let fire = me.borrow().fire;
-        match catch_unwind(|| Js::new(fire)) {
+        let (fire, stop) = { let p = me.borrow(); (p.fire, p.boss.as_ref().map(|b| b.stop.clone())) };
+        match catch_unwind(AssertUnwindSafe(|| Js::new(fire, stop))) {
             Ok(Ok(x)) => { *js = Some(x); return }
             Ok(Err(e)) => crate::store::log(&format!("betik motoru: {e}")),
             Err(_) => {}
@@ -584,6 +587,30 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
     // Canlı bağlantıya ileti: tür, içerik
     ("wire", |a| { let (i, op) = (num(a, 0) as u32, num(a, 1) as u8); let b = a.bytes(2).unwrap_or_default(); if !matches!(op, 1 | 2 | 8) || op == 8 && b.len() > 125 { return ok!(false) } page(|p| { if let Some(w) = p.wires.get(&i) { let _ = w.send([&[op], &b[..]].concat()); } })?; ok!(true) }),
+    // Arka plan işçileri: kim olduğu, başlatma, ileti, bitirme, kopya, beklemeli dosya
+    ("crew", |a| {
+        let (op, i) = (text(a, 0)?, num(a, 1) as u32);
+        match &*op {
+            "who" => page(|p| p.boss.as_ref().map_or(V::Null, |b| V::List(vec![s(&b.name), s(&b.url)]))),
+            "start" => { let (u, n, m) = (text(a, 2)?, text(a, 3)?, yes(a, 4)); ok!(page(|p| p.hire(i, &u, n, m))?) }
+            "post" => { let b = a.pack(2)?; page(|p| p.pass_on(i, b))?; ok!(true) }
+            "end" => { page(|p| p.fire_crew(i))?; ok!(true) }
+            "copy" => Ok(V::Packed(a.pack(1)?)),
+            // Yalnızca işçide: sayfa beklemez
+            "run" | "ask" => {
+                let run = op == "run";
+                let Ok(u) = url::Url::parse(&text(a, 1)?) else { return Ok(V::Null) };
+                let Some(f) = page(|p| p.boss.is_some().then(|| p.ask_now(u.clone(), if run { crate::net::Kind::Script } else { crate::net::Kind::Fetch })))? else { return Ok(V::Null) };
+                let r = match f() { Ok(r) => r, Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli {u}: {e}") } return Ok(V::Null) } };
+                let ct = r.head.get("content-type").cloned().unwrap_or_default();
+                if !run { return Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&ct), V::Bytes(r.body)])) }
+                if r.status != 200 || ct.contains("html") { return Ok(V::Null) }
+                a.load(&decode_text(&r.body, if ct.contains("charset") { &ct } else { "charset=utf-8" }), u.as_str())?;
+                ok!(true)
+            }
+            _ => Ok(V::Undef),
+        }
+    }),
     ("film", |a| { let (op, n) = (text(a, 0)?, id(a, 1)); page(|p| p.film(&op, n, a))? }),
     ("encode", |a| Ok(V::Bytes(text(a, 0)?.into_bytes()))),
     ("decode", |a| {

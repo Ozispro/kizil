@@ -506,6 +506,27 @@ mod tests {
     /// Hangi betik motoru çalışıyor
     const WHO: &str = "try { null.x } catch (e) { document.body.append(' motor:' + (/reading 'x'/.test(e.message) ? 'V8' : 'Boa') + ' ') }";
 
+    /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
+    #[test]
+    fn workers() {
+        let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
+            "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
+            "/w/b.js" => "const kat=n=>n*2",
+            "/w/m.js" => "import{k}from'./n.js';const j=await(await fetch('b.js')).text();postMessage(k+j.length)",
+            "/w/n.js" => "export const k=30",
+            "/w/x.js" => "const x=new XMLHttpRequest;x.open('GET','b.js',false);x.send();postMessage('bekledi'+x.responseText.length)",
+            _ => "",
+        }.into()));
+        let h = "<p id=o></p><script>let n=0;const say=t=>{o.textContent+=t+' ';if(++n==8)o.textContent+='bitti'},u=t=>URL.createObjectURL(new Blob([t]));\
+            const a=new Worker('/w/a.js'),c=new MessageChannel,d={n:4,m:new Map([[1,'harita']]),b:new Blob(['dosya']),p:c.port2};d.self=d;c.port1.onmessage=e=>say(e.data);a.postMessage(d,[c.port2]);\
+            new Worker('/w/m.js',{type:'module'}).onmessage=e=>say('modül'+e.data);new Worker('/w/x.js').onmessage=e=>say(e.data);\
+            new Worker(u('throw new TypeError(\"eyvah\")')).onerror=e=>{e.preventDefault();say(e.message.replaceAll(' ','_'))};new Worker('/yok').onerror=e=>say('yok');\
+            const s=new Worker(u('postMessage(1);for(;;);'));s.onmessage=()=>{s.terminate();say('durdu')};\
+            try{a.postMessage(()=>1)}catch(e){say(e.name)}try{new Worker('https://baska.test/a.js')}catch(e){say(e.name)}</script>";
+        let (t, _) = play_in(ctx(), &format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 20);
+        for x in ["8,harita,true,dosya,undefined,/w/a.js", "modül46", "bekledi16", "TypeError:_eyvah", "yok", "durdu", "DataCloneError", "SecurityError"] { assert!(t.contains(x), "{x}: {t}") }
+    }
+
     #[test]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
