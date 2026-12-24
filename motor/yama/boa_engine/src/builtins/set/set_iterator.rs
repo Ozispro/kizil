@@ -10,6 +10,7 @@ use crate::{
     Context, JsData, JsResult,
     builtins::{
         Array, BuiltInBuilder, IntrinsicObject, JsValue, iterable::create_iter_result_object,
+        map::ordered_map::Walk,
     },
     context::intrinsics::Intrinsics,
     error::JsNativeError,
@@ -21,22 +22,6 @@ use crate::{
 };
 use boa_gc::{Finalize, Trace};
 
-#[derive(Debug, Trace)]
-struct SetIteratorLock(JsObject<OrderedSet>);
-
-impl SetIteratorLock {
-    fn new(js_object: JsObject<OrderedSet>) -> Self {
-        js_object.borrow_mut().data_mut().lock();
-        Self(js_object)
-    }
-}
-
-impl Finalize for SetIteratorLock {
-    fn finalize(&self) {
-        self.0.borrow_mut().data_mut().unlock();
-    }
-}
-
 /// The Set Iterator object represents an iteration over a set. It implements the iterator protocol.
 ///
 /// More information:
@@ -45,8 +30,9 @@ impl Finalize for SetIteratorLock {
 /// [spec]: https://tc39.es/ecma262/#sec-set-iterator-objects
 #[derive(Debug, Finalize, Trace, JsData)]
 pub(crate) struct SetIterator {
-    iterated_set: Option<SetIteratorLock>,
-    next_index: usize,
+    iterated_set: Option<JsObject<OrderedSet>>,
+    #[unsafe_ignore_trace]
+    walk: Walk,
     #[unsafe_ignore_trace]
     iteration_kind: PropertyNameKind,
 }
@@ -83,12 +69,13 @@ impl SetIterator {
         kind: PropertyNameKind,
         context: &Context,
     ) -> JsValue {
+        let walk = set.borrow().data().walk();
         let set_iterator = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().objects().iterator_prototypes().set(),
             Self {
-                iterated_set: Some(SetIteratorLock::new(set)),
-                next_index: 0,
+                iterated_set: Some(set),
+                walk,
                 iteration_kind: kind,
             },
         );
@@ -112,20 +99,9 @@ impl SetIterator {
 
         let item_kind = set_iterator.iteration_kind;
 
-        if let Some(obj) = set_iterator.iterated_set.take() {
-            let e = {
-                let mut entries = obj.0.borrow_mut();
-                let entries = entries.data_mut();
-                let len = entries.full_len();
-                loop {
-                    let element = entries.get_index(set_iterator.next_index);
-                    set_iterator.next_index += 1;
-                    if element.is_some() || set_iterator.next_index >= len {
-                        break element.cloned();
-                    }
-                }
-            };
-            if let Some(element) = e {
+        if let Some(set) = set_iterator.iterated_set.take() {
+            let element = set.borrow().data().step(&set_iterator.walk).cloned();
+            if let Some(element) = element {
                 let item = match item_kind {
                     PropertyNameKind::KeyAndValue => {
                         let result =
@@ -134,7 +110,7 @@ impl SetIterator {
                     }
                     _ => Ok(create_iter_result_object(element, false, context)),
                 };
-                set_iterator.iterated_set = Some(obj);
+                set_iterator.iterated_set = Some(set);
                 return item;
             }
         }

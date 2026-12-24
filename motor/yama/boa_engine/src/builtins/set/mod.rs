@@ -23,7 +23,7 @@ use crate::{
     Context, JsArgs, JsResult, JsString, JsValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
-        canonicalize_keyed_collection_key, set::ordered_set::SetLock,
+        canonicalize_keyed_collection_key,
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
@@ -438,32 +438,27 @@ impl Set {
             ));
         };
 
-        let _lock = SetLock::new(&obj);
-
         // 4. Let entries be S.[[SetData]].
         // 5. Let numEntries be the number of elements in entries.
         // 6. Let index be 0.
-        let mut index = 0;
+        let walk = obj.borrow().data().walk();
 
         // 7. Repeat, while index < numEntries,
-        while index < obj.borrow().data().full_len() {
+        loop {
             // a. Let e be entries[index].
-            let e = obj.borrow().data().get_index(index).cloned();
-
             // b. Set index to index + 1.
-            index += 1;
-
             // c. If e is not empty, then
-            if let Some(e) = e {
-                // i. Perform ? Call(callbackfn, thisArg, « e, e, S »).
-                // ii. NOTE: The number of elements in entries may have increased during execution of callbackfn.
-                // iii. Set numEntries to the number of elements in entries.
-                callback_fn.call(
-                    args.get_or_undefined(1),
-                    &[e.clone(), e.clone(), this.clone()],
-                    context,
-                )?;
-            }
+            let Some(e) = obj.borrow().data().step(&walk).cloned() else {
+                break;
+            };
+            // i. Perform ? Call(callbackfn, thisArg, « e, e, S »).
+            // ii. NOTE: The number of elements in entries may have increased during execution of callbackfn.
+            // iii. Set numEntries to the number of elements in entries.
+            callback_fn.call(
+                args.get_or_undefined(1),
+                &[e.clone(), e, this.clone()],
+                context,
+            )?;
         }
 
         // 8. Return undefined.
@@ -492,27 +487,14 @@ impl Set {
                     TypeError: "method `Set.prototype.forEach` called on incompatible receiver"
                 )
             })?;
-        let _lock = SetLock::new(&set);
+        let walk = set.borrow().data().walk();
 
-        let mut index = 0;
         loop {
-            let v = {
-                let set = set.borrow();
-                let set = set.data();
-
-                if index < set.full_len() {
-                    if let Some(k) = set.get_index(index) {
-                        k.clone()
-                    } else {
-                        continue;
-                    }
-                } else {
-                    return Ok(());
-                }
+            let Some(v) = set.borrow().data().step(&walk).cloned() else {
+                return Ok(());
             };
 
             f(v)?;
-            index += 1;
         }
     }
 
@@ -607,31 +589,26 @@ impl Set {
         // 4. If SetDataSize(O.[[SetData]]) ≤ otherRec.[[Size]], then
         if this.borrow().data().len() <= other_rec.size {
             // a. Let thisSize be the number of elements in O.[[SetData]].
-            let mut this_size = this.borrow().data().full_len();
             // b. Let index be 0.
-            let mut index = 0;
+            let walk = this.borrow().data().walk();
             // c. Repeat, while index < thisSize,
-            while index < this_size {
+            loop {
                 // i. Let e be O.[[SetData]][index].
-                let e = this.borrow().data().get_index(index).cloned();
-
                 // ii. Set index to index + 1.
-                index += 1;
-
                 // iii. If e is not empty, then
-                if let Some(e) = e {
-                    // 1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                    let in_other = other_rec.has.call(other, &[e], context)?.to_boolean();
+                let Some(e) = this.borrow().data().step(&walk).cloned() else {
+                    break;
+                };
+                // 1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
+                let in_other = other_rec.has.call(other, &[e], context)?.to_boolean();
 
-                    // 2. If inOther is true, return false.
-                    if in_other {
-                        return Ok(JsValue::from(false));
-                    }
-
-                    // 3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
-                    // 4. Set thisSize to the number of elements in O.[[SetData]].
-                    this_size = this.borrow().data().full_len();
+                // 2. If inOther is true, return false.
+                if in_other {
+                    return Ok(JsValue::from(false));
                 }
+
+                // 3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
+                // 4. Set thisSize to the number of elements in O.[[SetData]].
             }
         } else {
             // 5. Else,
@@ -693,32 +670,27 @@ impl Set {
         }
 
         // 5. Let thisSize be the number of elements in O.[[SetData]].
-        let mut this_size = this.borrow().data().full_len();
         // 6. Let index be 0.
-        let mut index = 0;
+        let walk = this.borrow().data().walk();
 
         // 7. Repeat, while index < thisSize,
-        while index < this_size {
+        loop {
             // a. Let e be O.[[SetData]][index].
-            let e = this.borrow().data().get_index(index).cloned();
-
             // b. Set index to index + 1.
-            index += 1;
-
             // c. If e is not empty, then
-            if let Some(e) = e {
-                // i. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                let in_other = other_rec.has.call(other, &[e], context)?.to_boolean();
+            let Some(e) = this.borrow().data().step(&walk).cloned() else {
+                break;
+            };
+            // i. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
+            let in_other = other_rec.has.call(other, &[e], context)?.to_boolean();
 
-                // ii. If inOther is false, return false.
-                if !in_other {
-                    return Ok(JsValue::from(false));
-                }
-
-                // iii. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
-                // iv. Set thisSize to the number of elements in O.[[SetData]].
-                this_size = this.borrow().data().full_len();
+            // ii. If inOther is false, return false.
+            if !in_other {
+                return Ok(JsValue::from(false));
             }
+
+            // iii. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
+            // iv. Set thisSize to the number of elements in O.[[SetData]].
         }
 
         // 8. Return true.
@@ -939,19 +911,15 @@ impl Set {
         // 5. If SetDataSize(O.[[SetData]]) ≤ otherRec.[[Size]], then
         if this.borrow().data().len() <= other_rec.size {
             // a. Let thisSize be the number of elements in O.[[SetData]].
-            let mut this_size = this.borrow().data().full_len();
             // b. Let index be 0.
-            let mut index = 0;
+            let walk = this.borrow().data().walk();
             // c. Repeat, while index < thisSize,
-            while index < this_size {
+            loop {
                 // i. Let e be O.[[SetData]][index].
-                let e = this.borrow().data().get_index(index).cloned();
                 // ii. Set index to index + 1.
-                index += 1;
-
                 // iii. If e is not empty, then
-                let Some(e) = e else {
-                    continue;
+                let Some(e) = this.borrow().data().step(&walk).cloned() else {
+                    break;
                 };
 
                 //      1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
@@ -964,10 +932,9 @@ impl Set {
                     //     b. If SetDataHas(resultSetData, e) is false, then
                     //        i. Append e to resultSetData.
                     result_set.add(e);
-                    //  3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
-                    //  4. Set thisSize to the number of elements in O.[[SetData]].
-                    this_size = this.borrow().data().full_len();
                 }
+                //  3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
+                //  4. Set thisSize to the number of elements in O.[[SetData]].
             }
 
         // 6. Else,
@@ -1040,35 +1007,24 @@ impl Set {
         // 5. If SetDataSize(O.[[SetData]]) ≤ otherRec.[[Size]], then
         if result_set.len() <= other_rec.size {
             // a. Let thisSize be the number of elements in O.[[SetData]].
-            let this_size = this.borrow().data().full_len();
             // b. Let index be 0.
-            let mut index = 0;
+            let walk = result_set.walk();
 
             //  c. Repeat, while index < thisSize,
-            while index < this_size {
-                // i. Let e be resultSetData[index].
-                let e = result_set.get_index(index).cloned();
-
-                // ii. If e is not empty, then
-                if let Some(e) = e {
-                    // 1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                    let in_other = other_rec
-                        .has
-                        .call(other, std::slice::from_ref(&e), context)?
-                        .to_boolean();
-                    // 2. If inOther is true, then
-                    if in_other {
-                        // a. Set resultSetData[index] to empty.
-                        result_set.delete(&e);
-
-                        // No need to increment the index, after deletion we're
-                        // in the correct next position.
-                        continue;
-                    }
+            //     i. Let e be resultSetData[index].
+            //     ii. If e is not empty, then
+            //     iii. Set index to index + 1.
+            while let Some(e) = result_set.step(&walk).cloned() {
+                // 1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
+                let in_other = other_rec
+                    .has
+                    .call(other, std::slice::from_ref(&e), context)?
+                    .to_boolean();
+                // 2. If inOther is true, then
+                if in_other {
+                    // a. Set resultSetData[index] to empty.
+                    result_set.delete(&e);
                 }
-
-                // iii. Set index to index + 1.
-                index += 1;
             }
         }
         // 6. Else,

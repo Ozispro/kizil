@@ -179,13 +179,6 @@ fn fallen(node: GcErasedPointer) {
     }
 }
 
-/// Kızıl için eklendi: bırakılırken başka nesneleri değiştiren türler
-#[inline]
-fn careful<T>() -> bool {
-    let name = std::any::type_name::<T>();
-    name.ends_with("::MapIterator>") || name.ends_with("::SetIterator>")
-}
-
 /// Kızıl için eklendi: yalnızca bu hizadaki kutular yeniden kullanılır (Boa'nınkilerin hepsi böyle)
 const SPARE_ALIGN: usize = 8;
 /// Kızıl için eklendi: bu kadar yeni nesne birikince yalnızca onlar taranır
@@ -205,12 +198,6 @@ impl Allocator {
             let mut gc = st.borrow_mut();
 
             Self::manage_state(&mut gc);
-
-            // Kızıl için eklendi: yarım kalmış bir Map ya da Set gezgini bırakılırken gezdiği nesneyi
-            // değiştirir; çalışan kod o sırada nesneye bakıyor olabilir. Bunlar tam toplamayı bekler
-            if careful::<T>() {
-                value.header.hold_weakly();
-            }
 
             // Kızıl için eklendi: aynı boyda boş kutu varsa o kullanılır
             if align_of::<GcBox<T>>() == SPARE_ALIGN

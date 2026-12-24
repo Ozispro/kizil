@@ -5,7 +5,7 @@
 //!
 //! [spec]: https://tc39.es/ecma262/#sec-map-iterator-objects
 
-use super::ordered_map::OrderedMap;
+use super::ordered_map::{OrderedMap, Walk};
 use crate::{
     Context, JsData, JsResult,
     builtins::{
@@ -21,22 +21,6 @@ use crate::{
 };
 use boa_gc::{Finalize, Trace};
 
-#[derive(Debug, Trace)]
-struct MapIteratorLock(JsObject<OrderedMap<JsValue>>);
-
-impl MapIteratorLock {
-    fn new(js_object: JsObject<OrderedMap<JsValue>>) -> Self {
-        js_object.borrow_mut().data_mut().lock();
-        Self(js_object)
-    }
-}
-
-impl Finalize for MapIteratorLock {
-    fn finalize(&self) {
-        self.0.borrow_mut().data_mut().unlock();
-    }
-}
-
 /// The Map Iterator object represents an iteration over a map. It implements the iterator protocol.
 ///
 /// More information:
@@ -45,8 +29,9 @@ impl Finalize for MapIteratorLock {
 /// [spec]: https://tc39.es/ecma262/#sec-map-iterator-objects
 #[derive(Debug, Finalize, Trace, JsData)]
 pub(crate) struct MapIterator {
-    iterated_map: Option<MapIteratorLock>,
-    next_index: usize,
+    iterated_map: Option<JsObject<OrderedMap<JsValue>>>,
+    #[unsafe_ignore_trace]
+    walk: Walk,
     #[unsafe_ignore_trace]
     iteration_kind: PropertyNameKind,
 }
@@ -83,9 +68,10 @@ impl MapIterator {
         kind: PropertyNameKind,
         context: &mut Context,
     ) -> JsValue {
+        let walk = map.borrow().data().walk();
         let iter = Self {
-            iterated_map: Some(MapIteratorLock::new(map)),
-            next_index: 0,
+            iterated_map: Some(map),
+            walk,
             iteration_kind: kind,
         };
         let map_iterator = JsObject::from_proto_and_data_with_shared_shape(
@@ -113,22 +99,13 @@ impl MapIterator {
 
         let item_kind = map_iterator.iteration_kind;
 
-        if let Some(obj) = map_iterator.iterated_map.take() {
-            let e = {
-                let mut entries = obj.0.borrow_mut();
-                let entries = entries.data_mut();
-                let len = entries.full_len();
-                loop {
-                    let element = entries
-                        .get_index(map_iterator.next_index)
-                        .map(|(v, k)| (v.clone(), k.clone()));
-                    map_iterator.next_index += 1;
-                    if element.is_some() || map_iterator.next_index >= len {
-                        break element;
-                    }
-                }
-            };
-            if let Some((key, value)) = e {
+        if let Some(map) = map_iterator.iterated_map.take() {
+            let entry = map
+                .borrow()
+                .data()
+                .step(&map_iterator.walk)
+                .map(|(key, value)| (key.clone(), value.clone()));
+            if let Some((key, value)) = entry {
                 let item = match item_kind {
                     PropertyNameKind::Key => Ok(create_iter_result_object(key, false, context)),
                     PropertyNameKind::Value => Ok(create_iter_result_object(value, false, context)),
@@ -137,7 +114,7 @@ impl MapIterator {
                         Ok(create_iter_result_object(result.into(), false, context))
                     }
                 };
-                map_iterator.iterated_map = Some(obj);
+                map_iterator.iterated_map = Some(map);
                 return item;
             }
         }

@@ -109,6 +109,7 @@ jobs:
             ~/.cargo/registry
             motor/target
           key: profil-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: profil-
       - run: bash .github/pardus/profil.sh "${{ needs.karar.outputs.profil }}"
         timeout-minutes: 40
   uzun:

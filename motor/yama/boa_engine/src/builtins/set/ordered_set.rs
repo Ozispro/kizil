@@ -1,31 +1,23 @@
 //! Implements a set type that preserves insertion order.
+//!
+//! Kızıl için değiştirildi: it shares the list of `Map`, see [`OrderedMap`].
 
-use crate::{JsData, JsValue, builtins::map::ordered_map::MapKey, object::JsObject};
-use boa_gc::{Finalize, Trace, custom_trace};
-use indexmap::IndexSet;
+use crate::{
+    JsData, JsValue,
+    builtins::map::ordered_map::{OrderedMap, Walk},
+};
+use boa_gc::{Finalize, Trace};
 use std::fmt::Debug;
 
-/// A type wrapping `indexmap::IndexSet`
-#[derive(Default, Clone, Finalize, JsData)]
+/// A set that keeps the order in which its values were added.
+#[derive(Default, Clone, Trace, Finalize, JsData)]
 pub struct OrderedSet {
-    inner: IndexSet<MapKey>,
-    lock: u32,
-    empty_count: usize,
-}
-
-unsafe impl Trace for OrderedSet {
-    custom_trace!(this, mark, {
-        for v in &this.inner {
-            if let MapKey::Key(v) = v {
-                mark(v);
-            }
-        }
-    });
+    inner: OrderedMap<()>,
 }
 
 impl Debug for OrderedSet {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
-        self.inner.fmt(formatter)
+        formatter.debug_set().entries(self.iter()).finish()
     }
 }
 
@@ -40,18 +32,8 @@ impl OrderedSet {
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            inner: IndexSet::with_capacity(capacity),
-            lock: 0,
-            empty_count: 0,
+            inner: OrderedMap::with_capacity(capacity),
         }
-    }
-
-    /// Return the number of elements in the set, including empty elements.
-    ///
-    /// Computes in **O(1)** time.
-    #[must_use]
-    pub fn full_len(&self) -> usize {
-        self.inner.len()
     }
 
     /// Return the number of elements in the set.
@@ -59,7 +41,7 @@ impl OrderedSet {
     /// Computes in **O(1)** time.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.inner.len() - self.empty_count
+        self.inner.len()
     }
 
     /// Returns true if the set contains no elements.
@@ -67,7 +49,7 @@ impl OrderedSet {
     /// Computes in **O(1)** time.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.inner.len() == 0
+        self.inner.is_empty()
     }
 
     /// Insert a value pair in the set.
@@ -80,95 +62,46 @@ impl OrderedSet {
     ///
     /// Computes in **O(1)** time (amortized average).
     pub fn add(&mut self, value: JsValue) -> bool {
-        self.inner.insert(MapKey::Key(value))
+        self.inner.insert(value, ()).is_none()
     }
 
     /// Delete the `value` from the set and return true if successful
     ///
     /// Return `false` if `value` is not in set.
     ///
-    /// Computes in **O(n)** time (average).
+    /// Computes in **O(1)** time (amortized average).
     pub fn delete(&mut self, value: &JsValue) -> bool {
-        if self.lock == 0 {
-            self.inner.shift_remove(value)
-        } else if self.inner.contains(value) {
-            self.inner.insert(MapKey::Empty(self.empty_count));
-            self.empty_count += 1;
-            self.inner.swap_remove(value)
-        } else {
-            false
-        }
+        self.inner.remove(value).is_some()
     }
 
-    /// Removes all elements in the set, while preserving its capacity.
+    /// Removes all elements in the set. Walks see what is added afterwards.
     #[inline]
     pub fn clear(&mut self) {
         self.inner.clear();
-        self.inner.shrink_to_fit();
-        self.empty_count = 0;
     }
 
     /// Checks if a given value is present in the set
     ///
     /// Return `true` if `value` is present in set, false otherwise.
     ///
-    /// Computes in **O(n)** time (average).
+    /// Computes in **O(1)** time (average).
     #[must_use]
     pub fn contains(&self, value: &JsValue) -> bool {
-        self.inner.contains(value)
-    }
-
-    /// Get a key-value pair by index
-    /// Valid indices are 0 <= `index` < `self.len()`
-    /// Computes in O(1) time.
-    #[must_use]
-    pub fn get_index(&self, index: usize) -> Option<&JsValue> {
-        if let MapKey::Key(value) = self.inner.get_index(index)? {
-            Some(value)
-        } else {
-            None
-        }
+        self.inner.contains_key(value)
     }
 
     /// Return an iterator over the values of the set, in their order
     pub fn iter(&self) -> impl Iterator<Item = &JsValue> {
-        self.inner.iter().filter_map(|v| {
-            if let MapKey::Key(v) = v {
-                Some(v)
-            } else {
-                None
-            }
-        })
+        self.inner.iter().map(|(value, ())| value)
     }
 
-    /// Increases the lock counter and returns a lock object that will decrement the counter when dropped.
-    ///
-    /// This allows objects to be removed from the set during iteration without affecting the indexes until the iteration has completed.
-    pub(crate) fn lock(&mut self) {
-        self.lock += 1;
+    /// Starts a walk over the set during which the set may change.
+    pub(crate) fn walk(&self) -> Walk {
+        self.inner.walk()
     }
 
-    /// Decreases the lock counter and, if 0, removes all empty entries.
-    pub(crate) fn unlock(&mut self) {
-        self.lock -= 1;
-        if self.lock == 0 {
-            self.inner.retain(|k| matches!(k, MapKey::Key(_)));
-            self.empty_count = 0;
-        }
-    }
-}
-
-pub(crate) struct SetLock<'a>(&'a JsObject<OrderedSet>);
-
-impl<'a> SetLock<'a> {
-    pub(crate) fn new(js_object: &'a JsObject<OrderedSet>) -> Self {
-        js_object.borrow_mut().data_mut().lock();
-        Self(js_object)
-    }
-}
-
-impl Drop for SetLock<'_> {
-    fn drop(&mut self) {
-        self.0.borrow_mut().data_mut().unlock();
+    /// The next value of a walk that this set started.
+    pub(crate) fn step(&self, walk: &Walk) -> Option<&JsValue> {
+        self.inner.step(walk).map(|(value, ())| value)
     }
 }

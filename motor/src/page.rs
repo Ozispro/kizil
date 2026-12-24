@@ -2947,6 +2947,22 @@ mod tests {
         }
     }
 
+    /// Map ve Set: rastgele ekleme, silme ve boşaltma sırasında süren gezintiler, standardın tarif ettiği yalın listeyle aynı sonucu verir
+    #[test]
+    fn collections() {
+        let html = "<p id=o></p><script>const L=[];class Yalin{constructor(){this.d=[]}yer(k){return this.d.findIndex(e=>e&&e[0]===k)}set(k,v){const i=this.yer(k);if(i<0)this.d.push([k,v]);else this.d[i][1]=v}delete(k){const i=this.yer(k);if(i<0)return false;this.d[i]=null;return true}clear(){this.d.fill(null)}*gez(){for(let i=0;i<this.d.length;i++)if(this.d[i])yield this.d[i].join()}}\
+            let r=7;const z=n=>(r=(r*1103515245+12345)%2147483648)>>8&&(r>>8)%n,m=new Map,st=new Set,y=new Yalin,gez=[];let fark=0,adim=0;\
+            for(let i=0;i<6000;i++){const k=z(3)?z(40):'a'+z(40),is=z(20);if(is<8){m.set(k,i);st.add(k);y.set(k,i)}else if(is<16){const a=m.delete(k),b=st.delete(k),c=y.delete(k);if(a!==c||b!==c)fark++}else if(is<17&&!z(9)){m.clear();st.clear();y.clear()}else if(is<18){gez.push([m.entries(),st.values(),y.gez()]);if(gez.length>5)gez.splice(z(6),1)}\
+            else for(const g of gez){if(g.bitti)continue;const a=g[0].next(),b=g[1].next(),c=g[2].next();adim++;if(c.done)g.bitti=1;if(a.done!==c.done||b.done!==c.done||!c.done&&(a.value.join()!==c.value||b.value!==a.value[0]))fark++}\
+            if(m.size!==y.d.filter(Boolean).length||m.size!==st.size||[...m].join(';')!==[...y.gez()].join(';')||m.has(k)!==(y.yer(k)>=0)||(m.get(k)??-1)!==(y.d[y.yer(k)]?.[1]??-1))fark++;if(i%50==0)y.d.length<4000||fark++}\
+            const kuyruk=new Map;for(let i=0;i<3000;i++)kuyruk.set(i,i);for(let i=0;i<9000;i++){const k=kuyruk.keys().next().value;if(k!==i)fark++;kuyruk.delete(k);kuyruk.set(i+3000,i)}\
+            const A=new Set([1,2,3,4,5]),B=new Set([4,5,6]);L.push(fark,adim>1000,kuyruk.size,[...A.difference(B)].join(''),[...A.intersection(B)].join(''),[...A.symmetricDifference(B)].join(''),A.isDisjointFrom(B),new Set([4]).isSubsetOf(B),new Map([[NaN,1],[0,2]]).get(NaN),new Map([[1.5+1.5,'uc']]).get(3),new Map([[-0,'sifir']]).get(0));o.textContent='Kume '+L.join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Kume", 30);
+            assert!(t.contains("Kume 0 true 3000 123 45 1236 false true 1 uc sifir"), "{u}: {t} {l:?}");
+        }
+    }
+
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
     #[test]
     fn custom_elements() {

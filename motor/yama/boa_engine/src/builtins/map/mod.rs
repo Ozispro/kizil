@@ -12,7 +12,7 @@
 
 use crate::{
     Context, JsArgs, JsResult, JsString, JsValue,
-    builtins::{BuiltInObject, iterable::IteratorHint, map::ordered_map::MapLock},
+    builtins::{BuiltInObject, iterable::IteratorHint},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_error, js_string,
@@ -481,31 +481,23 @@ impl Map {
         // after it has been visited and then re-added before the forEach call completes.
         // Keys that are deleted after the call to forEach begins and before being visited
         // are not visited unless the key is added again before the forEach call completes.
-        let _lock = MapLock::new(&map);
+        let walk = map.borrow().data().walk();
 
         // 4. Let entries be the List that is M.[[MapData]].
         // 5. For each Record { [[Key]], [[Value]] } e of entries, do
-        let mut index = 0;
         loop {
             let arguments = {
                 let map = map.borrow();
-                let map = map.data();
-                if index < map.full_len() {
-                    map.get_index(index)
-                        .map(|(k, v)| [v.clone(), k.clone(), this.clone()])
-                } else {
+                // a. If e.[[Key]] is not empty, then
+                let Some((k, v)) = map.data().step(&walk) else {
                     // 6. Return undefined.
                     return Ok(JsValue::undefined());
-                }
+                };
+                [v.clone(), k.clone(), this.clone()]
             };
 
-            // a. If e.[[Key]] is not empty, then
-            if let Some(arguments) = arguments {
-                // i. Perform ? Call(callbackfn, thisArg, « e.[[Value]], e.[[Key]], M »).
-                callback.call(this_arg, &arguments, context)?;
-            }
-
-            index += 1;
+            // i. Perform ? Call(callbackfn, thisArg, « e.[[Value]], e.[[Key]], M »).
+            callback.call(this_arg, &arguments, context)?;
         }
     }
 
@@ -532,26 +524,18 @@ impl Map {
                 )
             })?;
 
-        let _lock = MapLock::new(&map);
+        let walk = map.borrow().data().walk();
 
-        let mut index = 0;
         loop {
             let (k, v) = {
                 let map = map.borrow();
-                let map = map.data();
-                if index >= map.full_len() {
+                let Some((k, v)) = map.data().step(&walk) else {
                     return Ok(());
-                }
-
-                let Some((k, v)) = map.get_index(index) else {
-                    continue;
                 };
-
                 (k.clone(), v.clone())
             };
 
             f(k, v)?;
-            index += 1;
         }
     }
 
