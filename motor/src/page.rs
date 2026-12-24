@@ -382,6 +382,8 @@ struct Page {
     /// Bir işin içinde ölçü sorulunca yapılan yerleşim sayısı ve bunların tuttuğu süre
     forced: u32,
     spent: Duration,
+    /// Betiğin istediği kaydırma, yeni yerleşim pencereye gidince yapılır
+    leap: Option<f32>,
     restyle: bool,
     ready: Option<Laid>,
     looks: HashMap<Id, Rc<Style>>,
@@ -492,7 +494,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1163,8 +1165,18 @@ impl Page {
         self.last = Some((spots, Arc::new(scene)));
         self.pictures();
         self.send();
+        if let Some(y) = self.leap.take() { (self.out)(Ev::Scroll(y + 8.0)) }
         // Görünürlük ve boyut gözcüleri yeni yerleşime baksın
         if self.types.contains("$bak") && !self.jobs.iter().any(|j| matches!(j, Job::Win("$bak"))) { self.jobs.push_back(Job::Win("$bak")) }
+    }
+    /// Sayfanın şimdiki boyu
+    fn tall(&mut self) -> f32 { self.fresh(); self.ready.as_ref().map(|l| l.h).or(self.last.as_ref().map(|l| l.1.h)).unwrap_or(self.vh) }
+    /// Betik sayfayı kaydırdı. Sayfa az önce uzadıysa önce yeni boyu pencereye gider
+    fn leap_to(&mut self, y: f32) {
+        let y = y.min((self.tall() - self.vh).max(0.0));
+        if (self.y - y).abs() <= 0.5 { return }
+        self.y = y;
+        if self.ready.is_some() || self.stale { self.leap = Some(y); if self.due.is_none() { self.soon(0) } } else { (self.out)(Ev::Scroll(y + 8.0)) }
     }
     fn most(&self) -> usize { if self.fire { HEAVY / 2 * 5 } else { HEAVY } }
     /// Betik ölçü sorduğunda bekleyen değişiklikleri yerleştirir. Öğeleri tek tek ölçen sayfa doğru sonuç alır;
@@ -2111,7 +2123,7 @@ impl Page {
         (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
         (self.films, self.reels) = (HashMap::new(), HashMap::new());
         self.flows.drain().for_each(|f| f.1.abort());
-        (self.rects, self.order, self.born, self.mem0) = (HashMap::new(), vec![], Instant::now(), crate::MEM.allocated());
+        (self.rects, self.order, self.born, self.mem0, self.leap) = (HashMap::new(), vec![], Instant::now(), crate::MEM.allocated(), None);
     }
     /// Betik motoru durduruldu; sayfa göründüğü hâliyle kalır
     fn give_up(&mut self) {
@@ -2695,6 +2707,13 @@ mod tests {
             let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(t.replace(" ,", ",").contains(&want.replace(" ,", ",")), "{u}: {t} {l:?}");
         }
+    }
+
+    /// Sayfanın boyu betik sorar sormaz doğrudur; gövdenin kaydırması sayfanındır, <html> kaydırmayı kapattıysa gövdenin kendisinindir
+    #[test]
+    fn page_height() {
+        let html = "<style>body{margin:0}</style><div id=k></div><p id=o></p><script>const k=document.getElementById('k'),L=[],h=document.documentElement,w=()=>{L.push(h.scrollHeight);scrollTo(0,9e5);L.push(scrollY);scrollTo(0,0)};            k.innerHTML='<div style=\"height:2000px\"></div>';w();document.body.style.overflowY='scroll';k.innerHTML='<div style=\"position:absolute;top:0;height:3000px;width:9px\"></div>';w();            h.style.cssText='height:100%;overflow:hidden';document.body.style.cssText='height:100%;overflow-y:auto';k.innerHTML='<div style=\"height:2500px\"></div>';document.body.scrollTop=700;L.push(h.scrollHeight,document.body.scrollHeight>=2500,document.body.scrollTop);            h.style.cssText=document.body.style.cssText=k.innerHTML='';o.textContent='Boy '+L.join(' ')</script>";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Boy", 10); assert!(t.contains("Boy 2016 1416 3000 2400 600 true 700"), "{u}: {t} {l:?}") }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir

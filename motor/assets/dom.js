@@ -45,6 +45,8 @@
   const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
   // Belgenin kendisini kaydıran öğe
   const top1 = (e) => e === document.documentElement || e === document.body;
+  // Gövde kendi içinde kaydırılıyorsa kaydırma sayfanın değil onundur
+  const page1 = (e) => e === document.documentElement || e === document.body && !N.roll(e.$kz);
   // Olay yolu: yuvaya konan düğüm yuvadan, gölge kökü ev sahibinden geçer
   const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
   // Dışarıdaki dinleyici, gölge ağacının içindeki hedefi ev sahibi olarak görür
@@ -285,9 +287,9 @@
     get nextElementSibling() { let n = this; while ((n = n.nextSibling)) if (n instanceof Element) return n; return null; } get previousElementSibling() { let n = this; while ((n = n.previousSibling)) if (n instanceof Element) return n; return null; }
     getBoundingClientRect() { const [x, y, w, h] = box(this); return new DOMRect(x - scrollX, y - scrollY, w, h); } getClientRects() { const r = this.getBoundingClientRect(), l = new DOMRectList(); if (r.width || r.height) l.push(r); return l; }
     get clientWidth() { if (this === document.documentElement) return innerWidth; const w = wide(this); return w ? Math.round(Math.max(0, w - edge(this, 'borderLeftWidth', 'borderRightWidth'))) : 0; } get clientHeight() { if (this === document.documentElement) return innerHeight; const h = tall(this); return h ? Math.round(Math.max(0, h - edge(this, 'borderTopWidth', 'borderBottomWidth'))) : 0; } get clientTop() { return 0; } get clientLeft() { return 0; }
-    get scrollWidth() { const r = top1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (top1(this)) return Math.max(innerHeight, Math.round(N.scroll()[1])); const r = N.roll(this.$kz); return r ? Math.round(r[5] + r[3]) : this.clientHeight; }
-    get scrollTop() { return top1(this) ? scrollY : (N.roll(this.$kz) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return top1(this) ? 0 : (N.roll(this.$kz) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
-    scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (top1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$kz, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
+    get scrollWidth() { const r = page1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (page1(this)) return Math.max(innerHeight, Math.round(N.scroll(true)[1])); const r = N.roll(this.$kz); return r ? Math.round(r[5] + r[3]) : this.clientHeight; }
+    get scrollTop() { return page1(this) ? scrollY : (N.roll(this.$kz) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return page1(this) ? 0 : (N.roll(this.$kz) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
+    scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (page1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$kz, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
     scrollBy(x, y) { if (typeof x === 'object' && x) { y = x.top; x = x.left; } this.scrollTo(this.scrollLeft + (+x || 0), this.scrollTop + (+y || 0)); }
     scrollIntoView(o) {
       const how = o === false ? 'end' : (o && o.block) || 'start', put = (r, lo, hi) => (how === 'center' ? (r.top + r.bottom - lo - hi) / 2 : how === 'end' ? r.bottom - hi : how === 'nearest' ? (r.top < lo ? r.top - lo : r.bottom > hi ? r.bottom - hi : 0) : r.top - lo);

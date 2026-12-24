@@ -214,6 +214,10 @@ impl Layouter<'_> {
         let mut b = Bx::new(Some(html), s.clone(), kind);
         let kids = self.children(html, &s, None, None, 0);
         self.fill(&mut b, kids);
+        // <html> kendi taşmasını belirtmemişse gövdenin kaydırması da sayfanındır (YouTube: `body{overflow-y:scroll}`); belirtmişse gövde içinde kaydırılan bir kutudur
+        let still = |b: &mut Bx| if b.rolls() { Arc::make_mut(&mut b.s).roll = (false, false) };
+        still(&mut b);
+        if !s.scroll && !s.clip { b.kids.iter_mut().filter(|k| k.node.is_some_and(|n| self.dom.tag(n) == "body")).for_each(still) }
         b
     }
 
