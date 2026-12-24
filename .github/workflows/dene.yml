@@ -5,6 +5,12 @@ name: Dene
 # Elle başlar: gizli depoda her çalışma aylık bedava kullanımdan düşer
 on:
   workflow_dispatch:
+    inputs:
+      ne:
+        description: Ne denensin
+        type: choice
+        options: [hepsi, windows-3b]
+        default: hepsi
 permissions:
   contents: read
 jobs:
@@ -16,22 +22,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
+      # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
+      - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
+        if: inputs.ne != 'windows-3b'
         continue-on-error: true
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
           kutu/target/release/examples/sinama.exe || KUTU_DUZ=1 kutu/target/release/examples/sinama.exe
-      - run: cargo test --release
-      # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
-      - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
+      - name: Testler
+        if: inputs.ne != 'windows-3b'
+        run: cargo test --release
       - name: Sayfa denemeleri, bu kez kutunun içinde
+        if: inputs.ne != 'windows-3b'
         continue-on-error: true
         shell: bash
         run: |
           KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
+        if: inputs.ne != 'windows-3b'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
@@ -43,6 +54,7 @@ jobs:
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
   # Derlenir ve açılır; uygulama paketi yayında hazırlanır
   mac:
+    if: inputs.ne != 'windows-3b'
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
