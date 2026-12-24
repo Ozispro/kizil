@@ -501,7 +501,7 @@ impl Page {
         let slow = if self.shown { Duration::ZERO } else { Duration::from_secs(1) };
         let t = self.timers.iter().map(|t| t.0 + slow).min().filter(|_| self.scripting && self.phase > 0);
         let css = (self.scripting && self.phase == 0 && self.sheets_left > 0).then_some(self.css_until);
-        let load = (self.scripting && self.phase == 1).then_some(self.css_until + Duration::from_secs(4));
+        let load = (self.scripting && self.phase == 1).then(|| self.load_by());
         [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next()].into_iter().flatten().min()
     }
     /// Betiğin istediği karenin zamanı: ekran öncekini çizmeden yenisi hazırlanmaz
@@ -509,6 +509,8 @@ impl Page {
         let t = self.beaten + BEAT;
         (self.beat && self.shown && self.scripting && self.phase > 0).then(|| self.flying.map_or(t, |f| t.max(f + Duration::from_millis(100))))
     }
+    /// Bekleyen dosyalar olsa da sayfa bu anda yüklenmiş sayılır. YouTube büyük betiklerini yavaş internette de bulur
+    fn load_by(&self) -> Instant { self.css_until + Duration::from_secs(if self.fire && !self.sim() { 20 } else { 4 }) }
     /// Sırası gelen betikleri ve zamanlayıcıları işe çevirir
     fn pump(&mut self) {
         if !self.scripting { return }
@@ -528,7 +530,7 @@ impl Page {
             self.phase = 1;
             self.css_until = now;
             self.jobs.push_back(Job::Ready);
-        } else if self.phase == 1 && self.jobs.is_empty() && (self.busy == 0 && self.loose.is_empty() && self.sheets_left == 0 || now > self.css_until + Duration::from_secs(4)) {
+        } else if self.phase == 1 && self.jobs.is_empty() && (self.busy == 0 && self.loose.is_empty() && self.sheets_left == 0 || now > self.load_by()) {
             self.phase = 2;
             self.jobs.push_back(Job::Load);
         }
@@ -1166,9 +1168,9 @@ impl Page {
     }
     fn most(&self) -> usize { if self.fire { HEAVY / 2 * 5 } else { HEAVY } }
     /// Betik ölçü sorduğunda bekleyen değişiklikleri yerleştirir. Öğeleri tek tek ölçen sayfa doğru sonuç alır;
-    /// yerleşimi ağır olan sayfa ise bir işin içinde en çok bir iki saniye bekletir
+    /// yerleşimi ağır olan sayfa ise bir işin içinde en çok bu kadar bekletir
     fn fresh(&mut self) {
-        let more = self.forced < 12 || self.spent < Duration::from_millis(if self.fire { 2500 } else { 1000 });
+        let more = self.forced < 12 || self.spent < Duration::from_millis(if self.fire { 2500 } else { 400 });
         if (self.stale || self.slid) && more && self.shown {
             self.forced += 1;
             let t = Instant::now();
@@ -1518,10 +1520,12 @@ impl Page {
         let Some(d) = self.dom.as_ref() else { return String::new() };
         match d.tag(n) {
             "select" => {
-                if let Some(v) = self.values.get(&n) { return v.clone() }
                 let mut o = vec![];
                 d.walk(n, &mut |d, x| { if d.tag(x) == "option" { o.push(x) } true });
-                o.iter().find(|x| d.attr(**x, "selected").is_some()).or(o.first()).map(|x| option_value(d, *x)).unwrap_or_default()
+                let v = self.values.get(&n);
+                // Seçilmiş seçenek sayfadan silindiyse baştaki geçerli olur
+                if let Some(v) = v.filter(|v| o.iter().any(|x| option_value(d, *x) == **v)) { return v.clone() }
+                o.iter().rev().find(|x| v.is_none() && d.attr(**x, "selected").is_some()).or(o.first()).map(|x| option_value(d, *x)).unwrap_or_default()
             }
             "input" if matches!(self.kind(n).as_str(), "checkbox" | "radio") => d.attr(n, "value").unwrap_or("on").into(),
             _ => self.value(n),
@@ -1729,8 +1733,7 @@ impl Page {
                 ("select", _) => {
                     let mut o = vec![];
                     d.walk(n, &mut |d, x| { if d.tag(x) == "option" { o.push(x) } true });
-                    let v = self.values.get(&n).cloned().or_else(|| o.iter().find(|x| d.attr(**x, "selected").is_some()).or(o.first()).map(|x| option_value(d, *x)));
-                    if let Some(v) = v { q.append_pair(name, &v); }
+                    if !o.is_empty() { q.append_pair(name, &self.current(n)); }
                 }
                 _ => { q.append_pair(name, &self.value(n)); }
             }
@@ -2331,6 +2334,8 @@ impl Page {
         } else if n < 1800 && low.contains("javascript") && any(&low, &["enable", "disabled", "requires", "required", "need", "turn on", "etkin", "gerek", "açık", "açın", "devre"]) {
             self.needs("Site tam JavaScript desteği istiyor");
         } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
+            // İçeriği çizecek betik hâlâ iniyor olabilir
+            if self.scripting && (!self.loose.is_empty() || self.coming > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);
@@ -2678,6 +2683,18 @@ mod tests {
     fn many_measures() {
         let html = "<div id=d></div><p id=o></p><script>let n=0;for(let i=1;i<=60;i++){d.style.width=i+'px';n+=d.offsetWidth===i}o.textContent='Olcu '+n</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Olcu", 10); assert!(t.contains("Olcu 60"), "{u}: {t} {l:?}") }
+    }
+
+    /// Listeler canlıdır; formun ve seçim kutusunun alanlarına, tablonun satırlarına eski yollarla da ulaşılır; aralık (Range) keser ve kopyalar
+    #[test]
+    fn live_lists() {
+        let html = "<div id=a><i class=q>1</i><i class=q>2</i><i class=q>3</i></div><form id=f><input name=ad value=ali><input type=radio name=r value=1><input type=radio name=r value=2 checked></form><select id=s><option value=1>bir<option value=2 selected>iki</select>            <table id=t><tr><td>1<td>2<tr><td>3</table><p id=m>Merhaba <b>kalin <i>egik</i> son</b> dunya</p><p id=o></p><script>const L=[],w=(...x)=>L.push(x.join(' '));            let n=0;const c=document.getElementsByClassName('q'),k=a.children;while(c.length&&n<20){c[0].classList.remove('q');n++}w(n,k===a.children,k.length);while(k.length&&n<20){k[0].remove();n++}w(n,Array.isArray(k),k.map);            w(f.ad.value,f.elements.r.value,f.elements[1].value,f.length,document.forms.f===f,'ad' in f.elements);s.options[s.options.length]=new Option('uc','3');s.options[1]=null;w(s.length,s.value,s[1].text);s.length=0;w(s.length,s.value==='');            w(t.rows.length,t.tBodies.length,t.rows[1].parentNode.localName,t.rows[0].cells[1].cellIndex);t.insertRow(0).insertCell().textContent='0';w(t.rows[0].textContent,t.tBodies[0].rows.length);t.innerHTML='<tr><td>x</td></tr>';w(t.innerHTML);            const g=document.createRange(),b=m.querySelector('b');g.setStart(m.firstChild,3);g.setEnd(b.firstChild,4);w(g.toString(),g.commonAncestorContainer.id);const h=g.extractContents();w(h.childNodes.length,m.innerHTML,g.collapsed);            w(b.classList[0],typeof b.style.MozAppearance,'opacity' in b.style,document.all);o.textContent='Liste '+L.join(', ')</script>";
+        let want = "Liste 3 true 3, 6 false , ali 2 1 3 true true, 2 1 uc, 0 true, 2 1 tbody 1, 0 3, <tbody><tr><td>x</td></tr></tbody>, haba kali m, 2 Mer<b>n <i>egik</i> son</b> dunya true, undefined true";
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Liste", 10);
+            let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(t.replace(" ,", ",").contains(&want.replace(" ,", ",")), "{u}: {t} {l:?}");
+        }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir

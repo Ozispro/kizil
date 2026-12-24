@@ -507,7 +507,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),
     // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
-    ("noisy", |_| ok!(crate::noisy())),
+    ("noisy", |_| ok!(crate::chatty() as f64)),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
     ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
 ];

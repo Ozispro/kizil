@@ -33,6 +33,12 @@
   // `Object.prototype.toString.call(x)` her nesnede sınıfının adını verir: "[object Window]"
   for (const k of Object.getOwnPropertyNames(G)) { const C = /^[A-Z]/.test(k) && Object.getOwnPropertyDescriptor(G, k).value; if (typeof C === 'function' && C.prototype && C.prototype.constructor === C && C.name === k && !Object.hasOwn(C.prototype, Symbol.toStringTag) && !Function.prototype.toString.call(C).endsWith('{ [native code] }')) Object.defineProperty(C.prototype, Symbol.toStringTag, { value: C === Document ? 'HTMLDocument' : k, configurable: true }); }
   // Geliştirirken: sayfanın pencerede arayıp bulamadığı adlar ve kendi yakalayıp incelediği hatalar birer kez günlüğe yazılır
+  if (N.noisy() > 1) { let turn = 0;
+    const box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }, name = (e) => e.localName + (e.id ? '#' + e.id : '') + (e.classList.length ? '.' + e.classList[0] : '');
+    const go = (e, d, out) => { if (out.length > 320 || d > 34) return; const s = getComputedStyle(e); if (s.display === 'none') { out.push(d + name(e) + ' gizli'); return; }
+      const t = [...e.childNodes].map((n) => n.nodeType === 3 ? n.data.trim() : '').join('').slice(0, 24), b = box(e); out.push(d + name(e) + ' ' + b + (s.visibility === 'hidden' || +s.opacity === 0 ? ' saydam' : '') + (t && '"' + t + '"'));
+      if (+b.split(',')[1] < innerHeight * 1.5) { let k = '', n = 0; for (const c of e.children) { n = c.localName === k ? n + 1 : 0; k = c.localName; if (n < 3) go(c, d + 1, out); } } };
+    setInterval(() => { const out = []; ++turn; if (document.body) go(document.body, 0, out); let l = ''; for (const x of [...out, null]) { if (x === null || l.length + x.length > 940) { N.log('yer ' + turn + ' ' + l); l = ''; } l += x + ' ¦ '; } }, 9000); }
   if (N.noisy()) { const l = new Set(); unseen = (k) => { if (!l.has(k) && l.size < 3000) { l.add(k); N.log('eksik ' + k); } };
     const m = new Set(); Error.prepareStackTrace = (e, c) => { const l = c.map((x) => '    at ' + x), s = [String(e), ...l].join('\n'), k = s.slice(0, 200); if (!m.has(k) && m.size < 100) { m.add(k); N.log(['yakalanan ' + String(e).slice(0, 160), '    kod: ' + N.near(e), ...l].join('\n')); } return s; };
   }
