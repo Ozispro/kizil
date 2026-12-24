@@ -2,6 +2,29 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.4
+
+YouTube için düzeltme sürümü.
+
+**Düzeltilen**
+
+- **YouTube videoyu bekletirse:** YouTube, reklam engelleyici açıkken videoyu geç başlatabiliyor. Artık nedeni videonun üstünde yazar, **Reklamlarla hemen aç** düğmesiyle beklemeden açabilirsin. Video 25 saniyede yine başlamazsa ya da YouTube reklam engelleyici uyarısı gösterirse sayfa kendiliğinden reklamlarla açılır.
+- **YouTube KızılFire'da oynamazsa:** Motor düğmesiyle KızılFire'da açtığın video başlamazsa, yarıda takılırsa ya da YouTube oturum açmanı isterse sayfa kaldığı yerden Chromium ya da WebKit ile açılır.
+- **Pardus'ta YouTube:** Videolar artık H.264 ile istenir. Akıllı tahta gibi eski bilgisayarlarda VP9 ve AV1'den daha az işlemci harcar.
+
+## Kizil V.0.4.3
+
+Okulda çok açılan siteler için düzeltme sürümü.
+
+**Düzeltilen**
+
+- **TDK sözlüğü:** sozluk.gov.tr, 0.4.2'de KızılFire'da boş kalıyordu. Artık açılıyor.
+- **meb.gov.tr ve mgm.gov.tr:** Aynı anda çok bağlantı gelince bir kısmını yanıtsız bırakan bu siteler stilsiz ya da eksik resimlerle açılabiliyordu. KızılFire artık öteki tarayıcılar gibi bir siteye en çok altı bağlantı açar, yanıtsız kalanı bir kez daha dener.
+- **Boş görünen sayfa:** İçeriği görünmeyen sayfa kendiliğinden öteki motorla açılır. Betikleri KızılFire'a ağır gelen sayfada öteki motor önerilir.
+- **Yenile:** Yüklenen sayfada F5 yalnızca yüklemeyi durduruyordu, artık sayfayı baştan yükler. Durdurmak için araç çubuğundaki çarpıya bas.
+- **Türkçe harfler:** Sitelerin betikle büyüttüğü ya da küçülttüğü yazılarda I ile ı, İ ile i karışmıyor.
+- **Hız:** Uzun Türkçe listeleri sıralayan sayfalar çok daha hızlı. 10.000 kelime 0,2 saniyede sıralanıyor, 0.4.2'de 10 saniyeden uzun sürüyordu.
+
 ## Kizil V.0.4.2
 
 Okullar için: PhET simülasyonları KızılFire'da açılıyor, akıllı tahtada parmak her yerde çalışıyor.

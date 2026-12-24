@@ -296,6 +296,8 @@ struct Page {
     out: Box<dyn Fn(Ev) + Send>,
     sh: Shaper,
     gen: u64,
+    /// Kapanınca sayfanın süren istekleri bırakılır
+    life: Arc<tokio::sync::Semaphore>,
     /// Süren gezinmenin numarası; eski sayfa yenisi gelene kadar yaşar
     trip: u64,
     url: Url,
@@ -500,7 +502,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { ctx, tx, out, sh, gen: 0, trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, cost: Duration::ZERO, moves: false, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: HashMap::new(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: HashMap::new(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), slid: false, tree: None, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), order: vec![], stale: true, cost: Duration::ZERO, moves: false, forced: 0, restyle: false, ready: None, looks: HashMap::new(), picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -671,7 +673,7 @@ impl Page {
                 }
             }
             Cmd::Stop => {
-                self.gen += 1;
+                self.turn();
                 self.trip += 1;
                 (self.busy, self.sheets_left) = (0, 0);
                 self.queue.iter_mut().for_each(|q| if matches!(q.1, Src::Wait) { q.1 = Src::Bad });
@@ -728,8 +730,13 @@ impl Page {
         (self.gesture, self.met) = (Instant::now(), true);
     }
     fn task(&self, f: impl std::future::Future<Output = What> + Send + 'static) {
-        let (tx, g) = (self.tx.clone(), self.gen);
-        self.ctx.rt.spawn(async move { let _ = tx.send(Cmd::Net(g, f.await)); });
+        let (tx, g, life) = (self.tx.clone(), self.gen, self.life.clone());
+        self.ctx.rt.spawn(async move { if let Some(w) = net::either(async { let _ = life.acquire().await; None }, async { Some(f.await) }).await { let _ = tx.send(Cmd::Net(g, w)); } });
+    }
+    /// Sayfa değişti ya da durduruldu: eskisinin istekleri bırakılır, yenisinin önünde sıra tutmaz
+    fn turn(&mut self) {
+        self.gen += 1;
+        std::mem::replace(&mut self.life, Arc::new(tokio::sync::Semaphore::new(0))).close();
     }
     fn load(&mut self, r: Req) {
         (self.out)(Ev::Progress(0.1));
@@ -866,7 +873,7 @@ impl Page {
     }
 
     fn open(&mut self, url: Url, src: &str, own: bool) {
-        self.gen += 1;
+        self.turn();
         self.quit();
         let low = || { let s = src.as_bytes(); s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || src.contains("javascript:") || src.contains(" onclick=") };
         self.scripting = !own && !self.plain && self.ctx.js.load(Relaxed) && low();
@@ -2397,6 +2404,26 @@ impl Page {
             || self.arts.iter().any(|(_, a)| a.ops.len() > 1 && a.w * a.h >= 5_000.0)
             || self.last.as_ref().is_some_and(|l| l.1.list.items.iter().any(|i| matches!(i, It::Img(r, ..) if r.w * r.h >= 20_000.0)) || l.1.list.hits.iter().any(|h| self.editable(h.1)))
     }
+    /// Yazısı ya da kutusu olduğu hâlde ekranda hiçbir şey görünmüyor mu? (saydam kalmış ya da örtülmüş sayfa)
+    fn bare(&mut self) -> bool {
+        let Some((_, s)) = self.last.clone() else { return false };
+        // Çoğu sayfa çizilmeden elenir: ilk ekranda, onu örten bir kutunun üstünde yazı var
+        let mut n = 0;
+        for (i, top) in s.list.items.iter().map(|i| (i, self.y)).chain(s.list.fixed.iter().map(|i| (i, 0.0))) {
+            match i {
+                It::Rect(r, c, _) if c.3 == 255 && r.w * r.h >= self.vw * self.vh * 0.9 => n = 0,
+                It::Text { base, text, c, .. } if c.3 > 60 && (0.0..self.vh).contains(&(base - top)) => n += text.trim().len(),
+                _ => {}
+            }
+        }
+        if n >= 25 { return false }
+        let k = self.k;
+        let mut c = paint::Canvas::new((self.vw * k) as usize, (self.vh * k) as usize);
+        c.rect(R::new(0.0, 0.0, c.w as f32, c.h as f32), s.back, [0.0; 4]);
+        c.draw(&s.list.items, &mut self.sh, &s.pics, k, 0.0, -self.y * k);
+        c.draw(&s.list.fixed, &mut self.sh, &s.pics, k, 0.0, 0.0);
+        c.flat()
+    }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
     fn verdict(&mut self) {
         if self.own { return }
@@ -2426,12 +2453,19 @@ impl Page {
             // İçeriği çizecek betik hâlâ iniyor olabilir
             if self.scripting && (!self.loose.is_empty() || self.coming > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
+        } else if scripts && self.bare() {
+            // Görünür kılacak betik ya da resim hâlâ iniyor olabilir
+            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);
         } else if self.veiled() {
             self.needs(VEIL);
         } else if self.faults > 3 && n < 400 {
             self.needs("Sitenin betikleri KızılFire'da hata verdi");
+        } else if !self.scripting && self.faults > 0 {
+            // Betik süre ya da bellek sınırında durduruldu: sayfa okunur ama düğmeleri çalışmaz
+            if !self.judged { self.judged = true; (self.out)(Ev::Need("Bu sayfanın betikleri KızılFire'a ağır geldi".into(), false)) }
         } else if pass && !net::is_local(&self.addr) {
             // Sayfa çalışır ama oturum program kapanınca silinir; seçim kullanıcının
             if !self.judged { self.judged = true; (self.out)(Ev::Need("KızılFire oturumu program kapanınca unutur".into(), false)) }
@@ -2817,9 +2851,25 @@ mod tests {
             <select id=s><option value=1>a<option value=2>b</select><div id=f><div><div></div></div><div><div></div></div><div><div></div></div></div><p id=o></p>\
             <script>const L=[],w=(...a)=>L.push(a.join(' '));w(Date.parse('2026-12-09T12:34:56.123456Z'),Date.parse('2026-12-09T12:34:56+0300'),+new Date('Wed Dec 09 2026 12:34:56 GMT+0300 (GMT+03:00)'),isNaN(Date.parse('foo')),new Date('2026-12-09 12:34').getMinutes());\
             w(['z','ç','c','ı','i','ş','s'].sort((a,b)=>a.localeCompare(b,'tr')).join(''),Intl.NumberFormat('tr-TR').format(1234.5),Intl.DateTimeFormat() instanceof Intl.DateTimeFormat);\
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'2');w(s.selectedIndex,document.doctype instanceof DocumentType,f.offsetHeight);w(JSON.stringify(a.innerText));o.textContent='Huy '+L.join(', ')</script>";
-        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\"";
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'2');w(s.selectedIndex,document.doctype instanceof DocumentType,f.offsetHeight);w(JSON.stringify(a.innerText));\
+            w(['10','9','_x','-y','Âdem','adem','İzmir','Irmak','ışık','incir','a','á','B','b'].sort((a,b)=>a.localeCompare(b,'tr')).join(' '));w(['d10','d9','D2'].sort(new Intl.Collator('tr',{numeric:true}).compare).join(' '),'a'.localeCompare('Á','tr',{sensitivity:'base'}));\
+            const p={d:new Date(5),m:new Map([[1,{b:2}]]),t:new Uint8Array([1,2]),u:undefined};p.ben=p;const q=structuredClone(p);w(q!==p,q.d.getTime(),q.m.get(1).b,q.t[1],'u' in q,q.ben===q);w('IĞDIR İğne'.toLocaleLowerCase('tr'),'ığdır izmir'.toLocaleUpperCase('tr-TR'),'INPUT'.toLocaleLowerCase('en'));w(new XMLSerializer().serializeToString(document.createElementNS('http://www.w3.org/2000/svg','svg')));o.textContent='Huy '+L.join(', ')</script>";
+        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\", _x -y 10 9 a á adem Âdem b B Irmak ışık incir İzmir, D2 d9 d10 0, true 5 2 2 true true, ığdır iğne IĞDIR İZMİR input, <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Huy", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains(want), "{u}: {t} {l:?}") }
+        // Sesli okumayı sormadan kullanan sayfa: konuşan ses yok ama betik kırılmaz
+        let (t, l) = play("https://deneme.test/", &[], "<p id=o></p><script>speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('a');u.onerror=e=>o.textContent='Ses '+e.error+' '+speechSynthesis.getVoices().length+u.text;speechSynthesis.speak(u)</script>", &[], "Ses", 10);
+        assert!(t.contains("Ses synthesis-unavailable 0a"), "{t} {l:?}");
+    }
+
+    /// Yazısı saydam kalan ya da örtülen sayfa kullanıcının gözünde boştur: öbür motora geçilir
+    #[test]
+    fn blank_pages() {
+        let long = "Bu metin kimseye görünmüyor. ".repeat(20);
+        let html = |css: &str, over: &str| format!("<style>#k{{{css}}}#o{{position:fixed;inset:0;background:#fff}}</style><div id=k><h1>Sözlük</h1><input><p>{long}</div>{over}<script>throw new Error('bozuk')</script>");
+        for (h, blank) in [(html("opacity:0", ""), true), (html("", "<div id=o></div>"), true), (html("", "<div id=o><h2>Hoş geldiniz</h2></div>"), false), (html("", ""), false)] {
+            let (_, l) = play("https://deneme.test/", &[], &h, &[], if blank { "gerek" } else { "" }, if blank { 10 } else { 3 });
+            assert_eq!(l.iter().any(|x| x.starts_with("gerek")), blank, "{h} {l:?}");
+        }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
@@ -2969,6 +3019,9 @@ mod tests {
             assert!(!o.contains(&"ÇÖKTÜ".to_string()) && (o.iter().any(|x| x.starts_with("gerek")) || x.len() > 100), "{n}: {o:?}");
             eprintln!("{n}: {:?} {:?} bellek {} MB", t.elapsed(), o.iter().filter(|x| x.starts_with("gerek")).collect::<Vec<_>>(), crate::MEM.allocated() >> 20);
         }
+        // Yazısı duran sayfa öbür motora kendiliğinden geçmez, yalnızca önerilir
+        let (_, o) = play("https://deneme.test/", &[], &format!("<p>{}</p><script>for(;;);</script>", "Okunan uzun metin. ".repeat(30)), &[], "", 14);
+        assert!(o.iter().any(|x| x.starts_with("öneri")) && !o.iter().any(|x| x.starts_with("gerek")), "{o:?}");
         // Betik takılsa da sekme yeni sayfa açabilir
         let (t, _) = play("https://deneme.test/", &[], "<p>sağlam</p><script>document.body.append(' çalışıyor')</script>", &[], "çalışıyor", 10);
         assert!(t.contains("sağlam"));

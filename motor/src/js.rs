@@ -95,6 +95,47 @@ fn text(a: &mut dyn Args, i: usize) -> Result<String, Halt> {
 fn s(v: &str) -> V {
     V::Str(v.into())
 }
+const ABC: &str = "abcçdefgğhıijklmnoöpqrsştuüvwxyz";
+const MARKS: &str = "\t\n\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789";
+/// Harfin sıradaki yeri. Şapkalı ve yabancı harfler benzediği harfin yanındadır, öteki yazılar sona kalır
+fn rank(c: char) -> u32 {
+    let at = |c: char| ABC.chars().position(|x| x == c).map(|i| 200 + i as u32);
+    if let Some(r) = at(c) { return r }
+    if c.is_ascii() { return MARKS.find(c).map_or(0, |i| 1 + i as u32) }
+    at(match c {
+        'à'..='æ' | 'ā' | 'ă' | 'ą' => 'a', 'ć' | 'č' => 'c', 'ď' | 'đ' => 'd', 'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e', 'ì'..='ï' | 'ī' | 'į' => 'i', 'ł' => 'l', 'ñ' | 'ń' | 'ň' => 'n',
+        'ò'..='õ' | 'ø' | 'ō' | 'ő' | 'œ' => 'o', 'ř' => 'r', 'ś' | 'š' | 'ß' => 's', 'ť' | 'ţ' | 'ț' => 't', 'ù'..='û' | 'ū' | 'ů' | 'ű' | 'ų' => 'u', 'ý' | 'ÿ' => 'y', 'ź' | 'ż' | 'ž' => 'z',
+        _ => return 1000 + c as u32,
+    }).unwrap_or(0)
+}
+/// `localeCompare` ve `Intl.Collator`. `how`: 1 Türkçe küçük harf, 2 sayılar değerine göre, 4 yalnız harfin kendisi, 8 büyük küçük ayrımı yok
+fn order(a: &str, b: &str, how: u32) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    if a == b { return Equal }
+    let small = |c: char| match c { 'I' if how & 1 != 0 => 'ı', 'İ' if how & 1 != 0 => 'i', c => c.to_lowercase().next().unwrap_or(c) };
+    let (mut x, mut y) = (a.chars().map(small).peekable(), b.chars().map(small).peekable());
+    loop {
+        let r = match (x.next(), y.next()) {
+            (None, None) => break,
+            (None, _) => Less,
+            (_, None) => Greater,
+            (Some(p), Some(q)) if how & 2 != 0 && p.is_ascii_digit() && q.is_ascii_digit() => {
+                let (mut m, mut n) = (String::from(p), String::from(q));
+                while let Some(d) = x.next_if(char::is_ascii_digit) { m.push(d) }
+                while let Some(d) = y.next_if(char::is_ascii_digit) { n.push(d) }
+                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                m.len().cmp(&n.len()).then_with(|| m.cmp(n))
+            }
+            (Some(p), Some(q)) => if p == q { Equal } else { rank(p).cmp(&rank(q)) },
+        };
+        if r != Equal { return r }
+    }
+    if how & 4 != 0 { return Equal }
+    let plain = |c: char| c.is_ascii() || ABC.contains(c);
+    let mark = a.chars().map(small).zip(b.chars().map(small)).find(|(p, q)| p != q).map(|(p, q)| plain(q).cmp(&plain(p)).then(p.cmp(&q)));
+    if mark.is_some() || how & 8 != 0 { return mark.unwrap_or(Equal) }
+    a.chars().zip(b.chars()).find(|(p, q)| p != q).map_or(Equal, |(p, _)| if small(p) == p { Less } else { Greater })
+}
 fn n(v: Option<Id>) -> V {
     V::Num(v.map_or(-1.0, |v| v as f64))
 }
@@ -350,7 +391,10 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         return;
     }
     let Some(x) = js.as_mut() else { return };
-    match catch_unwind(AssertUnwindSafe(|| x.job(me, j))) {
+    let t = Instant::now();
+    let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));
+    if crate::noisy() && (t.elapsed().as_secs() > 0 || !matches!(r, Ok(Ok(())))) { eprintln!("uzun iş: {:.1} sn{}", t.elapsed().as_secs_f32(), if matches!(r, Ok(Ok(()))) { "" } else { ", durduruldu" }) }
+    match r {
         Ok(Ok(())) => return,
         Ok(Err(Dead)) => { let _ = catch_unwind(AssertUnwindSafe(|| *js = None)); }
         // Yarım kalmış motor bırakılırken yeniden çökebilir; belleği feda edilir
@@ -376,6 +420,10 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("inert", |a| { let mut i = id(a, 0); ok!(page(|p| !p.d().calm.is_empty() && { while let Some(q) = p.d().nodes.get(i).and_then(|x| x.parent) { i = q } p.d().calm.contains(&i) })?) }),
     ("before", |a| { let (x, y) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(x) && p.has(y) && p.d().path(x) < p.d().path(y))?) }),
     ("get", |a| { let i = id(a, 0); Ok(s(&page(|p| if !p.has(i) { String::new() } else if let Data::Comment(t) = &p.d().nodes[i].data { t.clone() } else { p.d().text(i) })?)) }),
+    ("cased", |a| { let (t, up) = (text(a, 0)?, yes(a, 1)); Ok(s(&if up { t.replace('i', "İ").to_uppercase() } else { t.replace("I\u{307}", "i").replace('İ', "i").replace('I', "ı").to_lowercase() })) }),
+    // Uzun sıralama başka yerel işlev çağırmaz: süresi burada denetlenir
+    ("order", |a| { page(|_| ())?; let (x, y) = (text(a, 0)?, text(a, 1)?); Ok(V::Num(order(&x, &y, num(a, 2) as u32) as i32 as f64)) }),
+    ("shown", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.d().shown(i) } else { String::new() })?)) }),
     ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.altered(i, st, None) })?; ok!(true) }),
     ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { let plain = !t.is_empty() && p.only_text(i); p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; if plain && !st { p.retexted(i) } else { p.altered(i, st, None) } if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
     ("text", |a| { let t = text(a, 0)?; new_node(Data::Text(t)) }),

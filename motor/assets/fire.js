@@ -245,7 +245,6 @@
   const screenBox = Object.create(EventTarget.prototype, { width: { get: () => innerWidth }, height: { get: () => innerHeight }, scale: { value: 1 }, offsetLeft: { value: 0 }, offsetTop: { value: 0 }, pageLeft: { get: () => scrollX }, pageTop: { get: () => scrollY }, onresize: { value: null, writable: true }, onscroll: { value: null, writable: true } });
   give({
     visualViewport: screenBox, crossOriginIsolated: false, MediaStream: class MediaStream extends EventTarget {}, Selection: class Selection {},
-    XMLSerializer: class XMLSerializer { serializeToString(n) { if (n.nodeType === 9) n = n.documentElement; const s = n.outerHTML ?? n.textContent; return n.localName === 'svg' && !n.hasAttribute('xmlns') ? s.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"') : s; } },
     scheduler: { postTask: (f, o = {}) => new Promise((ok, no) => { if (o.signal && o.signal.aborted) return no(o.signal.reason); setTimeout(() => { try { ok(f()); } catch (e) { no(e); } }, o.delay || 0); }), yield: () => new Promise((ok) => setTimeout(ok, 0)) },
     PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
@@ -281,6 +280,22 @@
     const look = setInterval(() => {
       if (document.hidden || document.readyState !== 'complete') return; const n = bad - was; was = bad; sec++;
       if (up() ? n < 20 : sec < (bad ? 8 : 45)) return; clearInterval(look); N.need(up() ? 'Simülasyon hata verdi' : 'Simülasyon açılamadı', 1);
+    }, 1000);
+  }
+
+  // YouTube: video başlamıyorsa ya da ortasında takılıp kalıyorsa sayfa öbür motorda aynı saniyeden açılır
+  if (/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+    let still = 0, was = -1;
+    const look = setInterval(() => {
+      const box = document.querySelector('.html5-video-player'), v = box && box.querySelector('video');
+      if (document.hidden || !box || !/^\/(watch|shorts\/|live\/|embed\/)/.test(location.pathname)) { still = 0; return; }
+      let says = ''; try { says = box.getPlayerResponse().playabilityStatus.status; } catch {}
+      const t = v ? v.currentTime : -1, stuck = says === 'LOGIN_REQUIRED' || !/ERROR|UNPLAYABLE/.test(says) && v && (v.error || !v.paused && !v.ended && v.readyState < 3 && t === was);
+      was = t; still = stuck ? still + 1 : 0;
+      if (still < (says === 'LOGIN_REQUIRED' || v && v.error ? 3 : 12)) return;
+      clearInterval(look);
+      if (t > 5 && location.pathname === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(t) + 's'); history.replaceState(history.state, '', u.href); } catch {}
+      N.need('Video KızılFire\'da oynatılamadı', 1);
     }, 1000);
   }
 
