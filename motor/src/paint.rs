@@ -72,7 +72,11 @@ impl Stick {
         let d = self.top.map_or(0.0, |t| (lo + t * k - y).clamp(0.0, self.down * k));
         if d > 0.0 { d } else { self.bottom.map_or(0.0, |b| -(y + self.h * k - hi + b * k).clamp(0.0, self.up * k)) }
     }
+    /// Görünen aralık `lo..hi` iken sayfadaki yerinden ne kadar uzaktadır
+    pub fn slip(&self, (lo, hi): (f32, f32)) -> f32 { self.shift(self.y, 1.0, lo, hi) }
 }
+
+pub type Held = (Stick, Option<(f32, f32)>);
 
 #[derive(Default, Debug, Clone)]
 pub struct List {
@@ -198,6 +202,8 @@ pub struct Builder<'a> {
     pub list: List,
     /// Betikler için her öğenin yeri
     pub all: Option<Vec<Place>>,
+    /// Bir öğenin yeri soruldu: yalnızca bu düğümlere (öğe ve üstündekiler) inilir, hiçbir şey çizilmez
+    pub only: Option<&'a std::collections::HashSet<Id>>,
     /// Kaydırılmış alanların yeri ve sıra sayısı
     pub rolls: HashMap<Id, (f32, f32, u32)>,
     area: Option<usize>,
@@ -259,22 +265,6 @@ impl Grow {
 struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Option<usize>, stick: Option<usize> }
 type Later<'b> = Vec<Late<'b>>;
 
-/// İçeriğin kutunun köşesine göre ulaştığı en uzak yer
-fn reach(b: &Bx) -> (f32, f32) {
-    let (mut w, mut h) = (0f32, 0f32);
-    for k in b.kids.iter().filter(|k| k.s.pos != Pos::Fixed && k.s.visible && !k.s.gone()) {
-        let r = if k.s.clip || k.rolls() { (0.0, 0.0) } else { reach(k) };
-        (w, h) = (w.max(k.x + k.w.max(r.0)), h.max(k.y + k.h.max(r.1)));
-    }
-    for f in &b.frags {
-        match f {
-            Frag::Text { x, base, w: fw, s, .. } => (w, h) = (w.max(x + fw), h.max(base + s.size * 0.25)),
-            Frag::Box { x, y, w: fw, h: fh, .. } => (w, h) = (w.max(x + fw), h.max(y + fh)),
-        }
-    }
-    (w, h)
-}
-
 /// Düğümün kutusu ve içinde durduğu kutunun köşesi
 fn seek(b: &Bx, n: Id, x: f32, y: f32) -> Option<(&Bx, f32, f32)> {
     let (x, y) = (x + b.x, y + b.y);
@@ -292,7 +282,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, away: false }
+        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, away: false }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -306,6 +296,7 @@ impl<'a> Builder<'a> {
         self.stack(root, 0.0, 0.0, &mut items, false);
         // Üst katman: nerede durursa dursun her şeyin üstüne, açılış sırasıyla çizilir
         for &(n, modal) in &self.dom.tops {
+            if self.only.is_some_and(|o| !o.contains(&n)) { continue }
             let Some((b, x, y)) = seek(root, n, 0.0, 0.0) else { continue };
             (self.clips, self.outer, self.area, self.stick, self.away) = (vec![], None, None, None, true);
             let fixed = b.s.pos == Pos::Fixed;
@@ -419,7 +410,7 @@ impl<'a> Builder<'a> {
         }
         let r = R::new(x, y, b.w, b.h);
         if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost, s.content_str.is_some()) }
-        if !s.visible || s.opacity <= 0.01 {
+        if !s.visible || s.opacity <= 0.01 || self.only.is_some() {
             return;
         }
         let rad = self.radius(b);
@@ -659,7 +650,7 @@ impl<'a> Builder<'a> {
             let c = (R::new(x + s.border(3), y + s.border(0), b.w - s.border(1) - s.border(3), b.h - s.border(0) - s.border(2)), self.radius(b), None);
             let mut c: Cut = c;
             out.push(It::Clip(c.0, c.1));
-            let (w, mut h) = reach(b);
+            let (w, mut h) = b.reach;
             if let Some(k) = b.kids.iter().rev().find(|k| !k.out() && k.s.float == 0) { h = h.max(k.y + k.h + k.s.m[2].px(k.s.size, Some(b.w), self.env).unwrap_or(0.0)) }
             let pad = |i: usize| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0);
             let far = |v: f32| if v > 0.9 { v.ceil() } else { 0.0 };
@@ -681,6 +672,7 @@ impl<'a> Builder<'a> {
         let order = |k: &Bx| (k.s.float != 0) as u8;
         for pass in 0..2 {
             for k in b.kids.iter().filter(|k| order(k) == pass) {
+                if self.only.is_some_and(|o| k.node.is_some_and(|n| !o.contains(&n))) { continue }
                 if k.s.pos != Pos::Static || (k.s.z.is_some() && matches!(b.k, Kind::Flex | Kind::Grid)) || k.s.opacity < 1.0 && s.opacity == 1.0 || k.s.stretch.is_some() {
                     let stick = (k.s.pos == Pos::Sticky).then(|| {
                         let at = |i: usize| k.s.inset[i].px(k.s.size, Some(self.env.vh), self.env);
@@ -696,6 +688,10 @@ impl<'a> Builder<'a> {
             }
         }
         for f in &b.frags {
+            if let Some(o) = self.only {
+                if let Frag::Box { x: fx, y: fy, w, h, s, node, .. } = f { if s.visible && o.contains(node) { self.place(R::new(x + fx, y + fy, *w, *h), *node, fixed, !s.ghost, s.content_str.is_some()) } }
+                continue;
+            }
             if let (Frag::Text { base, text, s, .. }, false) = (f, self.away) {
                 if y + base < self.env.vh * 2.0 {
                     let v = &mut self.list.veil;
@@ -776,12 +772,14 @@ pub fn thumbs(a: &Area, at: (f32, f32)) -> [Option<R>; 2] {
     [v, h]
 }
 impl List {
+    /// Yapışkan öğenin gezdiği aralık: içinde kaydığı alan ya da görünen sayfa
+    fn span(&self, s: &Stick) -> Option<(f32, f32)> { s.area.and_then(|a| self.areas.get(a)).map(|a| (a.r.y, a.r.y + a.r.h)) }
     /// Yapışkan öğenin, görünen aralık `y..y+vh` iken kayması
     pub fn stuck(&self, i: Option<usize>, y: f32, vh: f32) -> f32 {
-        let Some(s) = i.and_then(|i| self.sticks.get(i)) else { return 0.0 };
-        let (lo, hi) = s.area.and_then(|a| self.areas.get(a)).map_or((y, y + vh), |a| (a.r.y, a.r.y + a.r.h));
-        s.shift(s.y, 1.0, lo, hi)
+        i.and_then(|i| self.sticks.get(i)).map_or(0.0, |s| s.slip(self.span(s).unwrap_or((y, y + vh))))
     }
+    /// Bütün yapışkan öğeler, gezdikleri aralıklarla (sayfayla gezende yok)
+    pub fn sticky(&self) -> impl Iterator<Item = Held> + '_ { self.sticks.iter().map(|s| (*s, self.span(s))) }
 }
 
 /// Geçişin `t` (0-1) konumundaki rengi

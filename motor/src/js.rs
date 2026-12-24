@@ -312,7 +312,7 @@ impl Js {
             Job::Click { at, hit, x, y, new } => self.tap(me, at, hit, (x, y), new, &["pointerdown", "mousedown", "pointerup", "mouseup", "click"])?,
             Job::Mouse(m) => {
                 let quiet = matches!(m.kind, Act::Move | Act::Leave);
-                let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } p.fresh(); (if m.kind == Act::Leave { None } else { p.under(m.x, m.y) }, p.y) };
+                let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } (if m.kind == Act::Leave { None } else { p.placed(); p.under(m.x, m.y) }, p.y) };
                 let v = [m.kind as u8 as f32, m.x, m.y - sy, m.button as f32, m.held as f32, m.mods as f32, m.by.0, m.by.1, m.finger as f32].map(V::from);
                 let r = self.gate([s("ptr"), n(at), V::List(v.into())])?;
                 let out = |e| (me.borrow().out)(e);
@@ -459,7 +459,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     // Uzun sıralama başka yerel işlev çağırmaz: süresi burada denetlenir
     ("order", |a| { page(|_| ())?; let (x, y) = (text(a, 0)?, text(a, 1)?); Ok(V::Num(order(&x, &y, num(a, 2) as u32) as i32 as f64)) }),
     ("shown", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.d().shown(i) } else { String::new() })?)) }),
-    ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.altered(i, st, None) })?; ok!(true) }),
+    ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); p.dm().set_text(i, t); p.altered(i, st, None) })?; ok!(true) }),
     ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.altered(i, st, None); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
     ("text", |a| { let t = text(a, 0)?; new_node(Data::Text(t)) }),
     ("remark", |a| { let t = text(a, 0)?; new_node(Data::Comment(t)) }),
@@ -486,7 +486,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("is", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.selector(&q).map(|l| p.has(i) && p.d().is_elem(i) && l.iter().any(|x| x.matches(p.d(), i)))).map(|r| r.map_or(V::Null, V::from)) }),
     // Ekrandaki yeri ve ölçüsü; `transform` ile büyütülmüşse ardından kendi ölçüsü
     ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
-    ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.fresh(); let y = y + p.y; p.under(x, y) })?)) }),
+    ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.placed(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
     ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
@@ -570,7 +570,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
-    ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.fresh(); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
+    ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
     ("scrollTo", |a| { let y = num(a, 0).max(0.0) as f32; page(|p| p.leap_to(y))?; ok!(true) }),
     ("media", |a| { let q = text(a, 0)?; ok!(page(|p| css::media(&q, p.media()))?) }),
     ("supports", |a| ok!(css::supports(&text(a, 0)?))),
