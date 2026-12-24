@@ -508,7 +508,8 @@ pub const NATIVE: &[(&str, Native)] = &[
         }
         ok!(true)
     }),
-    ("bring", |a| { let (i, b, t) = (num(a, 0) as u32, num(a, 1) as usize, text(a, 2)?); page(|p| { let at = p.bases.get(b).cloned().unwrap_or_default(); let u = p.locate(&t, &at); p.jobs.push_back(Job::Bring(i, u)) })?; ok!(true) }),
+    // İsteyen betiğin adresi: V8 kendisini, Boa listedeki sırasını söyler
+    ("bring", |a| { let (i, b, t) = (num(a, 0) as u32, a.num(1), text(a, 2)?); let by = if b.is_some() { String::new() } else { text(a, 1)? }; page(|p| { let at = b.map_or(by, |b| p.bases.get(b as usize).cloned().unwrap_or_default()); let u = p.locate(&t, &at); p.jobs.push_back(Job::Bring(i, u)) })?; ok!(true) }),
     ("locate", |a| { let (t, at) = (text(a, 0)?, text(a, 1)?); Ok(opt(page(|p| p.locate(&t, &at))?)) }),
     ("draw", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| p.draw(i, &t))?; ok!(true) }),
     ("resize", |a| { let i = id(a, 0); page(|p| { p.boards.remove(&i); p.pics.retain(|k, _| *k.0 != *format!("tuval:{i}")); })?; ok!(true) }),
@@ -593,6 +594,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
     ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.tab, k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.tab, k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
+    // URL.createObjectURL ile adres verilen dosya ve adresin geri alınması
+    ("hold", |a| { let (u, t, b) = (text(a, 0)?, text(a, 1)?, a.bytes(2).unwrap_or_default()); page(|p| p.blobs.put(u, t, b))?; ok!(true) }),
+    ("revoke", |a| { let u = text(a, 0)?; page(|p| p.blobs.revoke(&u))?; ok!(true) }),
     // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
     ("noisy", |_| ok!(crate::chatty() as f64)),

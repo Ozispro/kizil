@@ -495,6 +495,7 @@ struct Page {
     fetched: usize,
     coming: usize,
     brought: HashSet<String>,
+    blobs: Blobs,
     /// Betiklerin adresleri; import() çağrıları sıra numarasıyla gösterir
     bases: Vec<String>,
     /// Sayfanın içe aktarma haritası: (kapsam, ad, adres)
@@ -566,6 +567,29 @@ enum Src { Wait, Got(String), Mod, Bad }
 /// Sitenin betik kuralı (Content-Security-Policy). Yalnızca betiklerle ilgili bölümü uygulanır.
 #[derive(Default)]
 struct Csp(Option<Vec<String>>);
+/// Betiklerin hazırladığı dosyalar (`URL.createObjectURL`): resim, betik, modül, biçim ve yazı tipi olarak kullanılabilir
+#[derive(Clone, Default)]
+pub struct Blobs(Arc<Mutex<Vec<Blob>>>);
+pub struct Blob { url: String, mime: String, data: Vec<u8>, /** adresi geri alındı; önceden istenmiş olabilir, biraz daha durur */ gone: Option<Instant> }
+impl Blobs {
+    const MOST: usize = 96 << 20;
+    pub fn put(&self, url: String, mime: String, data: Vec<u8>) {
+        let mut l = self.0.lock().unwrap();
+        l.retain(|b| b.gone.is_none_or(|t| t.elapsed() < Duration::from_secs(10)));
+        if l.len() < 5000 && l.iter().map(|b| b.data.len()).sum::<usize>() + data.len() <= Self::MOST { l.push(Blob { url, mime, data, gone: None }) }
+    }
+    pub fn revoke(&self, url: &str) {
+        for b in self.0.lock().unwrap().iter_mut().filter(|b| b.url == url) { b.gone = Some(Instant::now()) }
+    }
+    /// Dosyayı ister: sayfanın kendi hazırladığıysa ağa çıkılmaz
+    async fn ask(&self, net: &Net, r: Req) -> Result<Resp, String> {
+        if r.url.scheme() != "blob" { return if r.kind == Kind::Fetch { net.fetch(r).await } else { net.get(r).await } }
+        let l = self.0.lock().unwrap();
+        let b = l.iter().find(|b| b.url == r.url.as_str()).ok_or("Dosya artık yok.")?;
+        Ok(Resp { url: r.url.clone(), status: 200, head: [("content-type".to_string(), b.mime.clone())].into(), body: b.data.clone(), file: None })
+    }
+}
+
 impl Csp {
     fn new(h: &str) -> Self {
         let d: Vec<Vec<String>> = h.split(';').map(|d| d.split_whitespace().map(|w| if w.starts_with("'nonce-") || w.starts_with("'sha") { w.to_string() } else { w.to_ascii_lowercase() }).collect()).collect();
@@ -581,6 +605,8 @@ impl Csp {
     fn from(&self, u: &Url, page: &Url, nonce: &str) -> bool {
         let Some(l) = &self.0 else { return true };
         if !nonce.is_empty() && l.iter().any(|w| w.strip_prefix("'nonce-").and_then(|w| w.strip_suffix('\'')) == Some(nonce)) || l.iter().any(|w| w == "'strict-dynamic'" || w.starts_with("'sha")) { return true }
+        // Sayfanın kendi hazırladığı dosya 'self' sayılmaz, adıyla izin ister
+        if u.scheme() == "blob" { return l.iter().any(|w| w == "blob:") }
         let host = u.host_str().unwrap_or("");
         l.iter().any(|w| match w.as_str() {
             "'self'" => u.origin() == page.origin(),
@@ -600,7 +626,7 @@ impl Csp {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
+        Self { tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1266,12 +1292,12 @@ impl Page {
     }
     fn fetch_css(&mut self, slot: u64, href: &str) {
         let Ok(u) = self.url.join(href.trim()) else { return };
-        let (n, from) = (self.ctx.net.clone(), self.url.clone());
+        let (n, from, blobs) = (self.ctx.net.clone(), self.url.clone(), self.blobs.clone());
         self.sheets_left += 1;
         self.total += 1;
         let base = u.clone();
         self.task(async move {
-            let r = n.get(Req { url: u, kind: Kind::Style, body: None, from: Some(from), extra: None }).await;
+            let r = blobs.ask(&n, Req { url: u, kind: Kind::Style, body: None, from: Some(from), extra: None }).await;
             // Biçim dosyası gibi istenen ama öyle olmayan yanıt kullanılmaz
             What::Css(slot, r.ok().filter(|r| r.status == 200 && !r.mime().contains("html") && !r.mime().contains("json")).map(|r| absolute(&decode_text(&r.body, r.head.get("content-type").map(String::as_str).unwrap_or("")), &base)))
         });
@@ -1570,12 +1596,12 @@ impl Page {
         if self.fetched > 60 { return }
         self.busy += 1;
         self.total += 1;
-        let (net, from, base) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone());
+        let (net, from, base, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone(), self.blobs.clone());
         self.task(async move {
             for u in &l {
-                let b = if u.starts_with("data:") { data_url(u) } else if let Some(url) = base.join(u).ok().filter(|u| u.scheme().starts_with("http")) {
+                let b = if u.starts_with("data:") { data_url(u) } else if let Some(url) = base.join(u).ok().filter(|u| matches!(u.scheme(), "http" | "https" | "blob")) {
                     let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from.clone()), extra: Some(Box::new(net::Extra { method: "GET".into(), heads: vec![], ..Default::default() })) };
-                    tokio::time::timeout(Duration::from_secs(90), net.fetch(q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
+                    tokio::time::timeout(Duration::from_secs(90), blobs.ask(&net, q)).await.ok().and_then(Result::ok).filter(|r| r.status == 200).map(|r| r.body)
                 } else { None };
                 let Some(b) = b else { continue };
                 // Bozuk dosya okuyucuyu çökertse de yalnızca o yazı tipi atlanır
@@ -1590,7 +1616,7 @@ impl Page {
         }
         self.busy += 1;
         self.total += 1;
-        let (n, from, db) = (self.ctx.net.clone(), self.url.clone(), self.ctx.fonts.db.clone());
+        let (n, from, db, blobs) = (self.ctx.net.clone(), self.url.clone(), self.ctx.fonts.db.clone(), self.blobs.clone());
         if let Some(url) = k.strip_prefix(layout::SPRITE).and_then(|u| Url::parse(u).ok()) {
             return self.task(async move {
                 let r = n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await.ok().filter(|r| r.status == 200 && r.body.len() < 4 << 20);
@@ -1603,7 +1629,7 @@ impl Page {
             } else if k.starts_with("data:") {
                 data_url(&k)
             } else if let Ok(url) = Url::parse(&k) {
-                match n.get(Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await {
+                match blobs.ask(&n, Req { url, kind: Kind::Image, body: None, from: Some(from), extra: None }).await {
                     Err(e) if e == net::BLOCKED => return What::Ad(k),
                     r => r.ok().filter(|r| r.status == 200).map(|r| r.body),
                 }
@@ -2480,7 +2506,7 @@ impl Page {
         (self.ids, self.judge, self.over, self.typed, self.restyle) = (None, None, None, false, false);
         (self.glance, self.glanced, self.leaving) = (None, false, false);
         (self.phase, self.heavy, self.files, self.faults, self.coming, self.says, self.first) = (0, 0, 0, 0, 0, 0, 0);
-        (self.brought, self.bases, self.atlas, self.pass) = (HashSet::new(), vec![], vec![], String::new());
+        (self.brought, self.blobs, self.bases, self.atlas, self.pass) = (HashSet::new(), Blobs::default(), vec![], vec![], String::new());
         self.solid = HashSet::new();
         (self.boards, self.stock, self.frame, self.eyes) = (HashMap::new(), HashMap::new(), None, vec![]);
         (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
@@ -2512,13 +2538,13 @@ impl Page {
     fn fetch_script(&mut self, n: Id, h: &str) -> bool {
         let Ok(u) = self.url.join(h.trim()) else { return false };
         let nonce = self.attr(n, "nonce").unwrap_or_default();
-        if !matches!(u.scheme(), "http" | "https" | "data") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > self.most() { return false }
+        if !matches!(u.scheme(), "http" | "https" | "data" | "blob") || !self.csp.from(&u, &self.addr, &nonce) || self.heavy > self.most() { return false }
         let sum = self.attr(n, "integrity").unwrap_or_default();
-        let (net, from) = (self.ctx.net.clone(), self.addr.clone());
+        let (net, from, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone());
         self.total += 1;
         self.task(async move {
             let at = Some(&u).filter(|_| crate::noisy()).map(|u| format!("{} …{}", u.host_str().unwrap_or(""), u.path().chars().rev().take(70).collect::<Vec<_>>().into_iter().rev().collect::<String>()));
-            let r = tokio::time::timeout(Duration::from_secs(180), net.get(Req::new(u, Kind::Script, Some(from)))).await;
+            let r = tokio::time::timeout(Duration::from_secs(180), blobs.ask(&net, Req::new(u, Kind::Script, Some(from)))).await;
             if let Some(at) = at { eprintln!("ağ: betik {} {at}", match &r { Ok(Ok(r)) => format!("{} {} KB {}", r.status, r.body.len() >> 10, r.mime()), Ok(Err(e)) => e.clone(), Err(_) => "süre doldu".into() }) }
             What::Script(n, r.ok().and_then(Result::ok).filter(|r| r.status == 200 && !r.mime().contains("html") && intact(&sum, &r.body)).map(|r| decode_text(&r.body, r.head.get("content-type").filter(|c| c.contains("charset")).map_or("charset=utf-8", String::as_str))))
         });
@@ -2553,7 +2579,7 @@ impl Page {
             let to = if k == key { Some(u.clone()) } else if k.ends_with('/') && key.starts_with(k.as_str()) { Some(format!("{u}{}", &key[k.len()..])) } else { None };
             if let Some(to) = to.filter(|_| inside) { if best.as_ref().is_none_or(|b| b.0 < (scope.len(), k.len())) { best = Some(((scope.len(), k.len()), to)) } }
         }
-        best.map(|b| b.1).or(full).filter(|u| u.starts_with("http") || u.starts_with("data:"))
+        best.map(|b| b.1).or(full).filter(|u| ["http:", "https:", "data:", "blob:"].iter().any(|s| u.starts_with(s)))
     }
     /// Modül dosyasını bir kez ister. Başka kaynaktan yalnızca o site izin verirse okunur.
     fn bring(&mut self, u: &str) {
@@ -2561,14 +2587,14 @@ impl Page {
         self.coming += 1;
         self.total += 1;
         let key = u.to_string();
-        let ok = Url::parse(u).ok().filter(|u| u.scheme() == "data" || matches!(u.scheme(), "http" | "https") && self.csp.from(u, &self.addr, &self.pass) && self.brought.len() <= 3000);
-        let (net, from) = (self.ctx.net.clone(), self.addr.clone());
+        let ok = Url::parse(u).ok().filter(|u| u.scheme() == "data" || matches!(u.scheme(), "http" | "https" | "blob") && self.csp.from(u, &self.addr, &self.pass) && self.brought.len() <= 3000);
+        let (net, from, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.blobs.clone());
         self.task(async move {
             let sad = |w: String| if crate::noisy() { eprintln!("modül {key}: {w}") };
             let Some(url) = ok else { sad("izin yok".into()); return What::Module(key, None, false) };
             if url.scheme() == "data" { let got = data_url(url.as_str()).map(|b| (key.clone(), decode_text(&b, "charset=utf-8"))); return What::Module(key, got, false) }
             let q = Req { url, kind: Kind::Fetch, body: None, from: Some(from), extra: Some(Box::new(net::Extra { method: "GET".into(), ..Default::default() })) };
-            let r = match tokio::time::timeout(Duration::from_secs(180), net.fetch(q)).await {
+            let r = match tokio::time::timeout(Duration::from_secs(180), blobs.ask(&net, q)).await {
                 Ok(Ok(r)) if r.status == 200 && !r.mime().contains("html") => Some(r),
                 Ok(Ok(r)) => { sad(format!("{} {}", r.status, r.mime())); None }
                 Ok(Err(e)) => { sad(e); None }
@@ -2876,7 +2902,7 @@ fn decode_text(b: &[u8], ctype: &str) -> String {
 fn keyer(base: Url, own: bool) -> impl Fn(&str) -> Arc<str> {
     move |s: &str| {
         let s = s.trim();
-        if s.starts_with("data:") || s.starts_with("svg:") || s.starts_with("tuval:") || s.starts_with(LIVE) || s.starts_with(FILM) { return s.into() }
+        if s.starts_with("data:") || s.starts_with("blob:") && !own || s.starts_with("svg:") || s.starts_with("tuval:") || s.starts_with(LIVE) || s.starts_with(FILM) { return s.into() }
         // İnternet sayfası programın iç adreslerini ya da dosyaları isteyemez
         base.join(s).ok().filter(|u| u.scheme().starts_with("http") && !own).map_or("".into(), |u| u.as_str().into())
     }
@@ -3555,9 +3581,10 @@ pub(crate) mod tests {
     fn modules() {
         let js = "Content-Type: text/javascript\r\n";
         let (p, log) = serve(move |q| (js.into(), match q {
-            "/ana.js" => "import yaz,{say as s} from './ortak.js';import * as T from 'paket/tas.js';import {geri} from '/dongu.js';yaz('ana'+s()+T.t+geri());const m=await import('./gec.js');yaz(m.default+import.meta.url.slice(-6));export {yaz}",
+            "/ana.js" => "import yaz,{say as s} from './ortak.js';import * as T from 'paket/tas.js';import {geri} from '/dongu.js';yaz('ana'+s()+T.t+geri());const m=await import('./gec.js');yaz(m.default+import.meta.url.slice(-6)+(await T.yan()).default);export {yaz}",
             "/ortak.js" => "let n=0;export const say=()=>++n;export default t=>{document.getElementById('o').textContent+=' '+t}",
-            "/v/tas.js" => "export const t='taş'",
+            "/v/tas.js" => "export const t='taş';export const yan=()=>import('./yan.js')",
+            "/v/yan.js" => "export default 'yandaki'",
             "/dongu.js" => "import {ikinci} from './dongu2.js';export const geri=()=>ikinci;",
             "/dongu2.js" => "import {geri} from './dongu.js';export const ikinci='döngü'",
             "/gec.js" => { std::thread::sleep(Duration::from_millis(200)); "import {say} from './ortak.js';export default 'geç'+say()" }
@@ -3565,7 +3592,8 @@ pub(crate) mod tests {
         }.into()));
         let h = "<p id=o></p><script type=importmap>{\"imports\":{\"paket/\":\"/v/\"}}</script><script nomodule src=/eski.js></script><script type=module src=/ana.js></script><script type=module>import {say} from '/ortak.js';import yaz from '/ortak.js';yaz('iç'+say());import('/yok.js').catch(()=>import('/ana.js')).then(()=>yaz('bitti'))</script>";
         let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 10);
-        assert!(t.contains("ana1taş") && t.contains("ana.js"), "{t}");
+        // `import()` sayfanın değil, onu çağıran dosyanın klasöründe arar
+        assert!(t.contains("ana1taş") && t.contains("ana.jsyandaki"), "{t}");
         // Her modül bir kez indirilir ve bir kez çalışır; eski tarayıcı betiği hiç istenmez
         let l = log.lock().unwrap();
         assert_eq!(l.iter().filter(|q| q.contains("/ortak.js")).count(), 1);
