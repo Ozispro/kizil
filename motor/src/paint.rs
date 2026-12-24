@@ -148,8 +148,18 @@ pub fn natural(d: &[u8], db: &Arc<fontdb::Database>) -> Option<Natural> {
     }
     measure(d).map(|(w, h)| Natural { w: w as f32, h: h as f32 })
 }
+/// Fare imleci dosyası (CUR), türü ve tıklama noktası dışında simge dosyasıyla (ICO) aynıdır: öyle okunur. PhET'in eski
+/// simülasyonları imleçlerini resim olarak yükler ve hepsi yüklenmeden açılmaz
+fn cursor(d: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if !d.starts_with(&[0, 0, 2, 0]) || d.len() < 22 { return d.into() }
+    let mut o = d.to_vec();
+    o[2] = 1;
+    let n = u16::from_le_bytes([d[4], d[5]]) as usize;
+    for e in o[6..].chunks_exact_mut(16).take(n) { e[4..8].fill(0) }
+    o.into()
+}
 fn measure(d: &[u8]) -> Option<(u32, u32)> {
-    let (w, h) = image::ImageReader::new(std::io::Cursor::new(d)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(cursor(d))).with_guessed_format().ok()?.into_dimensions().ok()?;
     (w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE && w as u64 * h as u64 <= 60_000_000).then_some((w, h))
 }
 /// Resmi istenen piksel boyutunda açar
@@ -162,7 +172,7 @@ pub fn decode(d: &[u8], w: u32, h: u32, db: &Arc<fontdb::Database>) -> Option<Ve
         return Some(m.pixels().iter().map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect());
     }
     natural(d, db)?;
-    let mut r = image::ImageReader::new(std::io::Cursor::new(d)).with_guessed_format().ok()?;
+    let mut r = image::ImageReader::new(std::io::Cursor::new(cursor(d))).with_guessed_format().ok()?;
     let mut l = image::Limits::default();
     l.max_alloc = Some(400 << 20);
     r.limits(l);
@@ -1521,6 +1531,17 @@ mod tests {
     fn dark(c: &Canvas, x: usize, y: usize) -> bool { c.px[y * c.w + x] & 255 < 128 }
     /// Satırda renk kaç kez değişiyor
     fn turns(c: &Canvas, y: usize) -> usize { (1..c.w).filter(|x| dark(c, *x, y) != dark(c, x - 1, y)).count() }
+
+    /// Fare imleci dosyası da resimdir; tıklama noktası sayfanın verdiği herhangi bir sayı olabilir
+    #[test]
+    fn cursor_file() {
+        let mut d = vec![0, 0, 2, 0, 1, 0, 1, 1, 0, 0, 0xff, 0xff, 7, 0, 48, 0, 0, 0, 22, 0, 0, 0];
+        for n in [40u32, 1, 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] { d.extend(n.to_le_bytes()) }
+        d.extend([10, 20, 30, 255, 0, 0, 0, 0]);
+        let db = Arc::new(fontdb::Database::new());
+        assert_eq!(decode(&d, 1, 1, &db), Some(vec![[30, 20, 10, 255]]));
+        for n in 0..d.len() { decode(&d[..n], 1, 1, &db); }
+    }
 
     /// Değişmeyen öğeler yeniden çizilmez; kayan ve yapışan alanlarda bütünü yenilenir
     #[test]

@@ -3172,15 +3172,18 @@ pub(crate) mod tests {
         (last, other)
     }
 
-    /// 3B isteyen simülasyon beklemeden öbür motora geçer; üç boyutlu kitaplığı olmayan sayfa yalnızca bunu desteklemediğimizi öğrenir
+    /// 3B simülasyon KızılFire'da çizilir; WebGL açılamayan bilgisayarda beklemeden öbür motora geçer
     #[test]
-    fn three_d_hands_over() {
-        let page = |three: &str| format!("<p id=o>.</p><script>{three}try{{o.textContent='sonuç '+document.createElement('canvas').getContext('webgl')}}catch(e){{o.textContent='hata '+e}}</script>");
+    fn three_d() {
+        let page = |three: &str| format!("<p id=o>.</p><canvas id=c width=40 height=30></canvas><script>{three}const g=c.getContext('webgl');if(!g)o.textContent='sonuç yok';else{{\
+            g.clearColor(1,.5,0,1);g.enable(g.SCISSOR_TEST);g.scissor(0,0,20,30);g.clear(g.COLOR_BUFFER_BIT);const k=document.createElement('canvas').getContext('2d');k.drawImage(c,0,0);\
+            o.textContent='sonuç '+[k.getImageData(10,10,1,1).data,k.getImageData(30,10,1,1).data,g.getError()].join(' ')}}</script>");
         let u = "https://phet.colorado.edu/sims/html/deneme/latest/deneme_tr.html";
-        let (_, l) = play(u, &[], &page("window.THREE={REVISION:'125'};"), &[], "gerek", 20);
-        assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}");
+        let (t, l) = play(u, &[], &page("window.THREE={REVISION:'125'};"), &[], "sonuç", 20);
+        if t.contains("yok") { assert!(l.contains(&"gerek Sayfada 3B çizim var".to_string()), "{l:?}") } else { assert_eq!((t.as_str(), l.iter().any(|x| x.starts_with("gerek"))), ("sonuç 255,128,0,255 0,0,0,0 0", false), "{l:?}") }
+        // Üç boyutlu kitaplığı olmayan sayfa yalnızca desteklemediğimizi öğrenir
         let (t, l) = play(u, &[], &page(""), &[], "sonuç", 20);
-        assert!(t == "sonuç null" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
+        assert!(t == "sonuç yok" && !l.iter().any(|x| x.starts_with("gerek")), "{t} {l:?}");
     }
 
     /// Yakalanmayan hata sayfaya bildirilir; açılırken hata verip takılan simülasyon öbür motora geçer

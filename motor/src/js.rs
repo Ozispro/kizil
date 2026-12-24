@@ -10,10 +10,12 @@ use std::rc::Weak;
 
 #[path = "boa.rs"]
 mod boa;
+#[path = "webgl.rs"]
+mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/isci.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -207,6 +209,9 @@ pub struct Js {
     ready: HashMap<Id, usize>,
 }
 
+impl Drop for Js {
+    fn drop(&mut self) { webgl::clear() }
+}
 impl Js {
     fn new(fire: bool, stop: Option<Arc<AtomicBool>>) -> Result<Self, String> {
         // Geliştirirken dom.js yeniden derlemeden denenebilsin
@@ -215,7 +220,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("isci.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("gl.js")? + &f("isci.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -529,6 +534,7 @@ pub const NATIVE: &[(&str, Native)] = &[
         page(|p| { if let Some(b) = p.board(i) { b.write(&d, w, x, y) } if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) } })?;
         ok!(true)
     }),
+    ("gl", webgl::call),
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
     // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir
@@ -569,7 +575,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
-    ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
+    ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
