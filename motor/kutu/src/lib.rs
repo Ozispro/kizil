@@ -65,6 +65,22 @@ pub fn quit(code: i32) -> ! { os::quit(code) }
 /// Süreç daha hiçbir dosya açmamışken çağrılmalıdır
 pub fn tidy() { os::tidy() }
 
+/// Belleği idareli kullanmaya ayarlar; sürecin ilk işlerindendir. Boşalan büyük parçalar hemen geri verilir,
+/// her iş parçacığı kendi bellek havuzunu açmaz
+pub fn thrift() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 4 << 20);
+    }
+}
+/// Boşalmış ama süreçte tutulan belleği bilgisayara geri verir
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::malloc_trim(0); }
+}
+
 /// Süreci kapatır; geri dönüşü yoktur, sonradan açılan iş parçacıkları da kapalı doğar
 pub fn lock() -> Result<(), String> { os::lock() }
 

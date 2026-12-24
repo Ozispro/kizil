@@ -50,6 +50,9 @@
   // Gövde kendi içinde kaydırılıyorsa kaydırma sayfanın değil onundur
   // Yazılan işaretlemeyi, konacağı öğenin içindeymiş gibi okur
   const shell = (p, h) => { const k = p instanceof Element ? p.localName : 'div', svg = p instanceof SVGElement && k !== 'foreignObject'; const t = svg ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : document.createElement(/^(table|tbody|thead|tfoot|tr|colgroup|select)$/.test(k) ? k : 'div'); t.innerHTML = h; return [...t.childNodes]; };
+  const spill = (e, i) => (wide(e) ? Math.round((N.span(e.$kz) || [0, 0])[i]) : 0);
+  // Standart sayfada gövdenin kaydırması sayfanınki değildir: hep 0 okunur, yazmak bir şey yapmaz
+  const inert = (e) => e === document.body && document.doctype && !N.roll(e.$kz);
   const page1 = (e) => e === document.documentElement || e === document.body && !N.roll(e.$kz);
   // Olay yolu: yuvaya konan düğüm yuvadan, gölge kökü ev sahibinden geçer
   const parentOf = (t, ev, root) => { if (!(t instanceof Node)) return null; if (t === document) return window; if (t instanceof ShadowRoot) return ev && !ev.composed && t === root ? null : t.host; if (roots.size) { const s = wrap(N.slot(t.$kz)); if (s) return s; } return t.parentNode; };
@@ -254,8 +257,9 @@
   for (let i = 0; i < 64; i++) def(DOMTokenList.prototype, i, function () { return this.l[i]; });
   // Başka tarayıcıların ön ekleri burada yoktur: sayfa bizi onlardan sanmasın
   const alien = (k) => /^(?:-?moz|-?ms|-?o|-?khtml)(?:-|[A-Z])/i.test(k) && /^(?:-|Moz|ms[A-Z]|O[A-Z]|khtml|Khtml)/.test(k);
-  const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-'));
-  const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase(), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
+  const SAME = /^-webkit-(?=(?:transform|transition|animation|perspective|backface|box-s|border-|background-|mask|filter|clip-path|opacity|order|flex|align-|justify-|appearance|user-select|column|shape-))/;
+  const dash = (k) => (k.startsWith('--') ? k : k === 'cssFloat' ? 'float' : k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()).replace(/^(webkit|moz|ms)-/, '-$1-').replace(SAME, ''));
+  const parseStyle = (s) => { const m = new Map(); let d = 0, q = '', cur = ''; for (const c of s + ';') { if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '(') d++; else if (c === ')') d--; else if (c === ';' && d <= 0) { const i = cur.indexOf(':'); if (i > 0) { const k = cur.slice(0, i).trim(); m.set(k.startsWith('--') ? k : k.toLowerCase().replace(SAME, ''), cur.slice(i + 1).trim()); } cur = ''; continue; } cur += c; } return m; };
   const styleOf = (e) => {
     const rd = () => parseStyle(N.attr(e.$kz, 'style') || ''), wr = (m) => e.setAttribute('style', [...m].map(([k, v]) => `${k}: ${v}`).join('; ') + (m.size ? ';' : ''));
     const api = {
@@ -297,9 +301,9 @@
     get nextElementSibling() { let n = this; while ((n = n.nextSibling)) if (n instanceof Element) return n; return null; } get previousElementSibling() { let n = this; while ((n = n.previousSibling)) if (n instanceof Element) return n; return null; }
     getBoundingClientRect() { const [x, y, w, h] = box(this); return new DOMRect(x - scrollX, y - scrollY, w, h); } getClientRects() { const r = this.getBoundingClientRect(), l = new DOMRectList(); if (r.width || r.height) l.push(r); return l; }
     get clientWidth() { if (this === document.documentElement) return innerWidth; const w = wide(this); return w ? Math.round(Math.max(0, w - edge(this, 'borderLeftWidth', 'borderRightWidth'))) : 0; } get clientHeight() { if (this === document.documentElement) return innerHeight; const h = tall(this); return h ? Math.round(Math.max(0, h - edge(this, 'borderTopWidth', 'borderBottomWidth'))) : 0; } get clientTop() { return wide(this) ? Math.round(edge(this, 'borderTopWidth')) : 0; } get clientLeft() { return wide(this) ? Math.round(edge(this, 'borderLeftWidth')) : 0; }
-    get scrollWidth() { const r = page1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : this.clientWidth; } get scrollHeight() { if (page1(this)) return Math.max(innerHeight, Math.round(N.scroll(true)[1])); const r = N.roll(this.$kz); if (r) return Math.round(r[5] + r[3]); const d = this.localName === 'textarea' ? N.depth(this.$kz) : null; return d === null ? this.clientHeight : Math.max(Math.round(d), this.clientHeight); }
-    get scrollTop() { return page1(this) ? scrollY : (N.roll(this.$kz) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return page1(this) ? 0 : (N.roll(this.$kz) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
-    scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (page1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$kz, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
+    get scrollWidth() { const r = page1(this) ? null : N.roll(this.$kz); return r ? Math.round(r[4] + r[2]) : Math.max(this.clientWidth, spill(this, 0)); } get scrollHeight() { if (page1(this)) return Math.max(innerHeight, Math.round(N.scroll(true)[1])); const r = N.roll(this.$kz); if (r) return Math.round(r[5] + r[3]); const d = this.localName === 'textarea' ? N.depth(this.$kz) : null; return Math.max(this.clientHeight, d === null ? spill(this, 1) : Math.round(d)); }
+    get scrollTop() { return inert(this) ? 0 : page1(this) ? scrollY : (N.roll(this.$kz) || [0, 0])[1]; } set scrollTop(v) { this.scrollTo(this.scrollLeft, v); } get scrollLeft() { return page1(this) ? 0 : (N.roll(this.$kz) || [0])[0]; } set scrollLeft(v) { this.scrollTo(v, this.scrollTop); }
+    scrollTo(x, y) { if (typeof x === 'object' && x) { y = x.top ?? this.scrollTop; x = x.left ?? this.scrollLeft; } if (inert(this)) return; if (page1(this)) N.scrollTo(+y || 0); else N.rollTo(this.$kz, +x || 0, +y || 0); } scroll(x, y) { this.scrollTo(x, y); }
     scrollBy(x, y) { if (typeof x === 'object' && x) { y = x.top; x = x.left; } this.scrollTo(this.scrollLeft + (+x || 0), this.scrollTop + (+y || 0)); }
     scrollIntoView(o) {
       const how = o === false ? 'end' : (o && o.block) || 'start', put = (r, lo, hi) => (how === 'center' ? (r.top + r.bottom - lo - hi) / 2 : how === 'end' ? r.bottom - hi : how === 'nearest' ? (r.top < lo ? r.top - lo : r.bottom > hi ? r.bottom - hi : 0) : r.top - lo);

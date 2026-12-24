@@ -349,7 +349,8 @@ fn sound(l: &List) -> bool {
             It::Glow { x, base, size, spacing, blur, .. } => num(*x) && num(*base) && (0.0..1e5).contains(size) && num(*spacing) && (0.0..=1e4).contains(blur),
             It::Roll(a) => area(a),
             It::Stick(s) => stick(s),
-            It::Unclip | It::Unstick => true,
+            It::Warp(r, m, p) => rect(r) && edge(m) && num(p.0) && num(p.1),
+            It::Unclip | It::Unstick | It::Unwarp => true,
         })
 }
 
@@ -462,6 +463,7 @@ impl Export {
 /// `kizil-motor --kutu`: önce hazırlanır, sonra kendini kapatır, sayfayı ancak ondan sonra okur
 pub fn serve() -> ! {
     kutu::tidy();
+    kutu::thrift();
     let Some((mut rx, mut tx)) = kutu::pipes() else { kutu::quit(2) };
     if tx.write_all(MARK).is_err() { kutu::quit(0) }
     let mut b = vec![];
@@ -477,6 +479,7 @@ pub fn serve() -> ! {
     // Ağ pencerede olduğundan yalnızca saat gerekir
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build() { Ok(r) => r, Err(e) => fail(e.to_string()) };
     ates::prepare();
+    if crate::chatty() > 2 { ates::NOSY.store(true, Relaxed) }
     let ctx = Arc::new(Ctx { net: Net::far(link.clone()), fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
     let x = Arc::new(Mutex::new(Export { link: link.clone(), fonts, list: None, links: None, faces: HashMap::new(), files: vec![] }));
     let page = page::start(ctx, false, move |e| hold(&x).send(e));

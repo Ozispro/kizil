@@ -14,8 +14,8 @@ cd "$(dirname "$0")/../../motor" || exit 1
 cargo build --profile dene --features cek 2>&1 | tail -2
 one() {
   local s=$1 d; d=$(mktemp -d)
-  KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "https://$s/" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  { echo "### $s"; grep -aE '^(konsol: \?|uzun iş|ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|hata|sayfa kutusu|kutu:|alınamadı)' "$d/p.txt" | sed 's/^konsol: //' | cut -c1-420 | awk '!s[$0]++' | head -90; } >"$d/o.txt"; cat "$d/o.txt"
+  KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "https://$s/" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  { echo "### $s"; grep -aE '^(konsol: \?|konsol: eksik|konsol: yakalanan|iz: |adres|aç|uzun iş|ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|hata|sayfa kutusu|kutu:|alınamadı)' "$d/p.txt" | sed 's/^konsol: //' | cut -c1-520 | awk '!s[$0]++' | head -120; } >"$d/o.txt"; cat "$d/o.txt"
 }
 export -f one; export Y
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one {}'

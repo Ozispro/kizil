@@ -159,7 +159,7 @@ tel!(struct Stick { y, h, top, bottom, up, down, area });
 tel!(enum It {
     0 Rect(a, b, c), 1 Grad(a, b, c), 2 Border(a, b, c, d), 3 Dash(a, b, c, d, e), 4 Shadow(a, b, c), 5 Img(a, b, c, d, e),
     6 Text { x, base, w, text, face, size, spacing, c, node }, 7 Glow { x, base, text, face, size, spacing, c, blur },
-    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick
+    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick, 13 Warp(a, b, c), 14 Unwarp
 });
 tel!(struct List { items, fixed, hits, veils, areas, sticks, canvas, anchors, veil } lives: vec![]);
 
@@ -233,7 +233,7 @@ mod tests {
                 It::Rect(r, c, [1.0; 4]), It::Grad(r, Grad { angle: 90.0, stops: vec![(c, Some(len.clone()))], repeat: true, at: Some((len.clone(), len.clone())), circle: true, reach: 2, wide: Some((len.clone(), len)), tile: Some(([1.0, 2.0, 3.0, 4.0], (true, false))), ..Default::default() }.into(), [0.0; 4]),
                 It::Border(r, [1.0; 4], [c; 4], [2.0; 4]), It::Shadow(r, [0.0; 4], Shadow { x: 1.0, y: 2.0, blur: 3.0, spread: 4.0, color: c, inset: true, under: false }.into()),
                 It::Text { x: 1.0, base: 2.0, w: 3.0, text: "Merhaba ğüşiöç".into(), face: 3, size: 16.0, spacing: 0.0, c, node: 5 },
-                It::Clip(r, [0.0; 4]), It::Roll(area.clone().into()), It::Unclip, It::Unstick,
+                It::Clip(r, [0.0; 4]), It::Roll(area.clone().into()), It::Unclip, It::Unstick, It::Warp(r, [0.0, 1.0, -1.0, 0.0], (1.0, 2.0)), It::Unwarp,
             ],
             areas: vec![area.into()], ..Default::default()
         });

@@ -101,23 +101,43 @@ struct State {
 
 // ---- süre bekçisi ----
 
-struct Slot { until: Arc<AtomicU64>, h: v8::IsolateHandle, stop: Option<Arc<AtomicBool>> }
+/// Geliştirme: uzun süren işin o anda nerede olduğu yazılır
+pub static NOSY: AtomicBool = AtomicBool::new(false);
+unsafe extern "C" fn peek(mut p: v8::UnsafeRawIsolatePtr, _: *mut c_void) {
+    let iso = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut p) };
+    let Some(ctx) = iso.get_slot::<v8::Global<v8::Context>>().cloned() else { return };
+    v8::callback_scope!(unsafe s, iso);
+    let ctx = v8::Local::new(s, &ctx);
+    let s = &mut v8::ContextScope::new(s, ctx);
+    let Some(t) = v8::StackTrace::current_stack_trace(s, 14) else { return };
+    let l: Vec<String> = (0..t.get_frame_count()).filter_map(|i| {
+        let f = t.get_frame(s, i)?;
+        let n = f.get_function_name(s).map(|n| n.to_rust_string_lossy(s)).unwrap_or_default();
+        let u = f.get_script_name(s).map(|n| n.to_rust_string_lossy(s)).unwrap_or_default();
+        Some(format!("{n}@{}:{}:{}", u.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").chars().take(24).collect::<String>(), f.get_line_number(), f.get_column()))
+    }).collect();
+    // Satırı uzun, küçültülmüş dosyalarda en üstteki yerin çevresi
+    let code = t.get_frame(s, 0).and_then(|f| { let src = f.get_script_source(s)?.to_rust_string_lossy(s); let line = src.lines().nth(f.get_line_number().checked_sub(1)?)?; let c: Vec<char> = line.chars().skip(f.get_column().saturating_sub(110)).take(220).collect(); Some(c.into_iter().collect::<String>()) }).unwrap_or_default();
+    eprintln!("iz: {} | {code}", l.join(" < "));
+}
+
+struct Slot { until: Arc<AtomicU64>, limit: u64, h: v8::IsolateHandle, stop: Option<Arc<AtomicBool>> }
 static WATCH: Mutex<(Vec<Slot>, bool)> = Mutex::new((vec![], false));
 fn clock() -> u64 {
     static BORN: OnceLock<Instant> = OnceLock::new();
     BORN.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
 }
 /// Yerel işlev çağırmadan dönen döngüyü de durdurur
-fn watch(until: Arc<AtomicU64>, h: v8::IsolateHandle) {
+fn watch(until: Arc<AtomicU64>, limit: u64, h: v8::IsolateHandle) {
     let Ok(mut w) = WATCH.lock() else { return };
-    w.0.push(Slot { until, h, stop: None });
+    w.0.push(Slot { until, limit, h, stop: None });
     if std::mem::replace(&mut w.1, true) { return }
     let _ = std::thread::Builder::new().name("bekci".into()).stack_size(128 << 10).spawn(|| loop {
         std::thread::sleep(Duration::from_millis(500));
         let Ok(mut w) = WATCH.lock() else { return };
         // Sahibi bırakılmış girişler düşer
         w.0.retain(|s| Arc::strong_count(&s.until) > 1);
-        for s in &w.0 { let u = s.until.load(Relaxed); if u != 0 && u < clock() || s.stop.as_ref().is_some_and(|x| x.load(Relaxed)) { s.h.terminate_execution(); } }
+        for s in &w.0 { let u = s.until.load(Relaxed); if u != 0 && u < clock() || s.stop.as_ref().is_some_and(|x| x.load(Relaxed)) { s.h.terminate_execution(); } else if NOSY.load(Relaxed) && u != 0 && u.saturating_sub(clock()) + 1200 < s.limit { s.h.request_interrupt(peek, std::ptr::null_mut()); } }
         if w.0.is_empty() { w.1 = false; return }
     });
 }
@@ -427,8 +447,9 @@ impl Vm {
             }
         };
         let (ctx, gate) = r?;
+        iso.set_slot(ctx.clone());
         let until = Arc::new(AtomicU64::new(0));
-        watch(until.clone(), iso.thread_safe_handle());
+        watch(until.clone(), limit.as_millis() as u64, iso.thread_safe_handle());
         let h = Box::into_raw(Box::new(iso.thread_safe_handle()));
         iso.add_near_heap_limit_callback(full, h as *mut c_void);
         Ok(Self { ctx, gate, st, until, limit, iso, full: h })
@@ -563,9 +584,13 @@ impl Vm {
         });
         self.end()
     }
-    /// Sekme arka plana geçti: çöp hemen toplanır
+    /// Sayfa duruldu ya da arka plana geçti: çöp toplanır, boşalan yer bilgisayara geri verilir
     pub fn slim(&mut self) {
         self.iso.low_memory_notification();
+    }
+    /// Betiklerin tuttuğu bellek, bayt
+    pub fn heap(&mut self) -> usize {
+        self.iso.get_heap_statistics().total_physical_size()
     }
 }
 

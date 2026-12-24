@@ -383,9 +383,13 @@ fn run(me: &Rc<RefCell<Page>>, rx: &Receiver<Cmd>) {
         while t.elapsed() < Duration::from_millis(40) {
             me.borrow_mut().pump();
             let Some(j) = me.borrow_mut().jobs.pop_front() else { break };
+            let own = matches!(j, Job::Rest);
             js::step(me, &mut js, j);
+            // Betik yeniden iş yaptıysa bir süre sonra yeniden bakılır
+            if !own { let mut p = me.borrow_mut(); if p.phase == 2 && p.rest.is_none() { p.rest = Some(Instant::now() + Duration::from_secs(if p.lean == 0 { 2 } else { 30 })) } }
         }
         let mut p = me.borrow_mut();
+        p.repose();
         if !p.scripting && js.is_some() {
             let _ = catch_unwind(AssertUnwindSafe(|| js = None));
         }
@@ -448,6 +452,10 @@ struct Page {
     imports: usize,
     sheets_left: usize,
     css_until: Instant,
+    /// Belleğin toparlanacağı an, son toparlanmadan kalan betik belleği ve kullanıcının son hareketi
+    rest: Option<Instant>,
+    lean: usize,
+    moved: Instant,
     sizes: Noted<Arc<str>, Natural>,
     bytes: HashMap<Arc<str>, Arc<Vec<u8>>>,
     asked: HashSet<Arc<str>>,
@@ -720,7 +728,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -730,7 +738,7 @@ impl Page {
         let t = self.timers.iter().map(|t| t.0 + slow).min().filter(|_| self.scripting && self.phase > 0);
         let css = (self.scripting && self.phase == 0 && self.sheets_left > 0).then_some(self.css_until);
         let load = (self.scripting && self.phase == 1).then(|| self.load_by());
-        [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next()].into_iter().flatten().min()
+        [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next(), self.rest].into_iter().flatten().min()
     }
     /// Betiğin istediği karenin zamanı: ekran öncekini çizmeden yenisi hazırlanmaz
     fn next(&self) -> Option<Instant> {
@@ -784,6 +792,14 @@ impl Page {
         self.frames.values().all(|f| !f.open || f.done)
     }
     /// Bekleyen yerleşim ve kararlar
+    /// Sayfa durulunca belleği toparlar; kullanıcı kaydırırken ya da yazarken bekler
+    fn repose(&mut self) {
+        let now = Instant::now();
+        if self.rest.is_none_or(|t| t > now) { return }
+        if self.shown && (!self.jobs.is_empty() || now < self.moved + Duration::from_millis(1500)) { self.rest = Some(now + Duration::from_secs(1)); return }
+        self.rest = None;
+        self.jobs.push_back(Job::Rest);
+    }
     fn settle(&mut self) {
         if self.due.is_some_and(|t| t <= Instant::now()) {
             self.due = None;
@@ -923,6 +939,7 @@ impl Page {
     }
 
     fn cmd(&mut self, c: Cmd) {
+        if matches!(c, Cmd::View(_) | Cmd::Roll(..) | Cmd::Click { .. } | Cmd::Hover(..) | Cmd::Mouse(_) | Cmd::Key(_) | Cmd::Text(_) | Cmd::Press(_)) { self.moved = Instant::now() }
         let Some(c) = self.relay(c) else { return };
         match c {
             Cmd::Kutu(n) => self.news(n),
@@ -971,6 +988,7 @@ impl Page {
                     self.ready = None;
                     self.bald();
                     self.sh.slim();
+                    self.rest = Some(Instant::now() + Duration::from_millis(500));
                 }
             }
             Cmd::Full(on) => {
@@ -1702,7 +1720,7 @@ impl Page {
         bl.rolls = self.rolls.clone();
         let (list, want, all) = bl.run(b);
         let laid = Laid { h: *h, dark: *dark, list };
-        if let Some(css) = self.cascade.as_ref().filter(|_| crate::chatty() > 1) { eprintln!("kutular:"); outline(dom, css, b, (0.0, 0.0), 0, &mut 160) }
+        if let Some(css) = self.cascade.as_ref().filter(|_| crate::chatty() == 2) { eprintln!("kutular:"); outline(dom, css, b, (0.0, 0.0), 0, &mut 160) }
         self.settle_places(&laid.list, all.unwrap_or_default());
         self.listed = true;
         self.ready = Some(laid);
@@ -1842,6 +1860,14 @@ impl Page {
         let (w, h) = (l.w, l.h);
         let b = self.maker(root, |mut m| { let b = m.bbox(n); let t = m.matrix(n, root, w, h); svg::moved(&b, &t) })?;
         Some([r[0] + b.x, r[1] + b.y, b.w, b.h])
+    }
+    /// Taşanlar da içinde, öğenin içeriğinin eni ve boyu
+    fn span(&mut self, n: Id) -> Option<(f32, f32)> {
+        if !self.has(n) { return None }
+        self.fresh();
+        let (root, _, _, env) = self.tree.as_ref()?;
+        let (b, ..) = paint::seek(root, n, 0.0, 0.0)?;
+        Some(paint::extent(b, *env))
     }
     /// Yazı kutusundaki metnin iç boşluklarla birlikte boyu; `w` kutunun genişliği
     fn depth(&mut self, n: Id, w: f32) -> Option<f32> {

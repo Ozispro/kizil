@@ -71,6 +71,8 @@ pub enum Job {
     Win(&'static str),
     Hash(String, String),
     Pop,
+    /// Sayfa duruldu: kullanılmayan bellek geri verilir
+    Rest,
     Code(String),
 }
 impl Job {
@@ -80,7 +82,7 @@ impl Job {
         match self {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
-            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
@@ -184,6 +186,8 @@ trait Dil {
     fn graph(&mut self, m: usize) -> Done<Graph>;
     /// Çizgesi hazır modülü çalıştırır. `call`: sonucu bekleyen import() çağrısı
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()>;
+    fn slim(&mut self) {}
+    fn heap(&mut self) -> usize { 0 }
 }
 impl Dil for Vm {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>> { Vm::gate(self, a) }
@@ -193,6 +197,8 @@ impl Dil for Vm {
     fn known(&self, key: &str) -> Option<Option<usize>> { Vm::known(self, key) }
     fn graph(&mut self, m: usize) -> Done<Graph> { Ok(Vm::graph(self, m)) }
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()> { Vm::launch(self, m, call) }
+    fn slim(&mut self) { Vm::slim(self) }
+    fn heap(&mut self) -> usize { Vm::heap(self) }
 }
 const HOOKS: ates::Hooks = ates::Hooks {
     locate: |name, by| page(|p| p.locate(name, by)).ok().flatten(),
@@ -394,6 +400,13 @@ impl Js {
             Job::Keep(i) => drop(self.gate([s("keep"), n(Some(i))])?),
             Job::Hash(a, b) => drop(self.gate([s("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate([s("pop")])?),
+            Job::Rest => {
+                let now = self.d.heap();
+                let mut p = me.borrow_mut();
+                // Az büyümüş belleği yeniden taramaya değmez
+                if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1) }
+                kutu::trim();
+            }
         }
         Ok(())
     }
@@ -589,6 +602,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
     // Yazı kutusundaki metnin, kaydırmadan görünmesi için gereken boyu
     ("depth", |a| { let i = id(a, 0); page(|p| { let r = p.rect(i)?; p.depth(i, r[2]) }).map(|v| v.map_or(V::Null, |v| V::Num(v as f64))) }),
+    ("span", |a| { let i = id(a, 0); match page(|p| p.span(i))? { Some((w, h)) => list([V::Num(w as f64), V::Num(h as f64)]), None => Ok(V::Null) } }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),

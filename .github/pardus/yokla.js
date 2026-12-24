@@ -32,5 +32,18 @@
     let n = 0; for (const e of document.querySelectorAll('body *')) { if (n > 11) break; const r = e.getBoundingClientRect(); if (r.width < 260 || r.height < 140 || r.top + scrollY > 2600 || r.left >= innerWidth || r.right <= 0) continue; const all = [e, ...e.querySelectorAll('*')]; if (all.length > 600 || all.some((x) => { if (!has(x) || !seen(x)) return false; const q = x.getBoundingClientRect(); return q.width > 2 && q.height > 2 && q.left < innerWidth && q.right > 0; })) continue; if (e.parentElement?.$yok) { e.$yok = 1; continue; } e.$yok = 1; n++; w('boşluk', name(e), rect(e), 'içinde', all.length, css(e, 'display', 'position', 'opacity', 'visibility'), 'ilk çocuk', name(e.children[0]), e.children[0] ? css(e.children[0], 'display', 'opacity', 'visibility', 'transform') : ''); }
   });
   T('kapalı', () => { const f = [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && /fixed/.test(getComputedStyle(e).position); }); f.slice(0, 3).forEach((e) => w('üstte', name(e), rect(e), css(e, 'opacity', 'visibility', 'zIndex', 'pointerEvents'))); });
+  T('zincir', () => {
+    // Ekrandan çok geniş kalan öğenin üstündekiler
+    const e = [...document.querySelectorAll('body *')].find((x) => x.offsetWidth > 20000); if (!e) return;
+    for (let k = e, i = 0; k && i < 14; k = k.parentElement, i++) w('geniş', name(k), rect(k), css(k, 'display', 'width', 'minWidth', 'maxWidth', 'flex', 'overflowX', 'float', 'position'), k.children.length);
+  });
+  T('sütun', () => {
+    // Izgara sütunlarının eni ve onu veren kurallar
+    const l = [...document.querySelectorAll('[class*="col-"]')].filter((e) => /col-(md|lg|xl)-\d/.test(e.className) && e.getBoundingClientRect().top + scrollY < 2500).slice(0, 5);
+    for (const e of l) { w('sütun', name(e), rect(e), css(e, 'display', 'width', 'maxWidth', 'flex', 'boxSizing'), 'üst', name(e.parentElement), rect(e.parentElement), css(e.parentElement, 'display', 'flexWrap')); }
+    const c = l[0] && [...l[0].classList].find((x) => /col-(md|lg|xl)-\d/.test(x)); if (!c) return;
+    const walk = (r, m) => { for (const x of r || []) { if (x.selectorText?.split(',').some((q) => q.trim().endsWith('.' + c))) w('kural', m, x.selectorText.slice(0, 60), x.style.cssText.slice(0, 120)); if (x.cssRules) walk(x.cssRules, m + ' ' + (x.conditionText || x.media?.mediaText || x.name || '')); } };
+    for (const s of document.styleSheets) { let r; try { r = s.cssRules; } catch (_) {} w('css', String(s.href).split('?')[0].slice(-50), s.media?.mediaText, s.disabled, r ? r.length : 'kapalı'); walk(r, ''); }
+  });
   T('özel', () => { const d = [...new Set([...document.querySelectorAll('*')].map((e) => e.localName).filter((n) => n.includes('-')))]; if (d.length) w('özel öğe', d.length, 'tanımsız', d.filter((n) => !customElements.get(n)).slice(0, 14).join(' ')); });
 })();

@@ -45,11 +45,12 @@ pub const ENGINE: &str = "2.3.3 +Fire";
 /// 2 verilirse +Fire sayfalarının yerleşimi de yazılır
 pub fn chatty() -> u8 {
     static N: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| if v == "2" { 2 } else { 1 }))
+    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| match v.as_str() { "2" => 2, "3" => 3, _ => 1 }))
 }
 pub fn noisy() -> bool { chatty() > 0 }
 
 fn main() {
+    kutu::thrift();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
     #[cfg(feature = "cek")]

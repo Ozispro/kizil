@@ -282,11 +282,12 @@ impl Layouter<'_> {
         let kids = self.children(html, &s, None, None, 0, flex);
         self.fill(&mut b, kids);
         // <html> kendi taşmasını belirtmemişse gövdenin kaydırması da sayfanındır (YouTube: `body{overflow-y:scroll}`); belirtmişse gövde içinde kaydırılan bir kutudur
-        if b.rolls() { Arc::make_mut(&mut b.s).roll = (false, false) }
+        if b.rolls() || b.s.clip { let s = Arc::make_mut(&mut b.s); (s.roll, s.clip) = ((false, false), false) }
         let still = !s.scroll && !s.clip;
         for k in b.kids.iter_mut().filter(|k| k.node.is_some_and(|n| self.dom.tag(n) == "body")) {
-            let roll = k.made.as_ref().filter(|_| !still).map_or((false, false), |m| m.s.roll);
-            if k.s.roll != roll { Arc::make_mut(&mut k.s).roll = roll; k.renew() }
+            // Sayfanın olan kırpma da gövdeyi kesmez: boyu ekran kadar olan gövdeden taşan içerik kaydırılır
+            let (roll, clip) = k.made.as_ref().filter(|_| !still).map_or(((false, false), false), |m| (m.s.roll, m.s.clip));
+            if k.s.roll != roll || k.s.clip != clip { let s = Arc::make_mut(&mut k.s); (s.roll, s.clip) = (roll, clip); k.renew() }
         }
         b
     }
@@ -1068,7 +1069,7 @@ impl Layouter<'_> {
         b.w = w;
         let iw = (w - px).max(0.0);
         let minh = self.px(&s, &s.minh, ch).map_or(py, |v| side(v, py));
-        let maxh = self.px(&s, &s.maxh, ch).filter(|_| s.clip || matches!(b.k, Kind::Image(_))).map_or(f32::INFINITY, |v| side(v, py));
+        let maxh = self.px(&s, &s.maxh, ch).map_or(f32::INFINITY, |v| side(v, py));
         let fixed = fh.or_else(|| self.px(&s, &s.h, ch).map(|v| side(v, py))).or_else(|| s.aspect.map(|a| if s.border_box { w / a } else { iw / a + py })).map(|h| if fh.is_some() { h } else { h.min(maxh).max(minh) });
         let ih = fixed.map(|h| (h - py).max(0.0));
         b.frags.clear();
@@ -1085,6 +1086,11 @@ impl Layouter<'_> {
             }
             _ => self.flow(b, iw, ih, fl, ox + e[3], oy + e[0], &e, cw),
         };
+        // max-height'a dayanan esnek kutu, içindekileri o boya göre yeniden paylaştırır
+        let inner = if fixed.is_none() && inner + py > maxh.max(minh) + 0.5 && matches!(b.k, Kind::Flex | Kind::Grid) {
+            let ih = Some((maxh.max(minh) - py).max(0.0));
+            if b.k == Kind::Flex { self.flex(b, iw, ih, 0.0, &e) } else { self.grid(b, iw, ih, &e) }
+        } else { inner };
         // aspect-ratio içerik daha uzunsa büyür
         b.h = match fixed {
             Some(h) if fh.is_none() && s.aspect.is_some() && matches!(s.h, Len::Auto) => h.max(inner + py),
@@ -1606,8 +1612,8 @@ impl Layouter<'_> {
         let light = std::mem::replace(&mut self.light, true);
         let mut kids = std::mem::take(&mut b.kids);
         kids.sort_by_key(|k| k.s.order);
-        /// `tall`: sütunda öğenin ölçülmüş kendi boyu
-        struct It { i: usize, base: f32, min: f32, max: f32, size: f32, m: [f32; 4], done: bool, tall: Option<f32> }
+        /// `tall`: sütunda öğenin ölçülmüş kendi boyu; `firm`: boyu yazılmış, en azı içeriğinden bulunacak
+        struct It { i: usize, base: f32, min: f32, max: f32, size: f32, m: [f32; 4], done: bool, tall: Option<f32>, firm: bool }
         let mut items: Vec<It> = vec![];
         let stretch = |k: &Bx| matches!(if k.s.selfa == Align::Auto { s.items } else { k.s.selfa }, Align::Stretch);
         for (i, k) in kids.iter_mut().enumerate() {
@@ -1628,8 +1634,8 @@ impl Layouter<'_> {
             let (base, auto_min) = if col {
                 let fw = self.across(k, iw, stretch(k), &m);
                 let fw = fw.map(|w| w.min(self.px(&ks, &ks.maxw, Some(iw)).map_or(f32::INFINITY, |v| if ks.border_box { v } else { v + ke[1] + ke[3] })));
-                let natural = if basis.is_none() || matches!(lo, Len::Auto) { self.item(k, iw, None, fw, None); tall = Some(k.h); k.h } else { 0.0 };
-                (basis.map_or(natural, side), if ks.scroll { 0.0 } else { natural.min(set.map_or(f32::INFINITY, side)) })
+                let natural = if basis.is_none() || matches!(lo, Len::Auto) && set.is_none() { self.item(k, iw, None, fw, None); tall = Some(k.h); k.h } else { 0.0 };
+                (basis.map_or(natural, side), if ks.scroll { 0.0 } else { set.map_or(natural, side) })
             } else {
                 let (mi, ma) = self.intrinsic(k);
                 let mm = m[1] + m[3];
@@ -1637,7 +1643,7 @@ impl Layouter<'_> {
             };
             let min = self.px(&ks, lo, main).map_or(auto_min, side).max(pm);
             let max = self.px(&ks, hi, main).map_or(f32::INFINITY, side).max(min);
-            items.push(It { i, base, min, max, size: base.clamp(min, max), m, done: false, tall });
+            items.push(It { i, base, min, max, size: base.clamp(min, max), m, done: false, tall, firm: col && set.is_some() && !ks.scroll && matches!(lo, Len::Auto) });
         }
         let mm = |m: &[f32; 4]| if col { m[0] + m[2] } else { m[1] + m[3] };
         // Satırlara böl
@@ -1664,6 +1670,19 @@ impl Layouter<'_> {
             let taken: f32 = l.iter().map(|i| mm(&i.m)).sum::<f32>() + gaps;
             let total = main.unwrap_or_else(|| (l.iter().map(|i| i.size).sum::<f32>() + taken).max(if col { minh } else { 0.0 }));
             let grow = l.iter().map(|i| i.base).sum::<f32>() + taken < total;
+            if !grow && main.is_some() {
+                // Boyu yazılmış öğe de sığmayınca içeriğine kadar küçülür
+                for it in l.iter_mut().filter(|i| i.firm) {
+                    let k = &mut kids[it.i];
+                    if k.s.shrink == 0.0 { continue }
+                    let own = k.s.clone();
+                    Arc::make_mut(&mut k.s).h = Len::Auto;
+                    let fw = self.across(k, iw, stretch(k), &it.m);
+                    self.item(k, iw, None, fw, None);
+                    it.min = it.min.min(k.h);
+                    k.s = own;
+                }
+            }
             for it in l.iter_mut() {
                 it.size = it.base;
                 let k = &kids[it.i].s;
