@@ -2302,7 +2302,7 @@ impl Page {
     /// Öğenin gösterdiği resmin anahtarı (canvas'ta çizmek ve yüklenme olayı için)
     fn picture(&self, n: Id) -> Option<Arc<str>> {
         let s = self.attr(n, "src").filter(|s| !s.trim().is_empty())?;
-        if s.starts_with("data:") { return Some(s.as_str().into()) }
+        if s.starts_with("data:") || s.starts_with("blob:") { return Some(s.as_str().into()) }
         self.url.join(s.trim()).ok().filter(|u| u.scheme().starts_with("http")).map(|u| u.as_str().into())
     }
     /// Betik bir resmin yüklenmesini istiyor; belgede olmasa da indirilir
@@ -2822,7 +2822,7 @@ pub fn html_escape(s: &str) -> String {
 
 /// Canlı SVG'deki <image>: açılmış ve küçültülmüş hâlleriyle. Gömülü olan hemen açılır, uzaktaki istenir
 fn stamp(h: &str, all: &mut HashMap<Arc<str>, Arc<Sprite>>, bytes: &HashMap<Arc<str>, Arc<Vec<u8>>>, base: &Url, db: &Arc<fontdb::Database>, wants: &mut Vec<Arc<str>>) -> Option<Arc<Sprite>> {
-    let k: Arc<str> = if h.starts_with("data:") { h.into() } else { base.join(h.trim()).ok().filter(|u| u.scheme().starts_with("http"))?.as_str().into() };
+    let k: Arc<str> = if h.starts_with("data:") || h.starts_with("blob:") { h.into() } else { base.join(h.trim()).ok().filter(|u| u.scheme().starts_with("http"))?.as_str().into() };
     if let Some(s) = all.get(&k) { return Some(s.clone()) }
     let b = match bytes.get(&k) {
         Some(b) => b.clone(),
@@ -3598,6 +3598,18 @@ pub(crate) mod tests {
         let l = log.lock().unwrap();
         assert_eq!(l.iter().filter(|q| q.contains("/ortak.js")).count(), 1);
         assert!(!l.iter().any(|q| q.contains("/eski.js")) && (t.contains("iç2") || t.contains("iç1") || t.contains("iç3")), "{t}");
+    }
+
+    /// URL.createObjectURL ile hazırlanan dosyalar her yerde kullanılabilir
+    #[test]
+    fn blob_files() {
+        let h = "<p id=o></p><p id=k>k</p><script>const y=t=>{o.textContent+=t+' '},u=(t,m)=>URL.createObjectURL(new Blob([t],{type:m}));let n=0;const say=t=>{y(t);if(++n==4)y('bitti')};\
+            window.say=say;import(u('export default 5','text/javascript')).then(m=>say('modül'+m.default),()=>say('yok'));\
+            const s=document.createElement('script');s.src=u('say(\"betik\")','text/javascript');document.head.append(s);URL.revokeObjectURL(s.src);\
+            const l=document.createElement('link');l.rel='stylesheet';l.href=u('#k{color:rgb(1,2,3)}','text/css');l.onload=()=>say(getComputedStyle(k).color);document.head.append(l);\
+            const i=new Image();i.onload=()=>say('resim'+i.naturalWidth);i.src=u('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"7\" height=\"7\"></svg>','image/svg+xml');document.body.append(i)</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(["modül5", "betik", "rgb(1, 2, 3)", "resim7"].iter().all(|x| t.contains(x)), "{t}");
     }
 
     /// Betiğin sonradan eklediği betikler, ön yükleme ve document.write: siteler sıralarına güvenir
