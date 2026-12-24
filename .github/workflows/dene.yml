@@ -43,8 +43,7 @@ jobs:
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
-          kutu/target/release/examples/sinama.exe && exit 0
-          KUTU_DENE=d timeout 20 kutu/target/release/examples/sinama.exe; exit 1
+          kutu/target/release/examples/sinama.exe
       - name: Testler
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'cokme'
         run: cargo test --release

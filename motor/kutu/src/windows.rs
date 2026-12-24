@@ -18,7 +18,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
     Graphics::Gdi::SRCCOPY,
-    Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
+    Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
     System::{
         Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
@@ -118,7 +118,7 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     ok(unsafe { CreatePipe(&mut r, &mut w, null(), 1 << 16) })?;
     Ok(unsafe { (OwnedHandle::from_raw_handle(r), OwnedHandle::from_raw_handle(w)) })
 }
-fn job(ui: bool) -> io::Result<OwnedHandle> {
+fn job() -> io::Result<OwnedHandle> {
     unsafe {
         let j = CreateJobObjectW(null(), null());
         if j.is_null() { return Err(last()) }
@@ -131,7 +131,7 @@ fn job(ui: bool) -> io::Result<OwnedHandle> {
             UIRestrictionsClass: JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
                 | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS,
         };
-        if ui { ok(SetInformationJobObject(j.as_raw_handle(), JobObjectBasicUIRestrictions, (&raw const u).cast(), size_of_val(&u) as u32))?; }
+        ok(SetInformationJobObject(j.as_raw_handle(), JobObjectBasicUIRestrictions, (&raw const u).cast(), size_of_val(&u) as u32))?;
         Ok(j)
     }
 }
@@ -150,7 +150,6 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
     let mut vars: Vec<(&str, OsString)> = env.to_vec();
     vars.extend([("SystemRoot", system.clone()), (PARENT, std::process::id().to_string().into())]);
     // Sınama: kapsız ya da "Bütün uygulama kapları"na açık olarak da denenir
-    let probe = std::env::var("KUTU_DENE").unwrap_or_default();
     // Windows kabın klasörünü bunlardan bulur, yoksa süreci açmaz
     vars.extend(["LOCALAPPDATA", "TEMP", "TMP"].into_iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
     vars.sort_by_key(|v| v.0.to_uppercase());
@@ -158,7 +157,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
     for (k, v) in &vars { let mut l = OsString::from(k); l.push("="); l.push(v); block.extend(wide(l)) }
     block.push(0);
 
-    let ((in_r, in_w), (out_r, out_w), job) = (pipe()?, pipe()?, job(!probe.contains('j'))?);
+    let ((in_r, in_w), (out_r, out_w), job) = (pipe()?, pipe()?, job()?);
     unsafe {
         // Yalnızca bu uçlar geçer; pencerenin öteki tutamaçları listede olmadığından geçmez
         let mut pass: Vec<HANDLE> = vec![in_r.as_raw_handle(), out_w.as_raw_handle()];
@@ -174,7 +173,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         let mut sid = Sid(null_mut());
         let home = Home(wide(format!("{NAME}{}.{}", std::process::id(), LAST.fetch_add(1, Relaxed))));
         let name = &home.0;
-        let r = if probe.contains('x') { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid.0) } else { CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid.0) };
+        let r = CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid.0);
         if r < 0 { return Err(io::Error::from_raw_os_error(r)) }
         let caps = SECURITY_CAPABILITIES { AppContainerSid: sid.0, Capabilities: null_mut(), CapabilityCount: 0, Reserved: 0 };
         // Ayar listesi değerlerin kendisini değil yerlerini tutar
@@ -186,9 +185,9 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         t.put(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps)?;
         t.put(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass.as_slice())?;
         t.put(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
-        if !probe.contains('p') { t.put(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &1u32)?; } // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
+        t.put(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &1u32)?; // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
         // "Bütün uygulama kapları"na açık olanlar da kapanır (LPAC): kullanıcının kayıt defteri, yazıcılar …
-        if !probe.contains('d') { t.put(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &1u32)?; } // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+        t.put(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &1u32)?; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         let mut si: STARTUPINFOEXW = zeroed();
         si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_FORCEOFFFEEDBACK;
@@ -197,7 +196,7 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         si.lpAttributeList = t.list();
         let mut pi: PROCESS_INFORMATION = zeroed();
         // Konsolsuz: gizli de olsa konsol ikinci bir süreç (conhost) ister, kutu onu açtırmaz ve süreç doğarken ölürdü
-        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | if probe.contains('c') { CREATE_NO_WINDOW } else { DETACHED_PROCESS };
+        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
         ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block.as_ptr().cast(), wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
         drop(OwnedHandle::from_raw_handle(pi.hThread));
         Ok((Kid { process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job, _home: home }, in_w.into(), out_r.into()))
