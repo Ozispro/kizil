@@ -18,6 +18,9 @@ jobs:
   windows:
     if: inputs.ne != 'mac'
     runs-on: windows-latest
+    env:
+      # İşlev adları ayrı .pdb dosyasında kalır; program aynıdır, çökerse yeri okunabilir
+      CARGO_PROFILE_RELEASE_STRIP: none
     defaults:
       run:
         working-directory: motor
@@ -45,6 +48,17 @@ jobs:
       - name: Testler
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
+      # Hata vermeden kapanan denemenin yeri: hata ayıklayıcı çöken iş parçacığının çağrılarını yazar
+      - name: Çöktüyse nerede
+        if: failure() && inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          B=$(ls -t target/release/build/kizil-motor/*/out/kizil_motor-*.exe target/release/deps/kizil_motor-*.exe 2>/dev/null | head -1); echo "$B"
+          C="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"; ls "$C"
+          ls "$(dirname "$B")" | head
+          "$C" -g -G -c ".lines; .ecxr; kn 40; ~*kn 12; q" "$(cygpath -w "$B")" 2>&1 | grep -v "^ModLoad" | tail -260 | cut -c1-220
+          "$B" --test-threads=1 2>&1 | tail -5
       - name: Sayfa denemeleri, bu kez kutunun içinde
         if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         shell: bash
