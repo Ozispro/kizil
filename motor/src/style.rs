@@ -49,6 +49,8 @@ pub struct Style {
     pub list: Arc<str>,
     pub list_inside: bool,
     pub visible: bool,
+    /// `pointer-events: none`: fare ve parmak altındakine geçer
+    pub ghost: bool,
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
@@ -96,6 +98,9 @@ pub struct Style {
     pub deco: u8,
     pub deco_color: Option<Rgba>,
     pub shift: Option<(Len, Len)>,
+    /// `transform` büyütmesi ve sabit kalan noktası
+    pub stretch: Option<(f32, f32)>,
+    pub pin: (Len, Len),
     pub ellipsis: bool,
     pub column: bool,
     pub reverse: bool,
@@ -128,14 +133,16 @@ pub struct Style {
 }
 
 impl Style {
+    /// Ölçeği sıfır: yer tutar ama görünmez
+    pub fn gone(&self) -> bool { self.stretch.is_some_and(|z| z.0 == 0.0 || z.1 == 0.0) }
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
+            visible: true, ghost: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), mask: None, shadow: None, inner: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
-            shift: None, ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
+            shift: None, stretch: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
             cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None],
         }
@@ -144,7 +151,7 @@ impl Style {
         let r = Style::root();
         Style {
             color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, white: self.white, spacing: self.spacing, upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
@@ -457,6 +464,12 @@ impl Cascade {
     }
 
     /// (öğenin stili, ::before, ::after)
+    /// Sitenin bu öğeye verdiği bildirimler, geçerlilik sırasıyla (SVG parçaları ve imleç için)
+    pub fn raw(&self, d: &Dom, n: Id) -> Vec<(Arc<str>, Arc<str>)> {
+        let m = self.matched(d, n);
+        let all = || m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter());
+        all().filter(|x| !x.2).chain(all().filter(|x| x.2)).map(|x| (x.0.clone(), x.1.clone())).collect()
+    }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
         let m = self.matched(d, n);
         let mut s = parent.child();
@@ -570,7 +583,7 @@ impl Cascade {
         let px = |x: &str| len(x).and_then(|l| l.px(em, None, e));
         if matches!(v, "inherit" | "initial" | "unset" | "revert" | "revert-layer") {
             let r = Style::root();
-            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "font" | "text-indent" | "border-collapse" | "text-shadow");
+            let inh = matches!(k, "color" | "font-size" | "font-family" | "font-weight" | "font-style" | "line-height" | "text-align" | "white-space" | "letter-spacing" | "text-transform" | "list-style" | "list-style-type" | "visibility" | "pointer-events" | "font" | "text-indent" | "border-collapse" | "text-shadow");
             if v.starts_with("revert") {
                 return;
             }
@@ -578,10 +591,10 @@ impl Cascade {
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align; "white-space" => white;
-                "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "font" => size, family, weight, italic, lh;
+                "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
                 "background" => bg, bg_img, grad; "background-color" => bg; "background-image" => bg_img, grad; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
-                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift;
+                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch; "transform-origin" => pin;
                 "flex-wrap" => wrap; "flex-direction" => column, reverse; "justify-content" => justify; "align-items" => items; "align-content" => content; "align-self" => selfa; "gap" => gap; "flex-grow" => grow; "flex-shrink" => shrink; "flex-basis" => basis; "order" => order;
                 "background-size" => bg_size; "background-position" => bg_pos; "background-repeat" => bg_rep; "object-fit" => fit; "aspect-ratio" => aspect; "grid-template-columns" => cols; "grid-template-rows" => rows; "text-overflow" => ellipsis; "border-width" => bw; "border-style" => bs, bk;
             }
@@ -650,6 +663,7 @@ impl Cascade {
                 match w { "inside" => s.list_inside = true, "outside" => s.list_inside = false, w if w.starts_with("url(") => {} w => s.list = w.into() }
             },
             "visibility" => s.visible = v == "visible",
+            "pointer-events" => s.ghost = v == "none",
             "border-collapse" => s.collapse = v == "collapse",
             "text-shadow" => {
                 let l: Vec<Shadow> = commas(v).into_iter().filter_map(|x| {
@@ -819,19 +833,47 @@ impl Cascade {
             }
             "text-decoration-color" => s.deco_color = color(v),
             "text-overflow" => s.ellipsis = v == "ellipsis",
-            "transform" | "translate" => {
-                s.shift = None;
-                if k == "translate" {
-                    let w: Vec<_> = words(v).into_iter().filter_map(len).collect();
-                    s.shift = w.first().map(|a| (a.clone(), w.get(1).cloned().unwrap_or(ZERO)));
-                }
+            "translate" => { let w: Vec<_> = words(v).into_iter().filter_map(len).collect(); s.shift = w.first().map(|a| (a.clone(), w.get(1).cloned().unwrap_or(ZERO))) }
+            "transform" => {
+                // Kaydırma ve büyütme uygulanır; döndürme uygulanmaz
+                (s.shift, s.stretch) = (None, None);
+                let (mut x, mut y, mut z) = (vec![], vec![], (1.0f32, 1.0f32));
+                let mut any = false;
                 for f in words(v0) {
-                    if let Some((n, a)) = func(f) {
-                        let a: Vec<_> = commas(a).into_iter().filter_map(len).collect();
-                        let g = |i: usize| a.get(i).cloned().unwrap_or(ZERO);
-                        match n { "translate" | "translate3d" => s.shift = Some((g(0), g(1))), "translateX" => s.shift = Some((g(0), ZERO)), "translateY" => s.shift = Some((ZERO, g(0))), "scale" if f.contains("(0)") => s.visible = false, _ => {} }
+                    let Some((n, a)) = func(f) else { continue };
+                    let a = commas(a);
+                    let l: Vec<_> = a.iter().filter_map(|a| len(a)).collect();
+                    let v: Vec<f32> = a.iter().filter_map(|a| a.strip_suffix('%').map_or_else(|| a.parse().ok(), |a| a.parse::<f32>().ok().map(|a| a / 100.0))).collect();
+                    let g = |i: usize| l.get(i).cloned().unwrap_or(ZERO);
+                    let mut mv = |a: Len, b: Len, z: (f32, f32)| for (l, a, z) in [(&mut x, a, z.0), (&mut y, b, z.1)] { if a != ZERO { l.push(if z == 1.0 { a } else { Len::Mul(z, a.into()) }) } };
+                    let one = v.first().copied().unwrap_or(1.0);
+                    any = true;
+                    match n.to_ascii_lowercase().as_str() {
+                        "translate" | "translate3d" => mv(g(0), g(1), z),
+                        "translatex" => mv(g(0), ZERO, z),
+                        "translatey" => mv(ZERO, g(0), z),
+                        "scale" | "scale3d" => z = (z.0 * one, z.1 * v.get(1).copied().unwrap_or(one)),
+                        "scalex" => z.0 *= one,
+                        "scaley" => z.1 *= one,
+                        "matrix" | "matrix3d" if v.len() == 6 || v.len() == 16 => {
+                            let (a, b, c, d, e, f) = if v.len() == 6 { (v[0], v[1], v[2], v[3], v[4], v[5]) } else { (v[0], v[1], v[4], v[5], v[12], v[13]) };
+                            mv(Len::Px(e), Len::Px(f), z);
+                            z = if b == 0.0 && c == 0.0 { (z.0 * a, z.1 * d) } else { (z.0 * a.hypot(b), z.1 * c.hypot(d)) };
+                        }
+                        _ => any = !matches!(n, "none"),
                     }
                 }
+                if !any { return }
+                let sum = |mut l: Vec<Len>| match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) };
+                s.shift = Some((sum(x), sum(y)));
+                if z != (1.0, 1.0) && z.0.is_finite() && z.1.is_finite() { s.stretch = Some(z) }
+            }
+            "transform-origin" => {
+                let w = words(v);
+                let side = |w: &str| match w { "left" | "top" => Some(ZERO), "center" => Some(Len::Pct(50.0)), "right" | "bottom" => Some(Len::Pct(100.0)), w => len(w) };
+                let (mut a, mut b) = (w.first().copied().unwrap_or("center"), w.get(1).copied().unwrap_or("center"));
+                if matches!(a, "top" | "bottom") || matches!(b, "left" | "right") { (a, b) = (b, a) }
+                if let (Some(a), Some(b)) = (side(a), side(b)) { s.pin = (a, b) }
             }
             "flex-direction" => (s.column, s.reverse) = (v.starts_with("column"), v.ends_with("reverse")),
             "flex-wrap" => s.wrap = v.starts_with("wrap"),
@@ -1000,6 +1042,8 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     if let Some(i) = k.strip_prefix("padding-").and_then(side) { return Some(len(&s.p[i], "0px")) }
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-width")).and_then(side) { return Some(px(s.border(i))) }
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-color")).and_then(side) { return Some(col(s.bc[i].unwrap_or(s.color))) }
+    if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-style")).and_then(side) { return Some(if s.bs[i] { ["solid", "dashed", "dotted", "double"][s.bk[i].min(3) as usize] } else { "none" }.into()) }
+    if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-radius")).and_then(|k| ["top-left", "top-right", "bottom-right", "bottom-left"].iter().position(|x| k == *x)) { return Some(len(&s.radius[i], "0px")) }
     if let Some(i) = side(k) { return Some(len(&s.inset[i], "auto")) }
     Some(match k {
         "display" => match s.display { Display::None => "none", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
@@ -1030,22 +1074,46 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "float" | "css-float" => match s.float { 0 => "none", x if x < 0 => "left", _ => "right" }.into(),
         "overflow" | "overflow-x" | "overflow-y" => if s.scroll { "auto" } else if s.clip { "hidden" } else { "visible" }.into(),
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
-        "flex-direction" => if s.column { "column" } else { "row" }.into(),
+        "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
+        "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
+        "flex-grow" => s.grow.to_string(), "flex-shrink" => s.shrink.to_string(), "flex-basis" => len(&s.basis, "auto"), "order" => s.order.to_string(),
+        "letter-spacing" => if s.spacing == 0.0 { "normal".into() } else { px(s.spacing) },
+        "text-indent" => px(s.indent),
+        "white-space" => match s.white { White::Normal => "normal", White::Nowrap => "nowrap", White::Pre => "pre", White::PreWrap => "pre-wrap", White::PreLine => "pre-line" }.into(),
+        "text-transform" => ["none", "uppercase", "lowercase", "capitalize"][s.upper.min(3) as usize].into(),
+        "text-overflow" => if s.ellipsis { "ellipsis" } else { "clip" }.into(),
+        "vertical-align" => match &s.valign { VAlign::Base => "baseline".into(), VAlign::Top => "top".into(), VAlign::Middle => "middle".into(), VAlign::Bottom => "bottom".into(), VAlign::Sub => "sub".into(), VAlign::Super => "super".into(), VAlign::Shift(l) => len(l, "baseline") },
+        "border-collapse" => if s.collapse { "collapse" } else { "separate" }.into(),
+        "list-style-type" => s.list.to_string(), "list-style-position" => if s.list_inside { "inside" } else { "outside" }.into(),
+        "clear" => ["none", "left", "right", "both"][s.clear.min(3) as usize].into(),
+        "object-fit" => ["fill", "contain", "cover", "none"][s.fit.min(3) as usize].into(),
+        "background-repeat" => match s.bg_rep { (true, true) => "repeat", (true, false) => "repeat-x", (false, true) => "repeat-y", _ => "no-repeat" }.into(),
+        "background-size" => match &s.bg_size { BgSize::Auto => "auto".into(), BgSize::Cover => "cover".into(), BgSize::Contain => "contain".into(), BgSize::Fixed(a, b) => match (len(a, "auto"), len(b, "auto")) { (a, b) if b == "auto" => a, (a, b) => format!("{a} {b}") } },
+        "background-position" => { let o = |l: &Len| match l { Len::Pct(p) => format!("{p}%"), Len::Px(0.0) => "0%".into(), l => len(l, "0%") }; format!("{} {}", o(&s.bg_pos.0), o(&s.bg_pos.1)) }
+        "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
+        "box-shadow" if s.shadow.is_none() && s.inner.is_none() => "none".into(),
+        "text-shadow" if s.glow.is_none() => "none".into(),
+        "user-select" => "auto".into(),
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
         "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
-        "transform" => match &s.shift { Some((x, y)) => format!("matrix(1, 0, 0, 1, {}, {})", x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
+        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, 0, 0, {}, {}, {})", s.stretch.map_or(1.0, |z| z.0), s.stretch.map_or(1.0, |z| z.1), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
+        "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
         "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
         "animation-name" | "filter" | "clip-path" | "will-change" => "none".into(),
-        "pointer-events" | "cursor" => "auto".into(),
+        "pointer-events" => if s.ghost { "none" } else { "auto" }.into(),
+        "cursor" => "auto".into(),
         "direction" => "ltr".into(),
         _ => return None,
     })
 }
 
-pub fn ua() -> Sheet {
+/// Tarayıcının kendi biçimleri. `fire`: +Fire sayfasında video gerçek boyunda durur
+pub fn ua(fire: bool) -> Sheet {
     let mut s = Sheet::default();
-    sheet(include_str!("../assets/ua.css"), Media { w: 1000.0, h: 700.0, dark: false }, &mut s);
+    let m = Media { w: 1000.0, h: 700.0, dark: false };
+    sheet(include_str!("../assets/ua.css"), m, &mut s);
+    if fire { sheet("video{width:auto;height:auto;object-fit:contain}audio:not([controls]){display:none}:not(:root):fullscreen{position:fixed!important;top:0!important;right:0!important;bottom:0!important;left:0!important;margin:0!important;box-sizing:border-box!important;min-width:0!important;max-width:none!important;min-height:0!important;max-height:none!important;width:100%!important;height:100%!important;transform:none!important;z-index:2147483647!important}video:fullscreen{background:#000}", m, &mut s) }
     s
 }
 
@@ -1057,7 +1125,7 @@ mod tests {
         let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0 };
         let mut a = Sheet::default();
         sheet(css, Media { w: 1000.0, h: 700.0, dark: false }, &mut a);
-        let c = Cascade::new(Set::new(&[(0, &ua()), (1, &a)]).into(), HashMap::new(), env);
+        let c = Cascade::new(Set::new(&[(0, &ua(false)), (1, &a)]).into(), HashMap::new(), env);
         fn go(c: &Cascade, d: &Dom, n: Id, p: &Style, id: &str) -> Option<Style> {
             let s = if d.is_elem(n) { c.style(d, n, p).0 } else { p.clone() };
             if d.attr(n, "id") == Some(id) { return Some(s) }
@@ -1083,7 +1151,7 @@ mod tests {
     #[test]
     fn quotes() {
         let d = crate::html::parse("<q>a</q>", false);
-        let c = Cascade::new(Set::new(&[(0, &ua())]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let c = Cascade::new(Set::new(&[(0, &ua(false))]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }

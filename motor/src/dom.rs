@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! Belge ağacı. Düğümler tek bir dizide durur; işaretçi yerine sıra numarası kullanılır,
 //! böylece serbest bırakılmış belleğe erişim (tarayıcı açıklarının en yaygın türü) baştan mümkün olmaz.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub type Id = usize;
 /// Gölge kökünün etiketi. Üst düğümü ev sahibidir, ama onun çocukları arasında yer almaz.
@@ -31,6 +31,12 @@ pub struct Dom {
     free: Vec<Id>,
     /// Ev sahibi → gölge kökü
     pub shades: HashMap<Id, Id>,
+    /// `<template>` → betiğin aldığı içeriğinin durduğu parça
+    pub inside: HashMap<Id, Id>,
+    /// Özel öğelerin kurulmadığı parçalar: şablon içerikleri, yan belgeler
+    pub calm: HashSet<Id>,
+    /// Tam ekran gösterilen öğe
+    pub full: Option<Id>,
 }
 
 pub const MAX_NODES: usize = 250_000;
@@ -38,7 +44,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new() }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
@@ -58,6 +64,8 @@ impl Dom {
         for x in l {
             gone(x);
             self.shades.remove(&x);
+            self.inside.remove(&x);
+            self.calm.remove(&x);
             self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
             self.free.push(x);
         }
@@ -93,7 +101,7 @@ impl Dom {
         let r = self.make(self.nodes[n].data.clone());
         let mut st = if deep { vec![(n, r)] } else { vec![] };
         while let Some((from, to)) = st.pop() {
-            for k in self.nodes[from].kids.clone() {
+            for k in self.nodes[self.inside.get(&from).copied().unwrap_or(from)].kids.clone() {
                 if self.full() { return None }
                 let x = self.make(self.nodes[k].data.clone());
                 self.append(to, x);

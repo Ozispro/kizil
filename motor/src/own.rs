@@ -14,7 +14,7 @@ button,.btn{background:#ff3355;color:white;border:0;border-radius:9px;padding:9p
 label{color:#ececf2}.set{display:flex;align-items:center;gap:14px;padding:12px 16px;background:#17171f;border:1px solid #22222d;border-radius:11px;margin:8px 0}.set div{flex:1}.set p{margin:0;font-size:13px}.set select{width:250px}.set input[type=checkbox]{width:18px;height:18px;background:#1b1b25;border:1px solid #55556a}
 .tag{display:inline-block;background:#2a1119;color:#ff6b84;border-radius:20px;padding:2px 11px;font-size:13px}";
 
-fn shell(title: &str, body: &str) -> String {
+pub fn shell(title: &str, body: &str) -> String {
     format!("<!doctype html><html lang=\"tr\"><title>{}</title><style>{CSS}</style><body>{body}", e(title))
 }
 fn host(u: &str) -> String {
@@ -126,62 +126,12 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 }
 
 pub fn about() -> String {
-    shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span>
-<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
-<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır.</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; KızılFire'ın çerezleri diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
+    shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{LOGO}<h1>Kızıl</h1><span class=\"tag\">{VERSION}</span> <span class=\"tag\">{2} v{1}</span>
+<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript dilini açık kaynaklı Boa yorumluyor. <b>+Fire</b>, PhET simülasyonlarının betiklerini açık kaynaklı V8 ile makine koduna çevirir; bu yüzden hızlıdırlar. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. Tek istisna V8'e bağlanan küçük parçadır; V8 yalnızca PhET ve YouTube adreslerinde çalışır.</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; KızılFire'ın çerezleri diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
 <h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi; ayrı bir korumalı alanı (sandbox) yok. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>
-<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME))
-}
-
-/// Yan yana sayfalar, gizli sekme, kayıtlı şifreler ve aktarma programda var mı? Yoksa kılavuzda da görünmezler.
-const FRESH: bool = true;
-
-/// Kullanım kılavuzu. Metin `assets/kilavuz.html` içinde; sisteme göre değişen yerler burada doldurulur,
-/// `<!--yeni-->` arasındaki bölümler yalnızca `FRESH` ise gösterilir.
-pub fn guide() -> String {
-    guide_with(FRESH)
-}
-fn guide_with(fresh: bool) -> String {
-    let mac = cfg!(target_os = "macos");
-    let ctrl = if mac { "Cmd" } else { "Ctrl" };
-    enum Os { All, NotMac, Fresh }
-    let keys: String = [
-        ("__CTRL__+L", "Adres çubuğuna geç", Os::All),
-        ("__CTRL__+T", "Yeni sekme", Os::All),
-        ("__CTRL__+W", "Sekmeyi kapat", Os::All),
-        ("__CTRL__+Shift+T", "Kapatılan sekmeyi aç", Os::All),
-        ("__CTRL__+Shift+Y", "Yan yana iki sayfayı aç ya da kapat", Os::Fresh),
-        ("__CTRL__+Shift+N", "Yeni gizli sekme", Os::Fresh),
-        ("Ctrl+Tab", "Sonraki sekme (Shift ile önceki)", Os::All),
-        ("__CTRL__+1", "Birinci sekme; 2'den 8'e kadar aynı biçimde, 9 son sekme", Os::All),
-        ("Alt+Sol ok", "Geri", Os::NotMac),
-        ("Alt+Sağ ok", "İleri", Os::NotMac),
-        ("__CTRL__+R", "Sayfayı yenile", Os::All),
-        ("__CTRL__+F", "Sayfada bul", Os::All),
-        ("__CTRL__+D", "Yer imi ekle ya da sil", Os::All),
-        ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", Os::NotMac),
-        ("Ctrl+H", "Geçmiş", Os::NotMac),
-        ("__CTRL__+J", "İndirilenler", Os::All),
-        ("F11", "Tam ekran", Os::NotMac),
-    ].iter().filter(|k| match k.2 { Os::All => true, Os::NotMac => !mac, Os::Fresh => fresh }).map(|(k, t, _)| format!("<tr><td class=\"s\">{}</td><td>{t}</td></tr>", k.split('+').map(|k| format!("<kbd>{k}</kbd>")).collect::<Vec<_>>().join(" + "))).collect();
-    let (ads, dns) = if cfg!(windows) {
-        ("İki motorda da çalışır. Kapatıp açtıysan tam geçerli olması için Kızıl'ı yeniden başlat.", "İki motorda da geçerlidir.")
-    } else if mac {
-        ("KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir.", "KızılFire'da geçerlidir; WebKit, Mac'in kendi DNS'ini kullanır.")
-    } else {
-        ("KızılFire'da ve WebKit ile açılan sitelerde çalışır.", "İki motorda da geçerlidir.")
-    };
-    let by_hand = "<b>Sayfayı aç</b>'a basınca indirme sayfası açılır; yeni sürümü oradan indirip kendin kurarsın.";
-    let up = if cfg!(windows) {
-        format!("<li><b>Yükle:</b> Sen basmadan hiçbir şey inmez. İnip doğrulandıktan sonra yeniden başlatmak ister misin diye sorar; sekmelerin geri açılır. O zaman <b>Sonra</b> dersen yeni sürüm bir sonraki açılışta gelir. İndirme sürerken yeniden başlatılmaz.</li><li><b>Yükle yerine Sayfayı aç yazıyorsa:</b> Kızıl bulunduğu klasöre yazamıyordur. {by_hand}</li>")
-    } else {
-        format!("<li><b>Kur:</b> {by_hand}</li>")
-    };
-    let quiet = if mac { "<li><b>Mac'te:</b> WebKit ile açılan gizli sayfalarda şifreli DNS ve reklam listesi çalışmaz.</li>" } else if cfg!(target_os = "linux") { "<li><b>Linux'ta:</b> WebKit ile açılan gizli sekmeler oturumu birbiriyle paylaşmaz; her birinde ayrı giriş yapman gerekir.</li>" } else { "" };
-    let safe = if cfg!(windows) { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık hizmeti yoksa şifre kaydedilemez ve sayfa nedenini yazar." };
-    let text: String = include_str!("../assets/kilavuz.html").split("<!--yeni-->").enumerate().filter(|(i, _)| fresh || i % 2 == 0).map(|x| x.1).collect();
-    shell("Kılavuz", &text.replace("__GIZLI__", quiet).replace("__KASA__", safe).replace("__KISAYOL__", &keys).replace("__CTRL__", ctrl).replace("__MOTOR__", web::NAME).replace("__REKLAM__", ads).replace("__DNS__", dns).replace("__GUNCELLEME__", &up))
+<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME, crate::ENGINE, web::OWN))
 }
 
 /// GPL-3.0 metni ve kullanılan parçaların lisansları
@@ -191,32 +141,13 @@ pub fn licenses() -> String {
     shell("Lisanslar", &format!("<div class=\"wrap\"><h1>Lisanslar</h1><pre style=\"white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;color:#c4c4d0\">{}</pre></div>", e(&t)))
 }
 
+pub const FAILED: &str = "Sayfa açılamadı";
+/// WebKit'in tek satırlık İngilizce hata sayfasının yerine
+#[cfg(target_os = "linux")]
+pub fn failed(url: &str, msg: &str) -> String {
+    format!("<!doctype html><meta charset=utf-8><title>{FAILED}</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f14;color:#f3f3f7;font:17px/1.5 sans-serif}}div{{max-width:640px;padding:24px}}h1{{font-size:30px;margin:0 0 12px}}p{{color:#c4c4d0;overflow-wrap:anywhere}}a{{display:inline-block;margin-top:10px;padding:12px 24px;border-radius:12px;background:#ff2f4f;color:#fff;text-decoration:none}}</style><div><h1>{FAILED}</h1><p>{}</p><p>{}</p><a href=\"{}\">Yeniden dene</a></div>", e(msg), e(url), e(url))
+}
 pub fn error(url: &str, msg: &str) -> String {
     let u: String = url::form_urlencoded::byte_serialize(url.as_bytes()).collect();
-    shell("Sayfa açılamadı", &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guide_is_whole() {
-        // Özellik programa girince `FRESH` de açılmalı, daha önce değil
-        assert_eq!(FRESH, include_str!("ui.rs").contains("\"Yan yana iki sayfa\""), "FRESH ile program uyuşmuyor");
-        assert!(!guide_with(false).contains("yanyana") && guide_with(true).contains("Yeni gizli sekme"));
-        for g in [guide_with(false), guide_with(true)] { whole(&g) }
-    }
-    fn whole(g: &str) {
-        assert!(!g.contains("__"), "doldurulmamış yer kaldı");
-        // İçindekiler listesindeki her bağlantının bölümü var
-        for a in g.split("href=\"#").skip(1).filter_map(|x| x.split('"').next()) {
-            assert!(g.contains(&format!("id=\"{a}\"")), "{a}");
-        }
-        // Kılavuzda adı geçen ayarlar gerçekten var
-        let s = include_str!("own.rs").split("pub fn about").next().unwrap();
-        for n in ["Güncellemeleri denetle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik"] {
-            assert!(g.contains(n) && s.contains(n), "{n}");
-        }
-    }
+    shell(FAILED, &format!("<div class=\"wrap\" style=\"padding-top:90px\"><h1>Sayfa açılamadı</h1><p style=\"font-size:17px;color:#d9d9e2\">{}</p><p style=\"overflow-wrap:break-word\">{}</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"kizil:git?u={u}\">Yeniden dene</a> &nbsp; <a class=\"btn g\" href=\"kizil:chromium?u={u}\">{} ile aç</a></p></div>", e(msg), e(url), web::NAME))
 }

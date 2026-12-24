@@ -126,6 +126,13 @@ pub fn private(ip: &IpAddr) -> bool {
         IpAddr::V6(a) => a.to_ipv4_mapped().map_or(a.is_loopback() || a.is_unspecified() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80, |v| private(&IpAddr::V4(v))),
     }
 }
+/// Başka cihazların bulunduğu yerel ağ adresi (bu bilgisayarın kendisi değil)
+fn lan(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || (a.octets()[0] == 100 && a.octets()[1] & 0xC0 == 64),
+        IpAddr::V6(a) => a.to_ipv4_mapped().map_or(a.segments()[0] & 0xfe00 == 0xfc00, |v| lan(&IpAddr::V4(v))),
+    }
+}
 fn local_name(n: &str) -> bool {
     !n.contains('.') || [".local", ".lan", ".home", ".internal", ".localhost", ".home.arpa"].iter().any(|s| n.ends_with(s))
 }
@@ -389,12 +396,19 @@ pub enum Kind {
     /// Betiğin kendi isteği (fetch, XMLHttpRequest)
     Fetch,
 }
+/// Parça parça gelen yanıt
+pub enum Flow { Head(u16, String, HashMap<String, String>), Data(Vec<u8>), /** hata nedeni */ End(Option<String>) }
+/// Yanıtın parçaları geldikçe buraya verilir; sıkıştırılmış yanıtlar bütün olarak döner
+#[derive(Clone)]
+pub struct Live(pub Arc<dyn Fn(Flow) + Send + Sync>);
+impl std::fmt::Debug for Live { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("Live") } }
 /// Betik isteğinin ayrıntıları
 #[derive(Clone, Debug, Default)]
 pub struct Extra {
     pub method: String,
     pub heads: Vec<(String, String)>,
     pub ctype: String,
+    pub live: Option<Live>,
 }
 #[derive(Clone, Debug)]
 pub struct Req {
@@ -429,7 +443,8 @@ impl Resp {
 pub struct Net {
     server: RwLock<Option<Server>>,
     cache: Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>,
-    down: Mutex<Option<Instant>>,
+    /// Şifreli DNS'e art arda kaç kez ulaşılamadı, ne zamana kadar denenmeyecek
+    down: Mutex<(u32, Option<Instant>)>,
     tls: TlsConnector,
     idle: Mutex<Vec<(String, Instant, Stream)>>,
     pub jar: Mutex<Jar>,
@@ -446,16 +461,45 @@ pub struct Net {
     limit: tokio::sync::Semaphore,
 }
 
+#[cfg(windows)]
+macro_rules! wide { () => { "Windows NT 10.0; Win64; x64" } }
+#[cfg(target_os = "macos")]
+macro_rules! wide { () => { "Macintosh; Intel Mac OS X 10_15_7" } }
+#[cfg(not(any(windows, target_os = "macos")))]
+macro_rules! wide { () => { "X11; Linux x86_64" } }
+/// +Fire sitelerine giden ad: bu siteler yeteneği tarayıcının adından anlar, tanımadığına yarım sayfa verir
+const WIDE: &str = concat!("Mozilla/5.0 (", wide!(), ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
+pub fn agent(u: &Url) -> &'static str { if crate::web::fire(u) && u.host_str() != Some("phet.colorado.edu") { WIDE } else { UA } }
 pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
 
-fn limits(k: Kind) -> usize {
-    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch => 12 << 20 }
+/// Sunucunun yanıta başlaması için beklenen süre. Başlayan indirme, veri geldiği sürece kesilmez: yavaş okul
+/// internetinde birkaç megabaytlık bir simülasyon dakikalar sürebilir
+fn patience(k: Kind) -> Duration { Duration::from_secs(match k { Kind::Page | Kind::Fetch => 60, _ => 20 }) }
+/// Başlayan yanıtta hiç veri gelmeden geçebilecek süre
+const LULL: Duration = Duration::from_secs(30);
+/// Bir yanıtın tamamı en çok bu kadar sürer
+const WHOLE: Duration = Duration::from_secs(1800);
+
+/// Yanıtın açılmış hâli en çok bu kadar olur. `fire`: +Fire sayfası; YouTube'un tek betiği 4 MB'tan büyüktür
+fn limits(k: Kind, fire: bool) -> usize {
+    match k { Kind::Page => 16 << 20, Kind::Style => 6 << 20, Kind::Image => 24 << 20, Kind::Script if fire => 24 << 20, Kind::Script => 4 << 20, Kind::Fetch if fire => 32 << 20, Kind::Fetch => 12 << 20 }
+}
+
+/// Güvenilen sertifika kurumları. Linux'ta sisteme eklenenler de sayılır: okul ve iş yeri ağları kendi
+/// sertifikasını oraya kurar, sistem motoru da aynı listeyi kullanır
+fn trusted() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    #[cfg(target_os = "linux")]
+    if let Ok(l) = <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::pem_file_iter("/etc/ssl/certs/ca-certificates.crt") {
+        l.flatten().for_each(|c| drop(roots.add(c)));
+    }
+    roots
 }
 
 impl Net {
     pub fn new(dns: &str) -> Arc<Self> {
         #[allow(unused_mut)]
-        let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        let mut roots = trusted();
         #[cfg(feature = "cek")]
         if let Some(l) = std::env::var_os("KOK").and_then(|p| <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::pem_file_iter(p).ok()) {
             l.flatten().for_each(|c| drop(roots.add(c)));
@@ -464,7 +508,7 @@ impl Net {
     }
     /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
     pub fn quiet(&self, dns: &str) -> Arc<Self> {
-        Self::make(dns, rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }, self.block.clone(), true)
+        Self::make(dns, trusted(), self.block.clone(), true)
     }
     /// Gizli sekmeler kapandı: gezinmeden kalan her şey silinir
     pub fn forget(&self) {
@@ -503,7 +547,7 @@ impl Net {
     pub fn set_dns(&self, id: &str) {
         *self.server.write().unwrap() = server(id);
         self.cache.lock().unwrap().clear();
-        *self.down.lock().unwrap() = None;
+        *self.down.lock().unwrap() = (0, None);
     }
     pub fn dns_name(&self) -> String {
         self.server.read().unwrap().as_ref().map_or("sistem (şifresiz)".into(), |s| s.host.clone())
@@ -522,7 +566,7 @@ impl Net {
             let mut head = format!("POST {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\n\r\n", sv.path, sv.host, q.len()).into_bytes();
             head.extend(&q);
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false).await {
+                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await {
                     if h.0 == 200 {
                         if keep { self.keep(key, s) }
                         return parse(&b);
@@ -532,7 +576,7 @@ impl Net {
             let ips = if sv.ips.is_empty() { system(&sv.host).await? } else { sv.ips.clone() };
             let s = race(ips, 443).await.ok_or_else(|| err("DNS sunucusuna ulaşılamadı"))?;
             let mut s: Stream = Box::new(self.secure_tls(&sv.host, s).await?);
-            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false).await?;
+            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await?;
             if h.0 != 200 {
                 return Err(err("DNS sunucusu isteği reddetti"));
             }
@@ -542,45 +586,54 @@ impl Net {
         timeout(Duration::from_secs(4), work).await.map_err(|_| err("DNS yanıt vermedi"))?
     }
 
-    async fn resolve(&self, name: &str) -> R<Vec<IpAddr>> {
+    /// Şifreli DNS'in yanıtı; ulaşılamıyorsa None. Okul ağı onu hep engelliyorsa gittikçe seyrek ve kısa süre denenir:
+    /// yoksa her dakika bir sayfa dört saniye beklerdi
+    async fn hidden(&self, sv: &Server, name: &str) -> Option<(Vec<IpAddr>, u32)> {
+        let (n, until) = *self.down.lock().unwrap();
+        if until.is_some_and(|t| t > Instant::now()) { return None }
+        let ask = async {
+            match self.doh(sv, name, 1).await {
+                Ok(a) if a.0.is_empty() => self.doh(sv, name, 28).await,
+                r => r,
+            }
+        };
+        let r = timeout(Duration::from_millis(if n == 0 { 8000 } else { 800 }), ask).await.unwrap_or_else(|_| Err(err("DNS yanıt vermedi")));
+        // "DNS hatası" sunucunun bu ad için verdiği yanıttır: sunucuya ulaşılmıştır
+        let lost = r.as_ref().is_err_and(|e| !e.to_string().starts_with("DNS hatası"));
+        let mut d = self.down.lock().unwrap();
+        // Aynı anda sorulan adlar bir kez sayılır
+        if lost && d.0 == n { *d = (n + 1, Some(Instant::now() + Duration::from_secs(60 << n.min(3)))) } else if !lost { *d = (0, None) }
+        r.ok()
+    }
+
+    /// `tls`: bağlantı sertifikayla doğrulanacak
+    async fn resolve(&self, name: &str, tls: bool) -> R<Vec<IpAddr>> {
         if let Ok(ip) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
         let name = name.to_ascii_lowercase();
         let sv = self.server.read().unwrap().clone();
         let Some(sv) = sv.filter(|_| !local_name(&name)) else { return system(&name).await };
-        if let Some((v, t)) = self.cache.lock().unwrap().get(&name) {
-            if *t > Instant::now() {
-                return Ok(v.clone());
-            }
-        }
-        let down = self.down.lock().unwrap().is_some_and(|t| t > Instant::now());
-        let r = if down { Err(err("")) } else {
-            match self.doh(&sv, &name, 1).await {
-                Ok(a) if a.0.is_empty() => self.doh(&sv, &name, 28).await,
-                r => r,
-            }
-        };
-        let (mut v, ttl) = match r {
-            Ok(r) => r,
+        let known = self.cache.lock().unwrap().get(&name).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
+        let mut v = if let Some(v) = known { v } else {
             // Şifreli DNS'e ulaşılamıyorsa internetsiz bırakma
-            Err(_) => {
-                *self.down.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
-                (system(&name).await?, 30)
+            let (v, ttl) = match self.hidden(&sv, &name).await { Some(r) => r, None => (system(&name).await?, 30) };
+            let mut c = self.cache.lock().unwrap();
+            if c.len() > 4000 {
+                c.clear();
             }
+            c.insert(name, (v.clone(), Instant::now() + Duration::from_secs(ttl.clamp(30, 3600) as u64)));
+            v
         };
-        // İnternetteki bir ad yerel ağdaki cihazı gösteriyorsa saldırı olabilir (DNS rebinding)
-        if v.iter().any(private) {
-            v.retain(|i| !private(i));
+        // İnternetteki bir ad yerel ağdaki cihazı gösteriyorsa saldırı olabilir (DNS rebinding). Şifreli bağlantıda cihaz o adın
+        // sertifikasını gösteremeyeceği için tehlike yoktur; okul ağları kendi sunucularını böyle gösterebilir
+        let bad = |i: &IpAddr| private(i) && !(tls && lan(i));
+        if v.iter().any(bad) {
+            v.retain(|i| !bad(i));
             if v.is_empty() {
                 return Err(err("Bu ad yerel ağınızdaki bir cihaza yönlendiriyor; güvenlik için engellendi."));
             }
         }
-        let mut c = self.cache.lock().unwrap();
-        if c.len() > 4000 {
-            c.clear();
-        }
-        c.insert(name, (v.clone(), Instant::now() + Duration::from_secs(ttl.clamp(30, 3600) as u64)));
         Ok(v)
     }
 
@@ -597,7 +650,8 @@ impl Net {
         v.push((key, Instant::now(), s));
     }
 
-    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>) -> R<Resp> {
+    /// `heard`: sunucu yanıta başlayınca doğru olur
+    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>, heard: &AtomicBool) -> R<Resp> {
         let tls = u.scheme() == "https";
         let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
         let port = u.port_or_known_default().unwrap_or(80);
@@ -609,7 +663,7 @@ impl Net {
         let method = match ex { Some(e) if !(e.method == "POST" && body.is_none() && r.body.is_some()) => e.method.as_str(), None if body.is_some() => "POST", _ => "GET" };
         let fetch = r.kind == Kind::Fetch;
         let own_accept = ex.and_then(|e| e.heads.iter().find(|h| h.0.eq_ignore_ascii_case("accept"))).map(|h| h.1.clone());
-        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {UA}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery],
+        let mut h = format!("{method} {} HTTP/1.1\r\nHost: {hostport}\r\nUser-Agent: {}\r\nAccept: {}\r\nAccept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: gzip, br\r\nSec-GPC: 1\r\n", &u[url::Position::BeforePath..url::Position::AfterQuery], agent(r.from.as_ref().filter(|_| sub).unwrap_or(u)),
             match r.kind { Kind::Page => "text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5", Kind::Style => "text/css,*/*;q=0.1", Kind::Image => "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", Kind::Script => "*/*", Kind::Fetch => own_accept.as_deref().unwrap_or("*/*") });
         if r.kind == Kind::Page {
             h += "Upgrade-Insecure-Requests: 1\r\n";
@@ -644,13 +698,26 @@ impl Net {
 
         let key = format!("{} {host} {port}", u.scheme());
         let page = r.kind == Kind::Page;
-        let stop = |st: u16, h: &HashMap<String, String>| page && (200..300).contains(&st) && as_file(h);
+        let stop = |st: u16, h: &HashMap<String, String>| { heard.store(true, Relaxed); page && (200..300).contains(&st) && as_file(h) };
+        // Akan yanıt: yönlendirme değilse ve betik okuyabilecekse parçalar beklemeden verilir
+        let live = ex.and_then(|e| e.live.as_ref()).filter(|_| method != "OPTIONS");
+        let begun = AtomicBool::new(false);
+        let tap = |st: u16, h: &HashMap<String, String>, d: Option<Vec<u8>>| -> bool {
+            let Some(l) = live else { return false };
+            if let Some(d) = d { l.0(Flow::Data(d)); return true }
+            if matches!(st, 301 | 302 | 303 | 307 | 308) || h.get("content-encoding").is_some_and(|e| !e.trim().is_empty() && !e.trim().eq_ignore_ascii_case("identity")) || !same && !allowed(h, r.from.as_ref()) { return false }
+            begun.store(true, Relaxed);
+            l.0(Flow::Head(st, u.to_string(), h.clone()));
+            true
+        };
+        let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
+        let (most, first) = (limits(r.kind, r.from.as_ref().is_some_and(crate::web::fire)), patience(r.kind));
         let mut got = None;
         if body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
             if let Some(mut s) = self.reuse(&key) {
-                if let Ok(Ok(x)) = timeout(Duration::from_secs(20), exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop)).await {
+                if let Ok(x) = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first.min(Duration::from_secs(20))).await {
                     got = Some((x, s));
-                }
+                } else if begun.load(Relaxed) { return Err(err("Yanıt yarıda kesildi.")) }
             }
         }
         if got.is_none() {
@@ -658,9 +725,9 @@ impl Net {
             let tunnel = test_tunnel(host, port).await;
             #[cfg(not(feature = "cek"))]
             let tunnel: Option<TcpStream> = None;
-            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host).await? };
+            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
-            let from_public = r.from.as_ref().is_some_and(|f| !is_local(f));
+            let from_public = r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
             if (sub || body.is_some()) && from_public && ips.iter().any(private) {
                 return Err(err("Sayfa yerel ağdaki bir cihaza bağlanmak istedi; engellendi."));
             }
@@ -669,7 +736,7 @@ impl Net {
             }
             let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
             let mut s: Stream = if tls { Box::new(self.secure_tls(host, s).await.map_err(tls_error)?) } else { Box::new(s) };
-            let x = timeout(Duration::from_secs(60), exchange(&mut s, &msg, method == "HEAD", limits(r.kind), &stop)).await.map_err(|_| err("Site yanıt vermedi."))??;
+            let x = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first).await?;
             got = Some((x, s));
         }
         let Some((((status, head, cookies), body, keep), s)) = got else { return Err(err("Bağlantı kurulamadı.")) };
@@ -696,7 +763,10 @@ impl Net {
     }
 
     pub async fn get(&self, r: Req) -> Result<Resp, String> {
-        self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } })
+        let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
+        let r = self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
+        if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
+        r
     }
     async fn run(&self, r: Req) -> R<Resp> {
         let _permit = self.limit.acquire().await;
@@ -722,13 +792,20 @@ impl Net {
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
-            let wait = if raised && !must { 6 } else { 90 };
-            let got = timeout(Duration::from_secs(wait), self.once(&r, &up, body.as_deref())).await.unwrap_or_else(|_| Err(err("Site yanıt vermedi.")));
+            let heard = AtomicBool::new(false);
+            let got = {
+                let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
+                let late = || Err(err("Site yanıt vermedi."));
+                // Şifreli denemede sunucu birkaç saniyede ses vermezse şifresize dönülür
+                if raised && !must {
+                    match timeout(Duration::from_secs(6), &mut work).await { Ok(x) => x, Err(_) if heard.load(Relaxed) => timeout(WHOLE, work).await.unwrap_or_else(|_| late()), Err(_) => late() }
+                } else { timeout(WHOLE, work).await.unwrap_or_else(|_| late()) }
+            };
             let resp = match got {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
                     self.plain.lock().unwrap().insert(host);
-                    self.once(&r, &u, body.as_deref()).await?
+                    self.once(&r, &u, body.as_deref(), &heard).await?
                 }
                 Err(e) if raised && self.https_only.load(Relaxed) => return Err(err(format!("Bu site güvenli bağlantıyı desteklemiyor ve \"yalnızca HTTPS\" açık. ({e})"))),
                 Err(e) => return Err(e),
@@ -737,8 +814,7 @@ impl Net {
             // Başka kaynağın yanıtını betik ancak o site izin verirse okuyabilir (CORS)
             if r.kind == Kind::Fetch && r.extra.as_ref().is_none_or(|e| e.method != "OPTIONS") {
                 if let Some(t) = r.from.as_ref().filter(|t| t.origin() != u.origin()) {
-                    let ok = resp.head.get("access-control-allow-origin").is_some_and(|v| v.trim() == "*" || v.trim() == t.origin().ascii_serialization());
-                    if !ok { return Err(err("Site bu isteğe izin vermiyor (CORS).")) }
+                    if !allowed(&resp.head, Some(t)) { return Err(err("Site bu isteğe izin vermiyor (CORS).")) }
                 }
             }
             if !matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
@@ -779,7 +855,7 @@ impl Net {
             if !matches!(e.method.as_str(), "GET" | "HEAD" | "POST") || !names.is_empty() {
                 let mut heads = vec![("Access-Control-Request-Method".to_string(), e.method.clone())];
                 if !names.is_empty() { heads.push(("Access-Control-Request-Headers".into(), names.join(","))) }
-                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ctype: String::new() })) };
+                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ..Extra::default() })) };
                 let a = self.get(ask).await?;
                 let has = |h: &str, v: &str| a.head.get(h).is_some_and(|l| l.split(',').any(|x| x.trim() == "*" || x.trim().eq_ignore_ascii_case(v)));
                 let origin = r.from.as_ref().map(|f| f.origin().ascii_serialization()).unwrap_or_default();
@@ -834,21 +910,21 @@ impl Net {
         let mut h = [0; 4];
         c.read_exact(&mut h).await?;
         if h[1] != 1 { return c.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await }
-        let ips = match h[3] {
-            1 => Ok(vec![IpAddr::from(c.read_u32().await?.to_be_bytes())]),
-            4 => Ok(vec![IpAddr::from(c.read_u128().await?.to_be_bytes())]),
-            _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?;
-                let n = String::from_utf8_lossy(&b).to_ascii_lowercase();
-                // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
-                if self.strict && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) {
-                    self.blocked.fetch_add(1, Relaxed);
-                    c.read_u16().await?;
-                    return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await;
-                }
-                self.resolve(&n).await
-            }
+        let to = match h[3] {
+            1 => Ok(IpAddr::from(c.read_u32().await?.to_be_bytes())),
+            4 => Ok(IpAddr::from(c.read_u128().await?.to_be_bytes())),
+            _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?; Err(String::from_utf8_lossy(&b).to_ascii_lowercase()) }
         };
         let port = c.read_u16().await?;
+        let ips = match to {
+            Ok(ip) => Ok(vec![ip]),
+            // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
+            Err(n) if self.strict && self.adblock.load(Relaxed) && self.block.read().is_ok_and(|b| b.server(&n)) => {
+                self.blocked.fetch_add(1, Relaxed);
+                return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+            }
+            Err(n) => self.resolve(&n, port == 443).await,
+        };
         let s = match ips { Ok(v) if !v.is_empty() => race(v, port).await, _ => { return c.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await } };
         let Some(mut s) = s else { return c.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await };
         let _ = s.set_nodelay(true);
@@ -865,7 +941,7 @@ impl Net {
                 let u2 = up;
                 let host = u2.host_str().ok_or_else(|| err("Adres geçersiz."))?.to_string();
                 let port = u2.port_or_known_default().unwrap_or(443);
-                let s = race(self.resolve(&host).await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
+                let s = race(self.resolve(&host, u2.scheme() == "https").await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
                 let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s).await.map_err(tls_error)?) } else { Box::new(s) };
                 let c = self.jar.lock().unwrap().get(&u2, false, false);
                 let hp = if u2.port().is_some() { format!("{host}:{port}") } else { host.clone() };
@@ -932,6 +1008,10 @@ fn tls_error(e: io::Error) -> io::Error {
     let m = if s.contains("Expired") || s.contains("expired") { "Sitenin güvenlik sertifikasının süresi dolmuş." } else if s.contains("NotValidForName") || s.contains("not valid for name") { "Sertifika bu siteye ait değil; bağlantı araya girilmiş olabilir." } else if s.contains("UnknownIssuer") { "Sertifikayı tanınan bir kurum vermemiş; bağlantı güvenli değil." } else if s.contains("ertificate") { "Sitenin güvenlik sertifikası geçersiz." } else { return err(format!("Güvenli bağlantı kurulamadı. ({s})")) };
     err(m)
 }
+
+/// Bağlantıyı sistemin kendisi kurabilir mi? Windows okul ya da iş yeri sertifikasını kendi deposunda tutar (Linux'unkini
+/// `trusted` okur), sistemin tanıdığı şifreler de daha çoktur. Sistem motoru sertifikayı yine kendisi denetler
+pub fn foreign(m: &str) -> bool { cfg!(windows) && m.starts_with("Sertifikayı tanınan bir kurum vermemiş") || !cfg!(target_os = "macos") && m.starts_with("Güvenli bağlantı kurulamadı") }
 
 /// Sayfa olarak gösterilemeyen yanıt indirme sayılır
 fn as_file(h: &HashMap<String, String>) -> bool {
@@ -1072,12 +1152,19 @@ impl Body {
     }
 }
 
+/// Başka kaynağın yanıtını betik ancak o site izin verirse okuyabilir (CORS)
+fn allowed(h: &HashMap<String, String>, from: Option<&Url>) -> bool {
+    h.get("access-control-allow-origin").is_some_and(|v| v.trim() == "*" || from.is_some_and(|f| v.trim() == f.origin().ascii_serialization()))
+}
+/// Akan yanıtın alıcısı: önce gövdesiz çağrılır (parçalar istenmiyorsa `false`), sonra her parçayla
+type Tap<'a> = &'a (dyn Fn(u16, &HashMap<String, String>, Option<Vec<u8>>) -> bool + Sync);
 /// İsteği gönderir, yanıtı okur. (başlık, gövde, bağlantı yeniden kullanılabilir mi)
-async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync)) -> R<(Head, Vec<u8>, bool)> {
-    s.write_all(msg).await?;
-    s.flush().await?;
+async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, first: Duration) -> R<(Head, Vec<u8>, bool)> {
+    let late = |_| err("Site yanıt vermedi.");
+    for part in msg.chunks(1 << 16) { timeout(LULL, s.write_all(part)).await.map_err(late)?? }
+    timeout(LULL, s.flush()).await.map_err(late)??;
     let mut buf = Vec::with_capacity(8192);
-    let head = header(s, &mut buf).await?;
+    let head = timeout(first, header(s, &mut buf)).await.map_err(late)??;
     let (st, h, _) = &head;
     if stop(*st, h) {
         return Ok((head, vec![], false));
@@ -1087,7 +1174,13 @@ async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &
     let mode = if no_body || matches!(st, 204 | 304) { Mode::Len(0) } else if chunk { Mode::Chunk } else if let Some(n) = len { Mode::Len(n) } else { Mode::Close };
     let mut b = Body::new(buf, mode);
     let mut raw = vec![];
-    while let Some(d) = b.next(s).await? {
+    if let Some(t) = tap.filter(|t| t(*st, h, None)) {
+        while let Some(d) = timeout(LULL, b.next(s)).await.map_err(late)?? { t(*st, h, Some(d)); }
+        let keep = b.clean && !h.get("connection").is_some_and(|c| c.to_ascii_lowercase().contains("close"));
+        return Ok((head, raw, keep));
+    }
+    // Uzun süre hiç veri gelmezse bağlantı kopmuş sayılır
+    while let Some(d) = timeout(LULL, b.next(s)).await.map_err(late)?? {
         raw.extend(d);
         if raw.len() > max {
             return Err(err("Sayfa izin verilenden büyük."));
@@ -1202,6 +1295,8 @@ mod tests {
         assert_eq!(t.as_str(), "https://a.com/?id=3");
         let big = { let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::best()); e.write_all(&vec![0; 9 << 20]).unwrap(); e.finish().unwrap() };
         assert!(unpack(big, "gzip", 1 << 20).is_err());
+        // YouTube'un tek betik dosyası 4 MB'tan büyüktür
+        assert!(limits(Kind::Script, true) > 10 << 20 && limits(Kind::Script, false) < 5 << 20 && limits(Kind::Page, true) == limits(Kind::Page, false));
         for (a, p) in [("http://192.168.1.1/", true), ("http://localhost:3/", true), ("http://[::1]/", true), ("http://0.0.0.0/", true), ("http://2130706433/", true), ("https://ornek.com/", false)] {
             assert_eq!(is_local(&u(a)), p, "{a}");
         }
@@ -1259,6 +1354,31 @@ mod tests {
         assert!(rt.block_on(n.get(Req { url: u("file:///etc/passwd"), kind: Kind::Page, body: None, from: None, extra: None })).is_err());
     }
 
+    /// Okul ağı: şifreli DNS engelliyse gittikçe seyrek denenir; yerel adres yalnızca sertifikalı bağlantıda kabul edilir
+    #[test]
+    fn school_network() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let n = Net::new("cloudflare");
+        // Hiçbir şeyin dinlemediği bir adres
+        n.server.write().unwrap().as_mut().unwrap().ips = vec![IpAddr::from([127, 0, 0, 9])];
+        let sv = n.server.read().unwrap().clone().unwrap();
+        rt.block_on(async {
+            let mut l = tokio::task::JoinSet::new();
+            for x in ["a.test", "b.test", "c.test"] { let (n, sv) = (n.clone(), sv.clone()); l.spawn(async move { n.hidden(&sv, x).await.is_none() }); }
+            while let Some(r) = l.join_next().await { assert!(r.unwrap()) }
+        });
+        let left = |n: &Net| { let d = *n.down.lock().unwrap(); (d.0, d.1.map_or(0, |t| (t - Instant::now()).as_secs())) };
+        assert!(matches!(left(&n), (1, 50..=60)), "{:?}", left(&n));
+        for k in 1..6 { n.down.lock().unwrap().1 = None; assert!(rt.block_on(n.hidden(&sv, "a.test")).is_none()); assert_eq!(left(&n).0, k + 1) }
+        assert!(matches!(left(&n).1, 400..=480));
+        let known = |h: &str, ip: [u8; 4]| drop(n.cache.lock().unwrap().insert(h.into(), (vec![ip.into()], Instant::now() + Duration::from_secs(60))));
+        known("okul.example.com", [10, 1, 2, 3]);
+        known("tuzak.example.com", [127, 0, 0, 1]);
+        assert_eq!(rt.block_on(n.resolve("okul.example.com", true)).unwrap(), [IpAddr::from([10, 1, 2, 3])]);
+        assert!(rt.block_on(n.resolve("okul.example.com", false)).unwrap_err().to_string().contains("yerel ağ"));
+        assert!(rt.block_on(n.resolve("tuzak.example.com", true)).is_err());
+    }
+
     /// Geçersiz sertifika hiçbir koşulda kabul edilmez; geçerli olan çalışır.
     #[test]
     fn certificates() {
@@ -1277,11 +1397,13 @@ mod tests {
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let req = |h: &str| Req { url: u(&format!("https://{h}:{p}/")), kind: Kind::Page, body: None, from: None, extra: None };
-        assert!(rt.block_on(Net::new("system").get(req("localhost"))).unwrap_err().contains("ertifika"));
+        let m = rt.block_on(Net::new("system").get(req("localhost"))).unwrap_err();
+        assert!(m.contains("tanınan bir kurum") && foreign(&m) == cfg!(windows));
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert).unwrap();
         let n = Net::with_roots("system", roots);
         assert_eq!(rt.block_on(n.get(req("localhost"))).unwrap().body, b"ok");
-        assert!(rt.block_on(n.get(req("127.0.0.1"))).unwrap_err().contains("ait değil"));
+        let m = rt.block_on(n.get(req("127.0.0.1"))).unwrap_err();
+        assert!(m.contains("ait değil") && !foreign(&m));
     }
 }

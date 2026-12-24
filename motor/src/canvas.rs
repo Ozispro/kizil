@@ -57,7 +57,7 @@ fn blend(s: &str) -> BlendMode {
     }
 }
 /// Yazı biçimi: "italic bold 12px/1.2 Inter, sans-serif" → (aile, kalınlık, eğik, boy)
-fn font(s: &str) -> (Arc<str>, u16, bool, f32) {
+pub fn font(s: &str) -> (Arc<str>, u16, bool, f32) {
     let (mut weight, mut italic, mut size, mut family) = (400, false, 10.0, "sans-serif".to_string());
     let mut rest = s.trim();
     while let Some(w) = rest.split_whitespace().next() {

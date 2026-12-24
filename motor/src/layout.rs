@@ -116,6 +116,8 @@ pub struct Layouter<'a> {
     pub work: u32,
     pub tr: bool,
     pub wanted: Vec<Arc<str>>,
+    /// <svg> öğeleri metne çevrilmeden, canlı çizilir
+    pub live: bool,
     /// Reklam engelleyici açıksa
     pub ads: Option<crate::ads::Ads<'a>>,
     /// İnmiş simge dosyaları
@@ -212,6 +214,10 @@ impl Layouter<'_> {
         let mut b = Bx::new(Some(html), s.clone(), kind);
         let kids = self.children(html, &s, None, None, 0);
         self.fill(&mut b, kids);
+        // <html> kendi taşmasını belirtmemişse gövdenin kaydırması da sayfanındır (YouTube: `body{overflow-y:scroll}`); belirtmişse gövde içinde kaydırılan bir kutudur
+        let still = |b: &mut Bx| if b.rolls() { Arc::make_mut(&mut b.s).roll = (false, false) };
+        still(&mut b);
+        if !s.scroll && !s.clip { b.kids.iter_mut().filter(|k| k.node.is_some_and(|n| self.dom.tag(n) == "body")).for_each(still) }
         b
     }
 
@@ -501,6 +507,7 @@ impl Layouter<'_> {
                 b.label = d.attr(n, "alt").map(|a| (a.to_string(), true));
                 b
             }
+            "svg" if self.live => image(self, &format!("{}{n}", crate::paint::LIVE)),
             "svg" => {
                 let mut x = String::new();
                 // Sayfanın CSS'i satır içi SVG'nin parçalarını da boyar
@@ -539,6 +546,7 @@ impl Layouter<'_> {
                 }
                 image(self, &format!("svg:{x}"))
             }
+            "video" if self.images.contains_key(&*format!("{}{n}", crate::paint::FILM)) => image(self, &format!("{}{n}", crate::paint::FILM)),
             "video" => match d.attr(n, "poster") {
                 Some(p) => image(self, &p.to_string()),
                 None => control("▶ Videoyu oynat".into(), true),
@@ -719,6 +727,7 @@ impl Layouter<'_> {
             let (mut line, mut word) = (0f32, 0f32);
             let inl = std::mem::take(&mut b.inl);
             let mut sp = 0f32;
+            let mut ends = vec![];
             for i in &inl {
                 match i {
                     Inl::Text(t, s, _) => {
@@ -771,16 +780,24 @@ impl Layouter<'_> {
                         lo = lo.max(word).max(a);
                         word = 0.0;
                     }
+                    // Satır içi öğenin iki yanındaki boşluk da yer tutar
                     Inl::Open(s, _) => {
-                        let e = self.edges(s, 0.0)[3] + self.or0(s, &s.m[3], 0.0);
+                        let e = self.edges(s, 0.0);
+                        ends.push(e[1] + self.or0(s, &s.m[1], 0.0));
+                        let e = e[3] + self.or0(s, &s.m[3], 0.0);
                         line += e;
                         word += e;
                     }
-                    Inl::Close => {}
+                    Inl::Close => {
+                        let e = ends.pop().unwrap_or(0.0);
+                        line += e;
+                        word += e;
+                    }
                 }
             }
-            hi = hi.max(line);
-            lo = lo.max(word);
+            // Yazı yukarı yuvarlanır ki küsurat yüzünden kırılmasın. Blokların genişliği olduğu gibi kalır: yan yana tam sığan sütunlar alta kaymaz
+            hi = hi.max(line).ceil();
+            lo = lo.max(word).ceil();
             b.inl = inl;
         } else {
             let mut fl = 0f32;
@@ -795,7 +812,7 @@ impl Layouter<'_> {
                 }
             }
         }
-        (lo.ceil(), hi.max(lo).ceil())
+        (lo, hi.max(lo))
     }
 
     /// Resim ve form öğelerinin kendi içerik boyutu

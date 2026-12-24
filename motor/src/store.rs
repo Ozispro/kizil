@@ -47,6 +47,7 @@ pub fn unused(dir: &std::path::Path, name: &str) -> PathBuf {
 /// Hata kaydı (`hata.txt`); 200 KB'ı geçince baştan başlar
 pub fn log(m: &str) {
     use std::io::Write;
+    if cfg!(feature = "cek") { eprintln!("{m}") }
     let p = data().join("hata.txt");
     let big = fs::metadata(&p).is_ok_and(|m| m.len() > 200_000);
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(!big).write(true).truncate(big).open(p) {
@@ -127,7 +128,7 @@ impl Store {
             walk(&lib["dial"], &mut out);
             walk(&lib["marks"], &mut out);
             if out.is_empty() {
-out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
+out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://phet.colorado.edu/tr/", "PhET"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
             }
             s.v["marks"] = json!(out);
         }

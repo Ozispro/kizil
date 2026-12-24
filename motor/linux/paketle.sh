@@ -34,8 +34,8 @@ Version: $V
 Architecture: amd64
 Maintainer: Ozispro <99733885+Ozispro@users.noreply.github.com>
 Installed-Size: $(du -sk $D/usr | cut -f1)
-Depends: $B, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxcb1
-Recommends: bubblewrap, ca-certificates, fonts-dejavu-core, gstreamer1.0-plugins-good, gstreamer1.0-libav, xdg-utils, xwayland
+Depends: $B, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxcb1, gstreamer1.0-plugins-good, gstreamer1.0-libav, gstreamer1.0-alsa, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire, libasound2-plugins | pipewire-alsa
+Recommends: bubblewrap, ca-certificates, fonts-dejavu-core, xdg-utils, xwayland
 Provides: www-browser
 Section: web
 Priority: optional
