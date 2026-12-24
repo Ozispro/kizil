@@ -141,6 +141,11 @@ async fn system(name: &str) -> R<Vec<IpAddr>> {
     tokio::net::lookup_host((name, 0)).await.map(|l| l.map(|a| a.ip()).collect()).map_err(|_| err(format!("{name} bulunamadı. Adresi doğru yazdığından ve internete bağlı olduğundan emin ol.")))
 }
 
+/// İki işten önce biteni verir, ötekini bırakır
+pub async fn either<T>(a: impl std::future::Future<Output = T>, b: impl std::future::Future<Output = T>) -> T {
+    let (mut a, mut b) = (std::pin::pin!(a), std::pin::pin!(b));
+    std::future::poll_fn(|cx| match a.as_mut().poll(cx) { std::task::Poll::Pending => b.as_mut().poll(cx), x => x }).await
+}
 /// Adresleri 250 ms arayla dener, ilk bağlananı kullanır.
 async fn race(ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
     let mut set = tokio::task::JoinSet::new();
@@ -446,7 +451,12 @@ pub struct Net {
     /// Şifreli DNS'e art arda kaç kez ulaşılamadı, ne zamana kadar denenmeyecek
     down: Mutex<(u32, Option<Instant>)>,
     tls: TlsConnector,
-    idle: Mutex<Vec<(String, Instant, Stream)>>,
+    /// Boştaki bağlantılar: yeri, boşaldığı an, kendisi, yerel ağdaki bir cihaza mı
+    idle: Mutex<Vec<(String, Instant, Stream, bool)>>,
+    /// Bir bağlantı boşalınca haber verir
+    fresh: tokio::sync::Notify,
+    /// Her siteye aynı anda açılan bağlantıların sırası: hepsi, içinden resimler
+    lanes: Mutex<HashMap<String, Arc<(tokio::sync::Semaphore, tokio::sync::Semaphore)>>>,
     pub jar: Mutex<Jar>,
     hsts: Mutex<HashSet<String>>,
     /// https desteklemediği görülen siteler
@@ -471,6 +481,13 @@ macro_rules! wide { () => { "X11; Linux x86_64" } }
 const WIDE: &str = concat!("Mozilla/5.0 (", wide!(), ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
 pub fn agent(u: &Url) -> &'static str { if crate::web::fire(u) && u.host_str() != Some("phet.colorado.edu") { WIDE } else { UA } }
 pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_PKG_VERSION"), " Kizil/", env!("CARGO_PKG_VERSION"));
+
+/// Bir siteye aynı anda en çok bu kadar bağlantı açılır, öteki tarayıcılardaki gibi: fazlasını bekleten ya da kesen siteler var (meb.gov.tr, mgm.gov.tr)
+const LANES: usize = 6;
+/// Betiğin bundan uzun süren isteği (canlı akış gibi hiç bitmeyebilir) arkasındakilerin sırasını tutmaz. Resim, stil ve betik
+/// dosyaları tutar: yavaş internette sıra genişlerse hepsi birden yavaşlar
+const HOLD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+fn place(u: &Url) -> String { format!("{} {} {}", u.scheme(), u.host_str().unwrap_or(""), u.port_or_known_default().unwrap_or(80)) }
 
 /// Sunucunun yanıta başlaması için beklenen süre. Başlayan indirme, veri geldiği sürece kesilmez: yavaş okul
 /// internetinde birkaç megabaytlık bir simülasyon dakikalar sürebilir
@@ -533,6 +550,8 @@ impl Net {
             down: Mutex::default(),
             tls: TlsConnector::from(Arc::new(cfg)),
             idle: Mutex::default(),
+            fresh: tokio::sync::Notify::new(),
+            lanes: Mutex::default(),
             jar: Mutex::default(),
             hsts: Mutex::default(),
             plain: Mutex::default(),
@@ -553,9 +572,9 @@ impl Net {
         self.server.read().unwrap().as_ref().map_or("sistem (şifresiz)".into(), |s| s.host.clone())
     }
 
-    async fn secure_tls(&self, host: &str, s: TcpStream) -> R<TlsStream<TcpStream>> {
+    async fn secure_tls(&self, host: &str, s: TcpStream, wait: u64) -> R<TlsStream<TcpStream>> {
         let name = rustls::pki_types::ServerName::try_from(host.trim_matches(['[', ']']).to_string()).map_err(|_| err("adres geçersiz"))?;
-        timeout(Duration::from_secs(10), self.tls.connect(name, s)).await.map_err(|_| err("güvenli bağlantı zaman aşımına uğradı"))?
+        timeout(Duration::from_secs(wait), self.tls.connect(name, s)).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "güvenli bağlantı zaman aşımına uğradı"))?
     }
 
     /// Şifreli DNS sorgusu (DoH), sayfalarla aynı HTTP kodunu kullanır.
@@ -565,22 +584,22 @@ impl Net {
             let key = format!("dns {}", sv.host);
             let mut head = format!("POST {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\n\r\n", sv.path, sv.host, q.len()).into_bytes();
             head.extend(&q);
-            if let Some(mut s) = self.reuse(&key) {
+            if let Some((mut s, _)) = self.reuse(&key, false) {
                 if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await {
                     if h.0 == 200 {
-                        if keep { self.keep(key, s) }
+                        if keep { self.keep(key, s, false) }
                         return parse(&b);
                     }
                 }
             }
             let ips = if sv.ips.is_empty() { system(&sv.host).await? } else { sv.ips.clone() };
             let s = race(ips, 443).await.ok_or_else(|| err("DNS sunucusuna ulaşılamadı"))?;
-            let mut s: Stream = Box::new(self.secure_tls(&sv.host, s).await?);
+            let mut s: Stream = Box::new(self.secure_tls(&sv.host, s, 10).await?);
             let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await?;
             if h.0 != 200 {
                 return Err(err("DNS sunucusu isteği reddetti"));
             }
-            if keep { self.keep(key, s) }
+            if keep { self.keep(key, s, false) }
             parse(&b)
         };
         timeout(Duration::from_secs(4), work).await.map_err(|_| err("DNS yanıt vermedi"))?
@@ -637,17 +656,68 @@ impl Net {
         Ok(v)
     }
 
-    fn reuse(&self, key: &str) -> Option<Stream> {
+    /// `public`: isteği internetteki bir sayfa yapıyor; yerel ağdaki cihaza açılmış bağlantı ona verilmez
+    fn reuse(&self, key: &str, public: bool) -> Option<(Stream, bool)> {
         let mut v = self.idle.lock().unwrap();
         v.retain(|c| c.1.elapsed() < Duration::from_secs(40));
-        v.iter().rposition(|c| c.0 == key).map(|i| v.swap_remove(i).2)
+        v.iter().rposition(|c| c.0 == key && !(public && c.3)).map(|i| v.swap_remove(i)).map(|c| (c.2, c.3))
     }
-    fn keep(&self, key: String, s: Stream) {
+    fn keep(&self, key: String, s: Stream, near: bool) {
         let mut v = self.idle.lock().unwrap();
         if v.len() >= 40 {
             v.remove(0);
         }
-        v.push((key, Instant::now(), s));
+        v.push((key, Instant::now(), s, near));
+        drop(v);
+        self.fresh.notify_waiters();
+    }
+    /// Siteye açılmış bir bağlantı boşalınca onu verir
+    async fn freed(&self, key: &str, public: bool) -> (Stream, bool) {
+        loop {
+            let mut wait = std::pin::pin!(self.fresh.notified());
+            wait.as_mut().enable();
+            if let Some(s) = self.reuse(key, public) { return s }
+            wait.await;
+        }
+    }
+    fn lane(&self, u: &Url) -> Arc<(tokio::sync::Semaphore, tokio::sync::Semaphore)> {
+        use tokio::sync::Semaphore;
+        let mut l = self.lanes.lock().unwrap();
+        if l.len() > 500 { l.retain(|_, s| Arc::strong_count(s) > 1) }
+        l.entry(place(u)).or_insert_with(|| Arc::new((Semaphore::new(LANES), Semaphore::new(LANES - 2)))).clone()
+    }
+    /// Yeni bağlantı açar; yanında yerel ağdaki bir cihaza mı açıldığını verir. Bazı siteler aynı anda gelen bağlantıların bir
+    /// kısmını yanıtsız bırakır ya da keser; o zaman bir kez daha denenir
+    async fn dial(&self, u: &Url, public: bool) -> R<(Stream, bool)> {
+        let tls = u.scheme() == "https";
+        let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
+        let port = u.port_or_known_default().unwrap_or(80);
+        let mut last = err("Bağlantı kurulamadı.");
+        for wait in [6, 10] {
+            #[cfg(feature = "cek")]
+            let tunnel = test_tunnel(host, port).await;
+            #[cfg(not(feature = "cek"))]
+            let tunnel: Option<TcpStream> = None;
+            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
+            let near = ips.iter().any(private);
+            // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
+            if public && near {
+                return Err(err("Sayfa yerel ağdaki bir cihaza bağlanmak istedi; engellendi."));
+            }
+            if ips.is_empty() {
+                return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
+            }
+            let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
+            if !tls { return Ok((Box::new(s), near)) }
+            use io::ErrorKind::*;
+            match self.secure_tls(host, s, wait).await {
+                Ok(s) => return Ok((Box::new(s), near)),
+                Err(e) if matches!(e.kind(), TimedOut | ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof) => last = tls_error(e),
+                Err(e) => return Err(tls_error(e)),
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        Err(last)
     }
 
     /// `heard`: sunucu yanıta başlayınca doğru olur
@@ -696,7 +766,6 @@ impl Net {
         let mut msg = h.into_bytes();
         msg.extend(body.unwrap_or(&[]));
 
-        let key = format!("{} {host} {port}", u.scheme());
         let page = r.kind == Kind::Page;
         let stop = |st: u16, h: &HashMap<String, String>| { heard.store(true, Relaxed); page && (200..300).contains(&st) && as_file(h) };
         // Akan yanıt: yönlendirme değilse ve betik okuyabilecekse parçalar beklemeden verilir
@@ -712,36 +781,25 @@ impl Net {
         };
         let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
         let (most, first) = (limits(r.kind, r.from.as_ref().is_some_and(crate::web::fire)), patience(r.kind));
-        let mut got = None;
-        if body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
-            if let Some(mut s) = self.reuse(&key) {
-                if let Ok(x) = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first.min(Duration::from_secs(20))).await {
-                    got = Some((x, s));
-                } else if begun.load(Relaxed) { return Err(err("Yanıt yarıda kesildi.")) }
+        let public = (sub || body.is_some()) && r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
+        let key = place(u);
+        let again = body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS");
+        let mut stale = false;
+        // Boştaki bağlantı kullanılır. Yoksa yenisi açılır; o sırada biri boşalırsa beklenmeden o alınır
+        let (((status, head, cookies), body, keep), s, near) = loop {
+            let ((mut s, near), old) = if !again || stale { (self.dial(u, public).await?, false) } else {
+                either(async { R::Ok((self.freed(&key, public).await, true)) }, async { Ok((self.dial(u, public).await?, false)) }).await?
+            };
+            match exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, if old { first.min(Duration::from_secs(20)) } else { first }).await {
+                Ok(x) => break (x, s, near),
+                Err(_) if old && begun.load(Relaxed) => return Err(err("Yanıt yarıda kesildi.")),
+                // Sunucu boştaki bağlantıyı kapatmış olabilir
+                Err(_) if old => stale = true,
+                Err(e) => return Err(e),
             }
-        }
-        if got.is_none() {
-            #[cfg(feature = "cek")]
-            let tunnel = test_tunnel(host, port).await;
-            #[cfg(not(feature = "cek"))]
-            let tunnel: Option<TcpStream> = None;
-            let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
-            // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
-            let from_public = r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
-            if (sub || body.is_some()) && from_public && ips.iter().any(private) {
-                return Err(err("Sayfa yerel ağdaki bir cihaza bağlanmak istedi; engellendi."));
-            }
-            if ips.is_empty() {
-                return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
-            }
-            let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
-            let mut s: Stream = if tls { Box::new(self.secure_tls(host, s).await.map_err(tls_error)?) } else { Box::new(s) };
-            let x = exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first).await?;
-            got = Some((x, s));
-        }
-        let Some((((status, head, cookies), body, keep), s)) = got else { return Err(err("Bağlantı kurulamadı.")) };
+        };
         if keep {
-            self.keep(key, s);
+            self.keep(key, s, near);
         }
         if !(sub && cross || fetch && !same) {
             let mut j = self.jar.lock().unwrap();
@@ -769,7 +827,6 @@ impl Net {
         r
     }
     async fn run(&self, r: Req) -> R<Resp> {
-        let _permit = self.limit.acquire().await;
         let mut u = r.url.clone();
         let mut body = r.body.clone();
         let top = r.from.clone();
@@ -792,8 +849,13 @@ impl Net {
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
+            // Sayfanın kendisi sıra beklemez: önceki sayfanın kuyruğu yeni sayfayı geciktirmesin
+            let lane = self.lane(&up);
+            // Resimler iki yeri boş bırakır: sayfanın stili ve betikleri onların arkasında beklemesin
+            let few = if r.kind == Kind::Image { Some(lane.1.acquire().await) } else { None };
+            let held = if sub { Some((few, lane.0.acquire().await, self.limit.acquire().await)) } else { None };
             let heard = AtomicBool::new(false);
-            let got = {
+            let work = async {
                 let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
                 let late = || Err(err("Site yanıt vermedi."));
                 // Şifreli denemede sunucu birkaç saniyede ses vermezse şifresize dönülür
@@ -801,6 +863,10 @@ impl Net {
                     match timeout(Duration::from_secs(6), &mut work).await { Ok(x) => x, Err(_) if heard.load(Relaxed) => timeout(WHOLE, work).await.unwrap_or_else(|_| late()), Err(_) => late() }
                 } else { timeout(WHOLE, work).await.unwrap_or_else(|_| late()) }
             };
+            let got = either(work, async move {
+                if r.kind == Kind::Fetch { tokio::time::sleep(HOLD).await; drop(held) }
+                std::future::pending().await
+            }).await;
             let resp = match got {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
@@ -942,7 +1008,7 @@ impl Net {
                 let host = u2.host_str().ok_or_else(|| err("Adres geçersiz."))?.to_string();
                 let port = u2.port_or_known_default().unwrap_or(443);
                 let s = race(self.resolve(&host, u2.scheme() == "https").await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
-                let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s).await.map_err(tls_error)?) } else { Box::new(s) };
+                let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s, 10).await.map_err(tls_error)?) } else { Box::new(s) };
                 let c = self.jar.lock().unwrap().get(&u2, false, false);
                 let hp = if u2.port().is_some() { format!("{host}:{port}") } else { host.clone() };
                 let mut m = format!("GET {} HTTP/1.1\r\nHost: {hp}\r\nUser-Agent: {UA}\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n", &u2[url::Position::BeforePath..url::Position::AfterQuery]);
@@ -1377,6 +1443,113 @@ mod tests {
         assert_eq!(rt.block_on(n.resolve("okul.example.com", true)).unwrap(), [IpAddr::from([10, 1, 2, 3])]);
         assert!(rt.block_on(n.resolve("okul.example.com", false)).unwrap_err().to_string().contains("yerel ağ"));
         assert!(rt.block_on(n.resolve("tuzak.example.com", true)).is_err());
+    }
+
+    /// Kalabalık site aynı anda gelen bağlantıların ancak ikisine yanıt verir, birini keser, gerisini bekletir. Dosyaların hepsi yine
+    /// gelir ve siteye altıdan çok bağlantı açılmaz
+    #[test]
+    fn busy_site() {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert = ck.cert.der().clone();
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.signing_key.serialize_der().into());
+        let cfg = Arc::new(rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert.clone()], key).unwrap());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        let seen = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let look = seen.clone();
+        std::thread::spawn(move || for (n, s) in l.incoming().enumerate() {
+            let (mut s, cfg, look) = (s.unwrap(), cfg.clone(), look.clone());
+            look.1.fetch_max(look.0.fetch_add(1, Relaxed) + 1, Relaxed);
+            std::thread::spawn(move || {
+                let mut b = [0; 8192];
+                match n {
+                    0 => {}
+                    1 | 2 => {
+                        let mut t = rustls::StreamOwned::new(rustls::ServerConnection::new(cfg).unwrap(), s);
+                        while t.read(&mut b).is_ok_and(|n| n > 0) {
+                            std::thread::sleep(Duration::from_millis(15));
+                            if t.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").is_err() { break }
+                        }
+                    }
+                    _ => while s.read(&mut b).is_ok_and(|n| n > 0) {},
+                }
+                look.0.fetch_sub(1, Relaxed);
+            });
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let n = Net::with_roots("system", roots);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t = Instant::now();
+        rt.block_on(async {
+            let mut l = tokio::task::JoinSet::new();
+            let from = u(&format!("https://localhost:{p}/"));
+            for k in 0..40 { let (n, from) = (n.clone(), from.clone()); l.spawn(async move { n.get(Req { url: from.join(&format!("{k}.css")).unwrap(), kind: Kind::Style, body: None, from: Some(from), extra: None }).await.map(|r| r.body) }); }
+            while let Some(r) = l.join_next().await { assert_eq!(r.unwrap().unwrap(), b"ok") }
+        });
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(seen.1.load(Relaxed) <= LANES as u64 + 1, "{}", seen.1.load(Relaxed));
+    }
+
+    /// Hiç bitmeyen istekler (canlı akış) sitenin öteki dosyalarını sonsuza dek bekletmez.
+    #[test]
+    fn endless_requests() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for s in l.incoming() {
+            let mut s = s.unwrap();
+            std::thread::spawn(move || {
+                let mut b = [0; 4096];
+                let n = s.read(&mut b).unwrap_or(0);
+                if b[..n].starts_with(b"GET /akis") {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nbir");
+                    std::thread::sleep(Duration::from_secs(20));
+                } else { let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); }
+            });
+        });
+        let n = Net::new("system");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let from = u(&format!("http://127.0.0.1:{p}/"));
+        let get = |path: String, kind: Kind| { let (n, from) = (n.clone(), from.clone()); async move { n.get(Req { url: from.join(&path).unwrap(), kind, body: None, from: Some(from), extra: None }).await.map(|r| r.body) } };
+        let t = Instant::now();
+        rt.block_on(async {
+            for k in 0..LANES { tokio::spawn(get(format!("akis{k}"), Kind::Fetch)); }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(get("kisa".into(), Kind::Image).await.unwrap(), b"ok");
+        });
+        assert!(t.elapsed() > HOLD / 2 && t.elapsed() < HOLD * 4, "{:?}", t.elapsed());
+    }
+
+    /// Uzun bir resim kuyruğu sayfanın betiğini bekletmez.
+    #[test]
+    fn scripts_before_pictures() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for s in l.incoming() {
+            let mut s = s.unwrap();
+            std::thread::spawn(move || {
+                let mut b = [0; 4096];
+                while s.read(&mut b).is_ok_and(|n| n > 0) {
+                    std::thread::sleep(Duration::from_millis(40));
+                    if s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").is_err() { break }
+                }
+            });
+        });
+        let n = Net::new("system");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let from = u(&format!("http://127.0.0.1:{p}/"));
+        let order = rt.block_on(async {
+            let mut l = tokio::task::JoinSet::new();
+            for k in 0..31 {
+                let (n, from, kind) = (n.clone(), from.clone(), if k == 30 { Kind::Script } else { Kind::Image });
+                l.spawn(async move { n.get(Req { url: from.join(&k.to_string()).unwrap(), kind, body: None, from: Some(from), extra: None }).await.unwrap(); kind == Kind::Script });
+            }
+            let mut order = Vec::new();
+            while let Some(r) = l.join_next().await { order.push(r.unwrap()) }
+            order
+        });
+        assert_eq!(order.len(), 31);
+        assert!(order.iter().position(|s| *s).unwrap() < 10, "{order:?}");
     }
 
     /// Geçersiz sertifika hiçbir koşulda kabul edilmez; geçerli olan çalışır.

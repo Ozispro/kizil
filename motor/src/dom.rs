@@ -170,6 +170,49 @@ impl Dom {
         });
         out
     }
+    /// Betiğin `innerText` ile aldığı yazı: betik, biçim ve gizli bölümler okunmaz, bloklar ayrı satıra düşer
+    pub fn shown(&self, n: Id) -> String {
+        const MUTE: [&str; 15] = ["script", "style", "noscript", "template", "head", "title", "textarea", "select", "iframe", "svg", "canvas", "video", "audio", "object", "datalist"];
+        const ROWS: [&str; 33] = ["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "pre", "section", "summary", "table", "tr", "ul", "body"];
+        enum Step { In(Id, bool), Gap(usize), Tab }
+        let style = |x: Id, k: &str, v: &str| self.attr(x, "style").is_some_and(|s| s.split(';').any(|d| d.split_once(':').is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(k) && b.trim().starts_with(v))));
+        let raw = |x: Id| self.tag(x) == "pre" || style(x, "white-space", "pre");
+        let mut up = Some(n);
+        let pre = loop { match up { Some(x) if raw(x) => break true, Some(x) => up = self.nodes[x].parent, None => break false } };
+        let (mut out, mut gap) = (String::new(), 0);
+        let mut put = |gap: &mut usize, t: &str| {
+            let t = if *gap > 0 || out.is_empty() || out.ends_with([' ', '\n']) { t.trim_start_matches(' ') } else { t };
+            if t.is_empty() { return }
+            if *gap > 0 && !out.is_empty() { out.truncate(out.trim_end_matches(' ').len()); for _ in 0..*gap { out.push('\n') } }
+            *gap = 0;
+            out.push_str(t);
+        };
+        let mut st: Vec<Step> = self.nodes[n].kids.iter().rev().map(|k| Step::In(*k, pre)).collect();
+        while let Some(s) = st.pop() {
+            match s {
+                Step::Gap(g) => gap = gap.max(g),
+                Step::Tab => put(&mut gap, "\t"),
+                Step::In(x, pre) => match &self.nodes[x].data {
+                    Data::Text(t) if pre => put(&mut gap, t),
+                    Data::Text(t) => {
+                        let mut one = String::with_capacity(t.len());
+                        for c in t.chars() { if !c.is_ascii_whitespace() { one.push(c) } else if !one.ends_with(' ') { one.push(' ') } }
+                        put(&mut gap, &one)
+                    }
+                    Data::Elem { tag, .. } if !MUTE.contains(&tag.as_str()) && self.attr(x, "hidden").is_none() && !style(x, "display", "none") => {
+                        if tag == "br" { put(&mut gap, "\n"); continue }
+                        let b = if tag == "p" { 2 } else { ROWS.contains(&tag.as_str()) as usize };
+                        if b > 0 { gap = gap.max(b); st.push(Step::Gap(b)) } else if matches!(tag.as_str(), "td" | "th") { st.push(Step::Tab) }
+                        let pre = pre || raw(x);
+                        st.extend(self.nodes[x].kids.iter().rev().map(|k| Step::In(*k, pre)));
+                    }
+                    _ => {}
+                },
+            }
+        }
+        out.truncate(out.trim_end_matches(' ').len());
+        out
+    }
     /// Belge sırasıyla gezer; `f` false dönerse alt ağaca inilmez. Özyineleme yok: derin belge yığını taşıramaz.
     pub fn walk(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {
         let mut st = vec![n];

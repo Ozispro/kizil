@@ -17,14 +17,15 @@ wheel() { for d in 7 8; do DISPLAY=:$d xdotool mousemove 960 700 click --repeat 
 both() { for d in 7 8; do DISPLAY=:$d import -window root "/tmp/$1-$d.png"; done; }
 rss() { ps -eo rss,args | awk -v p="$1" '$2==p{printf "%d MB", $1/1024; exit}'; }
 
-wide() { for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible --class kizil | head -1); [ -n "$I" ] && DISPLAY=:$d xdotool windowsize "$I" 1920 1080 windowmove "$I" 0 0; done; }
+wide() { local d; for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible --class kizil | head -1); [ -n "$I" ] && DISPLAY=:$d xdotool windowsize "$I" 1920 1080 windowmove "$I" 0 0; done; }
 if [ -n "$LISTE" ]; then
   for t in 1 2 3; do for s in $LISTE; do
     for d in $([ $((t % 2)) = 1 ] && echo 7 8 || echo 8 7); do
       if [ $d = 7 ]; then as /usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & else old /tmp/eski/usr/bin/kizil "https://$s/" >/tmp/$d.txt 2>&1 & fi
       sleep 4; wide; sleep 16; DISPLAY=:$d import -window root "/tmp/a-$d.png"; stop
       say "$s $t $([ $d = 7 ] && echo yeni || echo eski): $(grep -acE '^(betik|modül|alınamadı)' /tmp/$d.txt) satır"
-      grep -aE "^(betik|modül|alınamadı|motor değişiyor)" /tmp/$d.txt | cut -c1-260 | sort | uniq -c | sort -rn | head -12
+      # Hatalar, bozulan kod parçasıyla birlikte
+      awk '/^(betik|modül|alınamadı|motor değişiyor|uzun iş)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<4){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' /tmp/$d.txt | cut -c1-700 | sort | uniq -c | sort -rn | head -12
     done
     convert /tmp/a-7.png /tmp/a-8.png +append -resize 1920x -quality 55 "$O/$s-$t.jpg"
   done; done
@@ -47,7 +48,7 @@ for u in https://tr.wikipedia.org/wiki/Fotosentez https://www.meb.gov.tr/ https:
   wheel; sleep 3; both b; stop
   # Üstte sayfanın başı, altta kaydırılmış hâli; solda yeni, sağda eski sürüm
   convert \( /tmp/a-7.png /tmp/a-8.png +append \) \( /tmp/b-7.png /tmp/b-8.png +append \) -append -resize 1920x -quality 55 "$O/$k.jpg"
-  grep -aE "^(betik|modül|alınamadı|motor değişiyor)" /tmp/yeni.txt | cut -c1-260 | sort | uniq -c | sort -rn | head -6
+  grep -aE "^(betik|modül|alınamadı|motor değişiyor|uzun iş)" /tmp/yeni.txt | cut -c1-260 | sort | uniq -c | sort -rn | head -6
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"
 for f in "$O"/*.jpg; do echo "RESIM $(basename "$f" .jpg) $(base64 -w0 "$f")"; done
