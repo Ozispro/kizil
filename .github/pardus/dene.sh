@@ -149,6 +149,20 @@ for n in 1 2 3; do
   stop
 done
 
+# Sistem motorunda parmak: yalnız pointer olaylarını dinleyen bir kutu (PhET gibi) sürüklenir, dokunuş bir kez sayılır, sayfa kayar
+if [ -n "$E" ]; then
+  cat >/tmp/s/p.html <<'C'
+<!doctype html><body style="margin:0;height:5000px"><div id=k style="position:absolute;left:800px;top:300px;width:200px;height:200px;background:#c00;touch-action:none"></div><script>
+let d=0,c=0,x=0,h='';onpointerdown=()=>d++;onclick=()=>c++;onerror=m=>h=m;
+k.onpointerdown=e=>{x=e.clientX-k.offsetLeft;k.setPointerCapture(e.pointerId)};k.onpointermove=e=>{if(k.hasPointerCapture(e.pointerId))k.style.left=e.clientX-x+'px'};
+k.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+setInterval(()=>document.title=`${navigator.vendor.slice(0,5)} kutu=${k.offsetLeft} basış=${d} tık=${c} kaydı=${scrollY>100} ${h}`,300)</script>
+C
+  W=4 run http://127.0.0.1:8099/p.html
+  t s 900 550 1300 550; sleep 2; A=$(name); t d 400 700; sleep 2; B=$(name); t s 400 900 400 300; sleep 2
+  say "WebKit'te parmak: sürükleme '$A' (kutu=1200 basış=1 olmalı), dokunuş '$B' (basış=2 tık=1 olmalı), kaydırma '$(name)' (true olmalı)"; stop
+fi
+
 # (Yukarıda 127.0.0.1 için sistem motoru seçildi; burada başka ad kullanılır.)
 # Okul ağı gibi: kendi sertifikası sisteme kurulu bir https sunucusu (KızılFire'da açılmalı)
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Okul Deneme" -addext "basicConstraints=critical,CA:TRUE" -keyout /tmp/ca.key -out /usr/local/share/ca-certificates/okul.crt 2>/dev/null
