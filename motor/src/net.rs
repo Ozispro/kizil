@@ -484,7 +484,8 @@ pub const UA: &str = concat!("Mozilla/5.0 (compatible) KizilFire/", env!("CARGO_
 
 /// Bir siteye aynı anda en çok bu kadar bağlantı açılır, öteki tarayıcılardaki gibi: fazlasını bekleten ya da kesen siteler var (meb.gov.tr, mgm.gov.tr)
 const LANES: usize = 6;
-/// Bundan uzun süren istek (canlı akış, büyük dosya) arkasındakilerin sırasını tutmaz.
+/// Betiğin bundan uzun süren isteği (canlı akış gibi hiç bitmeyebilir) arkasındakilerin sırasını tutmaz. Resim, stil ve betik
+/// dosyaları tutar: yavaş internette sıra genişlerse hepsi birden yavaşlar
 const HOLD: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 fn place(u: &Url) -> String { format!("{} {} {}", u.scheme(), u.host_str().unwrap_or(""), u.port_or_known_default().unwrap_or(80)) }
 
@@ -859,7 +860,10 @@ impl Net {
                     match timeout(Duration::from_secs(6), &mut work).await { Ok(x) => x, Err(_) if heard.load(Relaxed) => timeout(WHOLE, work).await.unwrap_or_else(|_| late()), Err(_) => late() }
                 } else { timeout(WHOLE, work).await.unwrap_or_else(|_| late()) }
             };
-            let got = either(work, async move { tokio::time::sleep(HOLD).await; drop(held); std::future::pending().await }).await;
+            let got = either(work, async move {
+                if r.kind == Kind::Fetch { tokio::time::sleep(HOLD).await; drop(held) }
+                std::future::pending().await
+            }).await;
             let resp = match got {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
@@ -1503,12 +1507,12 @@ mod tests {
         let n = Net::new("system");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let from = u(&format!("http://127.0.0.1:{p}/"));
-        let get = |path: String| { let (n, from) = (n.clone(), from.clone()); async move { n.get(Req { url: from.join(&path).unwrap(), kind: Kind::Image, body: None, from: Some(from), extra: None }).await.map(|r| r.body) } };
+        let get = |path: String, kind: Kind| { let (n, from) = (n.clone(), from.clone()); async move { n.get(Req { url: from.join(&path).unwrap(), kind, body: None, from: Some(from), extra: None }).await.map(|r| r.body) } };
         let t = Instant::now();
         rt.block_on(async {
-            for k in 0..LANES { tokio::spawn(get(format!("akis{k}"))); }
+            for k in 0..LANES { tokio::spawn(get(format!("akis{k}"), Kind::Fetch)); }
             tokio::time::sleep(Duration::from_millis(100)).await;
-            assert_eq!(get("kisa".into()).await.unwrap(), b"ok");
+            assert_eq!(get("kisa".into(), Kind::Image).await.unwrap(), b"ok");
         });
         assert!(t.elapsed() > HOLD / 2 && t.elapsed() < HOLD * 4, "{:?}", t.elapsed());
     }
