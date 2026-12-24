@@ -106,6 +106,13 @@ impl Sekme {
         self.go(&u);
         self.next = Some(self.y);
     }
+    /// Boş kalan sayfanın yerine nedenini yazar
+    pub fn explain(&mut self, why: &str) {
+        let Some(u) = self.hist.get(self.pos).and_then(|h| Url::parse(&h.url).ok()) else { return };
+        self.nav = Nav::Same;
+        let h = failed(u.as_str(), why);
+        self.send(Cmd::Own(u, h));
+    }
     pub fn stop(&self) { self.send(Cmd::Stop) }
     pub fn can(&self, d: i32) -> bool { self.pos.checked_add_signed(d as isize).is_some_and(|p| p < self.hist.len()) }
     pub fn hop(&mut self, d: i32) {
@@ -288,7 +295,11 @@ impl Sekme {
                 }
                 json!({ "t": "coktu" })
             }
-            Ev::Need(why, must) => json!({ "t": "gerek", "s": why, "sart": must && !self.posted }),
+            Ev::Need(why, must) => {
+                // Bu ikisinde gösterilecek bir sayfa yoktur; ötekilerde sayfa eksik de olsa okunur
+                let empty = why.contains("robot denetimi") || why.contains("boş kaldı");
+                json!({ "t": "gerek", "s": why, "sart": must && !self.posted, "bos": empty })
+            }
             Ev::File { name, req, view, .. } => { self.load = 1.0; json!({ "t": "dosya", "ad": name, "u": req.url.as_str(), "goster": view && !self.posted }) }
             Ev::Keep { name, data } => {
                 let p = std::env::temp_dir().join(crate::net::clean_name(&name));
@@ -387,5 +398,30 @@ mod tests {
     fn engines() {
         assert!(heavy("https://www.youtube.com/") && !heavy("https://tr.wikipedia.org/"));
         assert_eq!(key("https://www.bbc.com/turkce"), "bbc.com");
+    }
+
+    /// Geliştirme: gerçek bir siteyi telefon boyunda açar. ADRES=https://ornek.com cargo test --features cek bak -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bak() {
+        let (tx, rx) = mpsc::channel();
+        let mut s = Sekme::new(false, move || drop(tx.send(())));
+        s.resize(390.0, 740.0, 2.0);
+        s.go(&std::env::var("ADRES").unwrap());
+        let t = Instant::now();
+        let mut n = 0;
+        while t.elapsed() < Duration::from_secs(std::env::var("SURE").ok().and_then(|s| s.parse().ok()).unwrap_or(30)) {
+            for e in s.events().as_array().unwrap() {
+                eprintln!("{:.1} {e}", t.elapsed().as_secs_f32());
+                if e["t"] == "git" { s.go(e["u"].as_str().unwrap()); }
+                if e["t"] == "sahne" {
+                    n += 1;
+                    let px: Vec<u8> = s.draw(780, 1480, 0.0, 0.0, 2.0).iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                    s.drawn();
+                    if n < 60 { image::RgbImage::from_raw(780, 1480, px).unwrap().save(std::env::temp_dir().join(format!("bak-{n:02}.png"))).unwrap() }
+                }
+            }
+            let _ = rx.recv_timeout(Duration::from_millis(200));
+        }
     }
 }

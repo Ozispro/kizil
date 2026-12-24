@@ -291,9 +291,15 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         case "webkit": if let u = to { t.url = u; change(t, webkit: true) }
         case "gerek":
             // Sayfa KızılFire'da kullanılamıyorsa WebKit açar; yalnızca eksikse karar kullanıcınındır (menüde)
-            guard v["sart"] as? Bool == true, store.s.motor != "fire" else { break }
+            guard v["sart"] as? Bool == true else { break }
+            let why = v["s"] as? String ?? "Bu sayfa KızılFire'da açılamadı"
+            // Kullanıcı siteyi KızılFire'a kendi aldıysa sayfa elinden alınmaz, nedeni söylenir
+            if store.s.motor == "fire" || t.url.map({ store.s.motorlar?[Motor.site($0)] == false }) == true {
+                if v["bos"] as? Bool == true { f.anlat(why + ". KızılFire bunu henüz yapamıyor.") } else if here { say(why + ". KızılFire bunu henüz yapamıyor; menüden \"WebKit ile aç\" diyebilirsin", 7) }
+                break
+            }
             change(t, webkit: true)
-            if here { say((v["s"] as? String ?? "Bu sayfa KızılFire'da açılamadı") + "; WebKit ile açıldı") }
+            if here { say(why + "; WebKit ile açıldı", 5) }
         case "dosya":
             guard let u = to else { break }
             if v["goster"] as? Bool == true {

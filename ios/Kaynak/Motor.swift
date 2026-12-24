@@ -21,6 +21,8 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     private let resim = CALayer()
     private var tik: CADisplayLink?
     private var kirli = false, yazi = false, ham = false
+    /// Klavyeyi yalnızca kullanıcının dokunduğu sayfa açabilir; kendi kendine odaklanan arama kutusu ekranı kapatmasın
+    private var dokunuldu = false
     private var olcu = CGSize.zero
     private var dokunus = CGPoint.zero
     private var kayan: Int64 = -1
@@ -83,6 +85,7 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     func load(_ u: URL) { if kizil_git(motor, u.absoluteString) { url = u; yuzde = 0.05 } }
     func reload() { kizil_yenile(motor) }
     func stopLoading() { kizil_dur(motor) }
+    func anlat(_ s: String) { kizil_anlat(motor, s) }
     func goBack() { kizil_atla(motor, -1) }
     func goForward() { kizil_atla(motor, 1) }
 
@@ -97,7 +100,7 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
                 if let u = (v["u"] as? String).flatMap(URL.init(string:)) { url = u }
                 if t == "acildi" {
                     setContentOffset(.zero, animated: false)
-                    yazi = false
+                    (yazi, dokunuldu) = (false, false)
                     resignFirstResponder()
                 }
             case "yuzde": yuzde = (v["n"] as? NSNumber)?.floatValue ?? 1
@@ -123,7 +126,7 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
         let y = v["yazi"] as? Bool ?? false
         if y != yazi {
             yazi = y
-            if y { becomeFirstResponder() } else { resignFirstResponder() }
+            if y, dokunuldu { becomeFirstResponder() } else if !y { resignFirstResponder() }
         }
         ciz()
     }
@@ -201,6 +204,7 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     @objc private func dokundu(_ g: UITapGestureRecognizer) {
         if ham { return }
         dokunus = g.location(in: self)
+        dokunuldu = true
         let (x, y) = yer(dokunus)
         kizil_dokun(motor, x, y, Float(contentOffset.x))
         if yazi { becomeFirstResponder() }
@@ -230,6 +234,7 @@ final class FireView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDel
     /// Sürükleme ve çizim yapan sayfalar parmağın her hareketini alır
     private func ilet(_ l: Set<UITouch>, _ tur: UInt8) {
         guard ham || !parmaklar.isEmpty else { return }
+        dokunuldu = true
         for t in l {
             if tur == 0, parmaklar[t] == nil { parmaklar[t] = (1...10).first { n in !parmaklar.values.contains(n) } ?? 10 }
             guard let n = parmaklar[t] else { continue }

@@ -17,6 +17,7 @@ void kizil_yazi_birak(char *_Nullable);
 bool kizil_git(Sekme *_Nullable, const char *_Nonnull adres);
 void kizil_yenile(Sekme *_Nullable);
 void kizil_dur(Sekme *_Nullable);
+void kizil_anlat(Sekme *_Nullable, const char *_Nonnull neden);
 void kizil_atla(Sekme *_Nullable, int32_t kac);
 bool kizil_atlar(Sekme *_Nullable, int32_t kac);
 

@@ -58,6 +58,11 @@ pub unsafe extern "C" fn kizil_yenile(s: *mut Sekme) { unsafe { with(s, (), |s| 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_dur(s: *mut Sekme) { unsafe { with(s, (), |s| s.stop()) } }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn kizil_anlat(s: *mut Sekme, neden: *const c_char) {
+    let t = unsafe { text(neden) };
+    unsafe { with(s, (), |s| s.explain(&t)) }
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_atla(s: *mut Sekme, d: i32) { unsafe { with(s, (), |s| s.hop(d)) } }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_atlar(s: *mut Sekme, d: i32) -> bool { unsafe { with(s, false, |s| s.can(d)) } }
