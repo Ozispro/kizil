@@ -266,6 +266,7 @@ impl Shared {
         #[cfg(target_os = "linux")]
         let b = {
             let _ = (&self.dir, self.ready, s.dark);
+            let b = b.with_initialization_script_for_main_only(include_str!("../assets/parmak.js"), false);
             if self.port != 0 { b.with_proxy_config(wry::ProxyConfig::Socks5(wry::ProxyEndpoint { host: "127.0.0.1".into(), port: self.port.to_string() })) } else { b }
         };
         #[cfg(target_os = "macos")]

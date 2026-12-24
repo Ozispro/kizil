@@ -42,10 +42,15 @@ sim faradays-law 1 1313 470 1000 500                         # mıknatısı bobi
 sim geometric-optics 2 460 485 460 620                       # kalemi aşağı
 sim projectile-motion 4 722 960 722 960                      # ateşle
 sim forces-and-motion-basics 4 323 833 760 600 955 778 955 778  # oyuncuyu ipe, sonra "Başla!"
-sim molecule-shapes 2                                        # WebKit'te açılmalı
+sim molecule-shapes 2 860 520 1060 600                       # molekülü çevir; WebKit'te açılmalı
 # KızılFire'ın kendi sesi (Web Audio) hoparlöre ulaşıyor mu: ilk ekrana geçiş ve sıfırlama düğmesi ses çıkarır
 W=12 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr"
 loud >/tmp/ses.txt & P=$!; sleep 1; t d 585 540; sleep 2; t d 1648 338; sleep 1; t d 1648 338; wait $P; say "PhET sesi: $(cat /tmp/ses.txt), $(engine)"; stop
+# Aynı simülasyon sistem motorunda (KızılFire bir sorun görürse oraya geçilir): parmakla sürükleme orada da çalışmalı
+W=14 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr"
+[ "$(engine)" = WebKit ] || { xdotool mousemove 1779 81 click 1; sleep 14; }
+t d 585 540; sleep 4; shot wk-1; t s 323 833 760 600; sleep 2; shot wk-2
+say "PhET $(engine)'te: ekrandaki oyuncuyu sürükleme $(diffpx wk-1 wk-2) nokta"; stop
 echo "--- program çıktısı"; tail -n 40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images
