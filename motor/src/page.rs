@@ -2343,6 +2343,26 @@ impl Page {
             || self.arts.iter().any(|(_, a)| a.ops.len() > 1 && a.w * a.h >= 5_000.0)
             || self.last.as_ref().is_some_and(|l| l.1.list.items.iter().any(|i| matches!(i, It::Img(r, ..) if r.w * r.h >= 20_000.0)) || l.1.list.hits.iter().any(|h| self.editable(h.1)))
     }
+    /// Yazısı ya da kutusu olduğu hâlde ekranda hiçbir şey görünmüyor mu? (saydam kalmış ya da örtülmüş sayfa)
+    fn bare(&mut self) -> bool {
+        let Some((_, s)) = self.last.clone() else { return false };
+        // Çoğu sayfa çizilmeden elenir: ilk ekranda, onu örten bir kutunun üstünde yazı var
+        let mut n = 0;
+        for (i, top) in s.list.items.iter().map(|i| (i, self.y)).chain(s.list.fixed.iter().map(|i| (i, 0.0))) {
+            match i {
+                It::Rect(r, c, _) if c.3 == 255 && r.w * r.h >= self.vw * self.vh * 0.9 => n = 0,
+                It::Text { base, text, c, .. } if c.3 > 60 && (0.0..self.vh).contains(&(base - top)) => n += text.trim().len(),
+                _ => {}
+            }
+        }
+        if n >= 25 { return false }
+        let k = self.k;
+        let mut c = paint::Canvas::new((self.vw * k) as usize, (self.vh * k) as usize);
+        c.rect(R::new(0.0, 0.0, c.w as f32, c.h as f32), s.back, [0.0; 4]);
+        c.draw(&s.list.items, &mut self.sh, &s.pics, k, 0.0, -self.y * k);
+        c.draw(&s.list.fixed, &mut self.sh, &s.pics, k, 0.0, 0.0);
+        c.flat()
+    }
     /// Sayfa oturduktan sonra: bizim motor bu sayfaya yetti mi?
     fn verdict(&mut self) {
         if self.own { return }
@@ -2372,12 +2392,19 @@ impl Page {
             // İçeriği çizecek betik hâlâ iniyor olabilir
             if self.scripting && (!self.loose.is_empty() || self.coming > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
+        } else if scripts && self.bare() {
+            // Görünür kılacak betik ya da resim hâlâ iniyor olabilir
+            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);
         } else if self.veiled() {
             self.needs(VEIL);
         } else if self.faults > 3 && n < 400 {
             self.needs("Sitenin betikleri KızılFire'da hata verdi");
+        } else if !self.scripting && self.faults > 0 {
+            // Betik süre ya da bellek sınırında durduruldu: sayfa okunur ama düğmeleri çalışmaz
+            if !self.judged { self.judged = true; (self.out)(Ev::Need("Bu sayfanın betikleri KızılFire'a ağır geldi".into(), false)) }
         } else if pass && !net::is_local(&self.addr) {
             // Sayfa çalışır ama oturum program kapanınca silinir; seçim kullanıcının
             if !self.judged { self.judged = true; (self.out)(Ev::Need("KızılFire oturumu program kapanınca unutur".into(), false)) }
@@ -2765,12 +2792,23 @@ mod tests {
             w(['z','ç','c','ı','i','ş','s'].sort((a,b)=>a.localeCompare(b,'tr')).join(''),Intl.NumberFormat('tr-TR').format(1234.5),Intl.DateTimeFormat() instanceof Intl.DateTimeFormat);\
             Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'2');w(s.selectedIndex,document.doctype instanceof DocumentType,f.offsetHeight);w(JSON.stringify(a.innerText));\
             w(['10','9','_x','-y','Âdem','adem','İzmir','Irmak','ışık','incir','a','á','B','b'].sort((a,b)=>a.localeCompare(b,'tr')).join(' '));w(['d10','d9','D2'].sort(new Intl.Collator('tr',{numeric:true}).compare).join(' '),'a'.localeCompare('Á','tr',{sensitivity:'base'}));\
-            const p={d:new Date(5),m:new Map([[1,{b:2}]]),t:new Uint8Array([1,2]),u:undefined};p.ben=p;const q=structuredClone(p);w(q!==p,q.d.getTime(),q.m.get(1).b,q.t[1],'u' in q,q.ben===q);w(new XMLSerializer().serializeToString(document.createElementNS('http://www.w3.org/2000/svg','svg')));o.textContent='Huy '+L.join(', ')</script>";
-        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\", _x -y 10 9 a á adem Âdem b B Irmak ışık incir İzmir, D2 d9 d10 0, true 5 2 2 true true, <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+            const p={d:new Date(5),m:new Map([[1,{b:2}]]),t:new Uint8Array([1,2]),u:undefined};p.ben=p;const q=structuredClone(p);w(q!==p,q.d.getTime(),q.m.get(1).b,q.t[1],'u' in q,q.ben===q);w('IĞDIR İğne'.toLocaleLowerCase('tr'),'ığdır izmir'.toLocaleUpperCase('tr-TR'),'INPUT'.toLocaleLowerCase('en'));w(new XMLSerializer().serializeToString(document.createElementNS('http://www.w3.org/2000/svg','svg')));o.textContent='Huy '+L.join(', ')</script>";
+        let want = "Huy 1796819696123 1796808896000 1796808896000 true 34, cçıisşz 1.234,5 true, 1 true 20, \"Bir iki\\n\\nÜç\\n\\ndört\\nbeş\\naltı\\nyedi\", _x -y 10 9 a á adem Âdem b B Irmak ışık incir İzmir, D2 d9 d10 0, true 5 2 2 true true, ığdır iğne IĞDIR İZMİR input, <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Huy", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains(want), "{u}: {t} {l:?}") }
         // Sesli okumayı sormadan kullanan sayfa: konuşan ses yok ama betik kırılmaz
         let (t, l) = play("https://deneme.test/", &[], "<p id=o></p><script>speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('a');u.onerror=e=>o.textContent='Ses '+e.error+' '+speechSynthesis.getVoices().length+u.text;speechSynthesis.speak(u)</script>", &[], "Ses", 10);
         assert!(t.contains("Ses synthesis-unavailable 0a"), "{t} {l:?}");
+    }
+
+    /// Yazısı saydam kalan ya da örtülen sayfa kullanıcının gözünde boştur: öbür motora geçilir
+    #[test]
+    fn blank_pages() {
+        let long = "Bu metin kimseye görünmüyor. ".repeat(20);
+        let html = |css: &str, over: &str| format!("<style>#k{{{css}}}#o{{position:fixed;inset:0;background:#fff}}</style><div id=k><h1>Sözlük</h1><input><p>{long}</div>{over}<script>throw new Error('bozuk')</script>");
+        for (h, blank) in [(html("opacity:0", ""), true), (html("", "<div id=o></div>"), true), (html("", "<div id=o><h2>Hoş geldiniz</h2></div>"), false), (html("", ""), false)] {
+            let (_, l) = play("https://deneme.test/", &[], &h, &[], if blank { "gerek" } else { "" }, if blank { 10 } else { 3 });
+            assert_eq!(l.iter().any(|x| x.starts_with("gerek")), blank, "{h} {l:?}");
+        }
     }
 
     /// Özel öğeler: yerinde kurulur, şablonun içindekiler bekler, silinince haber verilir
@@ -2920,6 +2958,9 @@ mod tests {
             assert!(!o.contains(&"ÇÖKTÜ".to_string()) && (o.iter().any(|x| x.starts_with("gerek")) || x.len() > 100), "{n}: {o:?}");
             eprintln!("{n}: {:?} {:?} bellek {} MB", t.elapsed(), o.iter().filter(|x| x.starts_with("gerek")).collect::<Vec<_>>(), crate::MEM.allocated() >> 20);
         }
+        // Yazısı duran sayfa öbür motora kendiliğinden geçmez, yalnızca önerilir
+        let (_, o) = play("https://deneme.test/", &[], &format!("<p>{}</p><script>for(;;);</script>", "Okunan uzun metin. ".repeat(30)), &[], "", 14);
+        assert!(o.iter().any(|x| x.starts_with("öneri")) && !o.iter().any(|x| x.starts_with("gerek")), "{o:?}");
         // Betik takılsa da sekme yeni sayfa açabilir
         let (t, _) = play("https://deneme.test/", &[], "<p>sağlam</p><script>document.body.append(' çalışıyor')</script>", &[], "çalışıyor", 10);
         assert!(t.contains("sağlam"));

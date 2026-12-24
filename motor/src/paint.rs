@@ -831,6 +831,12 @@ impl Canvas {
             self.px = vec![0xffffff; w * h];
         }
     }
+    /// Resim baştan sona tek renk mi? Üç pikselden birine bakılır, tek tük fark sayılmaz
+    pub fn flat(&self) -> bool {
+        let (mut n, mut all): (HashMap<u32, usize>, usize) = (HashMap::new(), 0);
+        for p in self.px.iter().step_by(3) { *n.entry(p & 0xf8f8f8).or_default() += 1; all += 1 }
+        n.values().max().is_none_or(|m| all - m <= all / 5000)
+    }
     fn bounds(&self, r: &R) -> Option<(usize, usize, usize, usize)> {
         let c = self.clip.last().map_or(R::new(0.0, 0.0, self.w as f32, self.h as f32), |c| c.0);
         let r = r.and(&c);

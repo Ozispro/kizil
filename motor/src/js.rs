@@ -391,7 +391,10 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         return;
     }
     let Some(x) = js.as_mut() else { return };
-    match catch_unwind(AssertUnwindSafe(|| x.job(me, j))) {
+    let t = Instant::now();
+    let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));
+    if crate::noisy() && (t.elapsed().as_secs() > 0 || !matches!(r, Ok(Ok(())))) { eprintln!("uzun iş: {:.1} sn{}", t.elapsed().as_secs_f32(), if matches!(r, Ok(Ok(()))) { "" } else { ", durduruldu" }) }
+    match r {
         Ok(Ok(())) => return,
         Ok(Err(Dead)) => { let _ = catch_unwind(AssertUnwindSafe(|| *js = None)); }
         // Yarım kalmış motor bırakılırken yeniden çökebilir; belleği feda edilir
@@ -417,7 +420,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("inert", |a| { let mut i = id(a, 0); ok!(page(|p| !p.d().calm.is_empty() && { while let Some(q) = p.d().nodes.get(i).and_then(|x| x.parent) { i = q } p.d().calm.contains(&i) })?) }),
     ("before", |a| { let (x, y) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(x) && p.has(y) && p.d().path(x) < p.d().path(y))?) }),
     ("get", |a| { let i = id(a, 0); Ok(s(&page(|p| if !p.has(i) { String::new() } else if let Data::Comment(t) = &p.d().nodes[i].data { t.clone() } else { p.d().text(i) })?)) }),
-    ("order", |a| { let (x, y) = (text(a, 0)?, text(a, 1)?); Ok(V::Num(order(&x, &y, num(a, 2) as u32) as i32 as f64)) }),
+    ("cased", |a| { let (t, up) = (text(a, 0)?, yes(a, 1)); Ok(s(&if up { t.replace('i', "İ").to_uppercase() } else { t.replace("I\u{307}", "i").replace('İ', "i").replace('I', "ı").to_lowercase() })) }),
+    // Uzun sıralama başka yerel işlev çağırmaz: süresi burada denetlenir
+    ("order", |a| { page(|_| ())?; let (x, y) = (text(a, 0)?, text(a, 1)?); Ok(V::Num(order(&x, &y, num(a, 2) as u32) as i32 as f64)) }),
     ("shown", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.d().shown(i) } else { String::new() })?)) }),
     ("say", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if !p.has(i) { return } let st = p.d().nodes[i].parent.is_some_and(|u| p.d().tag(u) == "style"); if let Data::Text(x) | Data::Comment(x) = &mut p.dm().nodes[i].data { *x = t } p.altered(i, st, None) })?; ok!(true) }),
     ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.altered(i, st, None); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),

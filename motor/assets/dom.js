@@ -777,7 +777,9 @@
   }
   // Sıralama yerleşik koddadır: ç c'den, ı i'den ayrı harftir; büyük küçük ayrımına yalnızca geri kalan her şey eşitse bakılır
   const how = (l, o) => (loc(l).tr ? 1 : 0) | (o && o.numeric ? 2 : 0) | (o && o.sensitivity === 'base' ? 4 : o && o.sensitivity === 'accent' ? 8 : 0);
-  class Collator { constructor(l, o) { this.o = o || {}; const f = how(l, o); this.compare = (a, b) => N.order(String(a), String(b), f); } resolvedOptions() { return { locale: 'tr-TR', ...this.o }; } }
+  // Uzun bir listeyi sıralayan sayfa aynı dili on binlerce kez sorar
+  let asked = {}, answer = 0; const same = (l) => (l === asked ? answer : (answer = how(asked = l)));
+  class Collator { constructor(l, o) { this.o = o || {}; const f = how(l, o); this.compare = (a, b) => N.order(a, b, f); } resolvedOptions() { return { locale: 'tr-TR', ...this.o }; } }
   class PluralRules { constructor(l) { this.l = l; } select(n) { return n === 1 ? 'one' : 'other'; } }
   class RelativeTimeFormat { constructor(l) { this.l = loc(l); } format(v, u) { const n = Math.abs(v); u = String(u).replace(/s$/, ''); return this.l.tr ? `${n} ${{ second: 'saniye', minute: 'dakika', hour: 'saat', day: 'gün', week: 'hafta', month: 'ay', quarter: 'çeyrek', year: 'yıl' }[u] || u} ${v < 0 ? 'önce' : 'sonra'}` : v < 0 ? `${n} ${u}${n === 1 ? '' : 's'} ago` : `in ${n} ${u}${n === 1 ? '' : 's'}`; } }
   class ListFormat { constructor(l, o = {}) { this.l = loc(l); this.o = o; } format(a) { a = [...a]; return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (this.l.tr ? (this.o.type === 'disjunction' ? ' veya ' : ' ve ') : this.o.type === 'disjunction' ? ' or ' : ' and ') + a[a.length - 1]; } }
@@ -790,7 +792,11 @@
     put(Date.prototype, 'toLocaleDateString', function (l, o) { return new DateTimeFormat(l, o).format(this); });
     put(Date.prototype, 'toLocaleTimeString', function (l, o) { return new DateTimeFormat(l, o || { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(this); });
     put(Date.prototype, 'toLocaleString', function (l, o) { return new DateTimeFormat(l, o || { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(this); });
-    put(String.prototype, 'localeCompare', function (b, l, o) { return N.order(String(this), String(b), how(l, o)); });
+    // Türkçede I'nın küçüğü ı, i'nin büyüğü İ'dir; dil söylenmediyse sayfanın kendi adları bozulmasın diye düz çevrilir
+    const tr = (l) => l !== undefined && /^(tr|az)\b/i.test(Array.isArray(l) ? l[0] : l), low = String.prototype.toLowerCase, up = String.prototype.toUpperCase;
+    put(String.prototype, 'toLocaleLowerCase', function (l) { return tr(l) ? N.cased(this, false) : low.call(this); });
+    put(String.prototype, 'toLocaleUpperCase', function (l) { return tr(l) ? N.cased(this, true) : up.call(this); });
+    put(String.prototype, 'localeCompare', function (b, l, o) { return N.order(this, b, o === undefined ? same(l) : how(l, o)); });
   }
 
   // ---- modüller: import() ve import.meta.resolve ----
