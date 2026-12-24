@@ -45,14 +45,15 @@ Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi 
 
 ## Güncelleme
 
-Program açıldıktan biraz sonra ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). Yeni sürüm varsa üstte "yüklemek ister misin?" diye sorar; onaylamadan hiçbir şey inmez. "Sonra" denirse menüde bekler. Ayarlar'dan kapatılabilir, "Şimdi denetle" ile elle de çalışır.
+Program her açılışta ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). GitHub'ın istek sınırı dolmuşsa yayındaki `guncelleme.json` dosyasına bakılır. Yeni sürüm sormadan iner; boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Hazır olunca üstte yeniden başlatma sorulur, "Sonra" denirse sonraki açılışta gelir. Ayarlar'dan kapatılabilir; kapalıyken "Şimdi denetle" önce sorar.
 
-- **Windows:** "Yükle" denince yeni exe arka planda iner. Boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Aynıysa programın yerine konur ve program yeniden açılınca gelir. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
-- **macOS ve Linux:** yalnızca haber verilir, menüden indirme sayfası açılır.
+- **Windows:** yeni exe programın yerine konur. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
+- **Linux (Pardus):** yönetici parolası gerekmez. `.deb` bir kez kurulur; yeni sürümler `-Linux.tar.gz` dosyasından kullanıcının `~/.local/share/Kizil-Motor/surum` klasörüne açılır ve sistemdeki `kizil` işi ona devreder. Her hesap kendi kopyasını indirir. Yeni sürüm önce denenir; çalışmazsa ya da iki kez açılırken kapanırsa eldeki sürümle devam edilir. Yeni bir sistem kütüphanesi gerekirse `.deb` yeniden kurulmalıdır. Yönetici `/etc/kizil/guncelleme-yok` dosyasını koyarsa güncelleme kapanır.
+- **macOS:** yalnızca haber verilir, menüden indirme sayfası açılır.
 
 Yeni sürümün ilk açılışında kısa bir animasyon oynar; tıklayınca ya da tuşa basınca geçilir. Altında programın ve KızılFire'ın sürümü yazar; motorun sürümü `main.rs` içindeki `ENGINE` sabitidir ve elle yükseltilir.
 
-Eski sürüme dönülmez. Yeni sürümde `Kizil-V.X.Y.Z-Windows.exe` adı ve `vX.Y.Z` etiketi korunmalı; güncelleme bunlara bakar. Dosyalar ayrıca imzalanmaz: güven, GitHub hesabına ve HTTPS bağlantısına dayanır.
+Eski sürüme dönülmez. Yeni sürümde `Kizil-V.X.Y.Z-Windows.exe` ve `Kizil-V.X.Y.Z-Linux.tar.gz` adları ve `vX.Y.Z` etiketi korunmalı; güncelleme bunlara bakar. Dosyalar ayrıca imzalanmaz: güven, GitHub hesabına ve HTTPS bağlantısına dayanır.
 
 ## Derleme
 

@@ -51,10 +51,15 @@ fn main() {
     if args.first().is_some_and(|a| a == "--cek") {
         return shot(&args[1..]);
     }
+    // Güncelleme, indirdiği programın bu bilgisayarda çalıştığını böyle dener
+    if args.first().is_some_and(|a| a == "--surum") {
+        return println!("{}", env!("CARGO_PKG_VERSION"));
+    }
     // Beklenmeyen hatalar kayıt dosyasına yazılır; ekrana ya da internete bir şey gitmez
     std::panic::set_hook(Box::new(|i| store::log(&i.to_string())));
+    if store::pass(args.first().map(String::as_str).unwrap_or_default()) { return }
+    update::hand_over(&args);
     let first = args.into_iter().next();
-    if store::pass(first.as_deref().unwrap_or_default()) { return }
     web::prepare();
     ui::run(first);
 }

@@ -477,6 +477,7 @@ pub fn run(first: Option<String>) {
         wide: None, downs: vec![], say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     let _ = ev.run_app(&mut a);
+    update::settled();
     a.keep();
     store::closed();
     // Görünümler pencereden önce kapanmalı
@@ -3178,6 +3179,8 @@ impl ApplicationHandler<Msg> for App {
                 }.filter(|_| asked);
                 match n {
                     News::Latest => self.news = None,
+                    // Kendiliğinden inerken ses çıkarılmaz; hazır olunca sorulur
+                    News::Load(..) if !asked => {}
                     // İndirme yarıda kaldıysa soru menüde durur, yeniden denenebilir
                     News::Failed(_) => if let Some(News::Load(v, _)) = self.news.take_if(|n| matches!(n, News::Load(..))) { self.news = Some(News::Offer(v)); self.card = false },
                     n => {

@@ -196,7 +196,12 @@ jobs:
               gh release create "v$V" --title "Kizil V.$V" --notes-file not.md --target "${C:-$GITHUB_SHA}" --latest=$L
             fi
             F=$(ls hazir/Kizil-V.$V-* 2>/dev/null || true)
-            if [ -n "$F" ]; then gh release upload "v$V" $F --clobber; fi
+            if [ -n "$F" ]; then
+              gh release upload "v$V" $F --clobber
+              # Güncelleme, GitHub'ın istek sınırı dolunca buna bakar
+              gh api "repos/$GH_REPO/releases/tags/v$V" --jq '{tag_name,draft,prerelease,assets:[.assets[]|{name,state,size,digest}]}' > guncelleme.json
+              gh release upload "v$V" guncelleme.json --clobber
+            fi
           done
           gh release list
 
@@ -221,5 +226,9 @@ jobs:
           set -euo pipefail
           for F in $(ls hazir/Kizil-V.* 2>/dev/null || true); do
             V=$(basename "$F" | sed -E 's/^Kizil-V\.([0-9.]+)-.*/\1/')
-            if gh release view "v$V" >/dev/null 2>&1; then gh release upload "v$V" "$F" --clobber; fi
+            if gh release view "v$V" >/dev/null 2>&1; then
+              gh release upload "v$V" "$F" --clobber
+              gh api "repos/$GH_REPO/releases/tags/v$V" --jq '{tag_name,draft,prerelease,assets:[.assets[]|{name,state,size,digest}]}' > guncelleme.json
+              gh release upload "v$V" guncelleme.json --clobber
+            fi
           done

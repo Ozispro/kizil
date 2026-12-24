@@ -71,8 +71,8 @@ pub const TOPICS: &[Topic] = &[
         steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Güvenlik ve gizlilik</b> bölümünden seç.", "Alttaki <b>Kaydet</b>'e bas."],
         tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
     Topic { id: "guncelle", icon: "yukari", title: "Kızıl'ı güncelle", words: "yeni sürüm versiyon update yükle animasyon", place: Some(SETTINGS), say: "Şimdi denetle düğmesi Ayarlar'ın içinde",
-        steps: &["Yeni sürüm çıkınca üstte bir pencere açılır.", "__YUKLE__"],
-        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Güncellemeleri denetle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
+        steps: &["__YUKLE__"],
+        tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Kendiliğinden güncelle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
     Topic { id: "kisayol", icon: "klavye", title: "Klavye kısayolları", words: "tuş ctrl alt hızlı tam ekran f11", place: None, say: "", steps: &[], tips: &[] },
 ];
 
@@ -157,7 +157,7 @@ fn fill(s: &str) -> String {
         .replace("__KASA__", if win { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık yoksa şifre kaydedilemez." })
         .replace("__REKLAM__", if win { "Kapatıp açtıysan Kızıl'ı yeniden başlat." } else if mac { "WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir." } else { "" })
         .replace("__DNS__", if mac { "WebKit, Mac'in kendi DNS'ini kullanır." } else { "" })
-        .replace("__YUKLE__", if win { "<b>Yükle</b>'ye bas. İnince <b>Yeniden başlat</b> de; sekmelerin geri açılır." } else if surum::TYPHOON { "<b>İndir</b>'e bas, inen dosyaya çift tıklayıp kur." } else { "<b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." })
+        .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar ve indirir. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
 }
 
 fn keys() -> String {
@@ -200,7 +200,7 @@ mod tests {
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Güncellemeleri denetle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
     }
