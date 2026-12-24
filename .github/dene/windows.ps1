@@ -26,10 +26,11 @@ function Try-Page($name, $sec, $url) {
   if ($p.HasExited -or $p.MainWindowTitle -notmatch 'Kizil') { $script:bad++ }
   Shot $name
   if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep 3; if (-not $p.HasExited) { $p.Kill() } }
-  Get-Content "$name.txt" -ErrorAction SilentlyContinue | Select-Object -First 12
+  Get-Content "$name.txt" -ErrorAction SilentlyContinue | Select-Object -First 16
 }
 "### boyut: $([math]::Round((Get-Item $Exe).Length / 1MB, 1)) MB"
 Try-Page 'ilk' 12 ''
 Try-Page 'phet' 30 'https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr'
+Try-Page 'kutu' 18 'https://www.bbc.com/turkce'
 Try-Page 'youtube' 25 'https://www.youtube.com/'
 exit $bad

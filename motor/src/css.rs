@@ -124,9 +124,15 @@ pub fn len(s: &str) -> Option<Len> {
             _ => None,
         };
     }
-    let i = low.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))?;
-    // "1e3px" gibi yazımlar nadirdir, desteklenmez
-    let v: f32 = low[..i].parse().ok().filter(|v: &f32| v.is_finite())?;
+    let mut i = low.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))?;
+    // "3.40282e38px" sonsuz demektir (Tailwind'in yuvarlak köşesi); "1em" ise üslü sayı değildir
+    if let Some(e) = low[i..].strip_prefix('e') {
+        let n = e.strip_prefix(['+', '-']).unwrap_or(e);
+        let k = n.bytes().take_while(u8::is_ascii_digit).count();
+        if k > 0 { i = low.len() - n.len() + k }
+    }
+    let v: f32 = low[..i].parse().ok().filter(|v: &f32| !v.is_nan())?;
+    let v = v.clamp(-3e7, 3e7);
     Some(match &low[i..] {
         "px" => Len::Px(v),
         "%" => Len::Pct(v),
@@ -769,13 +775,29 @@ pub type Decl = (Arc<str>, Arc<str>, bool);
 pub struct Rule {
     pub sel: Selector,
     pub decls: Arc<Vec<Decl>>,
+    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`. `style::Set` içinde ise katmanın gücü
+    pub layer: u32,
 }
+/// Katmana konmamış kural bütün katmanlardan güçlüdür
+pub const FREE: u32 = u32::MAX;
 
 #[derive(Default, Debug)]
 pub struct Sheet {
     pub rules: Vec<Rule>,
-    pub imports: Vec<String>,
+    pub imports: Vec<Import>,
     pub faces: Vec<crate::text::FaceRule>,
+    /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
+    pub layers: Vec<String>,
+}
+/// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import { pub url: String, pub layer: String, pub before: Vec<String> }
+/// İç katmanın tam adı
+pub fn sublayer(up: &str, name: &str) -> String { if up.is_empty() || name.is_empty() { format!("{up}{name}") } else { format!("{up}.{name}") } }
+/// Adsız katmanın adı: her biri ayrı bir katmandır
+fn nameless() -> String {
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    format!("\u{1}{}", LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -939,10 +961,14 @@ pub const MAX_RULES: usize = 60_000;
 
 pub fn sheet(src: &str, m: Media, out: &mut Sheet) {
     let s = strip_comments(src);
-    inner(&s, m, out, None, 0);
+    inner(&s, m, out, In { parent: None, layer: "" }, 0);
 }
+/// Kuralın içinde bulunduğu yer: üst kuralın seçicisi ve katmanın adı
+#[derive(Clone, Copy)]
+struct In<'a> { parent: Option<&'a str>, layer: &'a str }
 
-fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
+fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
+    let parent = at.parent;
     let mut r = s;
     if depth > 12 {
         return;
@@ -955,11 +981,15 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
             if let Some(i) = head.strip_prefix("@import") {
                 let w = words(i);
                 let u = w.first().map(|u| url_of(u)).unwrap_or_default();
-                let cond = w[1..].iter().filter(|x| !x.starts_with("layer") && !x.starts_with("supports")).copied().collect::<Vec<_>>().join(" ");
+                let rest = w.get(1..).unwrap_or_default();
+                let cond = rest.iter().filter(|x| !x.starts_with("layer") && !x.starts_with("supports")).copied().collect::<Vec<_>>().join(" ");
                 if !u.is_empty() && out.imports.len() < 30 && media(&cond, m) {
-                    out.imports.push(u);
+                    let layer = rest.iter().find_map(|x| if *x == "layer" { Some(nameless()) } else { Some(x.strip_prefix("layer(")?.trim_end_matches(')').trim().to_string()) }).unwrap_or_default();
+                    out.imports.push(Import { url: u, layer, before: out.layers.clone() });
                 }
             }
+            // @layer temel, bilesen; yalnızca sırayı belirler
+            if let Some(l) = head.strip_prefix("@layer") { for n in l.split(',').map(str::trim).filter(|n| !n.is_empty()) { layer(out, sublayer(at.layer, n)); } }
             r = &r[e + 1..];
             continue;
         }
@@ -967,9 +997,9 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
         let n = block(b);
         let body = &b[..n];
         r = &b[(n + 1).min(b.len())..];
-        if let Some(at) = head.strip_prefix('@') {
-            let i = ident(at);
-            let (name, q) = (at[..i].to_ascii_lowercase(), at[i..].trim());
+        if let Some(rule) = head.strip_prefix('@') {
+            let i = ident(rule);
+            let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
             let go = match name.as_str() {
                 "media" => media(q, m),
@@ -980,9 +1010,11 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
                 _ => false,
             };
             if go {
+                let name = if name == "layer" { sublayer(at.layer, &if q.is_empty() { nameless() } else { q.to_string() }) } else { at.layer.into() };
+                if name != at.layer { layer(out, name.clone()); }
                 match parent {
-                    Some(p) => nested(p, body, m, out, depth),
-                    None => inner(body, m, out, None, depth + 1),
+                    Some(p) => nested(p, body, m, out, &name, depth),
+                    None => inner(body, m, out, In { parent: None, layer: &name }, depth + 1),
                 }
             }
             continue;
@@ -992,8 +1024,14 @@ fn inner(s: &str, m: Media, out: &mut Sheet, parent: Option<&str>, depth: u32) {
             Some(p) => commas(head).iter().map(|h| format!(":is({p}) {h}")).collect::<Vec<_>>().join(","),
             None => head.to_string(),
         };
-        nested(&full, body, m, out, depth);
+        nested(&full, body, m, out, at.layer, depth);
     }
+}
+/// Katmanın sayfadaki numarası
+fn layer(out: &mut Sheet, name: String) -> u32 {
+    if name.is_empty() { return FREE }
+    let i = out.layers.iter().position(|l| *l == name).unwrap_or_else(|| { out.layers.push(name); out.layers.len() - 1 });
+    i as u32
 }
 /// @font-face
 fn face(body: &str) -> Option<crate::text::FaceRule> {
@@ -1029,19 +1067,19 @@ fn face(body: &str) -> Option<crate::text::FaceRule> {
     }
     (!f.family.is_empty() && !(f.urls.is_empty() && f.local.is_empty())).then_some(f)
 }
-fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, depth: u32) {
+fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u32) {
     let d = declarations(body);
     if !d.is_empty() {
         if let Some(l) = selectors(sel, 0) {
-            let d = Arc::new(d);
-            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone() }));
+            let (d, n) = (Arc::new(d), layer(out, lay.into()));
+            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n }));
         }
     }
     if body.contains('{') {
-        inner_nested(body, m, out, sel, depth + 1);
+        inner_nested(body, m, out, In { parent: Some(sel), layer: lay }, depth + 1);
     }
 }
-fn inner_nested(body: &str, m: Media, out: &mut Sheet, p: &str, depth: u32) {
+fn inner_nested(body: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
     // Yalnızca iç içe blokları ayıkla
     let mut r = body;
     let mut only = String::new();
@@ -1054,7 +1092,7 @@ fn inner_nested(body: &str, m: Media, out: &mut Sheet, p: &str, depth: u32) {
         only.push_str(&r[..(e + 1 + n + 1).min(r.len())]);
         r = &r[(e + 1 + n + 1).min(r.len())..];
     }
-    inner(&only, m, out, Some(p), depth);
+    inner(&only, m, out, at, depth);
 }
 
 pub fn url_of(s: &str) -> String {
@@ -1091,7 +1129,7 @@ mod tests {
     }
     #[test]
     fn values() {
-        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0)] {
+        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0), ("3.40282e38px", 3e7), ("1.5E+1px", 15.0), ("2e-1em", 2.0)] {
             assert_eq!(px(s), Some(v), "{s}");
         }
         assert_eq!((px("auto"), px("12"), len("foo")), (None, None, None));
@@ -1144,7 +1182,7 @@ mod tests {
     fn sheets() {
         let mut s = Sheet::default();
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
-        assert_eq!(s.imports, ["a.css"]);
+        assert_eq!(s.imports, [Import { url: "a.css".into(), layer: String::new(), before: vec![] }]);
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
         assert_eq!(&*s.rules[0].decls[1].1, "url('x;y}')");
         assert!(s.rules[6].decls[0].2 && &*s.rules[6].decls[0].0 == "--A");

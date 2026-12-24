@@ -16,8 +16,9 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    io::{Read, Write},
-    process::{Child, Command, Stdio},
+    ffi::OsString,
+    io::{self, Read, Write},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc::{channel, Sender},
@@ -25,6 +26,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use kutu::Kid;
 use tokio::{sync::oneshot, task::AbortHandle};
 use url::Url;
 
@@ -95,16 +97,16 @@ pub struct Kutu {
     site: Option<String>,
     to: Sender<Vec<u8>>,
     seat: Arc<Mutex<Seat>>,
-    kid: Arc<Mutex<Child>>,
+    kid: Arc<Mutex<Kid>>,
 }
 impl Drop for Kutu {
-    fn drop(&mut self) { let _ = hold(&self.kid).kill(); }
+    fn drop(&mut self) { hold(&self.kid).stop() }
 }
 
 /// Bu bilgisayarda kutu kapatılamıyor: sayfalar eskisi gibi pencerenin kendi sürecinde, Boa ile açılır
 static BAD: AtomicBool = AtomicBool::new(false);
 /// Bu işletim sisteminde kutu var mı
-pub fn able() -> bool { cfg!(target_os = "linux") && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
+pub fn able() -> bool { cfg!(any(target_os = "linux", target_os = "macos", windows)) && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
 pub fn usable(ctx: &Ctx) -> bool { ctx.kutu && !BAD.load(Relaxed) }
 pub fn give_up(why: &str) {
     if !BAD.swap(true, Relaxed) { crate::store::log(&format!("sayfa kutusu kullanılamıyor: {why}")) }
@@ -112,21 +114,14 @@ pub fn give_up(why: &str) {
 
 fn site(u: &Url) -> String { format!("{} {} {}", u.scheme(), net::site(u.host_str().unwrap_or("")), u.port_or_known_default().unwrap_or(0)) }
 
-fn command() -> Option<Command> {
-    // Program açıkken güncellenmiş olabilir: Linux'ta dosyanın adı değil, çalışan sürümün kendisi açılır
-    let exe = if cfg!(target_os = "linux") { "/proc/self/exe".into() } else { std::env::current_exe().ok()? };
-    let mut c = Command::new(exe);
-    #[cfg(target_os = "linux")]
-    if let Some(a) = std::env::args_os().next() { std::os::unix::process::CommandExt::arg0(&mut c, a); }
-    if cfg!(test) { c.args(["uzak::tests::inside", "--exact", "--nocapture", "--ignored"]); } else { c.arg(ARG); }
-    // Ortam değişkenlerinde şifre ve anahtar olabilir
-    c.env_clear().env("KUTU", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(if crate::noisy() { Stdio::inherit() } else { Stdio::null() });
-    for k in ["LANG", "LC_ALL", "KIZIL_GUNLUK", "DOMJS", "LD_LIBRARY_PATH", "SystemRoot"] { if let Some(v) = std::env::var_os(k) { c.env(k, v); } }
-    #[cfg(test)]
-    if let Some(v) = std::env::var_os("KUTU_SINA") { c.env("KUTU_SINA", v); }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
-    Some(c)
+/// Kutunun açamaması gereken klasörler: tarayıcının verileri (çerezler, şifreler), kullanıcının klasörü ve indirdikleri
+fn own() -> Vec<String> { [crate::store::data(), crate::store::home(), crate::store::downloads()].iter().map(|p| p.to_string_lossy().into_owned()).collect() }
+/// Programı kutu olarak başlatır: (süreç, ona yazılan, ondan okunan)
+fn start() -> io::Result<(Kid, std::fs::File, std::fs::File)> {
+    let mut env: Vec<(&str, OsString)> = vec![("KUTU", "1".into())];
+    for k in ["LANG", "LC_ALL", "TZ", "KIZIL_GUNLUK", "DOMJS", "LD_LIBRARY_PATH", #[cfg(test)] "KUTU_SINA"] { env.extend(std::env::var_os(k).map(|v| (k, v))) }
+    let args: &[&str] = if cfg!(test) { &["uzak::tests::inside", "--exact", "--nocapture", "--ignored"] } else { &[ARG] };
+    Kid::open(args, &env, crate::noisy())
 }
 
 impl Kutu {
@@ -134,11 +129,12 @@ impl Kutu {
     pub fn open(ctx: &Arc<Ctx>, tab: &str, back: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>) -> Option<Kutu> {
         static LAST: AtomicU64 = AtomicU64::new(1);
         let id = LAST.fetch_add(1, Relaxed);
-        let mut kid = command()?.spawn().map_err(|e| give_up(&e.to_string())).ok()?;
-        let (mut w, mut r) = (kid.stdin.take()?, kid.stdout.take()?);
+        let (kid, mut w, mut r) = start().map_err(|e| give_up(&e.to_string())).ok()?;
+        let mut table = ctx.fonts.table();
+        for f in &mut table.0 { *f = kid.lend(f) }
         let (kid, seat) = (Arc::new(Mutex::new(kid)), Arc::new(Mutex::new(Seat { url: None, touch: Instant::now() })));
         let (to, queue) = channel::<Vec<u8>>();
-        let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); ctx.fonts.table().put(o) }));
+        let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); table.put(o); own().put(o) }));
         // Meşgul sayfa boruyu geç okur; pencere onu beklemesin
         std::thread::Builder::new().name("kutuya".into()).stack_size(128 << 10).spawn(move || while let Ok(b) = queue.recv() { if w.write_all(&b).is_err() { return } }).ok()?;
         let mut g = Gate { ctx: ctx.clone(), tab: tab.into(), id, seat: seat.clone(), to: to.clone(), back, out, asks: Arc::default(), view: View::default(), logs: 0 };
@@ -148,7 +144,7 @@ impl Kutu {
             if skip(&mut r).is_some() { while read(&mut r, &mut b).is_some() && g.heed(&b).is_some() {} }
             // Süreç bitti ya da anlaşılmaz bir şey söyledi
             hold(&g.asks).drain().for_each(|a| a.1.abort());
-            { let mut k = hold(&k); let _ = k.kill(); let _ = k.wait(); }
+            hold(&k).end();
             let _ = g.back.send(Cmd::Kutu(News::Lost(g.id)));
         }).ok()?;
         Some(Kutu { id, ready: false, site: None, to, seat, kid })
@@ -314,7 +310,8 @@ fn sound(l: &List) -> bool {
     let area = |a: &crate::paint::Area| rect(&a.r) && rect(&a.vis) && [a.at.0, a.at.1, a.max.0, a.max.1].into_iter().all(num);
     l.sticks.iter().all(stick) && l.areas.iter().all(|a| area(a)) && l.hits.iter().all(|h| rect(&h.0) && h.3.is_none_or(|s| s < l.sticks.len()))
         && l.items.iter().chain(&l.fixed).all(|i| match i {
-            It::Rect(r, _, q) | It::Grad(r, _, q) | It::Clip(r, q) => rect(r) && edge(q),
+            It::Rect(r, _, q) | It::Clip(r, q) => rect(r) && edge(q),
+            It::Grad(r, g, q) => rect(r) && edge(q) && num(g.angle) && (1..=4000).contains(&g.stops.len()) && g.tile.is_none_or(|t| edge(&t.0) && t.0[2] > 0.0 && t.0[3] > 0.0),
             It::Border(r, a, _, q) | It::Dash(r, a, _, _, q) => rect(r) && edge(a) && edge(q),
             It::Shadow(r, q, s) => rect(r) && edge(q) && num(s.x) && num(s.y) && num(s.spread) && (0.0..=1e4).contains(&s.blur),
             It::Img(r, _, v, q, o) => rect(r) && rect(v) && edge(q) && num(*o),
@@ -431,10 +428,10 @@ pub fn serve() -> ! {
     let Some((mut rx, mut tx)) = kutu::pipes() else { kutu::quit(2) };
     if tx.write_all(MARK).is_err() { kutu::quit(0) }
     let mut b = vec![];
-    let hello = read(&mut rx, &mut b).and_then(|()| { let mut i = In::new(&b); (u8::get(&mut i)? == HELLO).then_some(())?; <(String, Table)>::get(&mut i) });
+    let hello = read(&mut rx, &mut b).and_then(|()| { let mut i = In::new(&b); (u8::get(&mut i)? == HELLO).then_some(())?; <(String, Table, Vec<String>)>::get(&mut i) });
     let link = Arc::new(Link { to: Mutex::new(tx), wait: Mutex::default(), last: AtomicU32::new(1) });
     let fail = |why: String| -> ! { link.send(frame(READY, |o| Err::<(), _>(why).put(o))); kutu::quit(3) };
-    let Some((version, table)) = hello else { kutu::quit(2) };
+    let Some((version, table, own)) = hello else { kutu::quit(2) };
     // Program açıkken güncellendiyse eski pencere yeni sürümün diliyle konuşamaz
     if version != crate::VERSION { fail(format!("sürüm {}", crate::VERSION)) }
     let l = link.clone();
@@ -447,7 +444,7 @@ pub fn serve() -> ! {
     let x = Arc::new(Mutex::new(Export { link: link.clone(), fonts, list: None, links: None, faces: HashMap::new(), files: vec![] }));
     let page = page::start(ctx, false, move |e| hold(&x).send(e));
     if let Err(e) = kutu::lock() { fail(e) }
-    let l = kutu::leaks();
+    let l = kutu::leaks(&own.into_iter().map(PathBuf::from).collect::<Vec<_>>());
     if !l.is_empty() { fail(format!("dışarı çıkılabiliyor: {}", l.join(", "))) }
     link.send(frame(READY, |o| Ok::<(), String>(()).put(o)));
     while read(&mut rx, &mut b).is_some() && link.heed(&b, &page).is_some() {}
@@ -478,16 +475,16 @@ mod tests {
         }
     }
 
-    fn ctx() -> Arc<Ctx> {
+    fn ctx() -> Arc<Ctx> { ctx_in(true) }
+    fn ctx_in(kutu: bool) -> Arc<Ctx> {
         static RT: std::sync::OnceLock<(tokio::runtime::Runtime, Arc<Fonts>)> = std::sync::OnceLock::new();
         let (rt, f) = RT.get_or_init(|| (tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap(), Fonts::load()));
-        Arc::new(Ctx { net: Net::new("system"), fonts: f.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: true })
+        Arc::new(Ctx { net: Net::new("system"), fonts: f.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu })
     }
     /// Hangi betik motoru çalışıyor
     const WHO: &str = "try { null.x } catch (e) { document.body.append(' motor:' + (/reading 'x'/.test(e.message) ? 'V8' : 'Boa') + ' ') }";
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
             "/veri" => ("Content-Type: application/json\r\nSet-Cookie: gizli=1; HttpOnly\r\nSet-Cookie: acik=2\r\n".into(), "{\"a\":\"Ğ\"}".into()),
@@ -514,6 +511,49 @@ mod tests {
         assert!(t.contains("motor:V8") && t.contains("|| bitti"), "{t}");
     }
 
+    /// Kapalı süreç bilgisayarın saat dilimini ve yazı tiplerini bilir
+    #[test]
+    fn same_place() {
+        let html = "<body><i id=i style='font:20px serif'>Ölçülen yazı</i><b id=b style='font:20px monospace'>Ölçülen yazı</b><script>
+            const d = new Date(1735000000000);
+            document.body.append(' yer:' + [d.getHours(), d.getTimezoneOffset(), i.offsetWidth, b.offsetWidth, i.offsetHeight].join('|') + ' bitti')</script>";
+        let at = |c| play_in(c, "https://deneme.test/", &[], html, &[], "bitti", 20).0;
+        let (out, inside) = (at(ctx_in(false)), at(ctx()));
+        assert_eq!(out, inside);
+        assert!(!out.contains("|0|"), "{out}");
+    }
+
+    /// Kutudaki sayfa penceredekiyle nokta nokta aynı görünür: satır içi SVG, resim, tuval, maske, renk geçişi
+    #[test]
+    fn same_picture() {
+        let html = "<body style='margin:0;font:16px sans-serif'><svg width=40 height=40 viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=2><circle cx=11 cy=11 r=8 /><path d='m21 21-4.3-4.3'/></svg><svg width=40 height=40><use href='#a'/></svg>
+            <svg width=0 height=0 style='position:absolute'><symbol id=a viewBox='0 0 9 9'><rect width=9 height=9 fill=green /></symbol></svg>
+            <img width=40 height=40 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Ccircle cx='1' cy='1' r='1' fill='red'/%3E%3C/svg%3E\">
+            <canvas id=c width=40 height=40></canvas><p style='width:40px;height:40px;background:linear-gradient(red,blue);border-radius:9px'></p>
+            <i style=\"display:block;width:40px;height:40px;background:navy;-webkit-mask:url(data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Cpath d='M0 0h1v1H0z'/%3E%3C/svg%3E)\"></i>
+            <script>const x = c.getContext('2d'); x.fillStyle = 'teal'; x.fillRect(5, 5, 20, 30); document.body.append('bitti')</script>";
+        let shot = |kutu| {
+            let (tx, rx) = channel();
+            let c = ctx_in(kutu);
+            let p = page::start(c.clone(), false, move |e| drop(tx.send(e)));
+            let url = Url::parse("https://deneme.test/").unwrap();
+            p.send(Cmd::Size(300.0, 300.0, 1.0)).unwrap();
+            p.send(Cmd::Net(0, page::What::Page(Ok(Resp { url: url.clone(), status: 200, head: [("content-type".to_string(), "text/html; charset=utf-8".to_string())].into(), body: html.into(), file: None }), url))).unwrap();
+            let (mut last, mut calm) = (None, 0);
+            while calm < 3 {
+                match rx.recv_timeout(Duration::from_millis(300)) { Ok(Ev::Scene(s)) => { last = Some(s); calm = 0 } Ok(_) => {} Err(_) => if last.is_some() { calm += 1 } }
+            }
+            let (s, mut o) = (last.unwrap(), crate::paint::Canvas::new(300, 300));
+            o.rect(R::new(0.0, 0.0, 300.0, 300.0), s.back, [0.0; 4]);
+            o.draw(&s.list.items, &mut crate::text::Shaper::new(c.fonts.clone()), &s.pics, 1.0, 0.0, 0.0);
+            o.px
+        };
+        let (out, inside) = (shot(false), shot(true));
+        let colors: std::collections::HashSet<u32> = out.iter().map(|p| p & 0xff_ffff).collect();
+        for c in [0x8000, 0xff_0000, 0x8080, 0x80] { assert!(colors.contains(&c), "{c:06x} çizilmemiş") }
+        assert!(out == inside, "{} nokta farklı", out.iter().zip(&inside).filter(|(a, b)| a != b).count());
+    }
+
     /// Kutu kapatılamazsa sayfa pencerenin sürecinde Boa ile açılır. Karar bütün süreç içindir, bu yüzden ayrı süreçte denenir
     #[test]
     #[ignore]
@@ -523,10 +563,9 @@ mod tests {
         assert!(t.contains("motor:Boa") && l.iter().all(|x| !x.contains("ÇÖKTÜ")), "{t} {l:?}");
     }
     #[test]
-    #[cfg(target_os = "linux")]
     fn unlocked() {
         for way in ["ölür", "kapanmaz"] {
-            let o = Command::new(std::env::current_exe().unwrap()).args(["uzak::tests::unlocked_inside", "--exact", "--ignored"]).env("KUTU_SINA", way).output().unwrap();
+            let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["uzak::tests::unlocked_inside", "--exact", "--ignored"]).env("KUTU_SINA", way).output().unwrap();
             assert!(o.status.success(), "{way}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         }
     }

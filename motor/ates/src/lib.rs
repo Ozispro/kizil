@@ -309,12 +309,20 @@ fn platform() -> &'static v8::SharedRef<v8::Platform> {
         let p = v8::new_default_platform((n.saturating_sub(1)).clamp(1, 4) as u32, false).make_shared();
         // Bu iyileştirme bazı döngülerden "durduruldum mu" sorusunu siliyor: belleği dolduran betik hiç durmuyordu
         v8::V8::set_flags_from_string("--no-turboshaft-loop-unrolling");
+        // Diller, sayı, tarih ve sıralama kuralları
+        let _ = v8::icu::set_common_data_78(deno_core_icudata::ICU_DATA);
+        v8::icu::set_default_locale("tr-TR");
         v8::V8::initialize_platform(p.clone());
         v8::V8::initialize();
         // Boa ile aynı: gerçek saat dilimi parmak izi olmasın diye Türkiye saatidir
-        let _ = v8::icu::set_default_time_zone("GMT+03:00");
+        let _ = v8::icu::set_default_time_zone("Europe/Istanbul");
         p
     })
+}
+
+/// V8'in geldiği Chrome sürümü: 15.8 → "158"
+pub fn chrome() -> String {
+    v8::V8::get_version().split('.').take(2).collect()
 }
 
 /// Motorun kendi iş parçacıkları ve dosyaları sayfadan önce, süreç daha kapanmamışken hazırlanır
@@ -369,8 +377,9 @@ impl Vm {
             let cs = &mut v8::ContextScope::new(hs, ctx);
             v8::tc_scope!(let tc, cs);
             let g = ctx.global(tc);
-            // Dil verisi (10 MB) taşınmaz; Türkçe ve İngilizce biçimler dom.js'dedir. Paylaşılan bellek hiç sunulmaz.
-            for k in ["Intl", "Temporal", "SharedArrayBuffer", "Atomics"] { let k = word(tc, k); g.delete(tc, k.into()); }
+            // Paylaşılan bellek hiç sunulmaz
+            let k = word(tc, "SharedArrayBuffer");
+            g.delete(tc, k.into());
             let o = v8::Object::new(tc);
             for (i, (name, _)) in natives.iter().enumerate() {
                 let d = v8::Integer::new(tc, i as i32);

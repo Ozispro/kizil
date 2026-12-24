@@ -29,13 +29,15 @@ LINUX PAKETİ
   kurulu olanlar kullanılır (çoğu LGPL-2.1 ya da sonrası).
 
 JAVASCRIPT
-- V8 (https://v8.dev), BSD 3 maddeli, the V8 project authors. YouTube ve PhET
-  sayfalarının betiklerini çalıştırır. `v8` paketiyle (rusty_v8, MIT) gelir.
+- V8 (https://v8.dev), BSD 3 maddeli, the V8 project authors. Sitelerin
+  betiklerini çalıştırır. `v8` paketiyle (rusty_v8, MIT) gelir.
   İçinde ICU (Unicode-3.0), simdutf (MIT), zlib, SipHash, inspector_protocol
   ile Abseil, Highway ve libc++ (Apache-2.0) vardır. Metinler aşağıda.
+- ICU 78 dil, tarih ve saat dilimi verileri, Unicode-3.0, Unicode, Inc.
+  `deno_core_icudata` paketiyle (MIT) gelir.
 - Boa (https://github.com/boa-dev/boa), Unlicense ya da MIT, Copyright (c) 2019
-  Jason Williams. `boa_string` parçası küçük bir değişiklikle kullanılır
-  (kaynakta: motor/yama). Belge, olay ve ağ nesneleri Kızıl'ın kendi kodudur.
+  Jason Williams. `boa_engine`, `boa_gc` ve `boa_string` parçaları küçük
+  değişikliklerle kullanılır (kaynakta: motor/yama). Belge, olay ve ağ nesneleri Kızıl'ın kendi kodudur.
 - Unicode verileri (ICU4X), Unicode-3.0, Unicode, Inc.
 
 VİDEO VE SES
@@ -902,6 +904,7 @@ dasp_sample 0.11.0  |  MIT OR Apache-2.0  |  https://github.com/rustaudio/sample
 data-url 0.3.2  |  MIT OR Apache-2.0  |  https://github.com/servo/rust-url
 dbus 0.9.12  |  Apache-2.0/MIT  |  https://github.com/diwic/dbus-rs
 dbus-secret-service 4.2.1  |  MIT OR Apache-2.0  |  https://github.com/open-source-cooperative/dbus-secret-service.git
+deno_core_icudata 0.78.0  |  MIT  |  https://github.com/denoland/deno_core_icudata
 deranged 0.5.9  |  MIT OR Apache-2.0  |  https://github.com/jhpratt/deranged
 derive_arbitrary 1.5.0  |  MIT OR Apache-2.0  |  https://github.com/rust-fuzz/arbitrary
 digest 0.10.7  |  MIT OR Apache-2.0  |  https://github.com/RustCrypto/traits
@@ -977,6 +980,7 @@ generic-array 0.14.7  |  MIT  |  https://github.com/fizyk20/generic-array.git
 gethostname 1.1.0  |  Apache-2.0  |  https://codeberg.org/swsnr/gethostname.rs.git
 getrandom 0.2.17  |  MIT OR Apache-2.0  |  https://github.com/rust-random/getrandom
 getrandom 0.4.4  |  MIT OR Apache-2.0  |  https://github.com/rust-random/getrandom
+gif 0.13.3  |  MIT OR Apache-2.0  |  https://github.com/image-rs/image-gif
 gif 0.14.2  |  MIT OR Apache-2.0  |  https://github.com/image-rs/image-gif
 gio 0.22.11  |  MIT  |  https://github.com/gtk-rs/gtk-rs-core
 gio-sys 0.22.11  |  MIT  |  https://github.com/gtk-rs/gtk-rs-core
@@ -1344,14 +1348,16 @@ zerovec-derive 0.11.7  |  Unicode-3.0  |  https://github.com/unicode-org/icu4x
 zlib-rs 0.6.10  |  Zlib  |  https://github.com/trifectatechfoundation/zlib-rs
 zmij 1.0.23  |  MIT  |  https://github.com/dtolnay/zmij
 zoneinfo64 0.3.0  |  Unicode-3.0  |  https://github.com/unicode-org/icu4x
+zune-core 0.4.12  |  MIT OR Apache-2.0 OR Zlib  |  https://crates.io/crates/zune-core
 zune-core 0.5.5  |  MIT OR Apache-2.0 OR Zlib  |  https://github.com/etemesi254/zune-image
+zune-jpeg 0.4.21  |  MIT OR Apache-2.0 OR Zlib  |  https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 zune-jpeg 0.5.17  |  MIT OR Apache-2.0 OR Zlib  |  https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 zvariant 4.2.0  |  MIT  |  https://github.com/dbus2/zbus/
 zvariant_derive 4.2.0  |  MIT  |  https://github.com/dbus2/zbus/
 zvariant_utils 2.1.0  |  MIT  |  https://github.com/dbus2/zbus/
 
 Paketinde ayrı lisans dosyası olmayanlar (yukarıda adı yazan lisansın aşağıdaki metni geçerlidir):
-alloc-stdlib 0.2.4, audio-core 0.2.4, block2 0.5.1, block2 0.6.2, boa_ast 0.22.0, boa_interner 0.22.0, boa_macros 0.22.0, boa_parser 0.22.0, clipboard-win 5.5.0, creek-core 0.2.3, creek-decode-symphonia 0.3.3, creek-encode-wav 0.2.1, dasp_sample 0.11.0, dispatch 0.2.0, dispatch2 0.3.1, drm-fourcc 2.2.0, objc-sys 0.3.5, objc2 0.5.3, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2, objc2-audio-toolbox 0.3.2, objc2-core-audio 0.3.2, objc2-core-audio-types 0.3.2, objc2-core-data 0.2.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.2.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.2.2, objc2-foundation 0.3.2, objc2-io-surface 0.3.2, objc2-metal 0.2.2, objc2-quartz-core 0.2.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, openh264 0.9.10, small_btree 0.1.0, symphonia 0.5.5, symphonia-bundle-flac 0.5.5, symphonia-bundle-mp3 0.5.5, symphonia-codec-aac 0.5.5, symphonia-codec-adpcm 0.5.5, symphonia-codec-alac 0.5.5, symphonia-codec-pcm 0.5.5, symphonia-codec-vorbis 0.5.5, symphonia-core 0.5.5, symphonia-format-isomp4 0.5.5, symphonia-format-mkv 0.5.5, symphonia-format-ogg 0.5.5, symphonia-format-riff 0.5.5, symphonia-metadata 0.5.5, symphonia-utils-xiph 0.5.5, tag_ptr 0.1.0, v8 158.1.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, wuff 0.2.10
+alloc-stdlib 0.2.4, audio-core 0.2.4, block2 0.5.1, block2 0.6.2, boa_ast 0.22.0, boa_interner 0.22.0, boa_macros 0.22.0, boa_parser 0.22.0, clipboard-win 5.5.0, creek-core 0.2.3, creek-decode-symphonia 0.3.3, creek-encode-wav 0.2.1, dasp_sample 0.11.0, deno_core_icudata 0.78.0, dispatch 0.2.0, dispatch2 0.3.1, drm-fourcc 2.2.0, objc-sys 0.3.5, objc2 0.5.3, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2, objc2-audio-toolbox 0.3.2, objc2-core-audio 0.3.2, objc2-core-audio-types 0.3.2, objc2-core-data 0.2.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.2.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.2.2, objc2-foundation 0.3.2, objc2-io-surface 0.3.2, objc2-metal 0.2.2, objc2-quartz-core 0.2.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, openh264 0.9.10, small_btree 0.1.0, symphonia 0.5.5, symphonia-bundle-flac 0.5.5, symphonia-bundle-mp3 0.5.5, symphonia-codec-aac 0.5.5, symphonia-codec-adpcm 0.5.5, symphonia-codec-alac 0.5.5, symphonia-codec-pcm 0.5.5, symphonia-codec-vorbis 0.5.5, symphonia-core 0.5.5, symphonia-format-isomp4 0.5.5, symphonia-format-mkv 0.5.5, symphonia-format-ogg 0.5.5, symphonia-format-riff 0.5.5, symphonia-metadata 0.5.5, symphonia-utils-xiph 0.5.5, tag_ptr 0.1.0, v8 158.1.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, wuff 0.2.10, zune-core 0.4.12, zune-jpeg 0.4.21
 
 ------------------------------------------------------------------------------
 ab_glyph 0.2.33, ab_glyph_rasterizer 0.1.10, allocator-api2 0.2.22, alsa 0.11.0, arboard 3.7.0, async-trait 0.1.92, creek 1.2.3, dynify 0.1.2, dynify-macros 0.1.2, fdeflate 0.3.7, field-offset 0.3.7, image 0.25.10, image-webp 0.2.5, itoa 1.0.19, libc 0.2.192, mach2 0.6.0, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, num_enum 0.7.6, num_enum_derive 0.7.6, oneshot 0.2.1, owned_ttf_parser 0.25.3, paste 1.0.15, pastey 0.2.3, pin-project 1.2.0, pin-project-internal 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, resvg 0.45.1, rustc-hash 2.1.5, rustversion 1.0.23, ryu-js 1.0.4, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, serde_repr 0.1.21, simdutf8 0.1.5, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, thiserror-impl 1.0.69, thiserror-impl 2.0.21, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, tiny-xlib 0.2.5, unicode-ident 1.0.27, usvg 0.45.1
@@ -1782,7 +1788,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-aes 0.8.4, ahash 0.8.17, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-task 4.8.0, atomic-waker 1.1.2, audioadapter 3.0.0, audioadapter-buffers 3.0.0, audioadapter-sample 3.0.0, base64 0.22.1, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-padding 0.3.3, blocking 1.7.0, bytemuck 1.25.2, bytemuck_derive 1.12.1, cap 0.1.2, cbc 0.1.2, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, concurrent-queue 2.5.0, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, coreaudio-rs 0.14.2, cpal 0.18.2, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, data-url 0.3.2, dbus-secret-service 4.2.1, derive_arbitrary 1.5.0, digest 0.10.7, displaydoc 0.2.7, downcast-rs 1.2.1, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, float_eq 1.0.1, form_urlencoded 1.2.3, futures-lite 2.7.0, gethostname 1.1.0, gif 0.14.2, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hound 3.5.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.1.4, intrusive-collections 0.10.3, itertools 0.15.0, kurbo 0.11.3, lazy_static 1.5.1, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, linux-raw-sys 0.9.4, llq 0.1.1, lock_api 0.4.14, log 0.4.35, multiversion_no_op 1.0.0, num 0.4.3, num-bigint 0.4.8, num-bigint 0.5.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.17.16, png 0.18.1, polling 3.12.0, primal-check 0.3.4, psl-types 2.0.11, regex-lite 0.1.9, roxmltree 0.20.0, roxmltree 0.21.3, rtrb 0.3.6, rtsan-standalone 0.3.0, rtsan-standalone-macros 0.3.0, rtsan-standalone-sys 0.3.0, rustix 0.38.44, rustix 1.1.7, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, seccompiler 0.5.0, secret-service 4.0.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha1 0.10.7, sha2 0.10.9, signal-hook-registry 1.4.9, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol_str 0.2.2, socket2 0.6.7, stable_deref_trait 1.2.1, static_assertions 1.1.0, svgtypes 0.15.3, tinyvec 1.13.3, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, utf16_iter 1.1.0, utf8_iter 1.1.0, utf_types 1.0.0, weezl 0.1.12, write16 1.0.0, wry 0.58.2, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-jpeg 0.5.17
+aes 0.8.4, ahash 0.8.17, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-task 4.8.0, atomic-waker 1.1.2, audioadapter 3.0.0, audioadapter-buffers 3.0.0, audioadapter-sample 3.0.0, base64 0.22.1, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-padding 0.3.3, blocking 1.7.0, bytemuck 1.25.2, bytemuck_derive 1.12.1, cap 0.1.2, cbc 0.1.2, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, concurrent-queue 2.5.0, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, coreaudio-rs 0.14.2, cpal 0.18.2, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, data-url 0.3.2, dbus-secret-service 4.2.1, derive_arbitrary 1.5.0, digest 0.10.7, displaydoc 0.2.7, downcast-rs 1.2.1, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, float_eq 1.0.1, form_urlencoded 1.2.3, futures-lite 2.7.0, gethostname 1.1.0, gif 0.13.3, gif 0.14.2, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hound 3.5.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.1.4, intrusive-collections 0.10.3, itertools 0.15.0, kurbo 0.11.3, lazy_static 1.5.1, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, linux-raw-sys 0.9.4, llq 0.1.1, lock_api 0.4.14, log 0.4.35, multiversion_no_op 1.0.0, num 0.4.3, num-bigint 0.4.8, num-bigint 0.5.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.17.16, png 0.18.1, polling 3.12.0, primal-check 0.3.4, psl-types 2.0.11, regex-lite 0.1.9, roxmltree 0.20.0, roxmltree 0.21.3, rtrb 0.3.6, rtsan-standalone 0.3.0, rtsan-standalone-macros 0.3.0, rtsan-standalone-sys 0.3.0, rustix 0.38.44, rustix 1.1.7, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, seccompiler 0.5.0, secret-service 4.0.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha1 0.10.7, sha2 0.10.9, signal-hook-registry 1.4.9, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol_str 0.2.2, socket2 0.6.7, stable_deref_trait 1.2.1, static_assertions 1.1.0, svgtypes 0.15.3, tinyvec 1.13.3, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, utf16_iter 1.1.0, utf8_iter 1.1.0, utf_types 1.0.0, weezl 0.1.12, write16 1.0.0, wry 0.58.2, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -7592,7 +7598,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-gif 0.14.2
+gif 0.13.3, gif 0.14.2
 ------------------------------------------------------------------------------
 The MIT License (MIT)
 

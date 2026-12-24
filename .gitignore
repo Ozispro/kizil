@@ -5,3 +5,5 @@ Payload/
 *.iconset/
 Kizil-V.*
 cikti/
+motor/kutu/Cargo.lock
+motor/ates/Cargo.lock
