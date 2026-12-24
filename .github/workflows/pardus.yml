@@ -75,7 +75,7 @@ jobs:
         with:
           name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti
-  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta)
   karar:
     runs-on: ubuntu-latest
     outputs:
@@ -92,6 +92,7 @@ jobs:
           case $m in *'[youtube]'*) l="$l,\"youtube 0\"";; esac
           case $m in *'[siteler]'*) l="$l,\"siteler 0\",\"siteler 1\"";; esac
           case $m in *'[siteler:'*) a=${m#*'[siteler:'}; l="$l,\"siteler 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-')\"";; esac
+          case $m in *'[yenile:'*) a=${m#*'[yenile:'}; a=$(printf %s "${a%%]*}" | tr -cd 'a-z0-9 .-'); l="$l,\"yenile yirmiuc $a\",\"yenile yirmibes $a\"";; esac
           echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
   uzun:
     needs: karar
@@ -109,6 +110,7 @@ jobs:
       - name: Paketi al
         run: |
           mkdir p
+          case "${{ matrix.is }}" in yenile*) gh release download -p '*Pardus.deb' -D p; exit;; esac
           for _ in $(seq 100); do
             gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
             sleep 15
@@ -119,7 +121,8 @@ jobs:
         run: |
           sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
           mkdir -p cikti
-          for i in debian:trixie pardus/yirmibes; do for _ in 1 2 3 4 5; do docker pull -q $i && break; sleep 20; done; done  # Docker Hub arada bir geri çevirir
-          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
           set -- ${{ matrix.is }}; is=$1 parca=$2; shift 2
-          docker run --rm --privileged --shm-size=1g -e PARCA=$parca -e PARCALAR=6 -e LISTE="$*" -v /dev:/dev -v "$PWD:/k" pardus/yirmibes bash /k/.github/pardus/$is.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
+          s=yirmibes; if [ $is = yenile ]; then s=$parca; fi
+          for i in debian:trixie pardus/$s; do for _ in 1 2 3 4 5; do docker pull -q $i && break; sleep 20; done; done  # Docker Hub arada bir geri çevirir
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
+          docker run --rm --privileged --shm-size=1g -e PARCA=$parca -e PARCALAR=6 -e LISTE="$*" -v /dev:/dev -v "$PWD:/k" pardus/$s bash /k/.github/pardus/$is.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti
