@@ -921,6 +921,7 @@ mod tests {
     #[test]
     fn draws_and_refuses() {
         let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false }, 8, 8).expect("EGL yok");
+        eprintln!("### WebGL açıldı, işlemciyle mi: {}, sürücü {}", Gl::soft(), ask(&mut g, &[3, 0x1F01, 3, 1]));
         let mut l = List::default();
         l.op(No::Viewport as u32, &[0, 0, 8, 8]);
         l.op(200, &[2, 1, 0]);
