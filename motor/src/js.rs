@@ -398,7 +398,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("find", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.query(i, &q, true)).map(|l| l.map_or(V::Null, |l| n(l.first().copied()))) }),
     ("all", |a| { let (i, q) = (id(a, 0), text(a, 1)?); match page(|p| p.query(i, &q, false))? { Some(l) => list(l.into_iter().map(|x| n(Some(x)))), None => Ok(V::Null) } }),
     ("is", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.selector(&q).map(|l| p.has(i) && p.d().is_elem(i) && l.iter().any(|x| x.matches(p.d(), i)))).map(|r| r.map_or(V::Null, V::from)) }),
-    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i))? { Some(r) => list(r.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    // Ekrandaki yeri ve ölçüsü; `transform` ile büyütülmüşse ardından kendi ölçüsü
+    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.fresh(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),

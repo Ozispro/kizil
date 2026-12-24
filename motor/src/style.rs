@@ -133,6 +133,8 @@ pub struct Style {
 }
 
 impl Style {
+    /// Ölçeği sıfır: yer tutar ama görünmez
+    pub fn gone(&self) -> bool { self.stretch.is_some_and(|z| z.0 == 0.0 || z.1 == 0.0) }
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
@@ -864,7 +866,7 @@ impl Cascade {
                 if !any { return }
                 let sum = |mut l: Vec<Len>| match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) };
                 s.shift = Some((sum(x), sum(y)));
-                if z.0 == 0.0 || z.1 == 0.0 { s.visible = false } else if z != (1.0, 1.0) && z.0.is_finite() && z.1.is_finite() { s.stretch = Some(z) }
+                if z != (1.0, 1.0) && z.0.is_finite() && z.1.is_finite() { s.stretch = Some(z) }
             }
             "transform-origin" => {
                 let w = words(v);
@@ -1074,7 +1076,8 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
         "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
-        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, 0, 0, {}, {}, {})", s.stretch.map_or(1.0, |z| z.0), s.stretch.map_or(1.0, |z| z.1), x.px(s.size, base.map(|b| b / s.stretch.map_or(1.0, |z| z.0.abs())), env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1 / s.stretch.map_or(1.0, |z| z.1.abs())), env).unwrap_or(0.0)), None => "none".into() },
+        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, 0, 0, {}, {}, {})", s.stretch.map_or(1.0, |z| z.0), s.stretch.map_or(1.0, |z| z.1), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
+        "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
         "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
         "animation-name" | "filter" | "clip-path" | "will-change" => "none".into(),
         "pointer-events" => if s.ghost { "none" } else { "auto" }.into(),

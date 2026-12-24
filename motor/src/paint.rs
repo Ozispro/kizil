@@ -189,7 +189,7 @@ pub struct Builder<'a> {
     pub key: &'a dyn Fn(&str) -> Arc<str>,
     pub wanted: Vec<Arc<str>>,
     pub list: List,
-    /// Betikler için her öğenin yeri: (kutu, düğüm, sabit mi, tıklanabilir bölümü)
+    /// Betikler için her öğenin yeri: (kutu, düğüm, sabit mi, tıklanabilir bölümü, yapışkan sırası, büyütülmüşse kendi ölçüsü)
     pub all: Option<Vec<Place>>,
     /// Kaydırılmış alanların yeri ve sıra sayısı
     pub rolls: HashMap<Id, (f32, f32, u32)>,
@@ -201,7 +201,7 @@ pub struct Builder<'a> {
     /// Akıştan çıkarılmış bir kutunun içinde
     away: bool,
 }
-pub type Place = (R, Id, bool, Option<R>, Option<usize>);
+pub type Place = (R, Id, bool, Option<R>, Option<usize>, Option<(f32, f32)>);
 /// Kırpma alanı; içi kaydırılmışsa kaçıncı alan olduğu
 type Cut = (R, Rad, Option<usize>);
 
@@ -242,7 +242,7 @@ type Later<'b> = Vec<Late<'b>>;
 /// İçeriğin kutunun köşesine göre ulaştığı en uzak yer
 fn reach(b: &Bx) -> (f32, f32) {
     let (mut w, mut h) = (0f32, 0f32);
-    for k in b.kids.iter().filter(|k| k.s.pos != Pos::Fixed && k.s.visible) {
+    for k in b.kids.iter().filter(|k| k.s.pos != Pos::Fixed && k.s.visible && !k.s.gone()) {
         let r = if k.s.clip || k.rolls() { (0.0, 0.0) } else { reach(k) };
         (w, h) = (w.max(k.x + k.w.max(r.0)), h.max(k.y + k.h.max(r.1)));
     }
@@ -288,24 +288,30 @@ impl<'a> Builder<'a> {
     }
     fn place(&mut self, r: R, n: Id, fixed: bool, on: bool) {
         let s = if on { self.seen(r) } else { None };
-        if let Some(l) = &mut self.all { l.push((r, n, fixed, s, self.stick)) }
+        if let Some(l) = &mut self.all { l.push((r, n, fixed, s, self.stick, None)) }
     }
 
-    /// Büyütülen öğe kendi ölçüsünde dizilir, çıkan liste sonra büyütülür
+    /// Büyütülen öğe kendi ölçüsünde dizilir, çıkan liste sonra büyütülür. Ölçeği sıfır olan yer tutar, çizilmez
     fn stack(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
         let Some(k) = b.s.stretch else { return self.layer(b, ox, oy, out, fixed) };
         let px = |l: &Len, base: f32| l.px(b.s.size, Some(base), self.env).unwrap_or(0.0);
         let (dx, dy) = b.s.shift.as_ref().map_or((0.0, 0.0), |s| (px(&s.0, b.w), px(&s.1, b.h)));
         let g = Grow { k, at: (ox + b.x + dx + px(&b.s.pin.0, b.w), oy + b.y + dy + px(&b.s.pin.1, b.h)) };
         let clips = std::mem::take(&mut self.clips);
-        let outer = self.outer;
-        self.outer = clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| Grow { k: (1.0 / k.0, 1.0 / k.1), at: g.at }.r(o));
-        let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
+        let (outer, gone) = (self.outer, b.s.gone());
+        self.outer = if gone { Some(R::default()) } else { clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| Grow { k: (1.0 / k.0, 1.0 / k.1), at: g.at }.r(o)) };
+        let (places, hits, fixes, areas) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len(), self.list.fixed.len(), self.list.areas.len());
         let mut l = vec![];
         self.layer(b, ox, oy, &mut l, fixed);
         (self.clips, self.outer) = (clips, outer);
+        for p in self.all.iter_mut().flatten().skip(places) { (p.0, p.3, p.5) = (g.r(p.0), p.3.filter(|_| !gone).map(|r| g.r(r)), p.5.or(Some((p.0.w, p.0.h)))) }
+        if gone {
+            drop(l);
+            for a in &mut self.list.areas[areas..] { if let Some(a) = Arc::get_mut(a) { a.vis = R::default() } }
+            self.list.hits.truncate(hits);
+            return self.list.fixed.truncate(fixes)
+        }
         out.extend(l.into_iter().map(|i| g.item(i)));
-        for p in self.all.iter_mut().flatten().skip(places) { (p.0, p.3) = (g.r(p.0), p.3.map(|r| g.r(r))) }
         for h in &mut self.list.hits[hits..] { h.0 = g.r(h.0) }
     }
     fn layer(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
