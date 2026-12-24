@@ -111,7 +111,7 @@ jobs:
           echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
           p=; case $m in *'[profil:'*) p=${m#*'[profil:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 .-');; esac
           echo "profil=$p" | tee -a "$GITHUB_OUTPUT"
-          p=; case $m in *'[yokla:'*) p=${m#*'[yokla:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 ./-');; esac
+          p=; case $m in *'[yokla:'*) p=${m#*'[yokla:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 ./+-');; esac
           echo "yokla=$p" | tee -a "$GITHUB_OUTPUT"
   profil:
     needs: karar
@@ -143,7 +143,7 @@ jobs:
           restore-keys: yokla-
       - env:
           SITELER: ${{ inputs.yokla || needs.karar.outputs.yokla }}
-        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-z0-9 ./-')"
+        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-z0-9 ./+-')"
         timeout-minutes: 50
   uzun:
     needs: karar
