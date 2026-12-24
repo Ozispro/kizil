@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! Ağ: şifreli DNS, HTTP/1.1, TLS ve güvenlik kuralları. Bütün bağlantılar buradan geçer.
+//! Ağ: şifreli DNS, HTTP/1.1, HTTP/2, TLS ve güvenlik kuralları. Bütün bağlantılar buradan geçer.
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read},
@@ -391,6 +391,10 @@ impl Jar {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 type Stream = Box<dyn Io>;
+/// HTTP/2 bağlantısı: aynı anda pek çok istek taşır
+type Many = h2::client::SendRequest<bytes::Bytes>;
+/// İsteğin gideceği bağlantı
+enum Line { One(Stream), Many(Many) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -451,6 +455,12 @@ pub struct Net {
     /// Şifreli DNS'e art arda kaç kez ulaşılamadı, ne zamana kadar denenmeyecek
     down: Mutex<(u32, Option<Instant>)>,
     tls: TlsConnector,
+    /// Sitelerle kurulan bağlantılar HTTP/2 de konuşabilir
+    tls2: TlsConnector,
+    /// Açık HTTP/2 bağlantıları: yeri → kendisi, yerel ağda mı, son kullanıldığı an
+    many: Mutex<HashMap<String, (Many, bool, Instant)>>,
+    /// HTTP/2 istemeyen siteler
+    single: Mutex<HashSet<String>>,
     /// Boştaki bağlantılar: yeri, boşaldığı an, kendisi, yerel ağdaki bir cihaza mı
     idle: Mutex<Vec<(String, Instant, Stream, bool)>>,
     /// Bir bağlantı boşalınca haber verir
@@ -471,6 +481,8 @@ pub struct Net {
     /// Aktarıcı reklam sunucularına bağlanmasın (eklenti çalışmayan görünümler için)
     strict: bool,
     limit: tokio::sync::Semaphore,
+    /// HTTP/2 isteklerinin sınırı
+    broad: tokio::sync::Semaphore,
     /// Kutudaki sayfanın ağı: her şey pencereden istenir
     far: Option<Arc<crate::uzak::Link>>,
 }
@@ -547,6 +559,8 @@ impl Net {
         self.jar.lock().unwrap().clear();
         self.cache.lock().unwrap().clear();
         self.idle.lock().unwrap().clear();
+        self.many.lock().unwrap().clear();
+        self.single.lock().unwrap().clear();
         self.hsts.lock().unwrap().clear();
         self.plain.lock().unwrap().clear();
         self.short.lock().unwrap().clear();
@@ -560,11 +574,16 @@ impl Net {
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
         let mut cfg = rustls::ClientConfig::builder_with_provider(crypto).with_safe_default_protocol_versions().expect("tls").with_root_certificates(roots).with_no_client_auth();
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let mut cfg2 = cfg.clone();
+        cfg2.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Arc::new(Self {
             server: RwLock::new(server(dns)),
             cache: Mutex::default(),
             down: Mutex::default(),
             tls: TlsConnector::from(Arc::new(cfg)),
+            tls2: TlsConnector::from(Arc::new(cfg2)),
+            many: Mutex::default(),
+            single: Mutex::default(),
             idle: Mutex::default(),
             fresh: tokio::sync::Notify::new(),
             lanes: Mutex::default(),
@@ -579,6 +598,7 @@ impl Net {
             strict,
             far: None,
             limit: tokio::sync::Semaphore::new(24),
+            broad: tokio::sync::Semaphore::new(100),
         })
     }
     pub fn set_dns(&self, id: &str) {
@@ -590,9 +610,10 @@ impl Net {
         self.server.read().unwrap().as_ref().map_or("sistem (şifresiz)".into(), |s| s.host.clone())
     }
 
-    async fn secure_tls(&self, host: &str, s: TcpStream, wait: u64) -> R<TlsStream<TcpStream>> {
+    async fn secure_tls(&self, host: &str, s: TcpStream, wait: u64) -> R<TlsStream<TcpStream>> { Self::shake(&self.tls, host, s, wait).await }
+    async fn shake(tls: &TlsConnector, host: &str, s: TcpStream, wait: u64) -> R<TlsStream<TcpStream>> {
         let name = rustls::pki_types::ServerName::try_from(host.trim_matches(['[', ']']).to_string()).map_err(|_| err("adres geçersiz"))?;
-        timeout(Duration::from_secs(wait), self.tls.connect(name, s)).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "güvenli bağlantı zaman aşımına uğradı"))?
+        timeout(Duration::from_secs(wait), tls.connect(name, s)).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "güvenli bağlantı zaman aşımına uğradı"))?
     }
 
     /// Şifreli DNS sorgusu (DoH), sayfalarla aynı HTTP kodunu kullanır.
@@ -689,12 +710,31 @@ impl Net {
         drop(v);
         self.fresh.notify_waiters();
     }
-    /// Siteye açılmış bir bağlantı boşalınca onu verir
-    async fn freed(&self, key: &str, public: bool) -> (Stream, bool) {
+    /// Siteye açık HTTP/2 bağlantısı
+    fn joined(&self, key: &str, public: bool) -> Option<(Many, bool)> {
+        let mut m = self.many.lock().unwrap();
+        m.retain(|_, c| c.2.elapsed() < Duration::from_secs(90));
+        let c = m.get_mut(key).filter(|c| !(public && c.1))?;
+        c.2 = Instant::now();
+        Some((c.0.clone(), c.1))
+    }
+    fn part(&self, key: &str) { self.many.lock().unwrap().remove(key); }
+    /// Siteye HTTP/2 bağlantısı kurulunca döner
+    async fn gathered(&self, key: &str) {
         loop {
             let mut wait = std::pin::pin!(self.fresh.notified());
             wait.as_mut().enable();
-            if let Some(s) = self.reuse(key, public) { return s }
+            if self.many.lock().unwrap().contains_key(key) { return }
+            wait.await;
+        }
+    }
+    /// Siteye açılmış bir bağlantı boşalınca onu verir
+    async fn freed(&self, key: &str, public: bool) -> (Line, bool) {
+        loop {
+            let mut wait = std::pin::pin!(self.fresh.notified());
+            wait.as_mut().enable();
+            if let Some((m, near)) = self.joined(key, public) { return (Line::Many(m), near) }
+            if let Some((s, near)) = self.reuse(key, public) { return (Line::One(s), near) }
             wait.await;
         }
     }
@@ -706,7 +746,7 @@ impl Net {
     }
     /// Yeni bağlantı açar; yanında yerel ağdaki bir cihaza mı açıldığını verir. Bazı siteler aynı anda gelen bağlantıların bir
     /// kısmını yanıtsız bırakır ya da keser; o zaman bir kez daha denenir
-    async fn dial(&self, u: &Url, public: bool) -> R<(Stream, bool)> {
+    async fn dial(&self, u: &Url, public: bool) -> R<(Line, bool)> {
         let tls = u.scheme() == "https";
         let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
         let port = u.port_or_known_default().unwrap_or(80);
@@ -726,10 +766,22 @@ impl Net {
                 return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
             }
             let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
-            if !tls { return Ok((Box::new(s), near)) }
+            if !tls { return Ok((Line::One(Box::new(s)), near)) }
             use io::ErrorKind::*;
-            match self.secure_tls(host, s, wait).await {
-                Ok(s) => return Ok((Box::new(s), near)),
+            let key = place(u);
+            let how = if self.single.lock().unwrap().contains(&key) { &self.tls } else { &self.tls2 };
+            match Self::shake(how, host, s, wait).await {
+                Ok(s) if s.get_ref().1.alpn_protocol() == Some(b"h2") => {
+                    let mut b = h2::client::Builder::new();
+                    b.initial_window_size(4 << 20).initial_connection_window_size(12 << 20).max_header_list_size(256 << 10).enable_push(false);
+                    let (m, c) = timeout(Duration::from_secs(wait), b.handshake(s)).await.map_err(|_| err("Site yanıt vermedi."))?.map_err(|_| err("Site hatalı yanıt verdi."))?;
+                    let end = tokio::spawn(async move { let _ = c.await; });
+                    drop(end);
+                    self.many.lock().unwrap().insert(key, (m.clone(), near, Instant::now()));
+                    self.fresh.notify_waiters();
+                    return Ok((Line::Many(m), near));
+                }
+                Ok(s) => return Ok((Line::One(Box::new(s)), near)),
                 Err(e) if matches!(e.kind(), TimedOut | ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof) => last = tls_error(e),
                 Err(e) => return Err(tls_error(e)),
             }
@@ -811,21 +863,36 @@ impl Net {
         let again = body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS");
         let mut stale = false;
         // Boştaki bağlantı kullanılır. Yoksa yenisi açılır; o sırada biri boşalırsa beklenmeden o alınır
-        let (((status, head, cookies), body, keep), s, near) = loop {
-            let ((mut s, near), old) = if !again || stale { (self.dial(u, public).await?, false) } else {
+        let ((status, head, cookies), body) = loop {
+            let open = if stale { None } else { self.joined(&key, public) };
+            let ((s, near), old) = if let Some((m, near)) = open { ((Line::Many(m), near), true) } else if !again || stale { (self.dial(u, public).await?, false) } else {
                 either(async { R::Ok((self.freed(&key, public).await, true)) }, async { Ok((self.dial(u, public).await?, false)) }).await?
             };
-            match exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, if old { first.min(Duration::from_secs(20)) } else { first }).await {
-                Ok(x) => break (x, s, near),
+            let first = if old { first.min(Duration::from_secs(20)) } else { first };
+            let mut s = match s {
+                Line::One(s) => s,
+                Line::Many(m) => {
+                    match exchange2(m, u, method, &msg, body, most, &stop, tap, first).await {
+                        Ok(x) => break x,
+                        // Site bu istek için eskisini istiyor
+                        Err(Slip::Single) => { self.single.lock().unwrap().insert(key.clone()); self.part(&key); stale = true }
+                        // İstek siteye hiç ulaşmadı ya da yinelenmesi zararsız
+                        Err(Slip::Unsent) if old => { self.part(&key); stale = true }
+                        Err(Slip::Lost(_)) if old && again && !begun.load(Relaxed) => { self.part(&key); stale = true }
+                        Err(Slip::Unsent) => { self.part(&key); return Err(err("Site bağlantıyı kapattı.")) }
+                        Err(Slip::Lost(e)) => return Err(e),
+                    }
+                    continue;
+                }
+            };
+            match exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first).await {
+                Ok((h, b, keep)) => { if keep { self.keep(key, s, near) } break (h, b) }
                 Err(_) if old && begun.load(Relaxed) => return Err(err("Yanıt yarıda kesildi.")),
                 // Sunucu boştaki bağlantıyı kapatmış olabilir
                 Err(_) if old => stale = true,
                 Err(e) => return Err(e),
             }
         };
-        if keep {
-            self.keep(key, s, near);
-        }
         if !(sub && cross || fetch && !same) {
             let mut j = self.jar.lock().unwrap();
             cookies.iter().take(60).for_each(|c| j.set(u, c));
@@ -896,8 +963,15 @@ impl Net {
             // Sayfanın kendisi sıra beklemez: önceki sayfanın kuyruğu yeni sayfayı geciktirmesin
             let lane = self.lane(&up);
             // Resimler iki yeri boş bırakır: sayfanın stili ve betikleri onların arkasında beklemesin
-            let few = if r.kind == Kind::Image { Some(lane.1.acquire().await) } else { None };
-            let held = if sub { Some((few, lane.0.acquire().await, self.limit.acquire().await)) } else { None };
+            let turn = async {
+                let few = if r.kind == Kind::Image { Some(lane.1.acquire().await) } else { None };
+                Some((few, lane.0.acquire().await, self.limit.acquire().await))
+            };
+            // HTTP/2'de istekler tek bağlantıda yan yana gider, sıra gerekmez
+            let key = place(&up);
+            let turn = if sub { either(async { self.gathered(&key).await; None }, turn).await } else { None };
+            let wide = if sub && turn.is_none() { Some(self.broad.acquire().await) } else { None };
+            let held = (turn, wide);
             let heard = AtomicBool::new(false);
             let work = async {
                 let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
@@ -1323,6 +1397,73 @@ async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &
     Ok((head, unpack(raw, &enc, max)?, keep))
 }
 
+/// HTTP/2 isteği neden tamamlanmadı
+enum Slip { /** yalnızca HTTP/1.1 */ Single, /** siteye ulaşmadı */ Unsent, Lost(io::Error) }
+impl From<h2::Error> for Slip {
+    fn from(e: h2::Error) -> Self {
+        match e.reason() {
+            Some(h2::Reason::HTTP_1_1_REQUIRED) => Slip::Single,
+            Some(h2::Reason::REFUSED_STREAM) => Slip::Unsent,
+            _ => Slip::Lost(err("Site bağlantıyı kapattı.")),
+        }
+    }
+}
+/// `exchange`in HTTP/2 karşılığı; `msg` HTTP/1.1 için hazırlanmış istektir, başlıkları ondan alınır
+#[allow(clippy::too_many_arguments)]
+async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8]>, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, first: Duration) -> Result<(Head, Vec<u8>), Slip> {
+    let late = |_| Slip::Lost(err("Site yanıt vermedi."));
+    let odd = || Slip::Lost(err("Adres geçersiz."));
+    let mut m = timeout(first, m.ready()).await.map_err(|_| Slip::Unsent)?.map_err(|_| Slip::Unsent)?;
+    let mut q = http::Request::builder().method(method).uri(&u[..url::Position::AfterQuery]).version(http::Version::HTTP_2);
+    let end = msg.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(msg.len());
+    for l in msg[..end].split(|b| *b == b'\n').skip(1) {
+        let l = l.strip_suffix(b"\r").unwrap_or(l);
+        let Some(i) = l.iter().position(|b| *b == b':') else { continue };
+        let k = l[..i].to_ascii_lowercase();
+        // Bunlar yalnızca HTTP/1.1'e özgüdür; `host` adresten gelir
+        if matches!(&k[..], b"host" | b"connection" | b"keep-alive" | b"transfer-encoding" | b"upgrade" | b"proxy-connection" | b"te") { continue }
+        q = q.header(&k[..], l[i + 1..].trim_ascii());
+    }
+    let q = q.body(()).map_err(|_| odd())?;
+    let (back, mut out) = m.send_request(q, body.is_none_or(<[u8]>::is_empty))?;
+    // Gövde, sitenin alabildiği kadar gönderilir; yanıt gövde bitmeden de gelebilir
+    let push = async {
+        let mut rest = bytes::Bytes::copy_from_slice(body.unwrap_or(&[]));
+        while !rest.is_empty() {
+            out.reserve_capacity(rest.len());
+            let n = match timeout(LULL, std::future::poll_fn(|cx| out.poll_capacity(cx))).await { Ok(Some(Ok(n))) if n > 0 => n, _ => break };
+            let part = rest.split_to(n.min(rest.len()));
+            if out.send_data(part, rest.is_empty()).is_err() { break }
+        }
+        std::future::pending::<Result<_, Slip>>().await
+    };
+    let back = async {
+        if body.is_some_and(|b| b.len() > 1 << 16) { timeout(LULL + first, back).await } else { timeout(first, back).await }.map_err(late)?.map_err(Slip::from)
+    };
+    let back = either(back, push).await?;
+    let st = back.status().as_u16();
+    let (mut h, mut c) = (HashMap::new(), vec![]);
+    for (k, v) in back.headers() {
+        let v = String::from_utf8(v.as_bytes().to_vec()).unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect()).trim().to_string();
+        if k == "set-cookie" { c.push(v) } else { h.entry(k.as_str().to_string()).or_insert(v); }
+    }
+    let head = (st, h, c);
+    if stop(st, &head.1) { return Ok((head, vec![])) }
+    let mut b = back.into_body();
+    let live = tap.filter(|t| t(st, &head.1, None));
+    let mut raw = vec![];
+    while let Some(d) = timeout(LULL, b.data()).await.map_err(late)? {
+        let d = match d { Ok(d) => d, Err(e) if e.reason() == Some(h2::Reason::NO_ERROR) => break, Err(_) => return Err(Slip::Lost(err("Yanıt yarıda kesildi."))) };
+        let _ = b.flow_control().release_capacity(d.len());
+        if let Some(t) = live { t(st, &head.1, Some(d.to_vec())); continue }
+        raw.extend_from_slice(&d);
+        if raw.len() > max { return Err(Slip::Lost(err("Sayfa izin verilenden büyük."))) }
+    }
+    let enc = head.1.get("content-encoding").map(|e| e.trim().to_ascii_lowercase()).unwrap_or_default();
+    let raw = unpack(raw, &enc, max).map_err(Slip::Lost)?;
+    Ok((head, raw))
+}
+
 /// Sıkıştırılmış gövdeyi açar. Açılmış boyut da sınırlıdır ("zip bombası").
 pub fn unpack(raw: Vec<u8>, enc: &str, max: usize) -> R<Vec<u8>> {
     let mut out = vec![];
@@ -1643,6 +1784,72 @@ mod tests {
         });
         assert_eq!(order.len(), 31);
         assert!(order.iter().position(|s| *s).unwrap() < 10, "{order:?}");
+    }
+
+    /// HTTP/2: bütün istekler tek bağlantıda yan yana gider; geri çevrilen yinelenir, istemeyene HTTP/1.1 ile sorulur
+    #[test]
+    fn many_at_once() {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert = ck.cert.der().clone();
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.signing_key.serialize_der().into());
+        let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert.clone()], key).unwrap();
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let n = Net::with_roots("system", roots);
+        let (conns, open, most, refused) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        rt.block_on(async {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let p = l.local_addr().unwrap().port();
+            let (c, o, m, f) = (conns.clone(), open.clone(), most.clone(), refused.clone());
+            tokio::spawn(async move {
+                let tls = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+                while let Ok((s, _)) = l.accept().await {
+                    let Ok(mut s) = tls.accept(s).await else { continue };
+                    c.fetch_add(1, Relaxed);
+                    let (o, m, f) = (o.clone(), m.clone(), f.clone());
+                    tokio::spawn(async move {
+                        if s.get_ref().1.alpn_protocol() != Some(b"h2") {
+                            let mut b = [0; 4096];
+                            while s.read(&mut b).await.is_ok_and(|n| n > 0) { s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\neski").await.unwrap() }
+                            return;
+                        }
+                        let mut s = h2::server::handshake(s).await.unwrap();
+                        while let Some(Ok((q, mut a))) = s.accept().await {
+                            let (o, m, f) = (o.clone(), m.clone(), f.clone());
+                            tokio::spawn(async move {
+                                m.fetch_max(o.fetch_add(1, Relaxed) + 1, Relaxed);
+                                let mut b = q.into_parts();
+                                let mut got = 0;
+                                while let Some(Ok(d)) = b.1.data().await { got += d.len(); let _ = b.1.flow_control().release_capacity(d.len()); }
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                o.fetch_sub(1, Relaxed);
+                                match b.0.uri.path() {
+                                    "/ret" if f.fetch_add(1, Relaxed) == 0 => return a.send_reset(h2::Reason::REFUSED_STREAM),
+                                    "/tek" => return a.send_reset(h2::Reason::HTTP_1_1_REQUIRED),
+                                    _ => {}
+                                }
+                                let r = http::Response::builder().header("set-cookie", "a=1").header("set-cookie", "b=2").body(()).unwrap();
+                                let cookie = b.0.headers.get("cookie").map_or("", |c| c.to_str().unwrap()).to_string();
+                                a.send_response(r, false).unwrap().send_data(format!("{got} {cookie}").into(), true).unwrap();
+                            });
+                        }
+                    });
+                }
+            });
+            let at = |s: &str| u(&format!("https://localhost:{p}{s}"));
+            let page = at("/");
+            assert_eq!(n.get(Req::new(page.clone(), Kind::Page, None)).await.unwrap().body, b"0 ");
+            let l: Vec<_> = (0..30).map(|i| { let (n, q) = (n.clone(), Req::new(at(&format!("/r{i}")), Kind::Image, Some(page.clone()))); tokio::spawn(async move { n.get(q).await.unwrap().body }) }).collect();
+            for x in l { assert_eq!(x.await.unwrap(), b"0 a=1; b=2") }
+            assert!(conns.load(Relaxed) == 1 && most.load(Relaxed) > 20, "{conns:?} {most:?}");
+            let form = |s: &str, n: usize| Req { body: Some(vec![b'a'; n]), ..Req::new(at(s), Kind::Page, Some(page.clone())) };
+            assert_eq!(n.get(form("/form", 3_000_000)).await.unwrap().body, b"3000000 a=1; b=2");
+            assert_eq!(n.get(form("/ret", 5)).await.unwrap().body, b"5 a=1; b=2");
+            assert_eq!(n.get(Req::new(at("/tek"), Kind::Page, None)).await.unwrap().body, b"eski");
+            assert_eq!(n.get(Req::new(at("/"), Kind::Page, None)).await.unwrap().body, b"eski");
+        });
     }
 
     /// Geçersiz sertifika hiçbir koşulda kabul edilmez; geçerli olan çalışır.
