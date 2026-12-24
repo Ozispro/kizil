@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Ozispro
 # Birleştirme isteklerini Windows'ta dener. Hiçbir şey yayınlamaz
 name: Dene
-# Elle başlar: gizli depoda her çalışma aylık bedava kullanımdan düşer
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +10,8 @@ on:
         type: choice
         options: [hepsi, windows-3b]
         default: hepsi
+  pull_request:
+    paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
 permissions:
   contents: read
 jobs:
