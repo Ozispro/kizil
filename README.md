@@ -25,7 +25,7 @@ Programlar imzasız olduğu için Windows SmartScreen uyarı gösterebilir.
 
 ## Derleme
 
-Her klasörün kendi README dosyasına bak. GitHub'a her gönderimde Actions bütün sürümleri derler ve Releases sayfasını günceller.
+Her klasörün kendi README dosyasına bak. Yeni sürüm, Actions sayfasındaki "Kizil derle ve yayınla" işi elle başlatılınca derlenir ve Releases sayfasına konur.
 
 ## Yapımcılar
 
