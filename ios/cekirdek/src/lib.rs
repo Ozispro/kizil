@@ -70,7 +70,7 @@ mod store {
     pub fn log(m: &str) { eprintln!("kizil: {m}") }
     /// iOS'ta uygulamanın bütün dosyaları kendi klasöründedir
     pub fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default() }
-    pub fn data() -> PathBuf { home() }
+    pub fn data() -> PathBuf { home().join("Library/Application Support") }
     pub fn downloads() -> PathBuf { home() }
 }
 mod vault {
