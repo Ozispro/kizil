@@ -18,5 +18,6 @@ Değişen yerler "Kızıl için eklendi" ya da "Kızıl için değiştirildi" no
 `boa_engine` (betik motorunun kendisi; Boa'nın sınamaları buraya alınmadı):
 
 - `Map` ve `Set` (`builtins/map/ordered_map.rs`): silmek listenin gerisini kaydırmaz. Süren bir gezinti, araya giren silme ve boşaltmalarda da yerini bilir; yarım kalmış gezintinin bırakılması sayfanın bütün betiklerini durdurmaz.
+- Özellik önbelleği (`vm/inline_cache`), kendi biçimi olan nesnelerin (`object/shape/unique_shape.rs`) ve prototiplerin sonradan değiştiğini görür. Önceden silinen ya da yeniden tanımlanan özelliğin eski yeri okunuyor, yazarken program çöküyordu.
 
 Sınamaları: `cargo test -p boa_gc -p boa_string`; `boa_engine` için `src/page.rs` içindekiler (`collections`, `garbage` …).

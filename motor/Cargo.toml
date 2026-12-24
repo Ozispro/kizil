@@ -16,6 +16,7 @@ ab_glyph = "0.2"
 ates = { path = "ates" }
 boa_engine = { version = "0.22", default-features = false, features = ["annex-b", "fuzz"] }
 cap = "0.1"
+kutu = { path = "kutu" }
 ring = "0.17"
 fontdb = "0.23"
 ttf-parser = "0.25"

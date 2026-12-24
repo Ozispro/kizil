@@ -7,7 +7,7 @@ use crate::{
     guide::{self, Place},
     intro::Intro,
     net::{self, Kind, Net, Req},
-    import, own,
+    import, own, uzak,
     page::{self, Cmd, Ev, Key, Press, Scene},
     paint::{self, Canvas, It, R},
     store::{self, Store},
@@ -449,11 +449,11 @@ pub fn run(first: Option<String>) {
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
     let fonts = Fonts::load();
-    let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default() });
+    let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let qnet = net.quiet(&s.str("dns", "cloudflare"));
     qnet.adblock.store(s.on("adblock", true), Relaxed);
     qnet.https_only.store(s.on("https", false), Relaxed);
-    let qctx = Arc::new(page::Ctx { net: qnet, fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default() });
+    let qctx = Arc::new(page::Ctx { net: qnet, fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let proxy = ev.create_proxy();
     // Sistemin şifre kasası bekletebilir; pencere onu beklemez
     let p4 = proxy.clone();
@@ -1375,6 +1375,8 @@ impl App {
             }
             Ev::Own(u, new) => if new { let u = u.to_string(); self.open(&u, false, None) } else { self.tabs[i].nav = Nav::New; self.own(i, &u) },
             Ev::Say(t) => self.tell(t),
+            // Kutudaki işçinin kendi arasındaki haberler buraya ulaşmaz
+            Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return,
             Ev::Crash => {
                 self.tabs[i].load = 1.0;
                 if let Ok(u) = Url::parse(&self.tabs[i].url) {

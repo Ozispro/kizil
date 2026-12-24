@@ -15,7 +15,8 @@ old openbox >/dev/null 2>&1 &
 as /usr/bin/kizil >/dev/null 2>&1 & old /tmp/eski/usr/bin/kizil >/dev/null 2>&1 & sleep 10; stop
 wheel() { for d in 7 8; do DISPLAY=:$d xdotool mousemove 960 700 click --repeat 9 --delay 60 5; done; }
 both() { for d in 7 8; do DISPLAY=:$d import -window root "/tmp/$1-$d.png"; done; }
-rss() { ps -eo rss,args | awk -v p="$1" '$2==p{printf "%d MB", $1/1024; exit}'; }
+# Ortak sayfalar bir kez sayılır; yeni sürümün sayfaları ayrı süreçlerdedir (kizil-kutu)
+rss() { for p in $(pgrep -f "^$1"); do sed -n 's/^Pss: *//p' /proc/$p/smaps_rollup; done | awk '{s+=$1}END{printf "%d MB", s/1024}'; }
 
 wide() { local d; for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible --class kizil | head -1); [ -n "$I" ] && DISPLAY=:$d xdotool windowsize "$I" 1920 1080 windowmove "$I" 0 0; done; }
 if [ -n "$LISTE" ]; then

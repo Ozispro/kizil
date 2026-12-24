@@ -1,0 +1,15 @@
+[package]
+name = "kutu"
+version = "0.1.0"
+license = "GPL-3.0-only"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+description = "KızılFire'ın sayfa kutusu: web sayfasını işleyen süreci dosyalara, ağa ve öteki süreçlere kapatır"
+
+[dependencies]
+memmap2 = "0.9"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+seccompiler = "0.5"

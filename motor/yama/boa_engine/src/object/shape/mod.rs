@@ -212,6 +212,15 @@ impl Shape {
             Inner::Unique(shape) => shape.to_addr_usize(),
         }
     }
+
+    /// Kızıl için eklendi: biçimin yeri ve yerinde kaç kez değiştiği. Paylaşılan biçimler hiç değişmez
+    #[inline]
+    pub(crate) fn stamp(&self) -> (usize, u32) {
+        match &self.inner {
+            Inner::Shared(shape) => (shape.to_addr_usize(), 0),
+            Inner::Unique(shape) => (shape.to_addr_usize(), shape.version()),
+        }
+    }
 }
 
 impl From<UniqueShape> for Shape {

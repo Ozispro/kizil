@@ -469,6 +469,8 @@ pub struct Net {
     /// Aktarıcı reklam sunucularına bağlanmasın (eklenti çalışmayan görünümler için)
     strict: bool,
     limit: tokio::sync::Semaphore,
+    /// Kutudaki sayfanın ağı: her şey pencereden istenir
+    far: Option<Arc<crate::uzak::Link>>,
 }
 
 #[cfg(windows)]
@@ -523,6 +525,13 @@ impl Net {
         }
         Self::with_roots(dns, roots)
     }
+    /// Kutudaki sayfanın ağı: kendisi hiçbir yere bağlanmaz
+    pub fn far(l: Arc<crate::uzak::Link>) -> Arc<Self> {
+        let mut n = Self::with_roots("", rustls::RootCertStore::empty());
+        if let Some(n) = Arc::get_mut(&mut n) { n.far = Some(l) }
+        n
+    }
+    pub fn link(&self) -> Option<&Arc<crate::uzak::Link>> { self.far.as_ref() }
     /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
     pub fn quiet(&self, dns: &str) -> Arc<Self> {
         Self::make(dns, trusted(), self.block.clone(), true)
@@ -560,6 +569,7 @@ impl Net {
             https_only: AtomicBool::new(false),
             blocked: AtomicU64::new(0),
             strict,
+            far: None,
             limit: tokio::sync::Semaphore::new(24),
         })
     }
@@ -820,7 +830,15 @@ impl Net {
         v
     }
 
+    /// document.cookie: betiğin görebildiği çerezler
+    pub fn cookie(&self, u: &Url) -> String {
+        match &self.far { Some(l) => l.cookie(), None => self.jar.lock().map(|j| j.script(u)).unwrap_or_default() }
+    }
+    pub fn set_cookie(&self, u: &Url, line: &str) {
+        match &self.far { Some(l) => l.set_cookie(line), None => if let Ok(mut j) = self.jar.lock() { j.from_script(u, line) } }
+    }
     pub async fn get(&self, r: Req) -> Result<Resp, String> {
+        if let Some(l) = &self.far { return l.get(r).await }
         let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
         let r = self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
         if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
@@ -904,6 +922,7 @@ impl Net {
 
     /// Betik isteği: başlıklar denetlenir, gerekiyorsa önce karşı siteden izin istenir
     pub async fn fetch(&self, mut r: Req) -> Result<Resp, String> {
+        if let Some(l) = &self.far { return l.get(r).await }
         let Some(e) = r.extra.as_mut() else { return Err("istek hatalı".into()) };
         let token = |s: &str| !s.is_empty() && s.len() < 100 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
         if !token(&e.method) || matches!(e.method.as_str(), "CONNECT" | "TRACE" | "TRACK") { return Err("yöntem geçersiz".into()) }
