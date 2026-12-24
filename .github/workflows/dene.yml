@@ -8,6 +8,9 @@ on:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
 permissions:
   contents: read
+concurrency:
+  group: dene-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest

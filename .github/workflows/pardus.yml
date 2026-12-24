@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: pardus-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   paket:
     runs-on: ubuntu-latest
@@ -38,7 +41,8 @@ jobs:
       - run: cargo test --release
         working-directory: motor
   dene:
-    # Yayındaki sürüm derlemeyi beklemeden denenir
+    # Paketi beklerken makine tutmasın: sıra doluyken paket hiç başlayamıyordu
+    needs: paket
     strategy:
       fail-fast: false
       matrix:
