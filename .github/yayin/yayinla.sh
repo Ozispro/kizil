@@ -1,8 +1,8 @@
 #!/bin/bash
-# Derlenen dosyaları herkese açık depodaki sürüme koyar. Kaynak kod hiçbir adımda oraya gitmez.
+# Derlenen dosyaları sürüme koyar. Kaynak, sürümün etiketinde durur.
 # yayinla.sh: sürümü açar. yayinla.sh ekle: açılmış sürüme sonradan gelen dosyaları ekler.
 set -euo pipefail
-: "${GH_TOKEN:?KIZIL_YAYIN anahtarı eksik}" "${GH_REPO:?}"
+: "${GH_TOKEN:?GH_TOKEN eksik}" "${GH_REPO:?}"
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' motor/Cargo.toml | head -1)
 shopt -s nullglob
 F=(hazir/*)
@@ -21,7 +21,7 @@ if [ "${1:-}" != ekle ]; then
     gh release edit "v$V" --notes-file not.md
   else
     # Taslak olarak açılır: dosyaların hepsi yüklenmeden kimseye görünmez
-    gh release create "v$V" --draft --title "Kizil V.$V" --notes-file not.md
+    gh release create "v$V" --draft --target "${GITHUB_SHA:?}" --title "Kizil V.$V" --notes-file not.md
   fi
 fi
 gh release upload "v$V" "${F[@]}" --clobber

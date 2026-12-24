@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ozispro
 name: Kizil derle ve yayınla
-# Bu depo gizlidir. Derlenen dosyalar herkese açık depoya (YAYIN) konur, kaynak kod konmaz.
-# Yalnızca elle başlar: main'e gönderim artık yayın yapmaz ve dakika harcamaz.
+# Yalnızca elle başlar: main'e gönderim yayın yapmaz, yayındaki dosyaların üstüne yazmaz.
 on:
   workflow_dispatch:
     inputs:
@@ -38,7 +37,7 @@ jobs:
           cp motor/target/release/kizil-motor.exe "Kizil V.$V/Kizil V.$V.exe"
           cp LICENSE "Kizil V.$V/LICENSE.txt"
           cp motor/UCUNCU-TARAF-LISANSLARI.txt "Kizil V.$V/"
-          printf 'Kizil V.%s\r\nCopyright (C) 2026 Ozispro\r\nLisans: LICENSE.txt\r\nSurumler: https://github.com/%s/releases\r\n\r\nTek dosyadir, exe dosyasina cift tikla.\r\n' "$V" "$YAYIN" > "Kizil V.$V/OKU.txt"
+          printf 'Kizil V.%s\r\nCopyright (C) 2026 Ozispro\r\nLisans: GPL-3.0 (LICENSE.txt)\r\nKaynak kod: https://github.com/%s (etiket: v%s)\r\n\r\nTek dosyadir, exe dosyasina cift tikla.\r\n' "$V" "$YAYIN" "$V" > "Kizil V.$V/OKU.txt"
           7z a -tzip -mx=9 "cikti/Kizil-V.$V-Windows.zip" "./Kizil V.$V" >/dev/null
           (cd cikti && sha256sum *)
       - uses: actions/upload-artifact@v4
@@ -149,8 +148,10 @@ jobs:
     # Mac ve iOS beklenmez. Windows ya da Linux derlenemezse yayın yapılmaz
     needs: [windows, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      GH_TOKEN: ${{ secrets.KIZIL_YAYIN }}
+      GH_TOKEN: ${{ github.token }}
       GH_REPO: Ozispro/kizil
     steps:
       - uses: actions/checkout@v4
@@ -169,8 +170,10 @@ jobs:
     if: ${{ !cancelled() && needs.yayinla.result == 'success' }}
     needs: [mac, ios, yayinla]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      GH_TOKEN: ${{ secrets.KIZIL_YAYIN }}
+      GH_TOKEN: ${{ github.token }}
       GH_REPO: Ozispro/kizil
     steps:
       - uses: actions/checkout@v4
