@@ -39,7 +39,7 @@ for a in $L; do
   say "$a: $([ "$c" -ge 300 ] && echo açıldı || echo AÇILMADI) ($s sn), $w, '$(name)', renk $c $(colors $a-2), dokunma $d, bellek $(mem)"
   grep -aE "^(betik|modül|yakalanmayan|motor değişiyor)" -A5 "$O/kizil.txt" | sed 's|https://phet.colorado.edu/sims/html/||g' | cut -c1-420 | head -16
   # 3B simülasyonlar KızılFire'da kalmalı; kalmadıysa bütün günlük
-  [ "$c" -ge 300 ] && [ "$w" = KızılFire ] || { echo "--- $a günlüğü"; grep -av "konsol: eksik" "$O/kizil.txt" | cut -c1-600 | head -60; }
+  [ "$c" -ge 300 ] && [ "$w" = KızılFire ] || { echo "--- $a günlüğü"; grep -av "konsol: eksik" "$O/kizil.txt" | cut -c1-1600 | head -60; }
   stop
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"

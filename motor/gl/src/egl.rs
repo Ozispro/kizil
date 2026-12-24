@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! Ekran dışı OpenGL ES 3 bağlamı. Linux'ta Mesa'nın ya da ekran kartının EGL'si, Windows'ta WebView2 ile gelen ANGLE kullanılır.
+//! Ekran dışı OpenGL ES 3 bağlamı. Linux'ta Mesa'nın ya da ekran kartının EGL'si, Windows'ta programın içindeki ANGLE (Direct3D 11) kullanılır.
 //! Ekran kartı sınama çiziminden geçemezse aynı kitaplığın işlemciyle çizen sürücüsüne geçilir.
 use std::{cell::Cell, ffi::{c_char, c_void, CStr, CString}, path::PathBuf, ptr::null, sync::{Mutex, OnceLock}};
 
@@ -11,10 +11,10 @@ macro_rules! egl { ($($n:ident($($t:ty),*) -> $r:ty;)*) => {
     #[allow(non_snake_case)]
     struct Egl { get: Get, $($n: unsafe extern "system" fn($($t),*) -> $r,)* }
     impl Egl {
-        fn load(l: &'static libloading::Library) -> Option<Self> {
+        fn load(l: Library) -> Option<Self> {
             unsafe {
-                let get: Get = *l.get(b"eglGetProcAddress\0").ok()?;
-                Some(Self { get, $($n: *l.get(concat!(stringify!($n), "\0").as_bytes()).ok()?,)* })
+                let get: Get = std::mem::transmute(Some(symbol(l, "eglGetProcAddress")).filter(|p| !p.is_null())?);
+                Some(Self { get, $($n: std::mem::transmute(Some(symbol(l, stringify!($n))).filter(|p| !p.is_null())?),)* })
             }
         }
     }
@@ -48,26 +48,26 @@ fn text(p: *const c_char) -> String {
 }
 
 #[cfg(not(windows))]
-fn library() -> Option<libloading::Library> {
-    unsafe { libloading::Library::new("libEGL.so.1").ok() }
+type Library = &'static libloading::Library;
+#[cfg(not(windows))]
+fn library() -> Option<Library> {
+    unsafe { libloading::Library::new("libEGL.so.1").ok() }.map(|l| &*Box::leak(Box::new(l)))
 }
-/// WebView2'nin klasörü: …\Application\131.0.2903.70\libEGL.dll. En yeni sürüm alınır
+#[cfg(not(windows))]
+fn symbol(l: Library, n: &str) -> P {
+    unsafe { l.get::<P>(n.as_bytes()) }.map_or(null(), |p| *p)
+}
+// Edge ile gelen ANGLE her bilgisayarda ayrı dosya olarak bulunmuyor: ANGLE programın içindedir
 #[cfg(windows)]
-fn library() -> Option<libloading::Library> {
-    let roots = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os);
-    let mut l: Vec<(Vec<u32>, PathBuf)> = roots.flat_map(|r| ["EdgeWebView", "Edge"].map(|n| PathBuf::from(&r).join("Microsoft").join(n).join("Application")))
-        .filter_map(|p| std::fs::read_dir(p).ok()).flatten().flatten()
-        .filter_map(|e| Some((e.file_name().to_str()?.split('.').map(|n| n.parse().ok()).collect::<Option<Vec<u32>>>()?, e.path())))
-        .filter(|(_, p)| p.join("libEGL.dll").is_file() && p.join("libGLESv2.dll").is_file()).collect();
-    l.sort();
-    l.into_iter().rev().find_map(|(_, p)| unsafe {
-        use libloading::os::windows::{Library, LOAD_WITH_ALTERED_SEARCH_PATH};
-        // libEGL, yanındaki libGLESv2'yi kendisi arar
-        let g = Library::load_with_flags(p.join("libGLESv2.dll"), LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
-        let e = Library::load_with_flags(p.join("libEGL.dll"), LOAD_WITH_ALTERED_SEARCH_PATH).ok()?;
-        std::mem::forget(g);
-        Some(e.into())
-    })
+type Library = ();
+#[cfg(windows)]
+fn library() -> Option<Library> { Some(()) }
+#[cfg(windows)]
+fn symbol((): Library, n: &str) -> P {
+    unsafe extern "system" fn get(n: *const c_char) -> P {
+        unsafe { CStr::from_ptr(n) }.to_str().map_or(null(), mozangle::egl::get_proc_address)
+    }
+    if n == "eglGetProcAddress" { get as P } else { mozangle::egl::get_proc_address(n) }
 }
 
 impl Egl {
@@ -155,7 +155,7 @@ impl Screen {
 fn screen() -> Option<&'static Screen> {
     static S: OnceLock<Option<Screen>> = OnceLock::new();
     S.get_or_init(|| {
-        let l: &'static libloading::Library = Box::leak(Box::new(library()?));
+        let l = library()?;
         let mark = MARK.lock().ok()?.clone();
         let weak = std::env::var("KIZIL_GL").is_ok_and(|v| v == "yazilim") || mark.as_ref().is_some_and(|p| p.exists());
         // İşaret kalkmasın: sonraki açılışlarda da ekran kartı denenmez

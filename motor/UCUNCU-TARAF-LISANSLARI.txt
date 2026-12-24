@@ -1031,6 +1031,7 @@ libdbus-sys 0.2.7  |  Apache-2.0/MIT  |  https://github.com/diwic/dbus-rs
 libloading 0.8.9  |  ISC  |  https://github.com/nagisa/rust_libloading/
 libm 0.2.16  |  MIT  |  https://github.com/rust-lang/compiler-builtins
 libsqlite3-sys 0.35.0  |  MIT  |  https://github.com/rusqlite/rusqlite
+libz-sys 1.1.33  |  MIT OR Apache-2.0  |  https://github.com/rust-lang/libz-sys
 linux-raw-sys 0.12.1  |  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  |  https://github.com/sunfishcode/linux-raw-sys
 linux-raw-sys 0.4.15  |  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  |  https://github.com/sunfishcode/linux-raw-sys
 linux-raw-sys 0.9.4  |  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT  |  https://github.com/sunfishcode/linux-raw-sys
@@ -1046,6 +1047,7 @@ miniz_oxide 0.8.9  |  MIT OR Zlib OR Apache-2.0  |  https://github.com/Frommi/mi
 miniz_oxide 0.9.1  |  MIT OR Zlib OR Apache-2.0  |  https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 mio 1.2.6  |  MIT  |  https://github.com/tokio-rs/mio
 moxcms 0.8.2  |  BSD-3-Clause OR Apache-2.0  |  https://github.com/awxkee/moxcms.git
+mozangle 0.7.1  |  BSD-3-Clause  |  https://github.com/servo/mozangle
 multiversion_no_op 1.0.0  |  Apache-2.0 OR MIT  |  https://github.com/hsivonen/multiversion_no_op
 nix 0.29.0  |  MIT  |  https://github.com/nix-rust/nix
 no_denormals 0.3.0  |  MIT  |  https://github.com/Sin-tel/no_denormals
@@ -1783,7 +1785,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-aes 0.8.4, ahash 0.8.17, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-task 4.8.0, atomic-waker 1.1.2, audioadapter 3.0.0, audioadapter-buffers 3.0.0, audioadapter-sample 3.0.0, base64 0.22.1, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-padding 0.3.3, blocking 1.7.0, bytemuck 1.25.2, bytemuck_derive 1.12.1, cap 0.1.2, cbc 0.1.2, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, concurrent-queue 2.5.0, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, coreaudio-rs 0.14.2, cpal 0.18.2, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, data-url 0.3.2, dbus-secret-service 4.2.1, derive_arbitrary 1.5.0, digest 0.10.7, displaydoc 0.2.7, downcast-rs 1.2.1, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, float_eq 1.0.1, form_urlencoded 1.2.3, futures-lite 2.7.0, gethostname 1.1.0, gif 0.14.2, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hound 3.5.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.1.4, intrusive-collections 0.10.3, itertools 0.15.0, kurbo 0.11.3, lazy_static 1.5.1, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, linux-raw-sys 0.9.4, llq 0.1.1, lock_api 0.4.14, log 0.4.35, multiversion_no_op 1.0.0, num 0.4.3, num-bigint 0.4.8, num-bigint 0.5.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.17.16, png 0.18.1, polling 3.12.0, primal-check 0.3.4, psl-types 2.0.11, regex-lite 0.1.9, roxmltree 0.20.0, roxmltree 0.21.3, rtrb 0.3.6, rtsan-standalone 0.3.0, rtsan-standalone-macros 0.3.0, rtsan-standalone-sys 0.3.0, rustix 0.38.44, rustix 1.1.7, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, seccompiler 0.5.0, secret-service 4.0.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha1 0.10.7, sha2 0.10.9, signal-hook-registry 1.4.9, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol_str 0.2.2, socket2 0.6.7, stable_deref_trait 1.2.1, static_assertions 1.1.0, svgtypes 0.15.3, tinyvec 1.13.3, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, utf16_iter 1.1.0, utf8_iter 1.1.0, utf_types 1.0.0, weezl 0.1.12, write16 1.0.0, wry 0.58.2, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-jpeg 0.5.17
+aes 0.8.4, ahash 0.8.17, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-raw-xcb-connection 1.0.1, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-task 4.8.0, atomic-waker 1.1.2, audioadapter 3.0.0, audioadapter-buffers 3.0.0, audioadapter-sample 3.0.0, base64 0.22.1, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-padding 0.3.3, blocking 1.7.0, bytemuck 1.25.2, bytemuck_derive 1.12.1, cap 0.1.2, cbc 0.1.2, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, concurrent-queue 2.5.0, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.23.2, core-graphics-types 0.1.3, core_detect 1.0.0, coreaudio-rs 0.14.2, cpal 0.18.2, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, data-url 0.3.2, dbus-secret-service 4.2.1, derive_arbitrary 1.5.0, digest 0.10.7, displaydoc 0.2.7, downcast-rs 1.2.1, either 1.19.0, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, float_eq 1.0.1, form_urlencoded 1.2.3, futures-lite 2.7.0, gethostname 1.1.0, gif 0.14.2, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.2, hashlink 0.10.0, heck 0.5.0, hkdf 0.12.4, hmac 0.12.1, hound 3.5.1, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.1.4, intrusive-collections 0.10.3, itertools 0.15.0, kurbo 0.11.3, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, linux-raw-sys 0.9.4, llq 0.1.1, lock_api 0.4.14, log 0.4.35, multiversion_no_op 1.0.0, num 0.4.3, num-bigint 0.4.8, num-bigint 0.5.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.17.16, png 0.18.1, polling 3.12.0, primal-check 0.3.4, psl-types 2.0.11, regex-lite 0.1.9, roxmltree 0.20.0, roxmltree 0.21.3, rtrb 0.3.6, rtsan-standalone 0.3.0, rtsan-standalone-macros 0.3.0, rtsan-standalone-sys 0.3.0, rustix 0.38.44, rustix 1.1.7, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, seccompiler 0.5.0, secret-service 4.0.0, security-framework 3.7.0, security-framework-sys 2.17.0, sha1 0.10.7, sha2 0.10.9, signal-hook-registry 1.4.9, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol_str 0.2.2, socket2 0.6.7, stable_deref_trait 1.2.1, static_assertions 1.1.0, svgtypes 0.15.3, tinyvec 1.13.3, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, url 2.5.9, utf16_iter 1.1.0, utf8_iter 1.1.0, utf_types 1.0.0, weezl 0.1.12, write16 1.0.0, wry 0.58.2, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -8826,6 +8828,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------------------------
+libz-sys 1.1.33
+------------------------------------------------------------------------------
+Copyright (c) 2014 Alex Crichton
+Copyright (c) 2020 Josh Triplett
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
 linux-raw-sys 0.12.1, linux-raw-sys 0.4.15, linux-raw-sys 0.9.4
 ------------------------------------------------------------------------------
 Short version for non-lawyers:
@@ -9727,6 +9759,42 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+mozangle 0.7.1
+------------------------------------------------------------------------------
+// Copyright (C) 2002-2013 The ANGLE Project Authors. 
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+//
+//     Redistributions of source code must retain the above copyright
+//     notice, this list of conditions and the following disclaimer.
+//
+//     Redistributions in binary form must reproduce the above 
+//     copyright notice, this list of conditions and the following
+//     disclaimer in the documentation and/or other materials provided
+//     with the distribution.
+//
+//     Neither the name of TransGaming Inc., Google Inc., 3DLabs Inc.
+//     Ltd., nor the names of their contributors may be used to endorse
+//     or promote products derived from this software without specific
+//     prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT 
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+// FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+// COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+// INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+// BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+// CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+// LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+// ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 multiversion_no_op 1.0.0
