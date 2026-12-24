@@ -2,6 +2,16 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.4
+
+YouTube için düzeltme sürümü.
+
+**Düzeltilen**
+
+- **YouTube videoyu bekletirse:** YouTube, reklam engelleyici açıkken videoyu geç başlatabiliyor. Artık nedeni videonun üstünde yazar, **Reklamlarla hemen aç** düğmesiyle beklemeden açabilirsin. Video 25 saniyede yine başlamazsa ya da YouTube reklam engelleyici uyarısı gösterirse sayfa kendiliğinden reklamlarla açılır.
+- **YouTube KızılFire'da oynamazsa:** Motor düğmesiyle KızılFire'da açtığın video başlamazsa, yarıda takılırsa ya da YouTube oturum açmanı isterse sayfa kaldığı yerden Chromium ya da WebKit ile açılır.
+- **Pardus'ta YouTube:** Videolar artık H.264 ile istenir. Akıllı tahta gibi eski bilgisayarlarda VP9 ve AV1'den daha az işlemci harcar.
+
 ## Kizil V.0.4.3
 
 Okulda çok açılan siteler için düzeltme sürümü.

@@ -3,8 +3,16 @@
   if (window.top !== window || !window.ipc) return;
   const C = __AYAR__, ipc = window.ipc, post = ipc.postMessage.bind(ipc), S = JSON.stringify;
   const send = (o) => { try { post(S(o)); } catch {} };
-  // YouTube: video öncesi reklamları oynatıcı yanıtından çıkarır
-  if (C.ad && /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+  const tube = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+  // Pardus: YouTube'dan H.264 istenir. Akıllı tahtaların eski işlemcileri VP9 ve AV1'i yazılımla çözerken takılır
+  if (tube && C.kit && !C.mac && window.MediaSource?.isTypeSupported('video/mp4; codecs="avc1.640028"')) {
+    const slow = (x) => /vp0?9|av01/i.test(x);
+    MediaSource.isTypeSupported = new Proxy(MediaSource.isTypeSupported, { apply: (t, a, b) => !slow(b[0]) && Reflect.apply(t, a, b) });
+    HTMLMediaElement.prototype.canPlayType = new Proxy(HTMLMediaElement.prototype.canPlayType, { apply: (t, a, b) => slow(b[0]) ? '' : Reflect.apply(t, a, b) });
+  }
+  // YouTube: video öncesi reklamları oynatıcı yanıtından çıkarır. YouTube bu yüzden videoyu açmazsa sekme reklamlarla yeniden yüklenir
+  let plain = false; try { plain = tube && sessionStorage.getItem('kizil-yt') === '1'; } catch {}
+  if (C.ad && tube && !plain) {
     const cut = (o) => { if (o && typeof o === 'object') { for (const k of ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams']) if (k in o) delete o[k]; if (o.playerResponse) cut(o.playerResponse); if (Array.isArray(o)) o.forEach((x) => x?.playerResponse && cut(x)); } return o; };
     JSON.parse = new Proxy(JSON.parse, { apply: (t, a, b) => cut(Reflect.apply(t, a, b)) });
     Response.prototype.json = new Proxy(Response.prototype.json, { apply: (t, a, b) => Reflect.apply(t, a, b).then(cut) });
@@ -12,6 +20,26 @@
     const hide = () => { if (document.getElementById('kizil-yt')) return; const s = document.createElement('style'); s.id = 'kizil-yt'; s.textContent = 'ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-companion-slot-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,#masthead-ad,ytm-promoted-sparkles-web-renderer{display:none!important}'; (document.head || document.documentElement).append(s); };
     addEventListener('DOMContentLoaded', hide);
     let first; Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => first, set: (v) => { first = cut(v); } });
+    // YouTube, reklam engelleyici açıkken videoyu reklam süresi kadar bekletebiliyor: neden beklendiği yazılır, istenirse reklamlarla açılır
+    let still = 0, was = -1, video = '', began = false, note;
+    const open = () => { try { sessionStorage.setItem('kizil-yt', '1'); } catch { return; } location.reload(); };
+    const tell = (box) => {
+      const d = document.createElement('div'), t = document.createElement('span'), b = document.createElement('button');
+      t.textContent = 'Video birazdan başlar. YouTube, reklam engelleyici açıkken bekletebiliyor.'; b.textContent = 'Reklamlarla hemen aç';
+      d.style.cssText = 'position:absolute;left:50%;bottom:76px;transform:translateX(-50%);z-index:70;display:flex;gap:14px;align-items:center;width:max-content;max-width:92%;box-sizing:border-box;padding:10px 10px 10px 18px;border-radius:12px;background:rgba(18,18,18,.94);color:#fff;font:15px/1.4 system-ui,sans-serif;text-align:left';
+      b.style.cssText = 'flex:none;min-height:42px;padding:0 16px;border:0;border-radius:10px;background:#fff;color:#111;font:600 15px system-ui,sans-serif;cursor:pointer';
+      for (const k of ['pointerdown', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'click']) d.addEventListener(k, (e) => { e.stopPropagation(); if (k === 'click' && e.target === b) open(); });
+      d.append(t, b); box.append(d); return d;
+    };
+    const look = setInterval(() => {
+      if (document.hidden) return;
+      const box = document.querySelector('.html5-video-player'), v = box?.querySelector('video'), t = v ? v.currentTime : -1, id = location.pathname + location.search;
+      if (id !== video) { video = id; began = false; still = 0; } else if (v && !v.paused && t > was && was >= 0) began = true;
+      still = v && !began && !v.paused && !v.ended && v.readyState < 3 && t === was ? still + 1 : 0; was = t;
+      if (still < 4) { note?.remove(); note = null; } else note ||= tell(box);
+      if (still < 25 && !document.querySelector('ytd-enforcement-message-view-model')?.getClientRects().length) return;
+      clearInterval(look); open();
+    }, 1000);
   }
   // Reklam kutuları: resmi engellenen ya da "Reklam" etiketli bağlantı, boş ama tıklanabilir bir yer bırakmadan kalkar.
   // KızılFire'daki karşılığı src/ads.rs; ikisi aynı kuralı uygular.
