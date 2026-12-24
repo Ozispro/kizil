@@ -2,14 +2,15 @@
 
 Siteleri önce kendi motorumuz **KızılFire** açar: HTML ve CSS okuyucusu, belge, yerleşim, çizim, ağ katmanı ve pencere Rust ile sıfırdan yazıldı. Onun açamadığı siteler aynı sekmede işletim sisteminin motoruyla açılır (Windows'ta Chromium tabanlı WebView2, macOS ve Linux'ta WebKit). Tek dosyadır, kurulum istemez.
 
-Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`), yazı tipi okuma (`fontdb`, `ab_glyph`), resim açma (`image`, `resvg`), şifreleme (`rustls`), pencere açma (`winit`, `softbuffer`) ve sistem motorunun penceresi (`wry`).
+Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`; YouTube ve PhET'te `v8`), video ve ses çözme (`openh264`, `symphonia`), Web Audio (`web-audio-api`) ve ses aygıtı (`cpal`), yazı tipi okuma (`fontdb`, `ab_glyph`), resim açma (`image`, `resvg`), şifreleme (`rustls`), pencere açma (`winit`, `softbuffer`) ve sistem motorunun penceresi (`wry`).
 
 ## Hangi site hangi motorla açılır?
 
+- **KızılFire +Fire:** PhET simülasyonları (phet.colorado.edu/sims/html/...). Betiklerini V8 çalıştırır. 3B olanlar ve sitenin tanıtım sayfaları sistem motorundadır; açılamayan simülasyon kendiliğinden ona geçer ve yalnızca o simülasyon hatırlanır.
 - **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, paket ve kod siteleri, modern JavaScript kullanan siteler. Listede olmayan her site önce burada denenir.
 - **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) ve son çare olarak KızılFire'da açılamayan sayfa: WebGL, robot denetimi, boş kalan sayfa. Giriş sayfasında öteki motor yalnızca önerilir.
 
-Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir.
+Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir. YouTube bu düğmeyle KızılFire'da denenebilir; oynatıcısı deneme videosuyla çalıştı, sitenin tamamı gerçek bağlantıda henüz denenmedi.
 
 ## KızılFire'da neler çalışır, neler çalışmaz
 
@@ -17,14 +18,16 @@ Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalı�
 |---|---|
 | Flex, grid, tablo, float, renk geçişi, gölge, SVG, web yazı tipleri, yapışkan başlık, sayfa içi kaydırma | Animasyonlu CSS, `:hover` |
 | JavaScript: jQuery, React, Vue, Alpine ve Bootstrap denendi; modüller, gölge ağacı, Canvas 2D | WebGL, WebSocket, worker, sayfanın içinde iframe |
-| Formlar, girişler, `fetch`, `localStorage`, `history` | Video, ses, dosya yükleme |
+| Formlar, girişler, `fetch`, `localStorage`, `history` | Dosya yükleme |
+| Yalnızca +Fire sayfalarında (YouTube, PhET): MP4 içinde H.264 ve AAC, Media Source, Web Audio, tam ekran, canlı SVG, fare ve parmak olayları | Öteki sitelerde video ve ses; VP9, AV1, Opus |
 | Sekmeler, yan yana iki sayfa, gizli sekme, yer imleri, geçmiş, sayfada bulma, indirme | Uzantılar |
 
 Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi tek bir parça eksikse sayfa kalır, o parça istenince öteki motor önerilir ya da açılır.
 
 ## Güvenlik
 
-- Yazdığımız kodda `unsafe` yasaktır (`#![forbid(unsafe_code)]`).
+- Yazdığımız kodda `unsafe` yasaktır (`#![forbid(unsafe_code)]`). Tek istisna V8'e bağlanan `ates/` parçasıdır.
+- V8 yalnızca YouTube ve PhET adreslerinde, şifreli bağlantıda çalışır: makine kodu ürettiği için hızlıdır, ama KızılFire'ın sayfaları ayrı süreçte olmadığından her siteye açılmaz. Öteki bütün siteler Boa ile yorumlanır.
 - Betikler süre, komut, bellek ve belge boyutu sınırıyla çalışır. Takılan betik yalnızca kendi sayfasında kapanır.
 - Betik başka kaynağın yanıtını ancak o site izin verirse okur (CORS), HttpOnly çerezleri göremez, istek başlıklarına satır sonu sokamaz, kullanıcı dokunmadan yeni sekme açamaz. Sitenin betik kuralı (CSP) ve dosya bütünlüğü (`integrity`) uygulanır.
 - Her sekme ayrı iş parçacığıdır. Bir sayfa motoru çökertirse yalnızca o sekme hata gösterir.
@@ -56,13 +59,13 @@ Eski sürüme dönülmez. Yeni sürümde `Kizil-V.X.Y.Z-Windows.exe` adı ve `vX
     cargo build --release
     cargo test --release
 
-Windows'ta MSVC araçları önerilir; exe tek başına çalışır. Pardus ve Debian'da önce `sudo apt install build-essential libgtk-3-dev libwebkit2gtk-4.1-dev`; `linux/paketle.sh` .deb paketini hazırlar. Wayland oturumunda XWayland üzerinden çalışır.
+İlk derleme V8'in hazır kitaplığını indirir. Windows'ta MSVC araçları önerilir; exe tek başına çalışır. Pardus ve Debian'da önce `sudo apt install build-essential libgtk-3-dev libwebkit2gtk-4.1-dev`; `linux/paketle.sh` .deb paketini hazırlar. Wayland oturumunda XWayland üzerinden çalışır.
 
 Testlerin arasında bozuk ve kötü niyetli sayfalar, sonsuz döngülü ve bellek dolduran betikler, sahte sertifika, çerez ve kaynaklar arası istek kuralları da var.
 
 ## Veriler
 
-Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. Ayarlar, yer imleri ve geçmiş `kizil.json` dosyasında; kayıtlı girişler şifreli olarak `sifreler.bin` dosyasında; sistem motorunun oturumları `web` klasöründe. Gizli sekmelerin geçici klasörü `web-gizli` kapanışta silinir. Hatalar `hata.txt` dosyasına yazılır, hiçbir yere gönderilmez.
+Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. Ayarlar, yer imleri ve geçmiş `kizil.json` dosyasında; kayıtlı girişler şifreli olarak `sifreler.bin` dosyasında; sistem motorunun oturumları `web` klasöründe. Gizli sekmelerin geçici klasörü `web-gizli` kapanışta silinir. Hatalar `hata.txt` dosyasına yazılır, hiçbir yere gönderilmez. Bozuk açılan bir siteyi bildirirken program uçbirimden `KIZIL_GUNLUK=1 kizil` ile açılırsa sayfanın betik hataları da görünür.
 
 ## Kod düzeni
 
@@ -73,15 +76,21 @@ Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. 
 | `layout.rs` | Blok, satır, flex, grid, tablo, float, konumlandırma |
 | `paint.rs`, `text.rs` | Piksel çizimi ve yazı |
 | `js.rs`, `assets/dom.js` | Betiklerin gördüğü belge, olay, zamanlayıcı ve ağ nesneleri |
+| `boa.rs`, `ates/` | Betikleri çalıştıran iki makine: Boa ve +Fire'ın V8'i |
+| `assets/fire.js`, `assets/medya.js` | +Fire sayfalarının ek nesneleri: canlı çizim, fare ve parmak, akan ağ, video, ses |
+| `film.rs`, `mp4.rs`, `sound.rs` | Video ve ses: MP4 okuyucu, çözme, saat, Web Audio |
+| `canvas.rs`, `svg.rs` | Canvas 2D ve canlı SVG |
 | `net.rs` | HTTP, TLS, DNS, çerez, engelleyici |
 | `page.rs` | Sekme işçisi: yükleme, form, tıklama, betik sırası |
 | `web.rs`, `assets/web.js` | Sistem motoru |
 | `update.rs`, `intro.rs` | Güncelleme ve yeni sürümün açılış animasyonu |
+| `guide.rs` | Kullanım kılavuzu: konular, arama, "Yerini göster" |
 | `ui.rs`, `own.rs`, `store.rs` | Pencere, kendi sayfalarımız, kayıtlar |
 | `vault.rs`, `assets/fill.js` | Kayıtlı şifreler ve giriş kutularını doldurma |
 | `import.rs` | Başka tarayıcıdan yer imi, geçmiş ve sekme aktarma |
 | `linux/` | Pardus/Debian paketi |
 | `yama/` | Küçük değişiklikle kullanılan `boa_string` |
+| `lisanslar.py` | Parçalar değişince lisans dosyasını yeniler |
 
 ## Lisans
 

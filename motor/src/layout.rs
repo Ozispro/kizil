@@ -116,6 +116,8 @@ pub struct Layouter<'a> {
     pub work: u32,
     pub tr: bool,
     pub wanted: Vec<Arc<str>>,
+    /// <svg> öğeleri metne çevrilmeden, canlı çizilir
+    pub live: bool,
     /// Reklam engelleyici açıksa
     pub ads: Option<crate::ads::Ads<'a>>,
     /// İnmiş simge dosyaları
@@ -501,6 +503,7 @@ impl Layouter<'_> {
                 b.label = d.attr(n, "alt").map(|a| (a.to_string(), true));
                 b
             }
+            "svg" if self.live => image(self, &format!("{}{n}", crate::paint::LIVE)),
             "svg" => {
                 let mut x = String::new();
                 // Sayfanın CSS'i satır içi SVG'nin parçalarını da boyar
@@ -539,6 +542,7 @@ impl Layouter<'_> {
                 }
                 image(self, &format!("svg:{x}"))
             }
+            "video" if self.images.contains_key(&*format!("{}{n}", crate::paint::FILM)) => image(self, &format!("{}{n}", crate::paint::FILM)),
             "video" => match d.attr(n, "poster") {
                 Some(p) => image(self, &p.to_string()),
                 None => control("▶ Videoyu oynat".into(), true),

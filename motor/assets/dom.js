@@ -1,18 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
 // Sayfa betiklerinin gördüğü tarayıcı nesneleri. Belgenin kendisi Rust tarafında durur; buradaki
 // nesneler yalnızca düğüm numarası taşır. N: Rust'ın sunduğu işlevler (yalnızca bu sayfanın belgesine dokunur).
-((N, G) => {
+// FIRE: dili V8 çalıştırıyor (+Fire); Boa için konmuş önlemler o zaman gerekmez.
+((N, G, FIRE) => {
   'use strict';
   // Boa `source` içinde zaten kaçışlı `/` imini ikinci kez kaçırıyor
-  { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
+  if (!FIRE) { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
   const custom = new Map(), roots = new Set(), W = new Map(), def = (o, k, get, set) => Object.defineProperty(o, k, { get, set: set || (() => {}), configurable: true, enumerable: true });
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
-  const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || ''; N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e))); } catch {} };
+  let mishap = null, keepFile = null;
+  // Betiğin bastığı öğenin kendi işi; blob: bağlantısı dosya olarak verilir
+  const press = (e) => { if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$); };
+  const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || '', c = FIRE && N.near(e); N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e)).replace('\n', () => (c ? '\n    kod: ' + c : '') + '\n')); } catch {} if (mishap) try { mishap(e); } catch {} };
 
   // Dev uzunluklar bütün programın belleğini tüketebilir; makul sınırın üstü hata verir
   const cap = (o, k, big) => { const f = o[k]; Object.defineProperty(o, k, { value: function (...a) { if (big(this, a) > 3e7) throw new RangeError('Çok uzun'); return Reflect.apply(f, this, a); }, writable: true, configurable: true }); };
-  cap(String.prototype, 'repeat', (t, a) => Math.max(+a[0] || 0, String(t).length * (+a[0] || 0) / 8)); for (const k of ['padStart', 'padEnd']) cap(String.prototype, k, (t, a) => +a[0] || 0);
-  for (const k of ['join', 'fill', 'concat', 'toString']) cap(Array.prototype, k, (t) => (t && +t.length) || 0); cap(Array, 'from', (t, a) => (a[0] && +a[0].length) || 0);
+  if (!FIRE) { cap(String.prototype, 'repeat', (t, a) => Math.max(+a[0] || 0, String(t).length * (+a[0] || 0) / 8)); for (const k of ['padStart', 'padEnd']) cap(String.prototype, k, (t, a) => +a[0] || 0);
+  for (const k of ['join', 'fill', 'concat', 'toString']) cap(Array.prototype, k, (t) => (t && +t.length) || 0); cap(Array, 'from', (t, a) => (a[0] && +a[0].length) || 0); }
 
   // ---- olaylar ----
   const L = new WeakMap();
@@ -23,8 +27,10 @@
       if (!fn) return;
       const c = typeof o === 'boolean' ? { capture: o } : o || {}, t = this ?? window, m = lis(t), l = m.get(type) || m.set(type, []).get(type);
       if (l.some((x) => x.fn === fn && x.capture === !!c.capture)) return;
-      const x = { fn, capture: !!c.capture, once: !!c.once };
+      // Pencereye ve belgeye konan kaydırma dinleyicileri, tersi istenmedikçe kaydırmayı durduramaz
+      const x = { fn, capture: !!c.capture, once: !!c.once, calm: c.passive ?? ((type === 'wheel' || type === 'touchstart' || type === 'touchmove') && (!(t instanceof Element) || top1(t))) };
       l.push(x);
+      if (type === 'wheel' && !x.calm) N.listen(-1, '!wheel');
       if (c.signal) c.signal.addEventListener('abort', () => t.removeEventListener(type, fn, c));
       N.listen(t instanceof Node ? t.$ : -1, String(type));
     }
@@ -32,7 +38,7 @@
       const cap = !!(typeof o === 'boolean' ? o : o && o.capture), m = L.get(this ?? window), l = m && m.get(type);
       if (l) { const i = l.findIndex((x) => x.fn === fn && x.capture === cap); if (i >= 0) l.splice(i, 1); }
     }
-    dispatchEvent(ev) { return dispatch(this ?? window, ev); }
+    dispatchEvent(ev) { const t = this ?? window, ok = dispatch(t, ev); if (FIRE && ok && ev.type === 'click' && ev instanceof MouseEvent && t instanceof HTMLAnchorElement) press(t); return ok; }
   }
   const edge = (e, a, b) => { const c = getComputedStyle(e); return (parseFloat(c[a]) || 0) + (parseFloat(c[b]) || 0); };
   // Belgenin kendisini kaydıran öğe
@@ -47,12 +53,14 @@
     if (l) for (const x of [...l]) {
       if (cap !== null && x.capture !== cap) continue;
       if (x.once) t.removeEventListener(ev.type, x.fn, x.capture);
+      ev.$calm = x.calm;
       try { typeof x.fn === 'function' ? x.fn.call(t, ev) : x.fn.handleEvent(ev); } catch (e) { report(e); }
+      ev.$calm = false;
       if (ev.$now) return;
     }
     if (cap !== true) {
       const h = t['on' + ev.type];
-      if (typeof h === 'function') try { const r = h.call(t, ev); if (r === false) ev.preventDefault(); } catch (e) { report(e); }
+      if (typeof h === 'function') try { const x = t === G && ev instanceof ErrorEvent, r = x ? h.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) : h.call(t, ev); if (r === x) ev.preventDefault(); } catch (e) { report(e); }
     }
   }
   function dispatch(t, ev) {
@@ -76,7 +84,7 @@
   }
   class Event {
     constructor(type, o = {}) { this.type = String(type); this.bubbles = !!o.bubbles; this.cancelable = !!o.cancelable; this.composed = !!o.composed; this.defaultPrevented = false; this.target = this.currentTarget = this.srcElement = null; this.timeStamp = N.now(); this.isTrusted = false; this.eventPhase = 0; }
-    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    preventDefault() { if (this.cancelable && !this.$calm) this.defaultPrevented = true; }
     stopPropagation() { this.$stop = true; }
     stopImmediatePropagation() { this.$stop = this.$now = true; }
     composedPath() { return this.$path || []; }
@@ -88,13 +96,14 @@
   const CustomEvent = evc('CustomEvent', Event, { detail: null }); CustomEvent.prototype.initCustomEvent = function (t, b, c, d) { this.initEvent(t, b, c); this.detail = d; };
   const UIEvent = evc('UIEvent', Event, { view: null, detail: 0, composed: true });
   const mods = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
-  const MouseEvent = evc('MouseEvent', UIEvent, { ...mods, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0, offsetX: 0, offsetY: 0, x: 0, y: 0, button: 0, buttons: 0, which: 1, relatedTarget: null, movementX: 0, movementY: 0 });
+  const MouseEvent = evc('MouseEvent', UIEvent, { ...mods, clientX: 0, clientY: 0, pageX: 0, pageY: 0, screenX: 0, screenY: 0, x: 0, y: 0, button: 0, buttons: 0, which: 1, relatedTarget: null, movementX: 0, movementY: 0 });
+  for (const [k, c, s] of [['offsetX', 'clientX', 'left'], ['offsetY', 'clientY', 'top']]) Object.defineProperty(MouseEvent.prototype, k, { get() { const t = this.target; return t instanceof Element ? this[c] - t.getBoundingClientRect()[s] : this[c]; }, configurable: true, enumerable: true });
   const PointerEvent = evc('PointerEvent', MouseEvent, { pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1, pressure: 0 });
   const WheelEvent = evc('WheelEvent', MouseEvent, { deltaX: 0, deltaY: 0, deltaMode: 0 });
-  const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = () => false;
+  const KeyboardEvent = evc('KeyboardEvent', UIEvent, { ...mods, key: '', code: '', keyCode: 0, which: 0, charCode: 0, repeat: false, location: 0, isComposing: false }); KeyboardEvent.prototype.getModifierState = function (k) { return !!this[{ Control: 'ctrlKey', Shift: 'shiftKey', Alt: 'altKey', Meta: 'metaKey' }[k]]; };
   const FocusEvent = evc('FocusEvent', UIEvent, { relatedTarget: null }), InputEvent = evc('InputEvent', UIEvent, { data: null, inputType: '' }), SubmitEvent = evc('SubmitEvent', Event, { submitter: null });
-  const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', error: null }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
-  const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { touches: [], changedTouches: [] });
+  const MessageEvent = evc('MessageEvent', Event, { data: null, origin: '', source: null, ports: [] }), ErrorEvent = evc('ErrorEvent', Event, { message: '', filename: '', lineno: 0, colno: 0, error: null }), ProgressEvent = evc('ProgressEvent', Event, { lengthComputable: false, loaded: 0, total: 0 });
+  const HashChangeEvent = evc('HashChangeEvent', Event, { oldURL: '', newURL: '' }), PopStateEvent = evc('PopStateEvent', Event, { state: null }), AnimationEvent = evc('AnimationEvent', Event, { animationName: '' }), TransitionEvent = evc('TransitionEvent', Event, { propertyName: '' }), StorageEvent = evc('StorageEvent', Event, { key: null }), TouchEvent = evc('TouchEvent', UIEvent, { ...mods, touches: [], targetTouches: [], changedTouches: [] });
 
   // ---- düğümler ----
   const wrap = (i) => {
@@ -104,7 +113,7 @@
     if (k === 9) return document;
     if (k === 12) return new ShadowRoot(KEY, i);
     if (k === 3) n = new Text(KEY, i); else if (k === 8) n = new Comment(KEY, i);
-    else { const t = N.tag(i), up = custom.get(t); n = up ? upgrade(up, i) : new (TAGS[t] || (N.svg(i) ? SVGElement : HTMLElement))(KEY, i); }
+    else { const t = N.tag(i), up = custom.get(t); n = up ? upgrade(up, i) : new (TAGS[t] || (N.svg(i) ? SVGS[t] || SVGElement : HTMLElement))(KEY, i); }
     W.set(i, n); return n;
   };
   const list = (a) => { const l = a.map(wrap); l.item = (i) => l[i] || null; Object.defineProperty(l, 'item', { enumerable: false }); l.namedItem = (n) => l.find((e) => e.id === n || e.getAttribute('name') === n) || null; Object.defineProperty(l, 'namedItem', { enumerable: false }); return l; };
@@ -112,7 +121,7 @@
   let sides = false;
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
   const relist = (n) => { const l = n.$cn, k = N.kids(n.$); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$ === k[i]) i++; if (i < k.length || l.length !== k.length) { l.length = 0; for (const x of k) l.push(wrap(x)); } return l; };
-  const KEY = Symbol('k'); let pending = -1;
+  const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
   const obs = new Set(); let noted = [];
   const note = (r) => { if (obs.size) { if (!noted.length) queueMicrotask(flush); noted.push(r); } };
   const flush = () => { const l = noted; noted = []; for (const o of [...obs]) { const m = l.filter((r) => o.$t.some(([n, c]) => (r.target === n || c.subtree && n.contains(r.target)) && (r.type === 'childList' ? c.childList : r.type === 'attributes' ? c.attributes || c.attributeFilter || c.attributeOldValue : c.characterData))); if (m.length) try { o.$f.call(o, m, o); } catch (e) { report(e); } } };
@@ -200,8 +209,8 @@
     };
     return new Proxy(api, { get: (t, k) => (typeof k !== 'string' ? undefined : k in t ? t[k] : k === 'cssText' ? N.attr(e.$, 'style') || '' : k === 'length' ? rd().size : /^\d+$/.test(k) ? t.item(+k) : t.getPropertyValue(k)), set: (t, k, v) => { if (k === 'cssText') e.setAttribute('style', v); else t.setProperty(k, v); return true; }, has: () => true });
   };
-  const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
-  const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) N.listen(this instanceof Node ? this.$ : -1, t); }); });
+  const EVS = 'click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended'.split(' ');
+  const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) { N.listen(this instanceof Node ? this.$ : -1, t); if (t === 'wheel' && this instanceof Element) N.listen(-1, '!wheel'); } }); });
   const inline = (s) => { if (!N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
   class DOMRect { constructor(x = 0, y = 0, w = 0, h = 0) { this.x = this.left = x; this.y = this.top = y; this.width = w; this.height = h; this.right = x + w; this.bottom = y + h; } toJSON() { return { ...this }; } }
   const box = (e) => (dirty.size && settle(), N.rect(e.$)) || [0, 0, 0, 0];
@@ -259,7 +268,7 @@
     get dataset() { return this.$d ||= data(this); }
     get innerText() { return N.get(this.$); } set innerText(v) { this.textContent = v; } get outerText() { return this.innerText; }
     get offsetWidth() { return Math.round(box(this)[2]); } get offsetHeight() { return Math.round(box(this)[3]); } get offsetTop() { return Math.round(box(this)[1] - (this.offsetParent ? box(this.offsetParent)[1] : 0)); } get offsetLeft() { return Math.round(box(this)[0] - (this.offsetParent ? box(this.offsetParent)[0] : 0)); } get offsetParent() { return this === document.body || !N.rect(this.$) ? null : document.body; }
-    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); if (dispatch(this, e)) N.act(this.$); }
+    click() { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); if (dispatch(this, e)) press(this); }
     focus() { if (document.activeElement === this) return; const o = document.activeElement; document.$a = this; if (o && o !== document.body) dispatch(o, new FocusEvent('blur')); N.focus(this.$); dispatch(this, new FocusEvent('focus')); dispatch(this, new FocusEvent('focusin', { bubbles: true })); } blur() { if (document.activeElement !== this) return; document.$a = null; N.focus(-1); dispatch(this, new FocusEvent('blur')); dispatch(this, new FocusEvent('focusout', { bubbles: true })); }
     get isContentEditable() { return false; } get contentEditable() { return 'inherit'; } get draggable() { return false; } attachInternals() { return { setFormValue() {}, setValidity() {} }; } showPopover() { this.setAttribute('open', ''); } hidePopover() { this.removeAttribute('open'); }
   }
@@ -357,9 +366,9 @@
   }
   const CTX = new WeakMap();
   class HTMLCanvasElement extends HTMLElement {
-    getContext(t) { t = String(t); if (t === '2d') { let c = CTX.get(this); if (!c) CTX.set(this, c = new CanvasRenderingContext2D(this)); return c; } if (/webgl|webgpu/.test(t)) N.solid(this.$); return null; }
+    getContext(t) { t = String(t); if (t === '2d') { let c = CTX.get(this); if (!c) CTX.set(this, c = new CanvasRenderingContext2D(this)); return c; } if (/webgl|webgpu/.test(t)) { N.solid(this.$); if (FIRE && G.THREE) N.need('Sayfada 3B çizim var', 1); } return null; }
     toDataURL() { CTX.get(this)?.$f(); const u = N.snap(this.$); if (u === null) throw new DOMException('Çizim alanında başka siteden resim var', 'SecurityError'); return u; }
-    toBlob(f) { const u = this.toDataURL(); setTimeout(() => f(new Blob([atob(u.split(',')[1])], { type: 'image/png' })), 0); } captureStream() { return {}; } transferControlToOffscreen() { return this; }
+    toBlob(f) { const u = this.toDataURL(); setTimeout(() => f(new Blob([Uint8Array.from(atob(u.split(',')[1]), (c) => c.charCodeAt(0))], { type: 'image/png' })), 0); } captureStream() { return {}; } transferControlToOffscreen() { return this; }
     setAttribute(k, v) { super.setAttribute(k, v); if (k === 'width' || k === 'height') { CTX.get(this)?.$r(); N.resize(this.$); } }
   }
   [['width', 300], ['height', 150]].forEach(([k, d]) => def(HTMLCanvasElement.prototype, k, function () { const v = parseInt(this.getAttribute(k), 10); return v >= 0 ? v : d; }, function (v) { this.setAttribute(k, Math.max(0, v | 0)); }));
@@ -576,7 +585,7 @@
   const navigator = { userAgent: N.agent(), appName: 'Netscape', appVersion: '5.0', appCodeName: 'Mozilla', product: 'Gecko', platform: 'Win32', vendor: '', language: 'tr-TR', languages: ['tr-TR', 'tr', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1', globalPrivacyControl: true, plugins: [], mimeTypes: [], webdriver: false, javaEnabled: () => false, sendBeacon: () => true, vibrate: () => false, clipboard: { writeText: (s) => { N.copyText(str(s)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('İzin yok', 'NotAllowedError')) }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) }, geolocation: { getCurrentPosition: (_, e) => e && e({ code: 1, message: 'İzin yok' }), watchPosition: () => 0, clearWatch() {} } };
   const CSS = { escape: (s) => String(s).replace(/[^\w\u0080-\uffff-]/g, '\\$&').replace(/^(-?)(\d)/, (_, a, d) => `${a}\\3${d} `), supports: (...a) => N.supports(a.length > 1 ? `(${a[0]}:${a[1]})` : a[0]) };
   const perf = { now: () => N.now(), timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], clearMarks() {}, clearMeasures() {}, timing: { navigationStart: Date.now() }, navigation: { type: 0 } };
-  const crypto = { getRandomValues(a) { const r = N.rand(a.byteLength), v = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < v.length; i++) v[i] = r[i]; return a; }, randomUUID() { const h = [...N.rand(16)]; h[6] = h[6] & 15 | 64; h[8] = h[8] & 63 | 128; const s = h.map((x) => x.toString(16).padStart(2, '0')).join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; } };
+  const crypto = { getRandomValues(a) { new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(N.rand(a.byteLength))); return a; }, randomUUID() { const h = [...new Uint8Array(N.rand(16))]; h[6] = h[6] & 15 | 64; h[8] = h[8] & 63 | 128; const s = h.map((x) => x.toString(16).padStart(2, '0')).join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; } };
   const Image = function (w, h) { const i = document.createElement('img'); if (w) i.width = w; if (h) i.height = h; return i; }; Image.prototype = HTMLImageElement.prototype;
   const Option = function (t = '', v, d, s) { const o = document.createElement('option'); o.textContent = t; if (v !== undefined) o.value = v; if (s) o.selected = true; return o; };
   class DOMParser { parseFromString(s, t) { return side(String(s), /xml/.test(t)); } }
@@ -624,9 +633,14 @@
   Object.defineProperty(G, '$kizilAl', { value: (b, s) => new Promise((ok, no) => { I.set(++im, [ok, no]); N.bring(im, b, String(s)); }) });
   Object.defineProperty(G, '$kizilCoz', { value: (at) => (s) => { const u = N.locate(String(s), at); if (u === null) throw new TypeError(`Modül adresi çözülemedi: ${s}`); return u; } });
 
+  // ---- +Fire ----
+  const SKIP = Symbol('kapı değil'); let more = null;
+  { /*+FIRE*/ }
+
   // ---- Rust'ın çağırdığı kapılar ----
   const mouse = (t, o) => new (/^pointer/.test(t) ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, view: G, ...o });
   return (op, a, b, c, d) => {
+    if (more) { const r = more(op, a, b, c, d); if (r !== SKIP) return r; }
     if (op === 'brought') { const p = I.get(a); I.delete(a); if (!p) return; if (b) b.then(() => p[0](c), p[1]); else p[1](c instanceof Error ? c : new TypeError(String(c))); return; }
     if (op === 'await') { a.then(null, report); return; }
     if (op === 'timer') { const t = T.get(a); if (!t) return; if (!t.rep) T.delete(a); try { t.f.apply(G, t.a); } catch (e) { report(e); } return; }

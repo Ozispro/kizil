@@ -75,7 +75,7 @@ xinput list
 useradd -m -s /bin/bash okul; usermod -aG audio,video okul; xhost + >/dev/null
 U=$(id -u okul); mkdir -p /run/user/$U; chown okul /run/user/$U; chmod 700 /run/user/$U
 BUS=
-as() { sudo -u okul env DISPLAY=:7 HOME=/home/okul XDG_RUNTIME_DIR=/run/user/$U LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS="$BUS" "$@"; }
+as() { sudo -u okul env KIZIL_GUNLUK=1 DISPLAY=:7 HOME=/home/okul XDG_RUNTIME_DIR=/run/user/$U LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS="$BUS" "$@"; }
 as dbus-daemon --session --fork --print-address=1 >/tmp/bus </dev/null; BUS=$(head -1 /tmp/bus)
 # norewinds: onsuz boş hoparlör sesi gerçek hızında tüketmiyor, video da yavaşlıyor
 as pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1; sleep 1
@@ -173,6 +173,12 @@ sleep 5; shot 15-phet
 say "PhET: '$(name)', renk $(colors 14-phet), dokunma farkı $(diffpx 14-phet 15-phet), bellek $(mem)"
 stop
 W=20 run "https://phet.colorado.edu/tr/simulations/browse"; shot 16-phet-liste; say "PhET listesi: '$(name)', renk $(colors 16-phet-liste)"; stop
+# Öğretmenin yolu: tanıtım sayfası, sonra simülasyonu başlatan düğme
+if [ -n "$E" ]; then
+  W=14 run "https://phet.colorado.edu/tr/simulations/forces-and-motion-basics"; shot 17-phet-tanitim; A=$(name)
+  for p in "660 480" "480 560" "960 560"; do t d $p; sleep 9; [ "$(name)" != "$A" ] && break; done
+  sleep 6; shot 18-phet-tanitimdan; say "PhET tanıtım sayfasından: '$A' > '$(name)' (dokunulan yer $p)"; stop
+fi
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

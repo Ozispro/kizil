@@ -12,7 +12,7 @@ as /usr/bin/kizil >>"$O/kizil.txt" 2>&1 & sleep 9; stop
 engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFire; }
 # AD EKRAN_SAYISI [X1 Y1 X2 Y2]...: ilk ekranın simgesine dokunur, sonra verilen sürüklemeleri yapar
 sim() {
-  local a=$1 n=$2 i=0 d; shift 2
+  local a=$1 n=$2 i=0 d; shift 2; : >"$O/kizil.txt"
   W=12 run "https://phet.colorado.edu/sims/html/$a/latest/${a}_all.html?locale=tr"
   shot $a-1
   # Açılış ekranında kaldıysa bir süre daha beklenir
@@ -23,13 +23,15 @@ sim() {
   while [ $# -ge 4 ]; do
     i=$((i + 1)); shot x-once; t s $1 $2 $3 $4; sleep 2; shot $a-3$i; s+=" $(diffpx x-once $a-3$i)"; shift 4
   done
+  # Açılmadıysa ya da öbür motora geçtiyse nedeni yazılır
+  { [ "$(colors $a-1)" -lt 300 ] || grep -q "motor değişiyor" "$O/kizil.txt"; } && grep -aE "^(betik|modül|yakalanmayan|motor)" -A5 "$O/kizil.txt" | cut -c1-420 | head -20
   say "PhET $a: $w, '$(name)', renk $(colors $a-1), ilk ekrana dokunma $d, sürükleme${s:- -}, bellek $(mem)"
   stop
 }
 # Koordinatlar 1920x1080 pencerede, elle bakılarak seçildi. Başı ve sonu aynı olan sürükleme dokunuştur
 sim circuit-construction-kit-dc 2 111 328 900 550            # pili çalışma alanına
 sim energy-skate-park-basics 3
-sim build-an-atom 3 384 848 657 515                          # protonu çekirdeğe
+sim build-an-atom 3 358 862 657 515                          # protonu çekirdeğe
 sim masses-and-springs 4 263 924 788 490                     # kütleyi yaya
 sim ph-scale 3 626 864 1232 747                              # ölçeri suya
 sim balancing-chemical-equations 3
@@ -41,6 +43,9 @@ sim geometric-optics 2 460 485 460 620                       # kalemi aşağı
 sim projectile-motion 4 722 960 722 960                      # ateşle
 sim forces-and-motion-basics 4 323 833 760 600 955 778 955 778  # oyuncuyu ipe, sonra "Başla!"
 sim molecule-shapes 2                                        # WebKit'te açılmalı
+# KızılFire'ın kendi sesi (Web Audio) hoparlöre ulaşıyor mu: ilk ekrana geçiş ve sıfırlama düğmesi ses çıkarır
+W=12 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr"
+loud >/tmp/ses.txt & P=$!; sleep 1; t d 585 540; sleep 2; t d 1648 338; sleep 1; t d 1648 338; wait $P; say "PhET sesi: $(cat /tmp/ses.txt), $(engine)"; stop
 echo "--- program çıktısı"; tail -n 40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

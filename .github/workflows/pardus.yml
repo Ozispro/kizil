@@ -33,6 +33,9 @@ jobs:
         with:
           name: paket
           path: motor/cikti/*.deb
+      # Yayındaki gibi: burada kalan test Linux dosyalarının yayınlanmasını engellerdi
+      - run: cargo test --release
+        working-directory: motor
   dene:
     # Yayındaki sürüm derlemeyi beklemeden denenir
     strategy:
@@ -71,3 +74,48 @@ jobs:
         with:
           name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da
+  karar:
+    runs-on: ubuntu-latest
+    outputs:
+      isler: ${{ steps.k.outputs.isler }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: k
+        run: |
+          m=$(git log -1 --format=%B); l=
+          case $m in *'[hepsi]'*) for n in 0 1 2 3 4 5; do l="$l,\"phet-hepsi $n\""; done;; esac
+          case $m in *'[phet:'*) a=${m#*'[phet:'}; l="$l,\"phet-hepsi 0 $(printf %s "${a%%]*}" | tr -cd 'a-z0-9 -')\"";; esac
+          case $m in *'[youtube]'*) l="$l,\"youtube 0\"";; esac
+          echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
+  uzun:
+    needs: karar
+    if: needs.karar.outputs.isler != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        is: ${{ fromJSON(needs.karar.outputs.isler) }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Paketi al
+        run: |
+          mkdir p
+          for _ in $(seq 100); do
+            gh run download ${{ github.run_id }} -n paket -D p 2>/dev/null && exit
+            sleep 15
+          done
+          exit 1
+      - name: Dene
+        timeout-minutes: 40
+        run: |
+          sudo modprobe uinput || { sudo apt-get update -q >/dev/null; sudo apt-get install -y -q linux-modules-extra-$(uname -r) >/dev/null && sudo modprobe uinput; } || echo "uinput yok"
+          mkdir -p cikti
+          docker run --rm debian:trixie cat /usr/share/keyrings/debian-archive-keyring.pgp > .github/pardus/debian.pgp
+          set -- ${{ matrix.is }}; is=$1 parca=$2; shift 2
+          docker run --rm --privileged --shm-size=1g -e PARCA=$parca -e PARCALAR=6 -e LISTE="$*" -v /dev:/dev -v "$PWD:/k" pardus/yirmibes bash /k/.github/pardus/$is.sh "$(ls -d p/*.deb | sed 's|^|/k/|')" /k/cikti

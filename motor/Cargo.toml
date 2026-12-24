@@ -1,6 +1,6 @@
 [package]
 name = "kizil-motor"
-version = "0.4.1"
+version = "0.4.2"
 license = "GPL-3.0-only"
 repository = "https://github.com/Ozispro/kizil"
 edition = "2021"
@@ -13,6 +13,7 @@ cek = []
 
 [dependencies]
 ab_glyph = "0.2"
+ates = { path = "ates" }
 boa_engine = { version = "0.22", default-features = false, features = ["annex-b", "fuzz"] }
 cap = "0.1"
 ring = "0.17"
@@ -34,6 +35,13 @@ tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-t
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
 wuff = "0.2"
+# +Fire sayfalarının sesi
+web-audio-api = "1.8"
+cpal = "0.18"
+# +Fire sayfalarının videosu: H.264 (kaynağından derlenir) ve AAC
+openh264 = { version = "0.9.10", default-features = false, features = ["source"] }
+symphonia-core = "0.6.1"
+symphonia-codec-aac = "0.6.1"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 wry = { version = "0.58", features = ["devtools"] }
@@ -42,6 +50,7 @@ wry = { version = "0.58", features = ["devtools"] }
 # Debian/Pardus: libwebkit2gtk-4.1-dev ve libgtk-3-dev gerekir
 wry = { version = "0.58", features = ["devtools"] }
 gtk = "0.19"
+webkit2gtk = "3"
 x11rb = "0.13"
 # Kayıtlı şifrelerin anahtarı masaüstünün anahtarlığında durur (GNOME, KDE)
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
