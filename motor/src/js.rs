@@ -14,8 +14,9 @@ mod boa;
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
 const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"));
-/// Tek işin en uzun süresi
-const LONGEST: Duration = Duration::from_secs(10);
+/// Tek işin en uzun süresi. Eski bir telefon aynı işi bilgisayardan çok daha geç bitirir; orada erken durdurulan betik
+/// sayfayı boş bırakıyordu. Pencere ayrı iş parçacığındadır, beklerken donmaz.
+const LONGEST: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 45 } else { 10 });
 /// Sayfanın betikle büyütebileceği bellek
 const MEMORY: usize = 700 << 20;
 

@@ -34,6 +34,10 @@ struct SavedState: Codable {
     var motor: String?
     /// Motoru seçilmiş siteler: WebKit mi?
     var motorlar: [String: Bool]?
+    /// Seçimlerin yapıldığı motor sürümü: yenisi, eskisinin açamadığı siteleri bir daha dener
+    var motorSurum: String?
+    /// Sorun kaydı tutulsun mu?
+    var kayit: Bool?
 }
 
 final class Store {
@@ -52,6 +56,8 @@ final class Store {
         } else {
             s = SavedState()
         }
+        let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + "/2"
+        if s.motorSurum != v { (s.motorSurum, s.motorlar) = (v, nil) }
     }
 
     /// Art arda gelen değişiklikleri tek yazmada toplar

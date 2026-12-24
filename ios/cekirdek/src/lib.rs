@@ -53,10 +53,9 @@ pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
 #[global_allocator]
 pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System, 2 << 30);
 
-pub fn chatty() -> u8 {
-    static N: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var_os("KIZIL_GUNLUK").is_some() as u8)
-}
+/// Sorun kaydı: ayarlardan açılır, denemede KIZIL_GUNLUK ile
+pub static NOISY: std::sync::LazyLock<std::sync::atomic::AtomicBool> = std::sync::LazyLock::new(|| std::env::var_os("KIZIL_GUNLUK").is_some().into());
+pub fn chatty() -> u8 { NOISY.load(std::sync::atomic::Ordering::Relaxed) as u8 }
 pub fn noisy() -> bool { chatty() > 0 }
 
 mod web {

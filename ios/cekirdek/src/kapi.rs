@@ -58,6 +58,10 @@ pub unsafe extern "C" fn kizil_yenile(s: *mut Sekme) { unsafe { with(s, (), |s| 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_dur(s: *mut Sekme) { unsafe { with(s, (), |s| s.stop()) } }
 #[unsafe(no_mangle)]
+pub extern "C" fn kizil_gunluk(acik: bool) {
+    crate::NOISY.store(acik, std::sync::atomic::Ordering::Relaxed);
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_anlat(s: *mut Sekme, neden: *const c_char) {
     let t = unsafe { text(neden) };
     unsafe { with(s, (), |s| s.explain(&t)) }

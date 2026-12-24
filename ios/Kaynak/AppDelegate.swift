@@ -7,6 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private let browser = Tarayici()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        Kayit.basla()
         UINavigationBar.appearance().barStyle = .black
         UINavigationBar.appearance().barTintColor = Renk.bar
         UINavigationBar.appearance().tintColor = Renk.kizil

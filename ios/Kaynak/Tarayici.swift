@@ -16,6 +16,8 @@ final class Tab {
     var plain: URL?
     /// WebKit'in eski kaldığı, bu yüzden KızılFire'a geçilen site; geri dönülüp döngüye girilmez
     var gecilen: String?
+    /// Bu pencereyi açan sekme
+    weak var acan: Tab?
 
     init(_ title: String, _ url: URL?, _ isPrivate: Bool) {
         self.title = title
@@ -202,8 +204,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
 
     // MARK: Sekmeler
 
-    private func makeWeb(_ t: Tab) -> WKWebView {
-        let c = WKWebViewConfiguration()
+    private func prepare(_ c: WKWebViewConfiguration, _ t: Tab) {
         c.websiteDataStore = t.isPrivate ? privateStore : .default()
         c.allowsInlineMediaPlayback = true
         c.applicationNameForUserAgent = Kimlik.ek
@@ -214,6 +215,11 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         if store.s.block {
             c.userContentController.addUserScript(WKUserScript(source: Engelleyici.youtube, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+    }
+    /// `pencere`: sitenin açtığı pencerenin ayarları. Betikleri ve çerezleri açan sayfadan gelir
+    private func makeWeb(_ t: Tab, pencere: WKWebViewConfiguration? = nil) -> WKWebView {
+        let c = pencere ?? WKWebViewConfiguration()
+        if pencere == nil { prepare(c, t) }
         let w = WKWebView(frame: box.bounds, configuration: c)
         w.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         w.backgroundColor = Renk.arka
@@ -250,6 +256,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
     /// Adresi seçilen motorla açar; sekmede öbür motor varsa yerini bırakır
     private func open(_ u: URL, in t: Tab, webkit: Bool) {
         t.url = u
+        Kayit.yaz((webkit ? "WebKit açıyor: " : "KızılFire açıyor: ") + u.absoluteString)
         if webkit ? t.web == nil : t.fire == nil { t.drop() }
         applyBlocker()
         if webkit {
@@ -280,6 +287,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         guard let t = tabs.first(where: { $0.fire === f }) else { return }
         let here = t === aktif
         let to = (v["u"] as? String).flatMap(URL.init(string:))
+        if Kayit.acik, !["yuzde", "sahne", "ciz", "kaydir"].contains(olay) { Kayit.yaz("KızılFire \(olay): \(v["u"] ?? "") \(v["s"] ?? "")") }
         switch olay {
         case "acildi", "adres":
             t.url = f.url
@@ -340,6 +348,9 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         if let u = t.url {
             if t.page == nil { open(u, in: t, webkit: Motor.webkit(u)) }
             target = t.page ?? start
+        } else if let p = t.page {
+            // Sitenin açtığı pencerenin adresi henüz belli değil
+            target = p
         } else {
             start.reloadData()
         }
@@ -543,6 +554,11 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             p.delegate = self
             self.present(p, animated: true)
         }))
+        l.append((Kayit.acik ? "Sorun kaydını kapat ve sil" : "Sorun kaydı tut", .default, {
+            Kayit.sec(!Kayit.acik)
+            self.say(Kayit.acik ? "Kayıt açık. Açılmayan siteyi dene, sonra ayarlardan kaydı paylaş. Kayıtta açtığın adresler yazar" : "Kayıt silindi", 6)
+        }))
+        if Kayit.acik { l.append(("Sorun kaydını paylaş", .default, { self.share(Kayit.dosyalar) })) }
         l.append(("Geçmişi ve site verilerini sil", .destructive, {
             self.store.s.history = []
             self.store.save()
@@ -763,15 +779,22 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         sync()
         if #available(iOS 16.4, *) { return }
         // Eski iOS: yeni kod kullanan siteler boş kalabilir ya da kendileri uyarı gösterir. Nedenini söyle.
+        check(w, late: false)
+        check(w, late: true)
+    }
+    /// Uyarı yazısına 3, boş kalan sayfaya 10 saniyede bakılır: yavaş telefonda içerik geç gelir
+    private func check(_ w: WKWebView, late: Bool) {
         let at = w.url
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak w] in
-            guard let w = w, w.url == at else { return }
-            w.evaluateJavaScript(#"(function(){var t=((document.body||{}).innerText||'').trim();return t.length<30&&!document.querySelector('video,canvas,img,iframe')||t.length<1500&&/(outdated|unsupported|not supported|no longer support|update your) ?(browser|ios|safari)|(browser|software).{0,60}(outdated|out of date|unsupported|not supported|update)|taray\u0131c\u0131.{0,40}(eski|desteklen|g\u00fcncel)/i.test(t)})()"#) { r, _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (late ? 10 : 3)) { [weak self, weak w] in
+            guard let w = w, w.url == at, !w.isLoading else { return }
+            w.evaluateJavaScript(#"(function(){var t=((document.body||{}).innerText||'').trim();return '"# + (late ? "1" : "") + #"'&&t.length<30&&!document.querySelector('video,canvas,img,iframe,input')||t.length<1500&&/(outdated|unsupported|not supported|no longer support|update your) ?(browser|ios|safari)|(browser|software).{0,60}(outdated|out of date|unsupported|not supported|update)|taray\u0131c\u0131.{0,40}(eski|desteklen|g\u00fcncel)/i.test(t)})()"#) { r, _ in
                 guard let self = self, r as? Bool == true, let u = w.url, u == at else { return }
                 guard let t = self.owner(w) else { return }
                 let h = Address.host(u)
-                // iOS'un motoru bu siteye eski kalmış. KızılFire iOS sürümüne bağlı değildir: o dener
-                if self.store.s.motor != "webkit", t.gecilen != h, self.store.s.motorlar?[Motor.site(u)] != true {
+                Kayit.yaz("WebKit bu siteye eski kaldı: " + u.absoluteString)
+                // iOS'un motoru bu siteye eski kalmış. KızılFire iOS sürümüne bağlı değildir: o dener.
+                // Ağır sitelerde (giriş isteyen uygulamalar) sayfa elinden alınmaz, menü önerilir.
+                if !kizil_agir(u.absoluteString), self.store.s.motor != "webkit", t.gecilen != h, self.store.s.motorlar?[Motor.site(u)] != true {
                     t.gecilen = h
                     self.change(t, webkit: false)
                     if t === self.aktif { self.say("iOS \(UIDevice.current.systemVersion) bu siteye eski kaldı; KızılFire ile açılıyor", 5) }
@@ -793,19 +816,41 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             w.load(URLRequest(url: p))
             return say("Bu site şifreli bağlantı sunmuyor. Şifre veya kart bilgisi yazma")
         }
+        Kayit.yaz("WebKit açamadı: \(e.domain) \(e.code) \(e.userInfo[NSURLErrorFailingURLStringErrorKey] ?? "")")
         say(e.localizedDescription)
         sync()
     }
 
     @objc(webViewWebContentProcessDidTerminate:)
     func crashed(_ w: WKWebView) {
+        Kayit.yaz("WebKit süreci kapandı: " + (w.url?.absoluteString ?? ""))
         if w === aktif.web { w.reload() }
     }
 
     @objc(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:)
     func open(_ w: WKWebView, _ c: WKWebViewConfiguration, _ a: WKNavigationAction, _ f: WKWindowFeatures) -> WKWebView? {
-        if let u = a.request.url, u.scheme == "http" || u.scheme == "https" { newTab(u, isPrivate: owner(w)?.isPrivate ?? false) }
-        return nil
+        guard let from = owner(w) else { return nil }
+        let u = a.request.url.flatMap { $0.scheme == "http" || $0.scheme == "https" ? $0 : nil }
+        if a.navigationType == .linkActivated {
+            if let u = u { newTab(u, isPrivate: from.isPrivate) }
+            return nil
+        }
+        // Betiğin açtığı pencere (Google ile giriş gibi) sonucu açan sayfaya bildirir: bağı kopmamalı, aynı motorda açılır
+        let t = Tab(u?.host ?? "Yeni pencere", u, from.isPrivate), v = makeWeb(t, pencere: c)
+        t.web = v
+        t.acan = from
+        tabs.insert(t, at: min(current + 1, tabs.count))
+        show(min(current + 1, tabs.count - 1))
+        return v
+    }
+
+    /// Site kendi açtığı pencereyi kapattı: açan sayfaya dönülür
+    @objc(webViewDidClose:)
+    func closed(_ w: WKWebView) {
+        guard let i = tabs.firstIndex(where: { $0.web === w }), let from = tabs[i].acan else { return }
+        let here = i == current
+        close(i)
+        if here, let j = tabs.firstIndex(where: { $0 === from }) { show(j) }
     }
 
     private func dialog(_ w: WKWebView, _ text: String, _ make: (UIAlertController) -> Void) {
