@@ -91,9 +91,17 @@ pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> Stri
     shell(title, &format!("<div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
 }
 
-pub fn downloads(l: &[(String, String, bool)]) -> String {
-    let rows: String = l.iter().enumerate().rev().map(|(i, (n, t, ok))| format!("<div class=\"row\"><a class=\"t\">{}</a><small>{}</small>{}</div>", e(n), e(t), if *ok { format!("<a href=\"kizil:goster?i={i}\">Klasörde göster</a>") } else { String::new() })).collect();
-    shell("İndirilenler", &format!("<div class=\"wrap\"><h1>İndirilenler</h1>{}</div>", if rows.is_empty() { "<p>Bu oturumda dosya indirilmedi.</p>".into() } else { rows }))
+pub struct File<'a> { pub id: u64, pub name: &'a str, pub state: String, pub here: bool, pub busy: bool, pub stop: bool }
+
+pub fn downloads(l: &[File]) -> String {
+    let rows: String = l.iter().map(|f| {
+        let go = |to: &str, t: &str, c: &str| format!("<a class=\"{c}\" href=\"kizil:{to}?i={}\">{t}</a>", f.id);
+        let name = if f.here { go("dosya", &e(f.name), "t") } else { format!("<a class=\"t x\">{}</a>", e(f.name)) };
+        let acts = if f.here { go("goster", "Klasörde göster", "") } else if f.stop { go("indirme-durdur", "Durdur", "") } else { String::new() };
+        format!("<div class=\"row\">{name}<small>{}</small>{acts}{}</div>", e(&f.state), if f.busy { String::new() } else { go("indirme-sil", "Listeden sil", "x") })
+    }).collect();
+    let body = if rows.is_empty() { "<p>Henüz dosya indirmedin.</p>".into() } else { format!("<p>Açmak için dosyanın adına bas. Listeden silmek dosyayı silmez.</p><p><a class=\"btn g\" href=\"kizil:indirilenleri-temizle\">Listeyi temizle</a></p>{rows}") };
+    shell("İndirilenler", &format!("<div class=\"wrap\"><h1>İndirilenler</h1>{body}</div>"))
 }
 
 pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
@@ -120,7 +128,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.str("dns", "cloudflare"), &[("cloudflare", "Cloudflare"), ("guard", "Cloudflare (zararlı site engelli)"), ("quad9", "Quad9"), ("adguard", "AdGuard (reklam engelli)"), ("google", "Google"), ("system", "Sistem DNS'i (şifresiz)")]),
         chk("adblock", true, "Reklam ve izleyici engelleyici", if cfg!(target_os = "macos") { "KızılFire'da çalışır; WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir" } else if cfg!(target_os = "linux") { "KızılFire'da ve WebKit ile açılan sitelerde çalışır" } else { "İki motorda da çalışır. Değişiklik, programı yeniden açınca tam geçerli olur" }),
         chk("https", false, "Yalnızca HTTPS", "Şifresiz siteler hiç açılmaz"),
-        chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler kaydedilmez"),
+        chk("history", true, "Geçmişi tut", "Kapalıyken ziyaretler ve indirilenler listesi kaydedilmez"),
         web::NAME,
         if sites.is_empty() { "<p>Henüz yok. Araç çubuğundaki motor düğmesiyle seçtiğin siteler burada görünür.</p>".to_string() } else { sites }))
 }
