@@ -190,6 +190,7 @@ impl Shelf {
             io::Write::write_all(&mut f, b)?;
             f.sync_all()?;
         }
+        crate::surum::carry(&std::env::current_exe()?, &exe)?;
         if !runs(&exe, v) {
             let _ = fs::remove_dir_all(&new);
             self.reject(v);
@@ -337,7 +338,7 @@ impl Job {
                 if !genuine(&file, &new).map_err(bad)? { return Err("indirilen dosya doğrulanamadı, kurulmadı".to_string()) }
                 fs::OpenOptions::new().write(true).open(&file).and_then(|f| f.sync_all()).map_err(bad)?;
                 match place {
-                    Place::Swap(x) => swap(&x, running).map(|_| true).map_err(bad),
+                    Place::Swap(x) => crate::surum::carry(&x, &file).and_then(|_| swap(&x, running)).map(|_| true).map_err(bad),
                     Place::Shelf(s) => { let r = s.put(&file, new.ver).map_err(bad); let _ = fs::remove_file(&file); r }
                     Place::Hand => Ok(false),
                 }

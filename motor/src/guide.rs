@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Kullanım kılavuzu (`kizil:kilavuz`): konu listesi, arama, resimli kısa adımlar ve "Yerini göster".
-use crate::{own::shell, page::html_escape as e, ui::svg_icon, web};
+use crate::{own::shell, page::html_escape as e, surum, ui::svg_icon, web};
 
 /// Özelliğin penceredeki yeri
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -116,7 +116,7 @@ fn picture(p: Place) -> String {
     let menu = row.map_or(String::new(), |r| format!("<div class=\"mn\"><i></i><i></i><b>{}</b><i></i></div>", e(r)));
     format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span><span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
         b("arti", p == Place::New), b("geri", false), b("ileri", false), b("yenile", false), b("ev", false),
-        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { "Ara ya da adres yaz" } else { "ornek.com" }, b("yildiz", p == Place::Star),
+        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { surum::hint() } else { "ornek.com" }, b("yildiz", p == Place::Star),
         if p == Place::Engine { " on" } else { "" }, format!("<span class=\"yn{}\">{}Yan yana</span>", if p == Place::Split { " on" } else { "" }, icon("yan", 18, if p == Place::Split { "#ffffff" } else { "#77778a" })), b("menu", row.is_some()))
 }
 
@@ -136,7 +136,7 @@ pub fn page(k: &str, q: &str) -> String {
     let (note, l): (String, Vec<&Topic>) = if q.trim().is_empty() { ("Ne yapmak istiyorsun? Yaz ya da aşağıdan seç.".into(), TOPICS.iter().collect()) }
         else if hits.is_empty() { (format!("\"{}\" için bir şey bulunamadı. Bütün konular aşağıda.", e(q)), TOPICS.iter().collect()) }
         else { (format!("\"{}\" için bulunanlar. <a href=\"kizil:kilavuz\">Bütün konuları göster</a>", e(q)), hits) };
-    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title)).collect();
+    let tiles: String = l.iter().map(|t| format!("<a class=\"d\" href=\"kizil:kilavuz?k={}\"><span class=\"i\">{}</span><span>{}{}</span></a>", t.id, icon(t.icon, 22, "#ff6b84"), t.title, surum::small(t.id))).collect();
     shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><h1>Kılavuz</h1><p>{note}</p><form action=\"kizil:kilavuz\"><input type=\"text\" name=\"q\" value=\"{}\" placeholder=\"Örnek: ekranı ikiye böl\"><button>Bul</button></form><div class=\"g\">{tiles}</div></div>", e(q)))
 }
 
@@ -146,7 +146,7 @@ fn topic(t: &Topic) -> String {
     let tips: String = t.tips.iter().map(|s| fill(s)).filter(|s| !s.is_empty()).map(|s| format!("<li>{s}</li>")).collect();
     let tips = if tips.is_empty() { tips } else { format!("<div class=\"tp\"><h2>Bilmen iyi olur</h2><ul>{tips}</ul></div>") };
     let keys = if t.id == "kisayol" { format!("<table>{}</table>", keys()) } else { String::new() };
-    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}</div>", t.title, fill(&steps), fill(&keys)))
+    shell("Kılavuz", &format!("{CSS}<div class=\"wrap\"><p><a href=\"kizil:kilavuz\">‹ Bütün konular</a></p><h1>{}</h1>{}{show}{}{tips}{}</div>", t.title, fill(&steps), fill(&keys), surum::lesson(t.id)))
 }
 
 /// Sisteme göre değişen yerler

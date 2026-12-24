@@ -22,6 +22,7 @@ mod paint;
 mod store;
 mod style;
 mod sound;
+mod surum;
 mod svg;
 mod text;
 mod ui;
@@ -53,6 +54,10 @@ fn main() {
     // Güncelleme, indirdiği programın bu bilgisayarda çalıştığını böyle dener
     if args.first().is_some_and(|a| a == "--surum") {
         return println!("{}", env!("CARGO_PKG_VERSION"));
+    }
+    if args.first().is_some_and(|a| a == "--ozel") {
+        if let Err(e) = surum::make(&args[1..]) { eprintln!("{e}"); std::process::exit(1) }
+        return;
     }
     // Beklenmeyen hatalar kayıt dosyasına yazılır; ekrana ya da internete bir şey gitmez
     std::panic::set_hook(Box::new(|i| store::log(&i.to_string())));
