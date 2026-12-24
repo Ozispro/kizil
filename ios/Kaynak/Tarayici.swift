@@ -14,6 +14,8 @@ final class Tab {
     var watch: [NSKeyValueObservation] = []
     /// https denemesi başarısız olursa dönülecek http adresi
     var plain: URL?
+    /// WebKit'in eski kaldığı, bu yüzden KızılFire'a geçilen site; geri dönülüp döngüye girilmez
+    var gecilen: String?
 
     init(_ title: String, _ url: URL?, _ isPrivate: Bool) {
         self.title = title
@@ -294,7 +296,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             guard v["sart"] as? Bool == true else { break }
             let why = v["s"] as? String ?? "Bu sayfa KızılFire'da açılamadı"
             // Kullanıcı siteyi KızılFire'a kendi aldıysa sayfa elinden alınmaz, nedeni söylenir
-            if store.s.motor == "fire" || t.url.map({ store.s.motorlar?[Motor.site($0)] == false }) == true {
+            if store.s.motor == "fire" || t.gecilen == Address.host(t.url) || t.url.map({ store.s.motorlar?[Motor.site($0)] == false }) == true {
                 if v["bos"] as? Bool == true { f.anlat(why + ". KızılFire bunu henüz yapamıyor.") } else if here { say(why + ". KızılFire bunu henüz yapamıyor; menüden \"WebKit ile aç\" diyebilirsin", 7) }
                 break
             }
@@ -766,7 +768,14 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             guard let w = w, w.url == at else { return }
             w.evaluateJavaScript(#"(function(){var t=((document.body||{}).innerText||'').trim();return t.length<30&&!document.querySelector('video,canvas,img,iframe')||t.length<1500&&/(outdated|unsupported|not supported|no longer support|update your) ?(browser|ios|safari)|(browser|software).{0,60}(outdated|out of date|unsupported|not supported|update)|taray\u0131c\u0131.{0,40}(eski|desteklen|g\u00fcncel)/i.test(t)})()"#) { r, _ in
                 guard let self = self, r as? Bool == true, let u = w.url, u == at else { return }
-                if w === self.aktif.web {
+                guard let t = self.owner(w) else { return }
+                let h = Address.host(u)
+                // iOS'un motoru bu siteye eski kalmış. KızılFire iOS sürümüne bağlı değildir: o dener
+                if self.store.s.motor != "webkit", t.gecilen != h, self.store.s.motorlar?[Motor.site(u)] != true {
+                    t.gecilen = h
+                    self.change(t, webkit: false)
+                    if t === self.aktif { self.say("iOS \(UIDevice.current.systemVersion) bu siteye eski kaldı; KızılFire ile açılıyor", 5) }
+                } else if t === self.aktif {
                     self.say("Bu site iOS \(UIDevice.current.systemVersion) sürümünden yenisini istiyor. Menüden \"KızılFire ile aç\" dersen kendi motorumuz dener.", 7)
                 }
             }
