@@ -15,6 +15,11 @@ for U in "$@"; do
   SIMCTL_CHILD_KIZIL_GUNLUK=1 xcrun simctl launch --terminate-running-process --stderr="$PWD/$CIKTI/$N.txt" "$ID" com.kizil.tarayici -ac "$U"
   sleep 25
   xcrun simctl io "$ID" screenshot "$CIKTI/$N.png"
-  xcrun simctl spawn "$ID" launchctl list | grep -q com.kizil.tarayici || { echo "::error::Uygulama kapandı: $U"; tail -20 "$CIKTI/$N.txt"; exit 1; }
+  # Görüntü günlüğe de yazılır
+  sips -Z 1100 -s format jpeg -s formatOptions 55 "$CIKTI/$N.png" --out "$CIKTI/$N.jpg" >/dev/null
+  echo "RESIM $N $(base64 -i "$CIKTI/$N.jpg" | tr -d '\n')"
+  grep -E "yüklendi|panic|motor" "$CIKTI/$N.txt" || true
+  LISTE=$(xcrun simctl spawn "$ID" launchctl list)
+  [[ "$LISTE" == *com.kizil.tarayici* ]] || { echo "::error::Uygulama kapandı: $U"; tail -20 "$CIKTI/$N.txt"; exit 1; }
 done
 xcrun simctl shutdown "$ID"

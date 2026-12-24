@@ -34,7 +34,7 @@ jobs:
       - name: Sanal iPhone'da aç
         if: matrix.tur == 'sanal'
         timeout-minutes: 15
-        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/
+        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/ https://m.youtube.com/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.tur == 'sanal'
         with:
