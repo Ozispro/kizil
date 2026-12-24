@@ -48,7 +48,7 @@ W=12 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/fo
 loud >/tmp/ses.txt & P=$!; sleep 1; t d 585 540; sleep 2; t d 1648 338; sleep 1; t d 1648 338; wait $P; say "PhET sesi: $(cat /tmp/ses.txt), $(engine)"; stop
 # Aynı simülasyon sistem motorunda (KızılFire bir sorun görürse oraya geçilir): parmakla sürükleme orada da çalışmalı
 W=14 run "https://phet.colorado.edu/sims/html/forces-and-motion-basics/latest/forces-and-motion-basics_all.html?locale=tr"
-[ "$(engine)" = WebKit ] || { xdotool mousemove 1779 81 click 1; sleep 14; }
+[ "$(engine)" = WebKit ] || { xdotool mousemove 1700 81 click 1; sleep 14; }
 t d 585 540; sleep 4; shot wk-1; t s 323 833 760 600; sleep 2; shot wk-2
 say "PhET $(engine)'te: ekrandaki oyuncuyu sürükleme $(diffpx wk-1 wk-2) nokta"; stop
 echo "--- program çıktısı"; tail -n 40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
