@@ -7,7 +7,10 @@ use boa_macros::{Finalize, Trace};
 
 use crate::{
     JsString,
-    object::shape::{Shape, WeakShape, slot::Slot},
+    object::shape::{
+        Shape, WeakShape,
+        slot::{Slot, SlotAttributes},
+    },
 };
 
 #[cfg(test)]
@@ -22,6 +25,48 @@ pub(crate) struct CacheEntry {
     pub(crate) shape: WeakShape,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
+
+    /// Kızıl için eklendi: biçimin o sıradaki sürümü
+    #[unsafe_ignore_trace]
+    pub(crate) version: u32,
+
+    /// Kızıl için eklendi: özellik prototipteyse prototipin biçimi ve sürümü. Prototip sonradan
+    /// değişince eski yer okunuyordu: yanlış değer, bazen de "index out of bounds" ile çökme
+    pub(crate) holder: Option<WeakShape>,
+    #[unsafe_ignore_trace]
+    pub(crate) holder_version: u32,
+}
+
+impl CacheEntry {
+    fn new(shape: &Shape, slot: Slot) -> Self {
+        let holder = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+            shape.prototype().map(|p| {
+                let p = p.borrow();
+                (WeakShape::from(p.shape()), p.shape().stamp().1)
+            })
+        } else {
+            None
+        };
+        let (holder, holder_version) = holder.map_or((None, 0), |(s, v)| (Some(s), v));
+        Self {
+            shape: shape.into(),
+            slot,
+            version: shape.stamp().1,
+            holder,
+            holder_version,
+        }
+    }
+
+    /// Özellik hâlâ hatırlanan yerde mi?
+    fn fresh(&self, shape: &Shape) -> bool {
+        self.version == shape.stamp().1
+            && (!self.slot.attributes.contains(SlotAttributes::PROTOTYPE)
+                || self.holder.as_ref().and_then(WeakShape::upgrade).is_some_and(|h| {
+                    shape.prototype().is_some_and(|p| {
+                        p.borrow().shape().stamp() == (h.to_addr_usize(), self.holder_version)
+                    })
+                }))
+    }
 }
 
 /// An inline cache entry for a property access.
@@ -71,10 +116,7 @@ impl InlineCache {
 
         // Add a new entry if there's space.
         if entries
-            .try_push(CacheEntry {
-                shape: shape.into(),
-                slot,
-            })
+            .try_push(CacheEntry::new(shape, slot))
             .is_err()
         {
             // Polymorphic cache is full, transition to megamorphic.
@@ -99,7 +141,11 @@ impl InlineCache {
         while i < entries.len() {
             if let Some(upgraded) = entries[i].shape.upgrade() {
                 if upgraded.to_addr_usize() == shape_addr {
-                    result = Some((upgraded, entries[i].slot));
+                    if entries[i].fresh(&upgraded) {
+                        result = Some((upgraded, entries[i].slot));
+                    } else {
+                        entries.swap_remove(i);
+                    }
                     break;
                 }
                 i += 1;
