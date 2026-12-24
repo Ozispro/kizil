@@ -17,7 +17,7 @@ wheel() { for d in 7 8; do DISPLAY=:$d xdotool mousemove 960 700 click --repeat 
 both() { for d in 7 8; do DISPLAY=:$d import -window root "/tmp/$1-$d.png"; done; }
 rss() { ps -eo rss,args | awk -v p="$1" '$2==p{printf "%d MB", $1/1024; exit}'; }
 
-wide() { for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible --class kizil | head -1); [ -n "$I" ] && DISPLAY=:$d xdotool windowsize "$I" 1920 1080 windowmove "$I" 0 0; done; }
+wide() { local d; for d in 7 8; do I=$(DISPLAY=:$d xdotool search --onlyvisible --class kizil | head -1); [ -n "$I" ] && DISPLAY=:$d xdotool windowsize "$I" 1920 1080 windowmove "$I" 0 0; done; }
 if [ -n "$LISTE" ]; then
   for t in 1 2 3; do for s in $LISTE; do
     for d in $([ $((t % 2)) = 1 ] && echo 7 8 || echo 8 7); do
