@@ -22,7 +22,7 @@ fi
 if apt-get install -y -q "$DEB" >>"$O/apt.txt" 2>&1; then say "kurulum: tamam"; else say "kurulum: HATA"; tail -30 "$O/apt.txt"; exit 1; fi
 dpkg -l | awk '/webkit2gtk|gstreamer|bubblewrap|libc6:|gtk-3-0/{print $2,$3}' | tee "$O/paketler.txt"
 ldd /usr/bin/kizil | grep "not found" && say "eksik kütüphane var"
-apt-get install -y -q --no-install-recommends xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-evdev x11-xserver-utils openbox xdotool x11-utils imagemagick pulseaudio pulseaudio-utils ffmpeg dbus gcc libc6-dev curl openssl procps sudo desktop-file-utils xinput python3 >>"$O/apt.txt" 2>&1 || { say "deneme araçları kurulamadı"; tail -20 "$O/apt.txt"; exit 1; }
+apt-get install -y -q --no-install-recommends xserver-xorg-core xserver-xorg-video-dummy xserver-xorg-input-evdev x11-xserver-utils openbox xdotool x11-utils imagemagick pulseaudio pulseaudio-utils ffmpeg dbus gcc libc6-dev curl openssl procps sudo desktop-file-utils xinput python3 iproute2 >>"$O/apt.txt" 2>&1 || { say "deneme araçları kurulamadı"; tail -20 "$O/apt.txt"; exit 1; }
 desktop-file-validate /usr/share/applications/kizil.desktop && say "masaüstü dosyası: tamam"
 
 # Sanal dokunmatik ekran, sanal ekran, sanal hoparlör
@@ -179,6 +179,17 @@ if [ -n "$E" ]; then
   for p in "660 480" "480 560" "960 560"; do t d $p; sleep 9; [ "$(name)" != "$A" ] && break; done
   sleep 6; shot 18-phet-tanitimdan; say "PhET tanıtım sayfasından: '$A' > '$(name)' (dokunulan yer $p)"; stop
 fi
+# Okul ağı: şifreli DNS'in adreslerine giden paketler kaybolur. Sayfa yine de çabuk açılmalı
+if ip link add bos type dummy && ip link set bos up && ip route add 1.1.1.1/32 dev bos && ip route add 1.0.0.1/32 dev bos; then
+  ready() { local t=$(date +%s); c=0; while :; do shot $1; c=$(colors $1); s=$(($(date +%s) - t)); [ "$c" -ge $2 ] || [ $s -ge 40 ] && break; sleep 1; done; }
+  W=0 run "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"; ready 19-dns-engelli 300
+  say "şifreli DNS engelliyken PhET: '$(name)', $s sn, renk $c"; stop
+  W=0 run "https://www.youtube.com/"; ready 20-dns-engelli-youtube 120; say "şifreli DNS engelliyken YouTube: '$(name)', $s sn"; stop
+fi
+# İnternet kesik: iki motorda da Türkçe açıklama ve Yeniden dene düğmesi
+ip link set "$(ip route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)" down
+W=9 run "https://www.youtube.com/watch?v=yok"; shot 21-kesik-sistem; say "internet kesikken sistem motoru: '$(name)', renk $(colors 21-kesik-sistem)"; stop
+W=9 run "https://sozluk.gov.tr/"; shot 22-kesik-kizilfire; say "internet kesikken KızılFire: '$(name)', renk $(colors 22-kesik-kizilfire)"; stop
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

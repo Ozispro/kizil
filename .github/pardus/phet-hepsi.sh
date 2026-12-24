@@ -6,7 +6,6 @@
 source <(sed '/^T0=/,$d' "$(dirname "$0")/dene.sh")
 [ -n "$E" ] || { say "dokunmatik ekran kurulamadı"; exit 1; }
 as /usr/bin/kizil >/dev/null 2>&1 & sleep 9; stop
-eval "$(declare -f as | sed 's/KIZIL_GUNLUK=1/KIZIL_GUNLUK=${G:-1}/')"
 engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFire; }
 images() { for f in "$O"/*.png; do echo "RESIM $(basename "$f" .png) $(convert "$f" -resize 480x -quality 45 jpg:- | base64 -w0)"; done; }
 
@@ -30,7 +29,7 @@ under-pressure unit-rates vector-addition vector-addition-equations wave-interfe
 n=0
 for a in $L; do
   n=$((n + 1)); [ $((n % ${PARCALAR:-1})) = "${PARCA:-0}" ] || continue
-  : >"$O/kizil.txt"; T1=$(date +%s); G=1; case $a in area-builder|area-model-decimals) G=2;; esac
+  : >"$O/kizil.txt"; T1=$(date +%s)
   W=0 run "https://phet.colorado.edu/sims/html/$a/latest/${a}_all.html?locale=tr"
   # Açılış ekranında (logo) az renk vardır
   c=0; while :; do shot $a; c=$(colors $a); s=$(($(date +%s) - T1)); [ "$c" -ge 300 ] || [ $s -ge 45 ] && break; sleep 1; done
@@ -39,8 +38,6 @@ for a in $L; do
   t d 770 540; sleep 4; shot $a-2; d=$(diffpx $a $a-2)
   say "$a: $([ "$c" -ge 300 ] && echo açıldı || echo AÇILMADI) ($s sn), $w, '$(name)', renk $c $(colors $a-2), dokunma $d, bellek $(mem)"
   grep -aE "^(betik|modül|yakalanmayan|motor değişiyor)" -A5 "$O/kizil.txt" | sed 's|https://phet.colorado.edu/sims/html/||g' | cut -c1-420 | head -16
-  grep -a "konsol: tanı" "$O/kizil.txt" | cut -c9-900
-  [ $G = 2 ] && [ -n "${ISKELET:-}" ] && { n0=$(grep -an "^iskelet" "$O/kizil.txt" | tail -1 | cut -d: -f1); tail -n +${n0:-1} "$O/kizil.txt" | grep -a "^isk" | cut -c1-600 | head -95; }
   stop
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"

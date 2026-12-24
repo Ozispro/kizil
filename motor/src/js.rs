@@ -13,7 +13,7 @@ mod boa;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/adlar.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -155,7 +155,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("adlar.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -363,7 +363,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
 
 macro_rules! ok { ($e:expr) => { Ok(V::from($e)) }; }
 
-const NATIVE: &[(&str, Native)] = &[
+pub const NATIVE: &[(&str, Native)] = &[
     ("kind", |a| { let i = id(a, 0); ok!(page(|p| { p.kept.insert(i); match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Doc) => 9, Some(Data::Text(_)) => 3, Some(Data::Elem { tag, .. }) if tag == FRAG => 11, Some(Data::Elem { tag, .. }) if tag == SHADE => 12, Some(Data::Comment(_)) => 8, _ => 1 } })?) }),
     ("tag", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.d().tag(i).to_string()).unwrap_or_default())?)) }),
     ("svg", |a| { let i = id(a, 0); ok!(page(|p| p.vector.contains(&i) || p.has(i) && p.d().up(i, |d, x| d.tag(x) == "svg").is_some() || p.has(i) && matches!(p.d().tag(i), "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse" | "use" | "defs" | "tspan" | "linearGradient" | "stop"))?) }),
@@ -502,7 +502,8 @@ const NATIVE: &[(&str, Native)] = &[
     ("seed", |a| { let k = yes(a, 0); let l: Vec<(String, String)> = page(|p| p.shelf(k, |m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
     ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.shelf(k, |m| { if n.is_empty() && d { m.clear() } else if d { m.remove(&n); } else if m.values().map(|v| v.len()).sum::<usize>() < 5_000_000 { m.insert(n, v); } }))?; ok!(true) }),
     // Sayfanın hazırladığı dosya yalnızca kullanıcı bir şeye bastıktan hemen sonra önerilir
-    ("keep", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
+    ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
+    ("noisy", |_| ok!(crate::noisy())),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
     ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(600).collect::<String>()) })?; ok!(true) }),
 ];

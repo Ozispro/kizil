@@ -7,7 +7,12 @@ source <(sed '/^T0=/,$d' "$(dirname "$0")/dene.sh")
 as /usr/bin/kizil >/dev/null 2>&1 & sleep 9; stop
 engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFire; }
 look() { shot $1; say "$1: '$(name)', $(engine), renk $(colors $1), bellek $(mem), işlemci $(ps -eo pcpu,comm | awk '/kizil|WebKit/{s+=$1}END{print s}')%"; }
-errors() { grep -aE "^(betik|modül|yakalanmayan|motor değişiyor)" "$O/kizil.txt" | cut -c1-900 | sort | uniq -c | sort -rn | head -${1:-25}; : >"$O/kizil.txt"; }
+# Hatalar bozulan kod parçası ve çağrı sırasıyla; ardından sayfanın arayıp bulamadığı yeni adlar
+errors() {
+  awk '/^(betik|modül|yakalanmayan|motor değişiyor)/{if(r)print r; r=$0; n=0; next} /^ /{if(r&&n++<7){sub(/^ +/,""); r=r" | "$0} next} {if(r)print r; r=""} END{if(r)print r}' "$O/kizil.txt" | cut -c1-1500 | sort | uniq -c | sort -rn | head -${1:-14}
+  touch "$O/eski.txt"; grep -a "^konsol: eksik" "$O/kizil.txt" | cut -d' ' -f3 | sort -u | grep -avxFf "$O/eski.txt" >"$O/yeni.txt"; cat "$O/yeni.txt" >>"$O/eski.txt"; echo "bulunamayan adlar: $(tr '\n' ' ' <"$O/yeni.txt" | cut -c1-4000)"
+  : >"$O/kizil.txt"
+}
 
 W=12 run https://www.youtube.com/; look 1-sistem
 xdotool mousemove 1702 81 click 1; sleep 16; look 2-ana; errors
@@ -16,6 +21,6 @@ xdotool mousemove 700 500 click --repeat 6 --delay 120 5; sleep 4; look 5-kaydir
 xdotool mousemove 700 500 click --repeat 9 --delay 120 4; sleep 2; xdotool click 1; sleep 14; look 6-video; errors; stop
 W=20 run "https://www.youtube.com/watch?v=aqz-KE-bpKQ"; look 7-video-adresten; errors
 xdotool mousemove 700 800 click --repeat 12 --delay 120 5; sleep 6; look 8-yorumlar; errors; stop
-W=14 run "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ"; look 9-gomulu; errors; stop
+W=10 run "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ"; xdotool mousemove 1702 81 click 1; sleep 14; look 9-gomulu; errors; stop
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images

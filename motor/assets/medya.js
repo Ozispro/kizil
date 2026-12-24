@@ -111,7 +111,7 @@
   Object.defineProperty(XHR, 'name', { value: 'XMLHttpRequest' });
   keepFile = (a) => {
     const u = a.href, o = /^blob:/i.test(u) || /^data:/i.test(u) && a.hasAttribute('download') ? near(u) : null; if (!(o instanceof Blob)) return /^blob:/i.test(u);
-    N.keep(a.download || o.name || 'dosya' + ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'text/csv': '.csv', 'application/json': '.json', 'text/plain': '.txt' }[o.type.split(';')[0]] || ''), o.$b.slice().buffer); return true;
+    N.offer(a.download || o.name || 'dosya' + ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'text/csv': '.csv', 'application/json': '.json', 'text/plain': '.txt' }[o.type.split(';')[0]] || ''), o.$b.slice().buffer); return true;
   };
   tell(URL, { createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; stores.set(u, o); return u; }, revokeObjectURL(u) { stores.delete(String(u)); } });
   give({ TextEncoder: TextEncoder2, TextDecoder: TextDecoder2, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, Request: Request2, Response: Response2, fetch: fetch2, XMLHttpRequest: XHR });

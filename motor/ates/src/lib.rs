@@ -133,7 +133,8 @@ fn put<'s>(s: Scope<'_, 's, '_>, v: V) -> v8::Local<'s, v8::Value> {
         V::Undef => v8::undefined(s).into(),
         V::Null => v8::null(s).into(),
         V::Bool(b) => v8::Boolean::new(s, b).into(),
-        V::Num(n) => v8::Number::new(s, n).into(),
+        // Rust'ta boş toplam eksi sıfırdır; tarayıcılar ölçülerde hep artı sıfır verir (sayfa ona bölerse sonuç eksi sonsuz olurdu)
+        V::Num(n) => v8::Number::new(s, n + 0.0).into(),
         V::Str(t) => word(s, &t).into(),
         V::List(l) => { let l: Vec<_> = l.into_iter().map(|v| put(s, v)).collect(); v8::Array::new_with_elements(s, &l).into() }
         V::Bytes(b) => { let b = v8::ArrayBuffer::new_backing_store_from_vec(b).make_shared(); v8::ArrayBuffer::with_backing_store(s, &b).into() }

@@ -40,7 +40,8 @@ fn put(v: V, c: &mut Context) -> JsResult<JsValue> {
         V::Undef => JsValue::undefined(),
         V::Null => JsValue::null(),
         V::Bool(b) => b.into(),
-        V::Num(n) => n.into(),
+        // Eksi sıfır ölçü sayfaya artı sıfır olarak gider
+        V::Num(n) => (n + 0.0).into(),
         V::Str(t) => s(&t),
         V::List(l) => { let l = l.into_iter().map(|v| put(v, c)).collect::<JsResult<Vec<_>>>()?; JsArray::from_iter(l, c).into() }
         V::Bytes(b) => JsArrayBuffer::from_byte_block(AlignedVec::from_iter(64, b), c)?.into(),

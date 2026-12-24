@@ -201,27 +201,6 @@ pub struct Scene {
     pub raw: bool,
 }
 
-/// GEÇİCİ: sayfanın üst katmanlarının iskeleti, en çok 3 saniyede bir
-fn skeleton(d: &Dom) {
-    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-    let mut l = LAST.lock().unwrap();
-    if l.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return }
-    *l = Some(Instant::now());
-    eprintln!("iskelet");
-    fn go(d: &Dom, n: Id, depth: usize, left: &mut usize) {
-        for k in &d.nodes[n].kids {
-            let t = d.tag(*k);
-            if t.is_empty() || matches!(t, "script" | "style" | "head" | "#text") || *left == 0 || d.attr(*k, "class").is_some_and(|c| c.contains("a11y")) { continue }
-            *left -= 1;
-            let a: Vec<String> = ["id", "class", "width", "height", "transform", "visibility", "display", "opacity", "clip-path", "style"].iter().filter_map(|k2| d.attr(*k, k2).map(|v| format!("{k2}=\"{}\"", v.chars().take(260).collect::<String>()))).collect();
-            let mut all = 0; d.walk(*k, &mut |_, _| { all += 1; true });
-            eprintln!("isk {}{t} {} [{all}]", "  ".repeat(depth), a.join(" "));
-            if depth < 9 { go(d, *k, depth + 1, left) }
-        }
-    }
-    go(d, 0, 0, &mut 90);
-}
-
 pub const ICON: u32 = 32;
 
 pub struct Ctx {
@@ -1051,7 +1030,6 @@ impl Page {
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
         if let Some(d) = self.dom.as_mut().filter(|d| d.full.is_some_and(|n| !d.live(n))) { d.full = None; (self.out)(Ev::Full(false)) }
         let dom = self.dom.take()?;
-        if self.fire && std::env::var("KIZIL_GUNLUK").is_ok_and(|v| v == "2") { skeleton(&dom) }
         let env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
         let m = self.media();
         if self.cascade.is_none() {
@@ -2584,9 +2562,10 @@ mod tests {
         (p, log)
     }
     /// Sayfayı betikleriyle açar; `until` görünene ya da süre dolana kadar bekler. (son sahnenin metni, öteki olaylar)
-    fn play(addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) {
+    fn play(addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) { play_in(ctx().0, addr, head, html, clicks, until, secs) }
+    fn play_in(ctx: Arc<Ctx>, addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) {
         let (tx, rx) = channel();
-        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        let p = start(ctx, false, move |e| drop(tx.send(e)));
         p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
         let mut h: HashMap<String, String> = head.iter().map(|x| (x.0.into(), x.1.into())).collect();
         h.insert("content-type".into(), "text/html; charset=utf-8".into());
@@ -2655,6 +2634,24 @@ mod tests {
         let html = "<p id=o></p><template id=t><b>x<!--m--></b><i></i></template><script>const f=document.importNode(t.content,true),g=t.content.cloneNode(true),w=document.createTreeWalker(f,129);let n,c=0;while(n=w.nextNode())c+=n.parentNode?1:0;\
             o.textContent=['A',f.firstChild.parentNode===f,f.lastChild.previousSibling===f.firstChild,g.firstChild.parentNode===g,c,f.firstChild.getRootNode()===f].join(' ')</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "A", 10); assert!(t.contains("A true true true 3 true"), "{u}: {t} {l:?}") }
+    }
+
+    /// Boş yazının genişliği eksi sıfır değildir: PhET yazıyı sığdırırken ona böler
+    #[test]
+    fn empty_text_width() {
+        let html = "<p id=o></p><svg><text id=t></text></svg><div id=d style='width:0'></div><script>const x=document.createElement('canvas').getContext('2d');x.font='14px Arial';\
+            const l=[x.measureText('').width,d.getBoundingClientRect().width];if(t.getComputedTextLength)l.push(t.getComputedTextLength(),t.getBBox().width);o.textContent='A '+l.map(v=>1/v).join(' ')</script>";
+        for (u, n) in [("https://phet.colorado.edu/deneme", 4), ("https://deneme.test/", 2)] { let (t, l) = play(u, &[], html, &[], "A", 10); assert!(t.matches(" Infinity").count() >= n && !t.contains('-'), "{u}: {t} {l:?}") }
+    }
+
+    /// Sayfanın localStorage'a yazdığı, sitenin sonraki sayfasında da durur; betiklere verilen adların hepsi ayrıdır
+    #[test]
+    fn storage_lasts() {
+        let mut names: Vec<&str> = crate::page::js::NATIVE.iter().map(|x| x.0).collect(); let all = names.len(); names.sort(); names.dedup(); assert_eq!(names.len(), all);
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let c = ctx().0; let html = "<p id=o></p><script>const n=+(localStorage.getItem('sayı')||0)+1;localStorage.setItem('sayı',n);localStorage.renk='al';localStorage.eski=1;localStorage.removeItem('eski');o.textContent='Kez '+n+' '+localStorage.renk+' '+localStorage.length</script>";
+            for i in 1..4 { let (t, l) = play_in(c.clone(), u, &[], html, &[], &format!("Kez {i} al 2"), 10); assert!(t.contains(&format!("Kez {i} al 2")), "{u}: {t} {l:?}") }
+        }
     }
 
     /// Sayfanın kendi hazırladığı dosya (ekran görüntüsü gibi) yalnızca kullanıcının dokunuşuyla indirilir

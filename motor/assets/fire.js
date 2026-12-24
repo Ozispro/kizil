@@ -250,6 +250,20 @@
     PageTransitionEvent: evc('PageTransitionEvent', Event, { persisted: false }), PromiseRejectionEvent: evc('PromiseRejectionEvent', Event, { promise: null, reason: undefined }), MediaQueryListEvent: evc('MediaQueryListEvent', Event, { media: '', matches: false }), ToggleEvent: evc('ToggleEvent', Event, { oldState: '', newState: '' }), BeforeUnloadEvent: evc('BeforeUnloadEvent', Event, {}), SecurityPolicyViolationEvent: evc('SecurityPolicyViolationEvent', Event, {}),
   });
 
+  // ---- süre ölçümü ----
+  const marks = [], at = (x, d) => (typeof x === 'number' ? x : x === undefined ? d : marks.findLast((m) => m.name === String(x))?.startTime ?? Math.max(0, (performance.timing[x] || 0) - performance.timeOrigin));
+  class PerformanceEntry { constructor(n, t, s, d) { this.name = String(n); this.entryType = t; this.startTime = s; this.duration = d; } toJSON() { return { ...this }; } }
+  class PerformanceMark extends PerformanceEntry { constructor(n, o = {}) { super(n, 'mark', o.startTime ?? N.now(), 0); this.detail = o.detail ?? null; } }
+  class PerformanceMeasure extends PerformanceEntry { constructor(n, s, d, v = null) { super(n, 'measure', s, d); this.detail = v; } }
+  const noted = (e) => { marks.push(e); if (marks.length > 2000) marks.splice(0, 1000); return e; }, wipe = (t, n) => { for (let i = marks.length; i--;) if (marks[i].entryType === t && (n === undefined || marks[i].name === String(n))) marks.splice(i, 1); };
+  const sorted = (f) => marks.filter(f).sort((a, b) => a.startTime - b.startTime);
+  Object.assign(performance, {
+    mark: (n, o) => noted(new PerformanceMark(n, o || {})), clearMarks: (n) => wipe('mark', n), clearMeasures: (n) => wipe('measure', n),
+    measure(n, a, b) { const o = a && typeof a === 'object' ? a : { start: a, end: b }, d = o.duration, e = o.end === undefined && d !== undefined ? at(o.start, 0) + d : at(o.end, N.now()), s = o.start === undefined && d !== undefined ? e - d : at(o.start, 0); return noted(new PerformanceMeasure(n, s, e - s, o.detail)); },
+    getEntries: () => sorted(() => true), getEntriesByType: (t) => sorted((e) => e.entryType === t), getEntriesByName: (n, t) => sorted((e) => e.name === String(n) && (t === undefined || e.entryType === t)),
+    clearResourceTimings() {}, setResourceTimingBufferSize() {}, toJSON() { return { timeOrigin: this.timeOrigin }; },
+  });
+
   // Yakalanmayan hatalar ve karşılanmayan sözler pencereye bildirilir. Dinleyicinin kendi hatası yeniden bildirilmez
   let hurt = false;
   mishap = (e) => {
@@ -270,27 +284,6 @@
     }, 1000);
   }
 
-  // GEÇİCİ-BAŞ: boş kalan simülasyonun hangi parçasının ölçüsü bozuk
-  if (location.pathname.includes('/area-builder/')) {
-    const show = b => b ? [b.minX, b.minY, b.maxX, b.maxY].map(v => typeof v === 'number' ? +v.toFixed(2) : String(v)).join(',') : String(b);
-    const odd = b => !!b && ([b.minX, b.minY, b.maxX, b.maxY].some(v => v !== v) || b.minX === -Infinity || b.maxX === Infinity && b.minX !== Infinity && b.maxX !== -Infinity);
-    const info = n => Object.keys(n).filter(k => /^(string|number|boolean)$/.test(typeof n[k])).map(k => k + '=' + String(n[k]).slice(0, 50)).join(' ').slice(0, 260);
-    const diag = () => { try {
-      const j = G.phet.joist, d = j.display || j.sim.display, root = d._rootNode || d.rootNode; let c = 0;
-      console.log('tanı ekran ' + (d.width || (d.size && d.size.width)) + 'x' + (d.height || (d.size && d.size.height)));
-      const go = (n, p, z) => {
-        if (c > 40) return; let s, l, b; try { s = n.selfBounds; l = n.localBounds; b = n.bounds; } catch (e) { c++; return console.log('tanı ' + p + ' HATA ' + e); }
-        if (z < 3 || odd(s) || odd(l) || odd(b)) {
-          c++; let x = ''; try { const h = n._shape || n.shape, i = n._image; if (h && h.getSVGPath) x += ' yol ' + h.getSVGPath().slice(0, 160); if (i) x += ' resim ' + i.tagName + ' ' + i.width + 'x' + i.height; } catch (e) { x += ' ' + e; }
-          console.log('tanı ' + (odd(s) ? 'BOZUK ' : odd(l) ? 'bozuk ' : '') + p + ' öz ' + show(s) + ' yerel ' + show(l) + ' dış ' + show(b) + ' görünür ' + n.visible + ' ' + String(n.matrix).replace(/\s+/g, ' ').slice(0, 120) + x + ' | ' + info(n));
-        }
-        (n._children || n.children || []).forEach((k, i) => go(k, p + '/' + i, z + 1));
-      };
-      go(root, 'k', 0);
-    } catch (e) { console.log('tanı olmadı ' + e); } };
-    addEventListener('pointerup', () => setTimeout(diag, 1500), true);
-  }
-  // GEÇİCİ-SON
   more = (op, a, b, c, d) => {
     if (mediaGate(op, a, b, c, d)) return;
     if (op === 'frame') return void frame(a);
