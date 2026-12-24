@@ -25,7 +25,7 @@ fn core() -> &'static Core {
     C.get_or_init(|| {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("iş parçacığı");
         let (net, fonts) = (Net::new("cloudflare"), Fonts::load());
-        let ctx = |net| Arc::new(Ctx { net, fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default() });
+        let ctx = |net| Arc::new(Ctx { net, fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
         Core { quiet: ctx(net.quiet("cloudflare")), open: ctx(net), _rt: rt }
     })
 }
@@ -309,6 +309,8 @@ impl Sekme {
             Ev::Copy(t) => json!({ "t": "kopya", "s": t }),
             Ev::Full(on) => { if on { self.send(Cmd::Full(false)) } return None }
             Ev::Mine(_) => json!({ "t": "parmak" }),
+            // Bunlar yalnızca ayrı süreçteki sayfalardan gelir; iOS'ta yoktur
+            Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return None,
             Ev::Icon(_) | Ev::Cursor(_) | Ev::Context | Ev::Turn(..) | Ev::Spare(..) => return None,
         })
     }

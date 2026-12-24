@@ -37,11 +37,17 @@ mod sound;
 mod style;
 #[path = "../../../motor/src/svg.rs"]
 mod svg;
+#[path = "../../../motor/src/tel.rs"]
+mod tel;
 #[path = "../../../motor/src/text.rs"]
 mod text;
+#[path = "../../../motor/src/uzak.rs"]
+mod uzak;
 
 mod kapi;
 mod sekme;
+
+pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
 
 /// Toplam bellek sayacı: betiklerin telefonu doldurmasını önler
 #[global_allocator]

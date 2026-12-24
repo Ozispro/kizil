@@ -54,6 +54,8 @@ pub struct Hooks {
 pub struct Dead;
 pub enum Graph { Ready, Missing(Vec<String>), Bad(String) }
 
+pub fn prepare() {}
+
 /// Hiç oluşturulamayan motor
 pub enum Vm {}
 impl Vm {
