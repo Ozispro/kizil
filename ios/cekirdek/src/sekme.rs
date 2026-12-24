@@ -63,6 +63,8 @@ pub struct Sekme {
     nav: Nav,
     /// Geri dönülen sayfada kalınan yer; sayfa o kadar uzayınca kaydırılır
     back_to: Option<f32>,
+    /// Aynısı, ama sayfa daha açılmadı: önceki sayfanın geç gelen sahnesi bunu harcamasın
+    next: Option<f32>,
     size: (f32, f32),
     y: f32,
     seen: f32,
@@ -85,7 +87,7 @@ impl Sekme {
             drop(l);
             if first { wake() }
         });
-        Self { w, inbox, sh: Shaper::new(ctx.fonts.clone()), cv: Canvas::new(1, 1), scene: None, rolls: HashMap::new(), hist: vec![], pos: 0, docs: 0, nav: Nav::New, back_to: None, size: (0.0, 0.0), y: 0.0, seen: 0.0, load: 1.0, posted: false }
+        Self { w, inbox, sh: Shaper::new(ctx.fonts.clone()), cv: Canvas::new(1, 1), scene: None, rolls: HashMap::new(), hist: vec![], pos: 0, docs: 0, nav: Nav::New, back_to: None, next: None, size: (0.0, 0.0), y: 0.0, seen: 0.0, load: 1.0, posted: false }
     }
     fn send(&self, c: Cmd) { let _ = self.w.send(c); }
 
@@ -94,15 +96,15 @@ impl Sekme {
     pub fn go(&mut self, u: &str) -> bool {
         let Ok(u) = Url::parse(u) else { return false };
         if !matches!(u.scheme(), "http" | "https") { return false }
-        (self.load, self.posted) = (0.05, false);
+        (self.load, self.posted, self.next) = (0.05, false, None);
         self.send(Cmd::Go(Req::new(u, Kind::Page, None)));
         true
     }
     pub fn reload(&mut self) {
         let Some(u) = self.hist.get(self.pos).map(|h| h.url.clone()) else { return };
         self.nav = Nav::Same;
-        self.back_to = Some(self.y);
         self.go(&u);
+        self.next = Some(self.y);
     }
     pub fn stop(&self) { self.send(Cmd::Stop) }
     pub fn can(&self, d: i32) -> bool { self.pos.checked_add_signed(d as isize).is_some_and(|p| p < self.hist.len()) }
@@ -117,8 +119,8 @@ impl Sekme {
             return;
         }
         self.nav = Nav::To(p);
-        self.back_to = Some(self.hist[p].y);
         self.go(&u);
+        self.next = Some(self.hist[p].y);
     }
     /// Sayfa açıldı: geçmişe yeni kayıt, ya da var olanın yerine
     fn commit(&mut self, url: String, swap: bool) {
@@ -131,7 +133,7 @@ impl Sekme {
             _ if !self.hist.is_empty() && (swap || self.hist[self.pos].url == new.url) => self.hist[self.pos] = new,
             _ => self.push(new),
         }
-        (self.scene, self.y, self.seen) = (None, 0.0, 0.0);
+        (self.scene, self.y, self.seen, self.back_to) = (None, 0.0, 0.0, self.next.take());
         self.rolls.clear();
     }
     fn push(&mut self, p: Past) {
