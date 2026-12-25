@@ -4,6 +4,7 @@
 use crate::{
     css::*,
     dom::{Data, Dom, Id, Log, SHADE},
+    hareket::{Motion, Moves, Raw},
 };
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
@@ -228,6 +229,8 @@ pub struct Style {
     pub svg: [Option<Arc<str>>; 3],
     /// Miras alınmayan bir özelliği üstünden açıkça istedi (`width:inherit`)
     pub tied: bool,
+    /// Geçişleri ve canlandırmaları (src/hareket.rs)
+    pub motion: Option<Arc<Motion>>,
 }
 
 impl Style {
@@ -244,7 +247,7 @@ impl Style {
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
             shift: None, stretch: None, turn: None, flip: false, alone: 0, clamp: 0, boxy: false, sieve: None, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, turned: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
-            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: (0, None), link: false, scheme: 0, svg: [None, None, None], tied: false,
+            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: (0, None), link: false, scheme: 0, svg: [None, None, None], tied: false, motion: None,
         }
     }
     pub fn child(&self) -> Self {
@@ -412,21 +415,21 @@ fn line(s: &str) -> Line {
     l
 }
 /// Sayı ya da yüzde
-fn ratio(a: &str) -> Option<f32> { a.strip_suffix('%').map_or_else(|| a.parse().ok(), |a| a.parse::<f32>().ok().map(|a| a / 100.0)) }
+pub fn ratio(a: &str) -> Option<f32> { a.strip_suffix('%').map_or_else(|| a.parse().ok(), |a| a.parse::<f32>().ok().map(|a| a / 100.0)) }
 /// Hesapta kalan küçük artık, tam değerine çekilir
 fn near(v: f32) -> f32 { let r = v.round(); if (v - r).abs() < 1e-5 { r } else { v } }
 fn spin(a: f32) -> [f32; 4] { let (s, c) = (near(a.sin()), near(a.cos())); [c, s, -s, c] }
 /// İki dönüşümün çarpımı; sütunlar (a, b) ve (c, d)
-fn onto(m: &[f32; 4], n: &[f32; 4]) -> [f32; 4] {
+pub fn onto(m: &[f32; 4], n: &[f32; 4]) -> [f32; 4] {
     [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3]].map(near_zero)
 }
 fn near_zero(v: f32) -> f32 { if v.abs() < 1e-6 { 0.0 } else { v } }
 const ONE: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 /// `translate`, `rotate`, `scale` ve `transform`: hepsi bu sırayla uygulanır
 #[derive(Debug, Clone, PartialEq)]
-pub struct Bend { go: (Len, Len), rot: f32, sc: (f32, f32), main: Option<(Len, Len, [f32; 4], bool)> }
+pub struct Bend { pub go: (Len, Len), pub rot: f32, pub sc: (f32, f32), pub main: Option<(Len, Len, [f32; 4], bool)> }
 impl Style {
-    fn bend(&mut self, f: impl FnOnce(&mut Bend)) {
+    pub fn bend(&mut self, f: impl FnOnce(&mut Bend)) {
         let mut t = self.tf.take().map_or(Bend { go: (ZERO, ZERO), rot: 0.0, sc: (1.0, 1.0), main: None }, |t| (*t).clone());
         f(&mut t);
         let own = onto(&spin(t.rot.to_radians()), &[t.sc.0, 0.0, 0.0, t.sc.1]);
@@ -446,7 +449,7 @@ impl Style {
     }
 }
 /// Açı, derece olarak
-fn angle(s: &str) -> Option<f32> {
+pub fn angle(s: &str) -> Option<f32> {
     [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].into_iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k))
 }
 /// Zemin katmanının sözcükleri: `/` ayrı sözcüktür, kapanan parantezin ardı da yeni sözcüktür (`url(a.png)no-repeat`)
@@ -713,6 +716,8 @@ pub struct Set {
     /// @property kuralları: içtekilere geçer mi, ilk değeri
     props: HashMap<Arc<str>, (bool, Option<Arc<str>>)>,
     paints: bool,
+    /// @keyframes, adlarıyla
+    frames: HashMap<Arc<str>, Arc<crate::hareket::Frames>>,
 }
 /// Satır içi SVG'nin parçalarına sayfanın kurallarından geçen özellikler
 pub const PAINTS: [&str; 15] = ["stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "stop-color", "stop-opacity", "opacity", "display", "visibility"];
@@ -763,6 +768,7 @@ impl Set {
             }
         }
         c.props = sheets.iter().flat_map(|p| p.1.props.iter()).map(|p| (p.0.clone(), (p.1, p.2.clone()))).collect();
+        c.frames = sheets.iter().flat_map(|p| p.1.frames.iter().cloned()).collect();
         c.rules.sort_by_key(|r| (r.0, r.3, r.2.sel.spec, r.1));
         for (i, (_, _, r, _)) in c.rules.iter().enumerate() {
             let (i, k) = (i as u32, &r.sel.parts[0].0);
@@ -1047,8 +1053,7 @@ impl Cascade {
         (s, b, a)
     }
     /// Öğenin bütün biçimleri; çizilecek olanlara üstün çizgisi ve saydamlığı işlenmiştir
-    fn look(&self, d: &Dom, n: Id, up: &Arc<Style>, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> Look {
-        let (mut own, b, a) = self.work(d, n, up, m, hints, inline);
+    fn finish(&self, d: &Dom, n: Id, up: &Arc<Style>, (mut own, b, a): Raw) -> Look {
         if own.cont.0 > 0 { own.inside = Some(Cont { up: own.inside.take(), names: own.cont.1.clone(), kind: own.cont.0, size: self.boxes.get(&n).copied() }.into()) }
         let own = Arc::new(own);
         let free = d.tops.iter().any(|t| t.0 == n);
@@ -1057,6 +1062,12 @@ impl Cascade {
         Look { before: part(b), after: part(a), up: up.clone(), own, s }
     }
 
+    pub fn frames(&self, name: &str) -> Option<Arc<crate::hareket::Frames>> { self.sets.iter().find_map(|s| s.frames.get(name).cloned()) }
+    /// Tek bildirimi biçime işler (`@keyframes` içinden)
+    pub fn put(&self, s: &mut Style, up: &Style, k: &str, v: &str) {
+        if k.starts_with("--") { return }
+        if v.contains("var(") { let v = vars(v, &s.vars); if let Some(v) = v { self.set(s, up, k, v.trim()) } } else { self.set(s, up, k, v) }
+    }
     /// Üst katmandaki öğenin arkasındaki örtü (`::backdrop`)
     pub fn backdrop(&self, d: &Dom, n: Id, s: &Style) -> Option<Style> {
         let m = self.hits(&self.matched(d, n));
@@ -1424,7 +1435,7 @@ impl Cascade {
                     let n: Vec<f32> = w.iter().filter_map(|x| px(x)).collect();
                     let c = w.iter().find_map(|x| color(x)).unwrap_or(s.color);
                     let l = |i: usize| n.get(i).copied().unwrap_or(0.0);
-                    (n.len() >= 2 && c.3 > 0 && n.iter().any(|v| *v != 0.0)).then(|| Shadow { x: l(0), y: l(1), blur: l(2).clamp(0.0, 80.0), spread: l(3), color: c, inset: w.contains(&"inset"), under: false })
+                    (n.len() >= 2).then(|| Shadow { x: l(0), y: l(1), blur: l(2).clamp(0.0, 80.0), spread: l(3), color: c, inset: w.contains(&"inset"), under: false })
                 }).collect();
                 s.shadow = (!l.is_empty()).then(|| l.into());
             }
@@ -1460,6 +1471,7 @@ impl Cascade {
             "text-decoration-thickness" => s.deco_line.1 = len(v).and_then(|l| l.px(em, Some(em), e)).unwrap_or(-1.0),
             "text-underline-offset" => s.deco_line.2 = len(v).and_then(|l| l.px(em, Some(em), e)).unwrap_or(-1.0),
             "text-overflow" => s.ellipsis = v == "ellipsis",
+            k if k.starts_with("transition") || k.starts_with("animation") => { let mut m = s.motion.take().map_or_else(Motion::default, |m| (*m).clone()); m.set(k, v0); s.motion = (m != Motion::default()).then(|| m.into()) }
             "translate" => { let w: Vec<_> = words(v).into_iter().filter_map(len).collect(); let to = w.first().map_or((ZERO, ZERO), |a| (a.clone(), w.get(1).cloned().unwrap_or(ZERO))); s.bend(|t| t.go = to) }
             "rotate" => { let w = words(v); let a = w.last().and_then(|a| angle(a)).unwrap_or(0.0); if w.len() < 2 || w[0] == "z" { s.bend(|t| t.rot = a) } }
             "scale" => { let w: Vec<f32> = words(v).into_iter().filter_map(ratio).collect(); let z = w.first().map_or((1.0, 1.0), |a| (*a, w.get(1).copied().unwrap_or(*a))); s.bend(|t| t.sc = z) }
@@ -1877,15 +1889,18 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "background-size" => match s.back.as_ref().map_or(&BgSize::Auto, |b| b.size(0)) { BgSize::Auto => "auto".into(), BgSize::Cover => "cover".into(), BgSize::Contain => "contain".into(), BgSize::Fixed(a, b) => match (len(a, "auto"), len(b, "auto")) { (a, b) if b == "auto" => a, (a, b) => format!("{a} {b}") } },
         "background-position" => { let o = |l: &Len| match l { Len::Pct(p) => format!("{p}%"), Len::Px(0.0) => "0%".into(), l => len(l, "0%") }; let (x, y) = s.back.as_ref().map_or((ZERO, ZERO), |b| b.place(0).clone()); format!("{} {}", o(&x), o(&y)) }
         "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
-        "box-shadow" if s.shadow.is_none() => "none".into(),
+        "box-shadow" => s.shadow.as_ref().map_or("none".into(), |l| l.iter().map(|x| format!("{} {} {} {} {}{}", col(x.color), px(x.x), px(x.y), px(x.blur), px(x.spread), if x.inset { " inset" } else { "" })).collect::<Vec<_>>().join(", ")),
         "text-shadow" if s.glow.is_none() => "none".into(),
         "justify-content" => al(s.justify).into(), "align-items" => if s.items == Align::Stretch { "normal" } else { al(s.items) }.into(),
         "gap" | "column-gap" => gap(&s.gap.1), "row-gap" => gap(&s.gap.0),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
-        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, {}, {}, {}, {}, {})", s.turn.map_or(s.stretch.map_or(1.0, |z| z.0), |t| t[0]), s.turn.map_or(0.0, |t| t[1]), s.turn.map_or(0.0, |t| t[2]), s.turn.map_or(s.stretch.map_or(1.0, |z| z.1), |t| t[3]), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
+        "transform" => match &s.shift { Some((x, y)) => {
+            let z = s.stretch.unwrap_or((1.0, 1.0));
+            let t = s.turn.unwrap_or([z.0, 0.0, 0.0, z.1]).map(|v| (v as f64 * 1e6).round() / 1e6 + 0.0);
+            format!("matrix({}, {}, {}, {}, {}, {})", t[0], t[1], t[2], t[3], x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0))
+        }, None => "none".into() },
         "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
-        "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
-        "animation-name" => "none".into(),
+        k if k.starts_with("transition-") || k.starts_with("animation-") => return s.motion.as_deref().unwrap_or(&Motion::default()).text(k),
         "pointer-events" => if s.ghost { "none" } else { "auto" }.into(),
         _ => return None,
     })
@@ -1952,6 +1967,13 @@ pub struct Look {
     pub after: Option<Arc<Style>>,
 }
 impl Look {
+    /// Değişmeyen biçimler eskisinin kendisi olur
+    fn keep(&mut self, o: &Look) {
+        let keep = |a: &mut Arc<Style>, b: &Arc<Style>| if **a == **b { *a = b.clone() };
+        keep(&mut self.own, &o.own);
+        keep(&mut self.s, &o.s);
+        for (a, b) in [(&mut self.before, &o.before), (&mut self.after, &o.after)] { if let (Some(a), Some(b)) = (a, b) { keep(a, b) } }
+    }
     /// Çizimi aynı biçimlerle mi yapılır?
     pub fn same(&self, o: &Look) -> bool {
         let eq = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
@@ -1965,18 +1987,22 @@ impl Look {
 pub struct Looks {
     by: Vec<Option<Box<Seen>>>,
     /// Aynı üst biçim ve aynı kurallar aynı sonucu verir: listelerin satırları tek biçim paylaşır
-    memo: By<u64, (Box<[At]>, u8, Arc<Look>)>,
+    memo: By<u64, (Box<[At]>, u8, Arc<Look>, Option<Arc<Raw>>)>,
     dirt: Vec<u8>,
     soiled: Vec<Id>,
     /// Son yerleşimden beri biçimi eskiyenler
     aged: Vec<Id>,
     /// Belgenin en üstündeki biçim, açık ve koyu görünümde
     roots: [Option<Arc<Style>>; 2],
+    pub moves: Moves,
 }
-struct Seen { look: Arc<Look>, hits: Box<[At]>, stale: u8 }
+/// `base`: hareketi olan öğenin hareketler katılmadan önceki biçimi
+struct Seen { look: Arc<Look>, hits: Box<[At]>, stale: u8, base: Option<Arc<Raw>> }
 /// Biçimi eskiten: satır içi biçim ya da öznitelik; kuralları da eskiten değişiklik
 const SELF: u8 = 1;
 const RULES: u8 = 2;
+/// Yalnızca hareketinin yeni karesi gerekli
+const MOVE: u8 = 4;
 /// Düğümün kutusu yeniden kurulacak; içindekilerden birine bakılacak
 const BODY: u8 = 1;
 const BELOW: u8 = 2;
@@ -1985,6 +2011,8 @@ impl Looks {
     pub fn root(&mut self, dark: bool) -> Arc<Style> {
         self.roots[dark as usize].get_or_insert_with(|| { let mut s = Style::root(); if dark { s.color = Rgba(232, 232, 236, 255) } s.into() }).clone()
     }
+    /// Her şey baştan; yalnızca süren hareketler kalır
+    pub fn renew(&mut self) { *self = Looks { moves: std::mem::take(&mut self.moves), ..Looks::default() } }
     /// Belgenin tamamına yeniden bakılacak; aynı kuralların sonuçları geçerliliğini korur
     pub fn clear(&mut self) { self.by.clear(); self.dirt.clear(); self.soiled.clear(); self.aged.clear() }
     /// Öğenin biçimleri; geçerliyse saklanandan
@@ -2006,35 +2034,71 @@ impl Looks {
         self.make(c, d, n, up, None)
     }
     fn make(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>, old: Option<Box<Seen>>) -> Arc<Look> {
+        // Yalnızca yeni kare gerekiyorsa kurallara bakılmaz
+        if let Some((o, base)) = old.as_ref().filter(|o| o.stale == MOVE && Arc::ptr_eq(&o.look.up, up)).and_then(|o| Some((o, o.base.clone()?))) {
+            let raw = self.moves.dress(n, c, up, &base).unwrap_or_else(|| (*base).clone());
+            let mut l = c.finish(d, n, up, raw);
+            l.keep(&o.look);
+            let (l, hits) = (Arc::new(l), o.hits.clone());
+            self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0, base: Some(base) }.into());
+            return l;
+        }
         let hits = match &old { Some(o) if o.stale & RULES == 0 => o.hits.clone(), _ => c.matched(d, n).into_boxed_slice() };
         let (hints, inline) = (hints(d, n, c.view()), d.attr(n, "style").map(declarations).unwrap_or_default());
         let kind = (d.tag(n) == "a" && d.attr(n, "href").is_some()) as u8 | (d.attr(n, "inert").is_some() as u8) << 1 | ((c.scripts && d.tag(n) == "noscript") as u8) << 2;
-        let plain = hints.is_empty() && inline.is_empty() && !d.tops.iter().any(|t| t.0 == n);
+        let plain = hints.is_empty() && inline.is_empty() && !d.tops.iter().any(|t| t.0 == n) && !self.moves.has(n);
         let key = hits.iter().fold(Arc::as_ptr(up) as usize as u64 ^ kind as u64, |h, a| (h.rotate_left(5) ^ ((a.0 as u64) << 32 | a.1 as u64)).wrapping_mul(0x517c_c1b7_2722_0a95));
-        if plain {
-            if let Some((h, k, l)) = self.memo.get(&key) {
-                if *k == kind && Arc::ptr_eq(&l.up, up) && *h == hits {
-                    let l = l.clone();
-                    self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
-                    return l;
+        // Hareketi olan öğelerin hareketsiz hâli paylaşılır
+        let known = self.memo.get(&key).filter(|(h, k, l, _)| plain && *k == kind && Arc::ptr_eq(&l.up, up) && *h == hits).map(|m| (m.2.clone(), m.3.clone()));
+        let (still, base) = match known {
+            Some((l, None)) => {
+                self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0, base: None }.into());
+                return l;
+            }
+            Some((l, base)) => (Some(l), base),
+            None => {
+                let raw = c.work(d, n, up, &c.hits(&hits), &hints, &inline);
+                let moving = self.moves.has(n) || [Some(&raw.0), raw.1.as_ref(), raw.2.as_ref()].into_iter().flatten().any(|s| s.motion.as_ref().is_some_and(|m| !m.idle()));
+                if moving { (None, Some(Arc::new(raw))) } else {
+                    let mut l = c.finish(d, n, up, raw);
+                    if let Some(o) = &old { l.keep(&o.look) }
+                    (Some(l.into()), None)
                 }
             }
+        };
+        let mut dressed = None;
+        if let Some(base) = &base {
+            // Eski biçim yalnızca değiştiyse karşılaştırılır
+            let was = old.as_ref().filter(|o| !o.base.as_ref().is_some_and(|b| Arc::ptr_eq(b, base) || **b == **base)).map(|o| { let part = |p: &Option<Arc<Style>>| p.as_ref().map(|p| (**p).clone()); ((*o.look.own).clone(), part(&o.look.before), part(&o.look.after)) });
+            let from = was.as_ref().zip(old.as_ref()).map(|(w, o)| (o.base.as_deref().unwrap_or(w), w));
+            self.moves.update(n, c, from, base);
+            dressed = self.moves.dress(n, c, up, base);
         }
-        let mut l = c.look(d, n, up, &c.hits(&hits), &hints, &inline);
-        // Sonuç değişmediyse eski biçim kalır: ona bağlı kutular ve içindekiler de geçerlidir
-        if let Some(o) = old.map(|o| o.look) {
-            let keep = |a: &mut Arc<Style>, b: &Arc<Style>| if **a == **b { *a = b.clone() };
-            keep(&mut l.own, &o.own);
-            keep(&mut l.s, &o.s);
-            for (a, b) in [(&mut l.before, &o.before), (&mut l.after, &o.after)] { if let (Some(a), Some(b)) = (a, b) { keep(a, b) } }
-        }
-        let l = Arc::new(l);
-        if plain {
+        let own = dressed.is_some();
+        let l = match (still, dressed, &base) {
+            (Some(l), None, _) => l,
+            (_, raw, Some(base)) => {
+                let mut l = c.finish(d, n, up, raw.unwrap_or_else(|| (**base).clone()));
+                // Sonuç değişmediyse eski biçim kalır: ona bağlı kutular ve içindekiler de geçerlidir
+                if let Some(o) = &old { l.keep(&o.look) }
+                l.into()
+            }
+            _ => unreachable!("biçim"),
+        };
+        if plain && !own {
             if self.memo.len() > 8000 { self.memo.clear() }
-            self.memo.insert(key, (hits.clone(), kind, l.clone()));
+            self.memo.insert(key, (hits.clone(), kind, l.clone(), base.clone()));
         }
-        self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
+        self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0, base }.into());
         l
+    }
+    /// Öğenin biçimine yeniden bakılacak
+    pub fn nudge(&mut self, d: &Dom, n: Id) { self.stale(d, n, SELF) }
+    /// Hareketleri `now` anına getirir; yeni karesi gereken öğe var mı?
+    pub fn advance(&mut self, d: &Dom, now: f64) -> bool {
+        let l = self.moves.tick(now);
+        for n in &l { if d.live(*n) { self.stale(d, *n, MOVE) } else { self.moves.drop(*n) } }
+        !l.is_empty()
     }
     /// Öğenin kutusu, içindekilerle birlikte olduğu gibi kullanılabilir mi?
     pub fn clean(&self, n: Id) -> bool { self.dirt.get(n).is_none_or(|d| *d == 0) }
@@ -2289,7 +2353,7 @@ mod tests {
         assert!(s.cut && s.back.is_none() && s.ink.unwrap().stops[0].0 == Rgba(255, 0, 0, 255));
         assert!(!b("background:#fff").pictured() && b("background:red;background:none").bg == CLEAR);
         let l = b("box-shadow:0 0 #0000,0 0 0 0 red,0 2px 4px -1px blue,inset 0 1px red").shadow.unwrap();
-        assert_eq!((l.len(), l[0].spread, l[1].inset), (2, -1.0, true));
+        assert_eq!((l.len(), l[2].spread, l[3].inset), (4, -1.0, true));
         // <center> içindeki tablo ortalanır, yazısı soldan başlar
         assert_eq!((of("<center><table><tr><td id=x>", "", "x").align, of("<center><div id=x>", "", "x").mid, of("<div align=center><p style='text-align:left' id=x>", "", "x").mid), (Align::Start, 1, 0));
     }

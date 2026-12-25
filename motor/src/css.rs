@@ -774,8 +774,47 @@ impl Ctx<'_> {
     fn put(&self, n: Option<Id>, own: u8) { if let (Some(m), Some(n)) = (self.marks, n) { m.put(n, if self.over { own << 1 } else { own }) } }
 }
 
+type Places = HashMap<(Id, bool, bool), i32>;
+thread_local! {
+    /// Kardeş sıraları. Yalnızca belge değişmezken (`Steady` yaşarken) tutulur.
+    static PLACES: std::cell::RefCell<Option<Places>> = const { std::cell::RefCell::new(None) };
+}
+/// Yaşadığı sürece belge değişmeyecek demektir: `:nth-child` sıraları bir kez sayılır.
+/// Bu olmadan uzun listelerde her öğe için bütün kardeşler baştan sayılır.
+pub struct Steady(());
+impl Steady {
+    pub fn new() -> Self {
+        PLACES.with(|p| *p.borrow_mut() = Some(HashMap::new()));
+        Steady(())
+    }
+}
+impl Drop for Steady {
+    fn drop(&mut self) {
+        PLACES.with(|p| *p.borrow_mut() = None);
+    }
+}
+
 fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let Some(p) = d.nodes[n].parent else { return 1 };
+    let cached = PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        if let Some(i) = m.get(&(n, same, last)) {
+            return Some(*i);
+        }
+        // Bir kardeş sorulunca hepsi birden sayılır
+        let mut seen: HashMap<&str, i32> = HashMap::new();
+        let mut put = |k: Id| {
+            let c = seen.entry(if same { d.tag(k) } else { "" }).or_insert(0);
+            *c += 1;
+            m.insert((k, same, last), *c);
+        };
+        if last { d.elem_kids(p).rev().for_each(&mut put) } else { d.elem_kids(p).for_each(&mut put) }
+        m.get(&(n, same, last)).copied()
+    });
+    if let Some(i) = cached {
+        return i;
+    }
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
     let c = if last { d.elem_kids(p).rev().filter(ok).position(|k| k == n) } else { d.elem_kids(p).filter(ok).position(|k| k == n) };
     c.map_or(1, |x| x as i32 + 1)
@@ -1153,6 +1192,8 @@ pub struct Sheet {
     pub faces: Vec<crate::text::FaceRule>,
     /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
     pub props: Vec<Prop>,
+    /// @keyframes: adı ve kareleri
+    pub frames: Vec<(Arc<str>, Arc<crate::hareket::Frames>)>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
@@ -1430,6 +1471,19 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let i = ident(rule);
             let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
+            if name.ends_with("keyframes") {
+                if out.frames.len() < 5000 && !q.is_empty() {
+                    let (mut l, mut b) = (vec![], body);
+                    while let Some(e) = scan(b, b"{") {
+                        let r = &b[e + 1..];
+                        let n = block(r);
+                        l.push((b[..e].trim_matches(|c: char| c.is_whitespace() || matches!(c, ';' | '}')).to_string(), declarations(&r[..n])));
+                        b = &r[(n + 1).min(r.len())..];
+                    }
+                    out.frames.push((q.trim_matches(['"', '\'']).into(), crate::hareket::frames(l).into()));
+                }
+                continue
+            }
             if name == "property" {
                 if q.starts_with("--") && out.props.len() < 5000 {
                     let l = declarations(body);
@@ -1731,6 +1785,18 @@ mod tests {
         assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0], "2xl:a");
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
         assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
+    }
+    /// Sıra önbelleği sonucu değiştirmemeli
+    #[test]
+    fn steady_order() {
+        let d = crate::html::parse("<div><p>a</p><b>b</b><p>c</p><i>d</i><p>e</p></div><ul><li>a<li>b<li>c</ul>", false);
+        for s in ["p:nth-child(odd)", "p:nth-of-type(2)", "p:nth-last-of-type(1)", "li:nth-last-child(2n)", ":only-of-type", "b:first-of-type", "li:last-child"] {
+            let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
+            let all = || (0..d.nodes.len()).filter(|n| d.is_elem(*n) && l[0].matches(&d, *n)).collect::<Vec<_>>();
+            let slow = all();
+            let _steady = Steady::new();
+            assert_eq!((all(), all()), (slow.clone(), slow), "{s}");
+        }
     }
     #[test]
     fn select_forms_and_language() {

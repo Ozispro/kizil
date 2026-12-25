@@ -13,7 +13,7 @@ Y=$(cd "$(dirname "$0")" && pwd)/yokla.js
 cd "$(dirname "$0")/../../motor" || exit 1
 cargo build --profile dene --features cek 2>&1 | tail -2
 # Başında + olan siteye Chrome'la da bakılır
-case " $1" in *' +'*|*' ='*|*' %'*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
+case " $1" in *' +'*|*' ='*|*' %'*|*' ^'*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
 # Başında = olan sitenin yerleşimi Chrome'la ölçülerek karşılaştırılır (olcu.cjs), yanına iki küçük resim konur
 # Yolu ya da sorgusu olmayan adresin sonuna / gelir
 adres() { case $1 in */*|*\?*) echo "https://$1";; *) echo "https://$1/";; esac; }
@@ -48,12 +48,14 @@ takilan() {
     wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ|betik|panicked|yakalanan|motor)' "$d/p.txt" | tail -60 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
-  case $1 in !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
+  case $1 in ^*) return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
   local s=${1#+} d; d=$(mktemp -d)
   KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   { echo "### $s"; echo "eksik: $(sed -n 's/^konsol: eksik //p' "$d/p.txt" | grep -v '^_\|^goog\|^webpack' | tr '\n' ' ' | cut -c1-1500)"
     grep -aE '^(konsol: )?(iz: |uzun iş|yükleme sürüyor|yüklendi|bütün işler|dinlenme|yönlendirme koşul|boş sayfa|ilk ekran)' "$d/p.txt" | cut -c1-1500 | head -24
     sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|yakalanan|yönlendirme|    kod:|adres|aç |ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|motor değişiyor|boş sayfa|ilk ekran|hata|sayfa kutusu|kutu:|alınamadı|ağ: )' | cut -c1-900 | awk '/^iz:/ || !s[$0]++' | awk '/^iz:/ { if (++n > 9) next } /^ağ:/ { if (++m > 14) next } { print }' | head -110; echo "son: $(tail -4 "$d/p.txt" | cut -c1-300 | tr '\n' '|')"; } >"$d/o.txt"; [ "$1" = "$s" ] || timeout 60 node "$(dirname "$Y")/krom.cjs" "$(adres "$s")" 2>&1 | head -90 >>"$d/o.txt"; cat "$d/o.txt"
 }
+# Başında ^ olan sitenin açılış süresi Chrome'la ölçülür (acilis.cjs). Ölçümler birbirini etkilemesin diye en sonda, sırayla
 export -f one takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}
+for s in $1; do case $s in ^*) node "$(dirname "$Y")/acilis.cjs" "$(adres "${s#^}")" target/dene/kizil-motor 2>&1;; esac; done
