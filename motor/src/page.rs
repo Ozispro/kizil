@@ -3112,10 +3112,12 @@ impl Page {
         let Some(u) = self.url.join(h.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return };
         let (mut a, mut b) = (u.clone(), self.addr.clone());
         (a.set_fragment(None), b.set_fragment(None));
-        if a == b && u.fragment().is_some() && u != self.addr {
+        if a == b && u.fragment().is_some() {
             let f = net::unpercent(u.fragment().unwrap_or(""));
             if let Some(y) = self.last.as_ref().and_then(|l| l.1.list.anchors.get(&f).copied()) { (self.out)(Ev::Scroll(y)) }
-            return self.shift_to(u, replace);
+            // Aynı yere gitmek sayfayı yeniden açmaz
+            if u != self.addr { self.shift_to(u, replace) }
+            return;
         }
         let r = Req::new(u, Kind::Page, Some(self.addr.clone()));
         if self.touched() && !replace { return (self.out)(Ev::Open(r, false)) }

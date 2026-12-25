@@ -91,6 +91,9 @@ impl Fonts {
     pub fn load() -> Arc<Self> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // iOS'un yazı tipleri kitaplığın bakmadığı bir klasördedir
+        #[cfg(target_os = "ios")]
+        db.load_fonts_dir("/System/Library/Fonts");
         Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
     }
     pub fn face(&self, i: u16) -> Arc<Face> {

@@ -374,6 +374,9 @@ fn platform() -> &'static v8::SharedRef<v8::Platform> {
         let p = v8::new_default_platform((n.saturating_sub(1)).clamp(1, 4) as u32, false).make_shared();
         // Bu iyileştirme bazı döngülerden "durduruldum mu" sorusunu siliyor: belleği dolduran betik hiç durmuyordu
         v8::V8::set_flags_from_string("--no-turboshaft-loop-unrolling");
+        // iOS uygulamaların çalışırken makine kodu üretmesine izin vermez: V8 orada betikleri yalnızca yorumlar.
+        // `KIZIL_YORUM` aynı hâli bilgisayarda denemek içindir
+        if cfg!(target_os = "ios") || std::env::var_os("KIZIL_YORUM").is_some() { v8::V8::set_flags_from_string("--jitless") }
         // Diller, sayı, tarih ve sıralama kuralları
         let _ = v8::icu::set_common_data_78(deno_core_icudata::ICU_DATA);
         v8::icu::set_default_locale("tr-TR");

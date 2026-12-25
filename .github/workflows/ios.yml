@@ -2,9 +2,10 @@
 # Copyright (C) 2026 Ozispro
 # iOS sürümünü derler ve sanal iPhone'da açar. Hiçbir şey yayınlamaz
 name: iOS
-# iOS dalı (PR 17) birleşene kadar yalnızca elle: gereken ios/cekirdek ve .github/dene/ios.sh o dalda
 on:
   workflow_dispatch:
+  pull_request:
+    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', 'motor/ates/**', '.github/dene/ios.sh', '.github/dene/v8-sanal.sh', '.github/workflows/ios.yml']
 permissions:
   contents: read
 concurrency:
@@ -29,12 +30,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Xcode 16 seç
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)" && xcodebuild -version && rustup update stable --no-self-update
+      - name: Sanal iPhone'un V8'i
+        if: matrix.tur == 'sanal'
+        run: bash .github/dene/v8-sanal.sh "$RUNNER_TEMP/v8" && echo "RUSTY_V8_MIRROR=$RUNNER_TEMP/v8" >> "$GITHUB_ENV"
       - name: Derle
         run: bash ios/derle.sh ${{ matrix.tur }}
       - name: Sanal iPhone'da aç
         if: matrix.tur == 'sanal'
         timeout-minutes: 15
-        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/ https://m.youtube.com/
+        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/ https://m.youtube.com/ 'https://m.youtube.com/watch?v=aqz-KE-bpKQ' https://claude.ai/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.tur == 'sanal'
         with:

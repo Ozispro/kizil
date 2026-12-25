@@ -16,8 +16,9 @@ mod webgl;
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
 const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
-/// Tek işin en uzun süresi
-const LONGEST: Duration = Duration::from_secs(10);
+/// Tek işin en uzun süresi. Eski bir telefon aynı işi bilgisayardan çok daha geç bitirir; orada erken durdurulan betik
+/// sayfayı boş bırakıyordu. Pencere ayrı iş parçacığındadır, beklerken donmaz.
+const LONGEST: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 45 } else { 10 });
 /// Sayfanın betikle büyütebileceği bellek
 const MEMORY: usize = 700 << 20;
 
@@ -276,18 +277,22 @@ impl Js {
 
     /// Tıklama olayları ve ardından öğenin kendi işi (bağlantı, kutu, düğme)
     fn tap(&mut self, me: &Rc<RefCell<Page>>, at: Option<Id>, hit: Option<Id>, (x, y): (f32, f32), new: bool, names: &[&str]) -> Done<()> {
-        let (hit, old, sy) = { let mut p = me.borrow_mut(); p.meet(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y) };
+        let (hit, old, sy, was) = { let mut p = me.borrow_mut(); p.meet(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y, p.focus.map(|f| f.0)) };
         let Some(t) = at.or(hit) else { return Ok(()) };
         let pos = V::List(vec![x.into(), (y - sy).into(), if new { 1 } else { 0 }.into(), new.into()]);
         let l = V::List(names.iter().map(|t| s(t)).collect());
         let ok = self.ask([s("mouse"), n(Some(t)), pos, l])?;
         let mut p = me.borrow_mut();
+        // Olayı dinleyen betik bir kutuyu odağa aldıysa (arama düğmesi) tıklamanın kalanı odağı geri almaz
+        let aimed = p.focus.filter(|f| Some(f.0) != was);
+        if aimed.is_some() { p.focus = None }
         match (old, hit) {
             (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { for (n, v) in o { p.store(n, v) } p.soon(0) },
             (_, Some(h)) if ok => p.click(h, x, new),
             (_, None) => p.leave(),
             _ => {}
         }
+        if p.focus.is_none() && aimed.is_some_and(|f| p.has(f.0)) { p.focus = aimed; p.soon(0) }
         // Ham fare olaylarını almayan sayfada dokunulan düğme de odağa gelir (`:focus-within` ile açılan menüler)
         if ok && names.len() > 1 { let f = p.focus.map(|f| f.0).or(hit); p.attend(f) }
         Ok(())

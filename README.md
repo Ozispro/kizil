@@ -10,7 +10,7 @@ Rust ile yazılmış, Yavaş, Eski Bilgisayarlar için ideal, yeni bilgisayarlar
 |---|---|---|
 | **Kizil V.0.4.x** ([kaynak: `motor/`](motor)) | Günlük kullanım | Önce kendi motorumuz **KızılFire v2.3.3 +Fire** (Rust; PhET simülasyonları da bununla açılır); açamadığı sitelerde ve YouTube, banka gibi uygulama sitelerinde Windows'ta Chromium (WebView2), macOS ve Linux'ta WebKit |
 | **Kizil V.0.2.x** ([kaynak: `masaustu/`](masaustu)) | Kenar çubuğu, uzantılar ve veri aktarımı isteyenler | Windows'ta Chromium (WebView2), macOS'ta WebKit |
-| **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 12.2 ve üstü | WebKit |
+| **iOS** ([kaynak: `ios/`](ios)) | iPhone ve iPad, iOS 14 ve üstü | KızılFire +Fire (YouTube da); ağır sitelerde WebKit |
 
 V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski sürümlerle yan yana kullanılabilir.
 

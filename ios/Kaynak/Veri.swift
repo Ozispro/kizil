@@ -29,6 +29,15 @@ struct SavedState: Codable {
     var off: [String] = []
     var httpsFirst = true
     var desktop = false
+    // Sonradan eklenenler isteğe bağlı olmalı: yoksa eski sürümün kayıtları okunamaz
+    /// "fire", "webkit" ya da boş (otomatik)
+    var motor: String?
+    /// Motoru seçilmiş siteler: WebKit mi?
+    var motorlar: [String: Bool]?
+    /// Seçimlerin yapıldığı motor sürümü: yenisi, eskisinin açamadığı siteleri bir daha dener
+    var motorSurum: String?
+    /// Sorun kaydı tutulsun mu?
+    var kayit: Bool?
 }
 
 final class Store {
@@ -47,6 +56,8 @@ final class Store {
         } else {
             s = SavedState()
         }
+        let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + "/2"
+        if s.motorSurum != v { (s.motorSurum, s.motorlar) = (v, nil) }
     }
 
     /// Art arda gelen değişiklikleri tek yazmada toplar
