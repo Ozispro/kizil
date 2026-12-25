@@ -5,7 +5,7 @@ name: iOS
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', 'motor/ates/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', 'motor/ates/**', '.github/dene/ios.sh', '.github/dene/v8-sanal.sh', '.github/workflows/ios.yml']
 permissions:
   contents: read
 concurrency:
@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Xcode 16 seç
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)" && xcodebuild -version && rustup update stable --no-self-update
+      - name: Sanal iPhone'un V8'i
+        if: matrix.tur == 'sanal'
+        run: bash .github/dene/v8-sanal.sh "$RUNNER_TEMP/v8" && echo "RUSTY_V8_MIRROR=$RUNNER_TEMP/v8" >> "$GITHUB_ENV"
       - name: Derle
         run: bash ios/derle.sh ${{ matrix.tur }}
       - name: Sanal iPhone'da aç
