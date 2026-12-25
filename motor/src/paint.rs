@@ -54,7 +54,18 @@ pub enum It {
     /// `Unwarp`'a kadar olanlar bir noktanın çevresinde döndürülür ya da aynalanır: (sayfada kapladığı yer, dönüşüm, yerinde kalan nokta)
     Warp(R, [f32; 4], (f32, f32)),
     Unwarp,
+    /// `Ungroup`'a kadar olanlar ayrı bir yere çizilir, sonra biçimi, maskesi ve karışımıyla yerine konur: (kapladığı yer, nasıl).
+    /// Maskesi varsa önce maskenin parçaları gelir, `Masked` ile biter
+    Group(R, Arc<Group>),
+    Masked,
+    Ungroup,
+    /// Arkasındakileri bulanıklaştırır (`backdrop-filter`)
+    Frost(R, Rad, f32),
 }
+
+/// Ayrı çizilen parçanın yerine konuşu. `path` köşeleri `at` kutusuna orantılıdır
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group { pub at: R, pub path: Vec<(f32, f32)>, pub masked: bool, pub blend: u8, pub drops: Vec<Shadow> }
 
 /// Sayfanın içinde kendi kendine kayan alan
 #[derive(Debug, Clone, PartialEq)]
@@ -195,11 +206,37 @@ pub fn decode(d: &[u8], w: u32, h: u32, db: &Arc<fontdb::Database>) -> Option<Ve
 
 /// Tek renge boyanmış simge anahtarı: "boya:rrggbb:adres"
 pub const TINT: &str = "boya:";
-/// Boyalı anahtarı (renk, asıl adres) olarak ayırır
-pub fn tint(k: &str) -> (Option<[u8; 3]>, &str) {
+/// `filter` ile rengi değişen resmin anahtarı: "süz:12 sayı:adres"
+const SIFT: &str = "süz:";
+/// Resmin pikselleri çizilmeden önce nasıl değişir
+pub enum Tone { Flat([u8; 3]), Mix([f32; 12]) }
+impl Tone {
+    pub fn apply(&self, p: &mut [[u8; 4]]) {
+        match self {
+            Tone::Flat(c) => p.iter_mut().for_each(|x| x[..3].copy_from_slice(c)),
+            Tone::Mix(m) => p.iter_mut().filter(|x| x[3] > 0).for_each(|x| {
+                let c = [x[0] as f32, x[1] as f32, x[2] as f32];
+                for i in 0..3 { x[i] = (m[i * 4] * c[0] + m[i * 4 + 1] * c[1] + m[i * 4 + 2] * c[2] + m[i * 4 + 3] * 255.0).round().clamp(0.0, 255.0) as u8 }
+            }),
+        }
+    }
+}
+/// Boyalı anahtarı (değişim, asıl adres) olarak ayırır
+pub fn tint(k: &str) -> (Option<Tone>, &str) {
+    if let Some((m, u)) = k.strip_prefix(SIFT).and_then(|x| x.split_once(':')) {
+        let mut n = m.split(' ').map(|x| x.parse().unwrap_or(0.0));
+        return (Some(Tone::Mix(std::array::from_fn(|_| n.next().unwrap_or(0.0)))), u);
+    }
     let Some((c, u)) = k.strip_prefix(TINT).and_then(|x| x.split_once(':')) else { return (None, k) };
     let h = |i: usize| c.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).unwrap_or(0);
-    (Some([h(0), h(2), h(4)]), u)
+    (Some(Tone::Flat([h(0), h(2), h(4)])), u)
+}
+/// Öğenin renk süzgeci varsa resmin anahtarına eklenir
+fn tone(s: &Style, k: &Arc<str>) -> Arc<str> {
+    match &s.sieve {
+        Some(m) if !k.is_empty() && ![LIVE, FILM, FRAME, "tuval:"].iter().any(|p| k.starts_with(p)) => format!("{SIFT}{}:{k}", m.iter().map(|v| ((v * 1e4).round() / 1e4).to_string()).collect::<Vec<_>>().join(" ")).into(),
+        _ => k.clone(),
+    }
 }
 /// Zemin resminin ölçüsü
 fn sized(z: &BgSize, n: &Natural, r: &R, em: f32, env: Env) -> (f32, f32) {
@@ -285,7 +322,7 @@ fn reach(l: &[It]) -> R {
     let mut o: Option<R> = None;
     let mut skip = 0;
     for i in l {
-        let r = match i { It::Warp(r, ..) => { skip += 1; if skip > 1 { continue } *r } It::Unwarp => { skip -= 1; continue } _ if skip > 0 => continue, i => match inked(i) { Some(r) => r, None => continue } };
+        let r = match i { It::Warp(r, ..) | It::Group(r, _) => { skip += 1; if skip > 1 { continue } *r } It::Unwarp | It::Ungroup => { skip -= 1; continue } _ if skip > 0 => continue, i => match inked(i) { Some(r) => r, None => continue } };
         if r.w <= 0.0 || r.h <= 0.0 { continue }
         o = Some(o.map_or(r, |a| { let (x, y) = (a.x.min(r.x), a.y.min(r.y)); R::new(x, y, (a.x + a.w).max(r.x + r.w) - x, (a.y + a.h).max(r.y + r.h) - y) }));
     }
@@ -316,6 +353,12 @@ impl Grow {
             It::Clip(r, q) => It::Clip(self.r(r), rad(q)),
             It::Roll(a) => It::Roll(Arc::new(Area { r: self.r(a.r), vis: self.r(a.vis), at: (a.at.0 * kx, a.at.1 * ky), max: (a.max.0 * kx, a.max.1 * ky), ..(*a).clone() })),
             It::Warp(r, m, (x, y)) => { let p = self.r(R::new(x, y, 0.0, 0.0)); It::Warp(self.r(r), [m[0], m[1] * ky / kx, m[2] * kx / ky, m[3]], (p.x, p.y)) }
+            It::Group(r, g) => {
+                let flip = |v: f32, k: f32| if k < 0.0 { 1.0 - v } else { v };
+                let path = g.path.iter().map(|p| (flip(p.0, self.k.0), flip(p.1, self.k.1))).collect();
+                It::Group(self.r(r), Arc::new(Group { at: self.r(g.at), path, drops: g.drops.iter().map(|s| Shadow { x: s.x * kx, y: s.y * ky, blur: s.blur * k, ..s.clone() }).collect(), ..*g }))
+            }
+            It::Frost(r, q, b) => It::Frost(self.r(r), rad(q), b * k),
             i => i,
         }
     }
@@ -348,6 +391,8 @@ fn fade(c: Rgba, o: f32) -> Rgba {
 
 fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
     let c = std::array::from_fn(|i| fade(s.bc[i].unwrap_or(s.color), s.opacity));
+    // Tarayıcının kendi form çizgisi iki nokta yer tutar, ince çizilir
+    if s.bk == [4; 4] { let q = R::new(r.x + 0.5, r.y + 0.5, (r.w - 1.0).max(0.0), (r.h - 1.0).max(0.0)); return It::Border(q, bw.map(|w| w.min(1.0)), c, rad) }
     if s.bk == [0; 4] { It::Border(r, bw, c, rad) } else { It::Dash(r, bw, c, s.bk, rad) }
 }
 
@@ -378,7 +423,7 @@ impl<'a> Builder<'a> {
                 self.list.hits.push((all, n, fixed, None));
                 self.list.veils.push(n);
             }
-            if let Some(s) = &b.back { self.ground(s, all, [0.0; 4], &mut l, false) }
+            if let Some(s) = &b.back { self.ground(s, all, [0.0; 4], &mut l, false, false) }
             self.stack(b, if fixed { 0.0 } else { x }, if fixed { 0.0 } else { y }, &mut l, fixed);
             if fixed { self.list.fixed.append(&mut l) } else { items.append(&mut l) }
         }
@@ -445,7 +490,64 @@ impl<'a> Builder<'a> {
         out.extend(l.into_iter().map(|i| g.item(i)));
         for h in &mut self.list.hits[hits..] { h.0 = g.r(h.0) }
     }
+    /// Katmanı çizer; kırpılmış biçimi, maskesi, karışımı ya da şekline uyan gölgesi varsa parçalarını bir araya toplar
     fn layer(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
+        let s = b.s.clone();
+        let simple = |b: &Bx| b.kids.is_empty() && b.inl.is_empty() && !b.s.pictured() && !matches!(b.k, Kind::Image(_) | Kind::Control);
+        let mask = s.mask.as_ref().filter(|m| m.pics.iter().any(|p| *p != Pic::None) && (!simple(b) || m.url().is_none()));
+        if s.path.is_none() && mask.is_none() && s.blend == 0 && s.drops.is_none() || self.only.is_some() { return self.strata(b, ox, oy, out, fixed) }
+        let em = |l: &Len, base: f32| l.px(s.size, Some(base), self.env).unwrap_or(0.0);
+        let (dx, dy) = s.shift.as_ref().map_or((0.0, 0.0), |m| (em(&m.0, b.w), em(&m.1, b.h)));
+        let at = R::new(ox + b.x + dx, oy + b.y + dy, b.w, b.h);
+        // Dikdörtgen ve elips, sıradan kırpmadır
+        let (mut path, mut cut) = (vec![], None);
+        match s.path.as_deref() {
+            Some(Path::Inset(e, q)) => {
+                let e: [f32; 4] = std::array::from_fn(|i| em(&e[i], if i % 2 == 0 { at.h } else { at.w }));
+                let r = R::new(at.x + e[3], at.y + e[0], (at.w - e[1] - e[3]).max(0.0), (at.h - e[0] - e[2]).max(0.0));
+                let most = r.w.min(r.h) / 2.0;
+                cut = Some((r, q.each_ref().map(|l| em(l, at.w).clamp(0.0, most))));
+            }
+            Some(Path::Oval(q, circle, c)) => {
+                let (cx, cy) = (em(&c.0, at.w), em(&c.1, at.h));
+                let near = |a: f32, w: f32| a.abs().min((w - a).abs());
+                let (a, d) = match q {
+                    Some((a, _)) if *circle => { let v = em(a, at.w.hypot(at.h) / 2f32.sqrt()); (v, v) }
+                    Some((a, d)) => (em(a, at.w), em(d, at.h)),
+                    None if *circle => { let v = near(cx, at.w).min(near(cy, at.h)); (v, v) }
+                    None => (near(cx, at.w), near(cy, at.h)),
+                };
+                cut = Some((R::new(at.x + cx - a, at.y + cy - d, 2.0 * a, 2.0 * d), [if (a - d).abs() < 0.01 { a } else { -a }; 4]));
+            }
+            Some(Path::Poly(l)) => path = l.iter().map(|p| (em(&p.0, at.w) / at.w.max(0.01), em(&p.1, at.h) / at.h.max(0.01))).collect(),
+            None => {}
+        }
+        if let Some(c) = cut { out.push(It::Clip(c.0, c.1)) }
+        let mut l = vec![];
+        self.strata(b, ox, oy, &mut l, fixed);
+        if path.is_empty() && mask.is_none() && s.blend == 0 && s.drops.is_none() { out.append(&mut l) } else {
+            let r = reach(&l);
+            let mut veil = vec![];
+            if let Some(m) = mask {
+                let plain = Style { opacity: 1.0, sieve: None, ..(*s).clone() };
+                for i in (0..m.pics.len()).rev() {
+                    match &m.pics[i] {
+                        Pic::None => {}
+                        Pic::Grad(g) => { let mut g = g.clone(); Arc::make_mut(&mut g).stops.iter_mut().for_each(|x| x.0 = Rgba(255, 255, 255, x.0.3)); self.wash(&plain, &g, m.size(i), m.place(i), m.rep(i), at, [0.0; 4], &mut veil) }
+                        Pic::Url(u) => { let from = veil.len(); self.tiles(&plain, u, m.size(i), m.place(i), m.rep(i), at, [0.0; 4], &mut veil); for i in &mut veil[from..] { if let It::Img(_, k, ..) = i { *k = format!("{TINT}ffffff:{k}").into() } } }
+                    }
+                }
+            }
+            if r.w > 0.0 && r.h > 0.0 {
+                out.push(It::Group(r, Arc::new(Group { at, path, masked: mask.is_some(), blend: s.blend, drops: s.drops.as_deref().unwrap_or(&[]).to_vec() })));
+                if mask.is_some() { out.append(&mut veil); out.push(It::Masked) }
+                out.append(&mut l);
+                out.push(It::Ungroup);
+            }
+        }
+        if cut.is_some() { out.push(It::Unclip) }
+    }
+    fn strata(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
         let mut later: Later = vec![];
         let hold = std::mem::replace(&mut self.hold, (self.clips.len(), self.area, 0.0, 0.0));
         self.own(b, ox, oy, out, fixed);
@@ -512,6 +614,8 @@ impl<'a> Builder<'a> {
     }
 
     fn radius(&self, b: &Bx) -> Rad {
+        // Tarayıcının kendi form kutusu; site kenarını değiştirince köşeleri sivridir
+        if b.s.bk == [4; 4] && b.s.bs == [true; 4] && b.s.radius.iter().all(|r| *r == crate::css::ZERO) { return [3.0; 4] }
         let r: Rad = std::array::from_fn(|i| {
             let v = b.s.radius[i].px(b.s.size, Some(b.w), self.env).unwrap_or(0.0).max(0.0);
             if matches!(b.s.radius[i], Len::Pct(_)) && (b.w - b.h).abs() > 0.5 && v > 0.0 { -v } else { v }
@@ -547,17 +651,26 @@ impl<'a> Builder<'a> {
         let shade = |inset: bool| s.shadow.iter().flat_map(|l| l.iter().rev()).filter(move |x| x.inset == inset).map(move |x| It::Shadow(r, rad, Arc::new(Shadow { color: fade(x.color, s.opacity), ..x.clone() })));
         out.extend(shade(false));
         let root = b.node.is_some_and(|n| matches!(self.dom.tag(n), "html" | "body")) && self.list.canvas == Some(s.bg);
-        self.ground(s, r, rad, out, root);
+        if s.frost > 0.5 && !root { out.push(It::Frost(r, rad, s.frost)) }
+        let lone = b.kids.is_empty() && b.inl.is_empty() && !matches!(b.k, Kind::Image(_) | Kind::Control);
+        self.ground(s, r, rad, out, root, lone);
         out.extend(shade(true));
         let bw: [f32; 4] = std::array::from_fn(|i| s.border(i));
-        if bw.iter().any(|w| *w > 0.0) {
+        if let Some(g) = s.rim.as_ref().filter(|_| bw.iter().any(|w| *w > 0.0)) {
+            // Renk geçişli kenarlık: geçiş bütün kutuya yayılır, yalnızca kenarları görünür
+            let inn = (r.h - bw[0] - bw[2]).max(0.0);
+            for q in [R::new(r.x, r.y, r.w, bw[0]), R::new(r.x, r.y + r.h - bw[2], r.w, bw[2]), R::new(r.x, r.y + bw[0], bw[3], inn), R::new(r.x + r.w - bw[1], r.y + bw[0], bw[1], inn)] {
+                if q.w > 0.0 && q.h > 0.0 { out.push(It::Clip(q, [0.0; 4])); self.wash(s, g, &BgSize::Auto, &(crate::css::ZERO, crate::css::ZERO), (false, false), r, [0.0; 4], out); out.push(It::Unclip) }
+            }
+        } else if bw.iter().any(|w| *w > 0.0) {
             out.push(frame(s, r, bw, rad));
         }
-        if let Some((w, gap, c)) = s.ring {
+        if let Some((w, gap, c, dash)) = s.ring {
             // `outline`: kutunun dışında, yer kaplamadan
-            let d = (w + gap).max(0.0);
+            let d = (w + gap).max(-r.w.min(r.h) / 2.0);
             let q = R::new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d);
-            out.push(It::Border(q, [w; 4], [fade(c, s.opacity); 4], rad.map(|v| if v != 0.0 { less(v, -d) } else { 0.0 })));
+            let (c, rad) = ([fade(c, s.opacity); 4], rad.map(|v| if v != 0.0 { less(v, -d) } else { 0.0 }));
+            out.push(if dash { It::Dash(q, [w; 4], c, [1; 4], rad) } else { It::Border(q, [w; 4], c, rad) });
         }
         let e: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0) + bw[i]);
         let inn = R::new(x + e[3], y + e[0], (b.w - e[1] - e[3]).max(0.0), (b.h - e[0] - e[2]).max(0.0));
@@ -580,7 +693,7 @@ impl<'a> Builder<'a> {
                         let f = match s.fit { 1 => (inn.w / n.w).min(inn.h / n.h), 2 => (inn.w / n.w).max(inn.h / n.h), _ => 1.0 };
                         q = R::new(inn.x + (inn.w - n.w * f) / 2.0, inn.y + (inn.h - n.h * f) / 2.0, n.w * f, n.h * f);
                     }
-                    out.push(It::Img(q, k.clone(), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
+                    out.push(It::Img(q, tone(s, k), inn, if e == [0.0; 4] { rad } else { [0.0; 4] }, s.opacity));
                     if !k.starts_with(FILM) && b.node.is_some_and(|n| self.dom.tag(n) == "video") && inn.w > 60.0 && inn.h > 60.0 {
                         // Oynat düğmesi: KızılFire video açamaz, basınca sistem motoru oynatır
                         let d = 56.0;
@@ -620,15 +733,15 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn ground(&mut self, s: &Style, r: R, rad: Rad, out: &mut Vec<It>, skip: bool) {
-        if let Some(m) = s.mask.as_ref().filter(|m| !m.0.is_empty()) {
+    fn ground(&mut self, s: &Style, r: R, rad: Rad, out: &mut Vec<It>, skip: bool, lone: bool) {
+        if let Some((m, u)) = s.mask.as_ref().filter(|_| !s.pictured()).and_then(|m| m.url().map(|u| (m, u))).filter(|_| lone) {
             // Zemin rengi, simgenin biçiminde boyanır
-            let k = (self.key)(&m.0);
+            let k = (self.key)(u);
             let Some(n) = self.sizes.get(&k) else { self.wanted.push(k); return };
             if n.w > 0.0 && n.h > 0.0 && r.w > 0.0 && r.h > 0.0 && s.bg.3 > 0 && !k.is_empty() {
-                let (w, h) = sized(&m.1, n, &r, s.size, self.env);
+                let (w, h) = sized(m.size(0), n, &r, s.size, self.env);
                 let at = |l: &Len, room: f32| l.px(s.size, Some(room), self.env).unwrap_or(0.0);
-                let q = R::new(r.x + at(&m.2 .0, r.w - w), r.y + at(&m.2 .1, r.h - h), w, h);
+                let q = R::new(r.x + at(&m.place(0).0, r.w - w), r.y + at(&m.place(0).1, r.h - h), w, h);
                 let c = s.bg;
                 out.push(It::Img(q, format!("{TINT}{:02x}{:02x}{:02x}:{k}", c.0, c.1, c.2).into(), r, rad, s.opacity * c.3 as f32 / 255.0));
             }
@@ -638,7 +751,10 @@ impl<'a> Builder<'a> {
             // Bulanık zemin, aynı biçimde bir gölge gibi çizilir
             out.push(It::Shadow(r, rad, Arc::new(Shadow { x: 0.0, y: 0.0, blur: s.blur * 2.0, spread: 0.0, color: fade(s.bg, s.opacity), inset: false, under: true })));
         } else if s.bg.3 > 0 && !skip {
-            out.push(It::Rect(r, fade(s.bg, s.opacity), rad));
+            // background-clip: zemin rengi kenarlığın ya da iç boşluğun içinde kalır
+            let d: [f32; 4] = std::array::from_fn(|i| if s.inner == 0 { 0.0 } else { s.border(i) + if s.inner == 2 { s.p[i].px(s.size, Some(r.w), self.env).unwrap_or(0.0) } else { 0.0 } });
+            let q = R::new(r.x + d[3], r.y + d[0], (r.w - d[1] - d[3]).max(0.0), (r.h - d[0] - d[2]).max(0.0));
+            out.push(It::Rect(q, fade(s.bg, s.opacity), if s.inner == 0 { rad } else { std::array::from_fn(|i| less(rad[i], d[i].max(d[(i + 3) % 4]))) }));
         }
         let Some(b) = &s.back else { return };
         for i in (0..b.pics.len()).rev() {
@@ -691,7 +807,7 @@ impl<'a> Builder<'a> {
         let (ys, h) = if tall { (vec![r.y], r.h) } else { (run(y0, h, r.y, r.y + r.h, rep.1), h) };
         for x in xs {
             for y in &ys {
-                out.push(It::Img(R::new(x, *y, w, h), k.clone(), r, rad, s.opacity));
+                out.push(It::Img(R::new(x, *y, w, h), tone(s, &k), r, rad, s.opacity));
             }
         }
     }
@@ -714,16 +830,43 @@ impl<'a> Builder<'a> {
         match (tag, ty) {
             ("input", "checkbox" | "radio") => {
                 let on = self.values.get(&n).map_or(self.dom.attr(n, "checked").is_some(), |v| v == "1");
-                if on {
-                    let q = R::new(r.x + r.w * 0.22, r.y + r.h * 0.22, r.w * 0.56, r.h * 0.56);
-                    out.push(It::Rect(q, Rgba(255, 51, 85, 255), [if ty == "radio" { q.w / 2.0 } else { 1.5 }; 4]));
+                // `appearance: none` kutusunu site kendisi çizer
+                if on && !s.raw {
+                    let c = fade(s.accent.unwrap_or(RED), s.opacity);
+                    let q = R::new(r.x - s.border(3), r.y - s.border(0), r.w + s.border(1) + s.border(3), r.h + s.border(0) + s.border(2));
+                    if ty == "radio" {
+                        let (m, d) = (q.w.min(q.h) / 2.0, q.w * 0.23);
+                        out.push(It::Rect(q, Rgba(255, 255, 255, 255), [m; 4]));
+                        out.push(It::Border(q, [(q.w / 13.0).max(1.0); 4], [c; 4], [m; 4]));
+                        out.push(It::Rect(R::new(q.x + d, q.y + d, q.w - 2.0 * d, q.h - 2.0 * d), c, [m - d; 4]));
+                    } else {
+                        out.push(It::Rect(q, c, [q.w * 0.15; 4]));
+                        let tick = vec![(0.2, 0.52), (0.3, 0.42), (0.43, 0.56), (0.72, 0.23), (0.82, 0.33), (0.43, 0.77)];
+                        let w = Rgba(255, 255, 255, c.3);
+                        out.extend([It::Group(q, Arc::new(Group { at: q, path: tick, masked: false, blend: 0, drops: vec![] })), It::Rect(q, w, [0.0; 4]), It::Ungroup]);
+                    }
                 }
+                return;
+            }
+            ("input", "range") => {
+                if s.raw { return }
+                let f = slide(self.dom, n, self.values.get(&n)).0;
+                let (c, d) = (fade(s.accent.unwrap_or(RED), s.opacity), r.h.min(16.0));
+                let (x, mid) = (r.x + (r.w - d).max(0.0) * f, r.y + r.h / 2.0);
+                out.push(It::Rect(R::new(r.x, mid - 3.0, r.w, 6.0), fade(Rgba(208, 208, 216, 255), s.opacity), [3.0; 4]));
+                out.push(It::Rect(R::new(r.x, mid - 3.0, x - r.x + d / 2.0, 6.0), c, [3.0; 4]));
+                out.push(It::Rect(R::new(x, mid - d / 2.0, d, d), c, [d / 2.0; 4]));
+                return;
+            }
+            ("input", "color") => {
+                let v = self.values.get(&n).map(String::as_str).or(self.dom.attr(n, "value")).and_then(crate::css::color).unwrap_or(Rgba(0, 0, 0, 255));
+                out.push(It::Rect(R::new(r.x + 3.0, r.y + 3.0, (r.w - 6.0).max(0.0), (r.h - 6.0).max(0.0)), fade(v, s.opacity), [0.0; 4]));
                 return;
             }
             ("progress" | "meter", _) => {
                 let g = |a: &str, d: f32| self.dom.attr(n, a).and_then(|v| v.parse().ok()).unwrap_or(d);
                 let f = (g("value", 0.0) / g("max", 1.0).max(0.001)).clamp(0.0, 1.0);
-                out.push(It::Rect(R::new(r.x, r.y, r.w * f, r.h), Rgba(255, 51, 85, 255), [r.h / 2.0; 4]));
+                if !s.raw { out.push(It::Rect(R::new(r.x, r.y, r.w * f, r.h), fade(s.accent.unwrap_or(if tag == "meter" { Rgba(16, 124, 16, 255) } else { RED }), s.opacity), [r.h / 2.0; 4])) }
                 return;
             }
             _ => {}
@@ -766,7 +909,7 @@ impl<'a> Builder<'a> {
             }
         }
         out.push(It::Unclip);
-        if tag == "select" && !s.pictured() {
+        if tag == "select" && !s.pictured() && !s.raw {
             let (x, y) = (r.x + r.w + 7.0, r.y + r.h / 2.0 - 2.0);
             for i in 0..4 {
                 out.push(It::Rect(R::new(x + i as f32, y + i as f32, 8.0 - 2.0 * i as f32, 1.0), ink, [0.0; 4]));
@@ -856,7 +999,7 @@ impl<'a> Builder<'a> {
                     let m = r.w.min(r.h) / 2.0;
                     let g = |i: usize| s.radius[i].px(s.size, Some(r.w), self.env).unwrap_or(0.0).clamp(0.0, m.max(0.0));
                     let rad = [if *first { g(0) } else { 0.0 }, if *last { g(1) } else { 0.0 }, if *last { g(2) } else { 0.0 }, if *first { g(3) } else { 0.0 }];
-                    self.ground(s, r, rad, out, false);
+                    self.ground(s, r, rad, out, false, true);
                     let bw = [s.border(0), if *last { s.border(1) } else { 0.0 }, s.border(2), if *first { s.border(3) } else { 0.0 }];
                     if bw.iter().any(|w| *w > 0.0) {
                         out.push(frame(s, r, bw, rad));
@@ -875,11 +1018,21 @@ impl<'a> Builder<'a> {
                     for g in s.glow.iter().flat_map(|g| g.iter().rev()) {
                         out.push(It::Glow { x: tx + g.x, base: ty + g.y, text: text.as_str().into(), face: f, size: s.size, spacing: s.spacing, c: fade(g.color, s.opacity), blur: g.blur });
                     }
+                    let t = if s.deco_line.1 >= 0.0 { s.deco_line.1.max(1.0) } else { t };
+                    let line = |y: f32, out: &mut Vec<It>| match s.deco_line.0 {
+                        0 => out.push(It::Rect(R::new(tx, y, *w, t), dc, [0.0; 4])),
+                        4 => {
+                            // Dalga, birer noktalık dikey parçalardan
+                            let n = (w.ceil() as usize).min(1500);
+                            for i in 0..n { let d = (i as f32 * std::f32::consts::PI / (2.0 + t)).sin() * (1.0 + t * 0.5); out.push(It::Rect(R::new(tx + i as f32, y + d + 1.0, 1.0, t), dc, [0.0; 4])) }
+                        }
+                        k => { let h = if k == 3 { t * 3.0 } else { t }; out.push(It::Dash(R::new(tx, y, *w, h), [h, 0.0, 0.0, 0.0], [dc; 4], [k; 4], [0.0; 4])) }
+                    };
                     if s.deco & 1 != 0 {
-                        out.push(It::Rect(R::new(tx, ty + (s.size * 0.12).max(1.5), *w, t), dc, [0.0; 4]));
+                        line(ty + if s.deco_line.2 >= 0.0 { s.deco_line.2 } else { (s.size * 0.12).max(1.5) }, out);
                     }
                     if s.deco & 4 != 0 {
-                        out.push(It::Rect(R::new(tx, ty - s.size * 0.95, *w, t), dc, [0.0; 4]));
+                        line(ty - s.size * 0.95, out);
                     }
                     if let Some(g) = s.ink.as_ref().filter(|_| c.3 < 128) {
                         // Geçişli yazı: her harf, kutudaki yerinin rengini alır
@@ -897,7 +1050,7 @@ impl<'a> Builder<'a> {
                         out.push(It::Text { x: tx, base: ty, w: *w, text: text.as_str().into(), face: f, size: s.size, spacing: s.spacing, c, node: *node });
                     }
                     if s.deco & 2 != 0 {
-                        out.push(It::Rect(R::new(tx, ty - s.size * 0.3, *w, t), dc, [0.0; 4]));
+                        line(ty - s.size * 0.3, out);
                     }
                 }
                 _ => {}
@@ -910,6 +1063,17 @@ impl<'a> Builder<'a> {
         }
         self.hold = hold;
     }
+}
+
+const RED: Rgba = Rgba(255, 51, 85, 255);
+/// `input type=range`: (0..1 arası yeri, en az, en çok, adım)
+pub fn slide(d: &Dom, n: Id, v: Option<&String>) -> (f32, f64, f64, f64) {
+    let g = |a: &str| d.attr(n, a).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+    let lo = g("min").unwrap_or(0.0);
+    let hi = g("max").unwrap_or(100.0).max(lo);
+    let v = v.and_then(|v| v.trim().parse().ok()).or(g("value")).filter(|v: &f64| v.is_finite()).unwrap_or((lo + hi) / 2.0);
+    let step = if d.attr(n, "step").is_some_and(|s| s.eq_ignore_ascii_case("any")) { 0.0 } else { g("step").filter(|s| *s > 0.0).unwrap_or(1.0) };
+    (if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 0.0 }, lo, hi, step)
 }
 
 /// Kayan alanın çubukları (dikey, yatay)
@@ -965,6 +1129,8 @@ pub struct Canvas {
     span: Option<(f32, f32)>,
     /// Canlı SVG'lerin çizildiği geçici alan
     spare: Vec<u8>,
+    /// Kaç kat ayrı çizimin içinde
+    deep: u8,
 }
 
 #[inline]
@@ -1021,6 +1187,60 @@ fn core(r: &R, m: f32, b: &[f32; 4], y: usize) -> (usize, usize) {
 }
 
 /// Üç kez kutu ortalaması, Gauss bulanıklığına yakındır; süresi yarıçapa bağlı değildir
+/// `soften` gibi, ama dizinin dışını sıfır saymaz: kenarlardaki payda içeride kalan kadardır
+fn smooth(a: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut line = vec![0u32; w.max(h)];
+    let mut pass = |start: usize, step: usize, n: usize| for _ in 0..3 {
+        for i in 0..n { line[i] = a[start + i * step] as u32 }
+        let (mut sum, mut k): (u32, u32) = (line[..r.min(n)].iter().sum(), r.min(n) as u32);
+        for i in 0..n {
+            if i + r < n { sum += line[i + r]; k += 1 }
+            a[start + i * step] = ((sum + k / 2) / k) as u8;
+            if i >= r { sum -= line[i - r]; k -= 1 }
+        }
+    };
+    (0..h).for_each(|y| pass(y * w, 1, w));
+    (0..w).for_each(|x| pass(x, w, h));
+}
+/// mix-blend-mode formülleri: alttaki ve üstteki renk 0..1 arasında
+fn blend(mode: u8, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let (low, high) = (|c: [f32; 3]| c.iter().fold(1f32, |a, v| a.min(*v)), |c: [f32; 3]| c.iter().fold(0f32, |a, v| a.max(*v)));
+    let sat = |c: [f32; 3]| high(c) - low(c);
+    let with_lum = |c: [f32; 3], l: f32| {
+        let d = l - lum(c);
+        let c = c.map(|v| v + d);
+        let (n, x) = (c.iter().fold(f32::MAX, |a, v| a.min(*v)), c.iter().fold(f32::MIN, |a, v| a.max(*v)));
+        let c = if n < 0.0 { c.map(|v| l + (v - l) * l / (l - n).max(1e-6)) } else { c };
+        if x > 1.0 { c.map(|v| l + (v - l) * (1.0 - l) / (x - l).max(1e-6)) } else { c }
+    };
+    let with_sat = |c: [f32; 3], k: f32| { let (n, x) = (low(c), high(c)); c.map(|v| if x > n { (v - n) * k / (x - n) } else { 0.0 }) };
+    match mode {
+        12 => return with_lum(with_sat(s, sat(b)), lum(b)),
+        13 => return with_lum(with_sat(b, sat(s)), lum(b)),
+        14 => return with_lum(s, lum(b)),
+        15 => return with_lum(b, lum(s)),
+        _ => {}
+    }
+    let hard = |b: f32, s: f32| if s <= 0.5 { b * 2.0 * s } else { b + 2.0 * s - 1.0 - b * (2.0 * s - 1.0) };
+    std::array::from_fn(|i| {
+        let (b, s) = (b[i], s[i]);
+        match mode {
+            1 => b * s,
+            2 => b + s - b * s,
+            3 => hard(s, b),
+            4 => b.min(s),
+            5 => b.max(s),
+            6 => if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { (b / (1.0 - s)).min(1.0) },
+            7 => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - b) / s).min(1.0) },
+            8 => hard(b, s),
+            9 => if s <= 0.5 { b - (1.0 - 2.0 * s) * b * (1.0 - b) } else { let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() }; b + (2.0 * s - 1.0) * (d - b) },
+            10 => (b - s).abs(),
+            11 => b + s - 2.0 * b * s,
+            _ => s,
+        }
+    })
+}
 fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
     let mut line = vec![0u32; w.max(h)];
     let mut pass = |start: usize, step: usize, n: usize| {
@@ -1042,7 +1262,7 @@ fn soften(a: &mut [u8], w: usize, h: usize, r: usize) {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![], span: None, spare: vec![] }
+        Self { rolls: HashMap::new(), w, h, px: vec![0xffffff; w * h], clip: vec![], span: None, spare: vec![], deep: 0 }
     }
     pub fn resize(&mut self, w: usize, h: usize) {
         if (w, h) != (self.w, self.h) {
@@ -1136,13 +1356,26 @@ impl Canvas {
                 let Some((a0, b0, a1, b1)) = self.bounds(&q) else { return };
                 for y in b0..b1 {
                     for x in a0..a1 {
-                        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                        let d = [fy - y0, x1 - fx, y1 - fy, fx - x0];
-                        if (0..4).all(|i| d[i] > w[i]) { continue }
-                        if let Some(i) = (0..4).filter(|i| w[*i] > 0.0).min_by(|a, b| (d[*a] / w[*a]).total_cmp(&(d[*b] / w[*b]))) {
-                            let k = self.cover(x, y);
-                            mix(&mut self.px[y * self.w + x], c[i], k);
+                        // Noktanın bir yerinde hangi kenar görünür
+                        let side = |fx: f32, fy: f32| {
+                            let d = [fy - y0, x1 - fx, y1 - fy, fx - x0];
+                            if (0..4).all(|i| d[i] > w[i]) { return None }
+                            (0..4).filter(|i| w[*i] > 0.0).min_by(|a, b| (d[*a] / w[*a]).total_cmp(&(d[*b] / w[*b])))
+                        };
+                        let (fx, fy) = (x as f32, y as f32);
+                        let one = side(fx + 0.05, fy + 0.05);
+                        let k = self.cover(x, y);
+                        if [(0.95, 0.05), (0.05, 0.95), (0.95, 0.95)].iter().all(|p| side(fx + p.0, fy + p.1) == one) {
+                            if let Some(i) = one { mix(&mut self.px[y * self.w + x], c[i], k) }
+                            continue;
                         }
+                        // Çaprazın geçtiği nokta: kenarların payı on altı yerden sayılır
+                        let mut n = [0u32; 4];
+                        for s in 0..16 { if let Some(i) = side(fx + (s % 4) as f32 * 0.25 + 0.125, fy + (s / 4) as f32 * 0.25 + 0.125) { n[i] += 1 } }
+                        let p = self.px[y * self.w + x];
+                        let mut sum = [(p >> 16 & 255) * (16 - n.iter().sum::<u32>()), (p >> 8 & 255) * (16 - n.iter().sum::<u32>()), (p & 255) * (16 - n.iter().sum::<u32>())];
+                        for i in (0..4).filter(|i| n[*i] > 0) { let mut q = p; mix(&mut q, c[i], k); for (v, s) in sum.iter_mut().zip([16, 8, 0]) { *v += (q >> s & 255) * n[i] } }
+                        self.px[y * self.w + x] = (sum[0] + 8) / 16 << 16 | (sum[1] + 8) / 16 << 8 | (sum[2] + 8) / 16;
                     }
                 }
                 return;
@@ -1606,10 +1839,153 @@ impl Canvas {
                     let r = m(r);
                     if seen(&r) { self.warp(&items[at + 1..at + n], r, &Turn { m: *w, at: (p.0 * k + dx, p.1 * k + dy) }, sh, pics, k, dx, dy) }
                 }
-                It::Unwarp => {}
+                It::Group(r, g) => {
+                    let mut deep = 0;
+                    let n = items[at..].iter().position(|i| { match i { It::Group(..) => deep += 1, It::Ungroup => deep -= 1, _ => {} } deep == 0 }).unwrap_or(items.len() - at);
+                    skip = at + n + 1;
+                    let (far, up) = g.drops.iter().fold((0f32, 0f32), |a, s| (a.0.max((s.x.abs() + s.blur) * k), a.1.max((s.y.abs() + s.blur) * k)));
+                    let r = m(r);
+                    let r = R::new(r.x - far, r.y - up, r.w + 2.0 * far, r.h + 2.0 * up);
+                    if seen(&r) { self.group(&items[at + 1..at + n], r, g, m(&g.at), (far, up), sh, pics, k, dx, dy) }
+                }
+                It::Frost(r, rad, b) => { let r = m(r); if seen(&r) { self.frost(r, rad.map(|v| v * k), b * k) } }
+                It::Unwarp | It::Masked | It::Ungroup => {}
             }
         }
         self.clip.truncate(depth);
+    }
+    /// Çokgenin bir bölgedeki örtmesi: dörder alt satırla, yatayda tam payla
+    fn poly(p: &[(f32, f32)], x0: usize, y0: usize, w: usize, h: usize) -> Vec<u8> {
+        let mut o = vec![0u8; w * h];
+        let mut row = vec![0f32; w];
+        let mut cuts: Vec<(f32, i32)> = vec![];
+        for y in 0..h {
+            row.fill(0.0);
+            for s in 0..4 {
+                let fy = (y0 + y) as f32 + 0.125 + s as f32 * 0.25;
+                cuts.clear();
+                for i in 0..p.len() {
+                    let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                    if (a.1 <= fy) != (b.1 <= fy) { cuts.push((a.0 + (fy - a.1) * (b.0 - a.0) / (b.1 - a.1) - x0 as f32, if a.1 < b.1 { 1 } else { -1 })) }
+                }
+                cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (mut wind, mut from) = (0, 0f32);
+                for c in &cuts {
+                    if wind == 0 { from = c.0 }
+                    wind += c.1;
+                    if wind != 0 { continue }
+                    let (a, b) = (from.clamp(0.0, w as f32), c.0.clamp(0.0, w as f32));
+                    for x in a as usize..(b.ceil() as usize).min(w) { row[x] += (b.min(x as f32 + 1.0) - a.max(x as f32)).max(0.0) }
+                }
+            }
+            for x in 0..w { o[y * w + x] = (row[x] * 63.75).min(255.0) as u8 }
+        }
+        o
+    }
+    /// Bir bölümü ayrı yere çizer: (saydamlıkla çarpılmış renk, saydamlık)
+    #[allow(clippy::too_many_arguments)]
+    fn apart(&self, items: &[It], (x0, y0, w, h): (usize, usize, usize, usize), sh: &mut Shaper, pics: &Pics, k: f32, dx: f32, dy: f32) -> (Vec<u32>, Vec<u8>) {
+        let mut on = |c: u32| { let mut b = Canvas::new(w, h); b.px.fill(c); b.rolls = self.rolls.clone(); b.deep = self.deep + 1; b.draw(items, sh, pics, k, dx - x0 as f32, dy - y0 as f32); b.px };
+        let (dark, light) = (on(0), on(0xffffff));
+        let a = dark.iter().zip(&light).map(|(d, l)| 255 - ((l >> 8 & 255) as i32 - (d >> 8 & 255) as i32).clamp(0, 255) as u8).collect();
+        (dark, a)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn group(&mut self, items: &[It], r: R, g: &Group, at: R, (far, up): (f32, f32), sh: &mut Shaper, pics: &Pics, k: f32, dx: f32, dy: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
+        // Görünen yerin dışında kalan parçanın gölgesi görünen yere düşebilir
+        let (far, up) = (far.ceil() as usize, up.ceil() as usize);
+        let (bx, by) = (x0.saturating_sub(far).max(r.x.max(0.0) as usize), y0.saturating_sub(up).max(r.y.max(0.0) as usize));
+        let (w, h) = (((x1 + far).min((r.x + r.w).ceil() as usize)).max(x1) - bx, ((y1 + up).min((r.y + r.h).ceil() as usize)).max(y1) - by);
+        // Her kat iki kez çizilir: iç içe çok kat, sıradan çizilir
+        if w * h > 12_000_000 || self.deep > 4 { return self.draw(items, sh, pics, k, dx, dy) }
+        let area = (bx, by, w, h);
+        let mut deep = 0;
+        let cut = if g.masked { items.iter().position(|i| { match i { It::Group(..) => deep += 1, It::Ungroup => deep -= 1, _ => {} } deep == 0 && *i == It::Masked }) } else { None };
+        let (mut c, mut a) = self.apart(&items[cut.map_or(0, |i| i + 1)..], area, sh, pics, k, dx, dy);
+        // Gölge, parçanın kendi biçiminin arkasına düşer
+        for s in &g.drops {
+            let mut b = vec![0u8; w * h];
+            let (sx, sy) = ((s.x * k).round() as i64, (s.y * k).round() as i64);
+            for y in 0..h {
+                let q = y as i64 - sy;
+                if q < 0 || q >= h as i64 { continue }
+                for x in 0..w { let p = x as i64 - sx; if p >= 0 && p < w as i64 { b[y * w + x] = a[q as usize * w + p as usize] } }
+            }
+            let n = (s.blur * k * 0.94).round() as usize;
+            if n > 0 { soften(&mut b, w, h, n) }
+            for i in 0..w * h {
+                let left = (255 - a[i] as u32) * b[i] as u32 * s.color.3 as u32 / 65025;
+                if left == 0 { continue }
+                let add = |sh: u32, v: u8| ((c[i] >> sh & 255) + (v as u32 * left + 127) / 255).min(255) << sh;
+                c[i] = add(16, s.color.0) | add(8, s.color.1) | add(0, s.color.2);
+                a[i] = (a[i] as u32 + left).min(255) as u8;
+            }
+        }
+        let shape = (!g.path.is_empty()).then(|| Self::poly(&g.path.iter().map(|p| (at.x + p.0 * at.w, at.y + p.1 * at.h)).collect::<Vec<_>>(), bx, by, w, h));
+        // Maske beyazla siyah zemine çizilir: parlaklığı payıdır
+        let veil = cut.map(|i| { let mut b = Canvas::new(w, h); b.px.fill(0); b.deep = self.deep + 1; b.draw(&items[..i], sh, pics, k, dx - bx as f32, dy - by as f32); b.px });
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y - by) * w + x - bx;
+                if a[i] == 0 { continue }
+                let mut part = self.cover(x, y) as f32 / 255.0;
+                if let Some(s) = &shape { part *= s[i] as f32 / 255.0 }
+                if let Some(v) = &veil { part *= (v[i] >> 8 & 255) as f32 / 255.0 }
+                if part <= 0.0 { continue }
+                let d = &mut self.px[y * self.w + x];
+                let own = a[i] as f32 / 255.0;
+                let keep = 1.0 - own * part;
+                let of = |v: u32| [16, 8, 0].map(|s| (v >> s & 255) as f32);
+                let (under, mut top) = (of(*d), of(c[i]));
+                if g.blend > 0 {
+                    let m = blend(g.blend, under.map(|v| v / 255.0), top.map(|v| (v / 255.0 / own).min(1.0)));
+                    top = m.map(|v| v * 255.0 * own);
+                }
+                *d = [16, 8, 0].into_iter().enumerate().fold(0, |o, (j, s)| o | ((top[j] * part + under[j] * keep + 0.5).clamp(0.0, 255.0) as u32) << s);
+            }
+        }
+    }
+    /// Kutunun arkasındaki görüntüyü yerinde bulanıklaştırır
+    fn frost(&mut self, r: R, rad: Rad, blur: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
+        let (w, h, n) = (x1 - x0, y1 - y0, (blur * 0.94).round() as usize);
+        if n == 0 || w * h > 12_000_000 { return }
+        // Geniş bulanıklık küçültülmüş görüntüde yapılır: hızlı ve az bellekle
+        let z = (n / 3).clamp(1, 6);
+        let (sw, sh) = (w.div_ceil(z), h.div_ceil(z));
+        let mut p = [vec![0u8; sw * sh], vec![0u8; sw * sh], vec![0u8; sw * sh]];
+        for y in 0..sh {
+            for x in 0..sw {
+                let (mut c, mut k) = ([0u32; 3], 0);
+                for v in y * z..((y + 1) * z).min(h) { for u in x * z..((x + 1) * z).min(w) { let q = self.px[(y0 + v) * self.w + x0 + u]; for (i, s) in [16, 8, 0].into_iter().enumerate() { c[i] += q >> s & 255 } k += 1 } }
+                for i in 0..3 { p[i][y * sw + x] = (c[i] / k.max(1)) as u8 }
+            }
+        }
+        // Kenarların dışı, kenardaki renkle dolu sayılır
+        let n = (n / z).max(1);
+        let (bw, bh) = (sw + 2 * n, sh + 2 * n);
+        for c in &mut p {
+            let mut b = vec![0u8; bw * bh];
+            for y in 0..bh { for x in 0..bw { b[y * bw + x] = c[y.saturating_sub(n).min(sh - 1) * sw + x.saturating_sub(n).min(sw - 1)] } }
+            smooth(&mut b, bw, bh, n);
+            for y in 0..sh { for x in 0..sw { c[y * sw + x] = b[(y + n) * bw + x + n] } }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let a = (0.5 - sdf(&r, &rad, (x0 + x) as f32 + 0.5, (y0 + y) as f32 + 0.5)).clamp(0.0, 1.0) * self.cover(x0 + x, y0 + y) as f32 / 255.0;
+                if a <= 0.0 { continue }
+                let (fx, fy) = (((x as f32 + 0.5) / z as f32 - 0.5).max(0.0), ((y as f32 + 0.5) / z as f32 - 0.5).max(0.0));
+                let (ix, iy) = ((fx as usize).min(sw - 1), (fy as usize).min(sh - 1));
+                let (jx, jy, fx, fy) = ((ix + 1).min(sw - 1), (iy + 1).min(sh - 1), fx - ix as f32, fy - iy as f32);
+                let d = &mut self.px[(y0 + y) * self.w + x0 + x];
+                *d = [16, 8, 0].into_iter().enumerate().fold(0, |o, (i, s)| {
+                    let g = |x: usize, y: usize| p[i][y * sw + x] as f32;
+                    let v = (g(ix, iy) * (1.0 - fx) + g(jx, iy) * fx) * (1.0 - fy) + (g(ix, jy) * (1.0 - fx) + g(jx, jy) * fx) * fy;
+                    o | ((v * a + (*d >> s & 255) as f32 * (1.0 - a) + 0.5) as u32) << s
+                });
+            }
+        }
     }
     /// Döndürülen parça ayrı bir yere çizilir, sonra nokta nokta yerine taşınır. Beyaz ve siyah zemindeki farkı saydamlığını verir
     #[allow(clippy::too_many_arguments)]
@@ -1627,8 +2003,8 @@ impl Canvas {
         let fixed = items.iter().any(|i| matches!(i, It::Img(_, key, ..) if !pics.arts.contains_key(key)));
         let z = if fixed || (det.abs() - 1.0).abs() < 0.02 { 1.0 } else { det.abs().sqrt().clamp(0.5, 3.0).min(2400.0 / from.w.max(from.h).max(1.0)) };
         let (w, h) = (((from.x + from.w - ax) * z).ceil() as usize + 2, ((from.y + from.h - ay) * z).ceil() as usize + 2);
-        if from.w <= 0.0 || from.h <= 0.0 || w * h > 6_000_000 { return }
-        let mut on = |c: u32| { let mut b = Canvas::new(w, h); b.px.fill(c); b.rolls = self.rolls.clone(); b.draw(items, sh, pics, k * z, (dx - ax) * z, (dy - ay) * z); b.px };
+        if from.w <= 0.0 || from.h <= 0.0 || w * h > 6_000_000 || self.deep > 5 { return }
+        let mut on = |c: u32| { let mut b = Canvas::new(w, h); b.px.fill(c); b.rolls = self.rolls.clone(); b.deep = self.deep + 1; b.draw(items, sh, pics, k * z, (dx - ax) * z, (dy - ay) * z); b.px };
         let (dark, light) = (on(0), on(0xffffff));
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1677,6 +2053,11 @@ impl Canvas {
     }
 }
 
+/// Ayrı çizilen parçanın gölgeleriyle birlikte kapladığı yer
+fn spread(r: &R, g: &Group) -> R {
+    let (x, y) = g.drops.iter().fold((0f32, 0f32), |a, s| (a.0.max(s.x.abs() + s.blur + 1.0), a.1.max(s.y.abs() + s.blur + 1.0)));
+    R::new(r.x - x, r.y - y, r.w + 2.0 * x, r.h + 2.0 * y)
+}
 /// Bir öğenin boyadığı yer; içindekileri etkileyen öğeler (`Clip`, `Stick`…) için None
 fn inked(i: &It) -> Option<R> {
     let grow = |r: &R, d: f32| R::new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d);
@@ -1684,6 +2065,7 @@ fn inked(i: &It) -> Option<R> {
         It::Rect(r, ..) | It::Grad(r, ..) | It::Border(r, ..) | It::Dash(r, ..) => *r,
         It::Shadow(r, _, s) => { let q = grow(r, s.blur + s.spread.abs() + 1.0); R::new(q.x + s.x.min(0.0), q.y + s.y.min(0.0), q.w + s.x.abs(), q.h + s.y.abs()) }
         It::Img(r, _, vis, ..) => r.and(vis),
+        It::Frost(r, ..) => *r,
         It::Text { x, base, w, size, .. } => R::new(x - size * 0.3, base - size * 1.4, w + size * 0.6, size * 2.0),
         It::Glow { x, base, text, size, spacing, blur, .. } => grow(&R::new(x - size * 0.3, base - size * 1.4, text.chars().count() as f32 * (size * 1.1 + spacing.max(0.0)) + size, size * 2.0), blur + 1.0),
         _ => return None,
@@ -1712,7 +2094,8 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
             It::Roll(a) => if let Some(o) = open.last_mut() { o.0 = if o.1 { o.0 } else { o.0.and(&a.vis) }; o.1 = true },
             It::Stick(_) => { let o = open.last().copied().unwrap_or((all, false, false)); open.push((o.0, o.1, true)) }
             It::Warp(r, ..) => { let o = open.last().copied().unwrap_or((all, false, false)); open.push((if o.1 { o.0 } else { o.0.and(r) }, true, o.2)) }
-            It::Unclip | It::Unstick | It::Unwarp => drop(open.pop()),
+            It::Group(r, g) => { let o = open.last().copied().unwrap_or((all, false, false)); open.push((if o.1 { o.0 } else { o.0.and(&spread(r, g)) }, true, o.2)) }
+            It::Unclip | It::Unstick | It::Unwarp | It::Ungroup => drop(open.pop()),
             _ => {}
         };
         let head = l.iter().zip(m).take_while(|(x, y)| same(x, y)).count();
@@ -1723,7 +2106,7 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
         let hurt = |out: &mut Vec<(R, bool)>, o: Option<&(R, bool, bool)>, i: &It| -> Option<()> {
             let (cut, rolls, sticks) = o.copied().unwrap_or((all, false, false));
             if sticks { return None }
-            let r = match i { It::Clip(r, _) => *r, It::Roll(a) => a.vis, It::Warp(r, ..) => *r, It::Unclip | It::Unwarp => return Some(()), It::Stick(_) | It::Unstick => return None, i => inked(i)? };
+            let r = match i { It::Clip(r, _) => *r, It::Roll(a) => a.vis, It::Warp(r, ..) => *r, It::Group(r, g) => spread(r, g), It::Unclip | It::Unwarp | It::Masked | It::Ungroup => return Some(()), It::Stick(_) | It::Unstick => return None, i => inked(i)? };
             // Kayan alanın içindekilerin ekrandaki yeri başkadır: alanın bütünü yenilenir
             out.push((if rolls { cut } else { cut.and(&r) }, fixed));
             Some(())
@@ -1841,6 +2224,35 @@ mod tests {
             assert_eq!([5, 15, 25, 35, 65, 75].map(at), [true, false, true, false, true, false], "{angle}");
         }
     }
+    #[test]
+    fn groups() {
+        let mut sh = Shaper::new(crate::text::Fonts::load());
+        let (red, r) = (Rgba(255, 0, 0, 255), R::new(0.0, 0.0, 20.0, 20.0));
+        let mut on = |g: Group, l: Vec<It>, at: &[(usize, usize)]| {
+            let mut c = Canvas::new(40, 40);
+            c.px.fill(0xffff00);
+            let l: Vec<It> = [It::Group(r, g.into())].into_iter().chain(l).chain([It::Ungroup]).collect();
+            c.draw(&l, &mut sh, &Pics::default(), 1.0, 0.0, 0.0);
+            at.iter().map(|p| c.px[p.1 * 40 + p.0]).collect::<Vec<_>>()
+        };
+        let g = || Group { at: r, path: vec![], masked: false, blend: 0, drops: vec![] };
+        let all = || It::Rect(r, red, [0.0; 4]);
+        // Üçgenin içi, dışı
+        assert_eq!(on(Group { path: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], ..g() }, vec![all()], &[(3, 3), (17, 17)]), [0xff0000, 0xffff00]);
+        // Maskenin yalnızca sol yarısı dolu
+        assert_eq!(on(Group { masked: true, ..g() }, vec![It::Rect(R::new(0.0, 0.0, 10.0, 20.0), Rgba(255, 255, 255, 255), [0.0; 4]), It::Masked, all()], &[(5, 5), (15, 5)]), [0xff0000, 0xffff00]);
+        // Çarpma: sarı × camgöbeği = yeşil
+        assert_eq!(on(Group { blend: 1, ..g() }, vec![It::Rect(r, Rgba(0, 255, 255, 255), [0.0; 4])], &[(5, 5), (25, 5)]), [0x00ff00, 0xffff00]);
+        // Gölge, parçanın dışına düşer, kendisini örtmez
+        let s = Shadow { x: 10.0, y: 0.0, blur: 0.0, spread: 0.0, color: Rgba(0, 0, 255, 255), inset: false, under: false };
+        assert_eq!(on(Group { drops: vec![s], ..g() }, vec![all()], &[(5, 5), (25, 5), (33, 5)]), [0xff0000, 0x0000ff, 0xffff00]);
+        // Bulanıklık: iki renk birbirine karışır, tek renk olduğu gibi kalır
+        let mut c = Canvas::new(40, 40);
+        for (i, p) in c.px.iter_mut().enumerate() { *p = if i % 40 < 20 { 0 } else { 0xffffff } }
+        c.frost(R::new(0.0, 0.0, 40.0, 40.0), [0.0; 4], 4.0);
+        assert!((100..156).contains(&(c.px[20 * 40 + 20] & 255)) && c.px[20 * 40 + 1] & 255 < 5 && c.px[20 * 40 + 38] & 255 > 250);
+    }
+
     #[test]
     fn border_lines() {
         let draw = |w: f32, kind: u8, rad: f32| {

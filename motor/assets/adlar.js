@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
   // +Fire: betiklerin adıyla aradığı sınıflar. fire.js ve medya.js'den sonra gelir, orada hazırlananları görür.
+  // WebAssembly dosyası gelirken derlenmez, önce bütünü beklenir
+  if (typeof WebAssembly === 'object' && !WebAssembly.instantiateStreaming) {
+    const whole = async (r) => { r = await r; if (!r || typeof r.arrayBuffer !== 'function') throw new TypeError("Argument 0 must be provided and must be a Response or Response promise"); if (!r.ok) throw new TypeError('HTTP status code is not ok'); return r.arrayBuffer(); };
+    for (const [n, f] of Object.entries({ compileStreaming(r) { return whole(r).then((b) => WebAssembly.compile(b)); }, instantiateStreaming(r, o) { return whole(r).then((b) => WebAssembly.instantiate(b, o)); } })) Object.defineProperty(WebAssembly, n, { value: f, writable: true, enumerable: true, configurable: true });
+  }
   // `Ad.prototype`a bakan, `x instanceof Ad` diyen sayfalar için. Olmayan bir yeteneğin adı konmaz: sayfa onu var sanıp kullanmasın
   const kinds = { PerformanceEntry, PerformanceMark, PerformanceMeasure }, kind = (l, B = Object) => l.split(' ').forEach((n) => { kinds[n] = vec(n, B); });
   kind('HTMLDListElement HTMLDataElement HTMLMenuElement HTMLMeterElement HTMLModElement HTMLOptGroupElement HTMLTableCaptionElement HTMLTableColElement HTMLFontElement HTMLFrameElement HTMLFrameSetElement HTMLParamElement HTMLMarqueeElement HTMLDirectoryElement', HTMLElement);

@@ -7,7 +7,7 @@ use crate::{
     css::{Len, Rgba, Unit},
     net::{Extra, Flow, Kind, Req, Resp, Within},
     page::{Act, Cmd, Ev, Key, Mouse, Press, CURSORS},
-    paint::{Area, It, List, Stick, R},
+    paint::{Area, Group, It, List, Stick, R},
     style::{Grad, Shadow},
     vault::Login,
 };
@@ -156,10 +156,11 @@ tel!(struct Grad { angle, stops, radial, conic, repeat, at, circle, reach, wide,
 tel!(struct Shadow { x, y, blur, spread, color, inset, under });
 tel!(struct Area { node, r, vis, fixed, at, max, user, bare, seq });
 tel!(struct Stick { y, h, top, bottom, up, down, area });
+tel!(struct Group { at, path, masked, blend, drops });
 tel!(enum It {
     0 Rect(a, b, c), 1 Grad(a, b, c), 2 Border(a, b, c, d), 3 Dash(a, b, c, d, e), 4 Shadow(a, b, c), 5 Img(a, b, c, d, e),
     6 Text { x, base, w, text, face, size, spacing, c, node }, 7 Glow { x, base, text, face, size, spacing, c, blur },
-    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick, 13 Warp(a, b, c), 14 Unwarp
+    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick, 13 Warp(a, b, c), 14 Unwarp, 15 Group(a, b), 16 Masked, 17 Ungroup, 18 Frost(a, b, c)
 });
 tel!(struct List { items, fixed, hits, veils, areas, sticks, canvas, anchors, veil } lives: vec![]);
 
@@ -234,6 +235,7 @@ mod tests {
                 It::Border(r, [1.0; 4], [c; 4], [2.0; 4]), It::Shadow(r, [0.0; 4], Shadow { x: 1.0, y: 2.0, blur: 3.0, spread: 4.0, color: c, inset: true, under: false }.into()),
                 It::Text { x: 1.0, base: 2.0, w: 3.0, text: "Merhaba ğüşiöç".into(), face: 3, size: 16.0, spacing: 0.0, c, node: 5 },
                 It::Clip(r, [0.0; 4]), It::Roll(area.clone().into()), It::Unclip, It::Unstick, It::Warp(r, [0.0, 1.0, -1.0, 0.0], (1.0, 2.0)), It::Unwarp,
+                It::Group(r, crate::paint::Group { at: r, path: vec![(0.0, 0.5), (1.0, 0.0), (1.0, 1.0)], masked: true, blend: 3, drops: vec![] }.into()), It::Masked, It::Ungroup, It::Frost(r, [1.0; 4], 8.0),
             ],
             areas: vec![area.into()], ..Default::default()
         });

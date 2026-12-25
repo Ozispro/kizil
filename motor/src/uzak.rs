@@ -350,7 +350,9 @@ fn sound(l: &List) -> bool {
             It::Roll(a) => area(a),
             It::Stick(s) => stick(s),
             It::Warp(r, m, p) => rect(r) && edge(m) && num(p.0) && num(p.1),
-            It::Unclip | It::Unstick | It::Unwarp => true,
+            It::Group(r, g) => rect(r) && rect(&g.at) && g.path.len() <= 500 && g.path.iter().all(|p| num(p.0) && num(p.1)) && g.drops.len() <= 4 && g.drops.iter().all(|s| num(s.x) && num(s.y) && (0.0..=1e3).contains(&s.blur)),
+            It::Frost(r, q, b) => rect(r) && edge(q) && (0.0..=1e3).contains(b),
+            It::Unclip | It::Unstick | It::Unwarp | It::Masked | It::Ungroup => true,
         })
 }
 
