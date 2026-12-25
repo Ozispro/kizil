@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: pardus-${{ inputs.yokla && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
   paket:
     if: ${{ !inputs.yokla }}
@@ -47,7 +50,8 @@ jobs:
         working-directory: motor
   dene:
     if: ${{ !inputs.yokla }}
-    # Yayındaki sürüm derlemeyi beklemeden denenir
+    # Paketi beklerken makine tutmasın: sıra doluyken paket hiç başlayamıyordu
+    needs: paket
     strategy:
       fail-fast: false
       matrix:

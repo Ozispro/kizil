@@ -3241,6 +3241,11 @@ impl ApplicationHandler<Msg> for App {
             self.s.v["seen"] = json!(VERSION);
             self.s.save();
         }
+        // Başlangıç sayfasındaki köşe her açılışta değişir
+        if surum::special() {
+            self.s.v["kose"] = json!(self.s.v["kose"].as_u64().map_or(0, |n| n.wrapping_add(1)));
+            self.s.save();
+        }
         self.cur = usize::MAX;
         let e = self.s.str("search", "ddg");
         let first = self.first.take().filter(|u| u.starts_with("http")).map_or(HOME.to_string(), |u| go_to(&u, &e));
