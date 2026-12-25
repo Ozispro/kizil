@@ -108,6 +108,8 @@ pub struct Style {
     pub glow: Option<Arc<Vec<Shadow>>>,
     pub breaks: bool,
     pub vars: Arc<HashMap<Arc<str>, Arc<str>>>,
+    /// `vars` içinde içtekilere geçmeyen (@property … inherits: false) bir değer var
+    pub loose: bool,
     // alınmayanlar
     pub display: Display,
     pub pos: Pos,
@@ -223,7 +225,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, vars: Arc::default(),
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, vars: Arc::default(), loose: false,
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
@@ -233,10 +235,12 @@ impl Style {
         }
     }
     pub fn child(&self) -> Self {
-        let r = Style::root();
+        // Aktarılmayan özellikler ortak bir örnekten gelir; her öğe için yeniden kurulmaz
+        static BASE: std::sync::OnceLock<Style> = std::sync::OnceLock::new();
+        let r = BASE.get_or_init(Style::root).clone();
         Style {
             color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), loose: self.loose, link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
@@ -410,7 +414,7 @@ impl Style {
         let all = onto(&own, &m);
         let add = |g: &Len, p: f32, q: f32| {
             let mut l: Vec<Len> = [(g, 1.0), (&x, p), (&y, q)].into_iter().filter(|(a, z)| **a != ZERO && *z != 0.0).map(|(a, z)| if z == 1.0 { a.clone() } else { Len::Mul(z, a.clone().into()) }).collect();
-            match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) }
+            match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l.into()) }
         };
         self.shift = (!bare).then(|| (add(&t.go.0, own[0], own[2]), add(&t.go.1, own[1], own[3])));
         let plain = all[1] == 0.0 && all[2] == 0.0 && all[0] >= 0.0 && all[3] >= 0.0 || all[0] * all[3] == all[1] * all[2];
@@ -443,7 +447,7 @@ fn parts(s: &str) -> Vec<&str> {
 }
 /// background-position'ın bir katmanı: "right 12px center" gibi kenardan uzaklıklar da olur
 fn place(w: &[&str]) -> Option<(Len, Len)> {
-    let far = |l: Len| Len::Sum(vec![Len::Pct(100.0), Len::Mul(-1.0, Box::new(l))]);
+    let far = |l: Len| Len::Sum(vec![Len::Pct(100.0), Len::Mul(-1.0, Box::new(l))].into());
     let half = Len::Pct(50.0);
     let (mut x, mut y, mut i) = (None, None, 0);
     while i < w.len() {
@@ -652,6 +656,8 @@ pub struct Set {
     has: bool,
     /// Kapsayıcının boyuna bağlı kural var
     asks: bool,
+    /// @property kuralları: içtekilere geçer mi, ilk değeri
+    props: HashMap<Arc<str>, (bool, Option<Arc<str>>)>,
     /// SVG parçalarını boyayan kural var (`fill` ve `stroke` dışında)
     paints: bool,
 }
@@ -700,6 +706,7 @@ impl Set {
                 c.rules.push((*origin, c.rules.len() as u32, Rule { layer: force[own.get(r.layer as usize).copied().unwrap_or(top)], ..r.clone() }));
             }
         }
+        c.props = sheets.iter().flat_map(|p| p.1.props.iter()).map(|p| (p.0.clone(), (p.1, p.2.clone()))).collect();
         c.rules.sort_by_key(|r| (r.0, r.2.layer, r.2.sel.spec, r.1));
         for (i, (.., r)) in c.rules.iter().enumerate() {
             let (i, k) = (i as u32, &r.sel.parts[0].0);
@@ -941,27 +948,17 @@ impl Cascade {
         let urgent = Set::urgent(m).map(|m| list(&m));
         let all = |imp: bool| if imp { urgent.as_ref().unwrap_or(&all) } else { &all };
         // Önce değişkenler: sırası ne olursa olsun bütün bildirimler onları görür
-        if all(false).iter().any(|x| x.0.starts_with("--")) {
-            let mut v = (*s.vars).clone();
-            for imp in [false, true] {
-                for (k, val, _) in all(imp).iter().filter(|x| x.2 == imp && x.0.starts_with("--")) {
-                    if v.len() < 5000 {
-                        // Kendini içeren tanım üstteki değeri kullanır
-                        v.insert(k.clone(), val.clone());
-                    }
-                }
-            }
-            s.vars = Arc::new(v);
-        }
+        let own = [false, true].into_iter().flat_map(|imp| all(imp).iter().filter(move |x| x.2 == imp && x.0.starts_with("--")).map(|x| (&x.0, &x.1)));
+        s.vars = crate::css::settle(own, &parent.vars, &self.sets[0].props, &mut s.loose);
         let run = |s: &mut Style, only: Option<&str>, imp: bool, fixed: Option<f32>| {
             for (k, v, i) in all(imp) {
                 if *i != imp || k.starts_with("--") || only.is_none() && &**k == "font-size" || only.is_some_and(|o| o != &**k && !(o == "font-size" && &**k == "font")) {
                     continue;
                 }
                 if v.contains("var(") {
-                    if let Some(v) = vars(v, &s.vars.clone(), 0) {
-                        self.set(s, parent, k, v.trim());
-                    }
+                    // Değeri bulunamayan bildirim, önceki bildirimlere değil "unset"e döner
+                    let v = vars(v, &s.vars);
+                    self.set(s, parent, k, v.as_ref().map_or("unset", |v| v.trim()));
                 } else {
                     self.set(s, parent, k, v);
                 }
@@ -1041,10 +1038,10 @@ impl Cascade {
             if let Some(i) = at("border-", "-width") { s.bw[i] = from.bw[i] }
             if let Some(i) = at("border-", "-color") { s.bc[i] = from.bc[i] }
             if k == "all" {
-                let (d, vars) = (s.display, s.vars.clone());
+                let (d, vars, loose) = (s.display, s.vars.clone(), s.loose);
                 *s = if v == "inherit" { Style { tied: true, ..parent.clone() } } else { parent.child() };
                 if v.starts_with("revert") { s.display = d }
-                s.vars = vars;
+                (s.vars, s.loose) = (vars, loose);
             }
             return;
         }
@@ -1336,7 +1333,7 @@ impl Cascade {
                     }
                 }
                 if !any || !m.iter().all(|v| v.is_finite()) { return s.bend(|t| t.main = None) }
-                let sum = |mut l: Vec<Len>| match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) };
+                let sum = |mut l: Vec<Len>| match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l.into()) };
                 s.bend(|t| t.main = Some((sum(x), sum(y), m, flip)));
             }
             "backface-visibility" | "-webkit-backface-visibility" => s.thin = v == "hidden",
@@ -1748,7 +1745,7 @@ pub fn plain(s: &Style, k: &str, env: Env, written: impl Fn(&str, bool) -> Optio
         if let Some(c) = c { return Some(if c.3 == 255 { format!("rgb({}, {}, {})", c.0, c.1, c.2) } else { format!("rgba({}, {}, {}, {})", c.0, c.1, c.2, (c.3 as f32 / 2.55).round() / 100.0) }) }
         return Some(first.into());
     }
-    let v = written(k, down).and_then(|v| crate::css::vars(&v, &s.vars, 0)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !matches!(&**v, "initial" | "inherit" | "unset" | "revert" | "revert-layer"));
+    let v = written(k, down).and_then(|v| crate::css::vars(&v, &s.vars)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !matches!(&**v, "initial" | "inherit" | "unset" | "revert" | "revert-layer"));
     // Tek uzunluk piksele çevrilir
     Some(v.map_or(first.into(), |v| if v.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-')) && v.ends_with("em") { crate::css::len(&v).and_then(|l| l.px(s.size, None, env)).map_or(v, |p| format!("{}px", (p * 1000.0).round() / 1000.0)) } else { v }))
 }

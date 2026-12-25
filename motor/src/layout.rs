@@ -923,7 +923,7 @@ impl Layouter<'_> {
         // `currentColor` ve değişkenler öğenin kendi değerleriyle yazılır
         let color = format!("#{:02x}{:02x}{:02x}", s.color.0, s.color.1, s.color.2);
         let real = |v: &str| -> String {
-            let v = if v.contains("var(") { crate::css::vars(v, &s.vars, 0).unwrap_or_default() } else { v.to_string() };
+            let v = if v.contains("var(") { crate::css::vars(v, &s.vars).unwrap_or_default() } else { v.to_string() };
             if v.trim().eq_ignore_ascii_case("currentcolor") { color.clone() } else { v }
         };
         let mut more = if up.is_some() && self.css.paints() { self.css.raw(d, n) } else { vec![] };
@@ -977,7 +977,7 @@ impl Layouter<'_> {
         let m = self.or0(&s, &s.m[1], 0.0) + self.or0(&s, &s.m[3], 0.0);
         let fixed = |me: &Self, l: &Len| me.px(&s, l, None).map(|v| if s.border_box { v.max(pad) } else { v + pad });
         // Alanın yüzdesiyle sınırlanan resim, alanı kendi genişliğine zorlamaz
-        let soft = matches!(b.k, Kind::Image(_) | Kind::Control) && matches!(s.maxw, Len::Pct(_) | Len::Sum(_));
+        let soft = matches!(b.k, Kind::Image(_) | Kind::Control) && s.maxw.part();
         let r = if let Some(w) = fixed(self, &s.w) {
             (if soft { pad } else { w }, w)
         } else {
@@ -986,7 +986,7 @@ impl Layouter<'_> {
             self.tall.0 = tall;
             lo += pad;
             hi += pad;
-            if soft || matches!(s.w, Len::Pct(_) | Len::Sum(_)) && matches!(b.k, Kind::Image(_) | Kind::Control) {
+            if soft || s.w.part() && matches!(b.k, Kind::Image(_) | Kind::Control) {
                 lo = pad;
             }
             (lo, hi)
@@ -995,7 +995,7 @@ impl Layouter<'_> {
         let hi = fixed(self, &s.maxw).unwrap_or(f32::INFINITY);
         let r = (r.0.min(hi).max(lo) + m, r.1.min(hi).max(lo) + m);
         b.size = Some(r);
-        let ties = self.tall.1 && (matches!(b.k, Kind::Image(_) | Kind::Control) || matches!(s.h, Len::Pct(_) | Len::Sum(_)) || grown);
+        let ties = self.tall.1 && (matches!(b.k, Kind::Image(_) | Kind::Control) || s.h.part() || grown);
         b.tied = ties.then_some(tall);
         self.tall.1 = outer || ties;
         r
@@ -1169,7 +1169,7 @@ impl Layouter<'_> {
     /// Resim ve form öğelerinin kendi içerik boyutu
     fn natural(&mut self, b: &Bx, cw: Option<f32>, ch: Option<f32>) -> (f32, f32) {
         let s = b.s.clone();
-        self.tall.1 |= [&s.h, &s.maxh, &s.minh].iter().any(|l| matches!(l, Len::Pct(_) | Len::Sum(_)));
+        self.tall.1 |= [&s.h, &s.maxh, &s.minh].iter().any(|l| l.part());
         let e = self.edges(&s, cw.unwrap_or(0.0));
         let (px, py) = (e[1] + e[3], e[0] + e[2]);
         let fix = |v: f32, p: f32| (if s.border_box { v - p } else { v }).max(0.0);

@@ -624,7 +624,7 @@ impl<'a> Maker<'a> {
                 for (k, v, css) in &all {
                     if (matches!(*k, "font-size" | "font")) != size { continue }
                     if matches!(*k, "d" | "points" | "href" | "xlink:href") { continue }
-                    if v.contains("var(") { if let Some(v) = css::vars(v, &self.vars, 0) { put(&mut l, &mut o, up, k, v.trim(), *css) } } else { put(&mut l, &mut o, up, k, v.trim(), *css) }
+                    if v.contains("var(") { if let Some(v) = css::vars(v, &self.vars) { put(&mut l, &mut o, up, k, v.trim(), *css) } } else { put(&mut l, &mut o, up, k, v.trim(), *css) }
                 }
             }
         }

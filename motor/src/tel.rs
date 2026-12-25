@@ -229,7 +229,7 @@ mod tests {
         let r = R { x: 1.5, y: -2.0, w: 3e5, h: 0.0 };
         let c = Rgba(1, 2, 3, 255);
         let area = Area { node: 7, r, vis: r, fixed: true, at: (1.0, 2.0), max: (3.0, 4.0), user: (true, false), bare: false, seq: 9 };
-        let len = Len::Sum(vec![Len::Px(1.0), Len::Mul(2.0, Box::new(Len::Min(vec![Len::U(3.0, Unit::Vw), Len::Pct(50.0)]))), Len::Auto]);
+        let len = Len::Sum(vec![Len::Px(1.0), Len::Mul(2.0, Box::new(Len::Min(vec![Len::U(3.0, Unit::Vw), Len::Pct(50.0)].into()))), Len::Auto].into());
         check(List {
             items: vec![
                 It::Rect(r, c, [1.0; 4]), It::Grad(r, Grad { angle: 90.0, stops: vec![(c, Some(len.clone()))], repeat: true, at: Some((len.clone(), len.clone())), circle: true, reach: 2, wide: Some((len.clone(), len)), tile: Some(([1.0, 2.0, 3.0, 4.0], (true, false))), ..Default::default() }.into(), [0.0; 4]),

@@ -58,12 +58,13 @@ pub enum Len {
     Px(f32),
     Pct(f32),
     U(f32, Unit),
-    Sum(Vec<Len>),
+    // Listeler kutulanır: biçimlerin çoğunda boş duran otuz uzunluğun her biri 32 değil 16 bayttır
+    Sum(Box<Vec<Len>>),
     Mul(f32, Box<Len>),
-    Min(Vec<Len>),
-    Max(Vec<Len>),
+    Min(Box<Vec<Len>>),
+    Max(Box<Vec<Len>>),
     /// `round()`, `mod()`, `rem()`, `abs()`, `hypot()`
-    Fun(Fun, Vec<Len>),
+    Fun(Fun, Box<Vec<Len>>),
     MinC,
     MaxC,
     Fit,
@@ -99,6 +100,10 @@ impl Len {
             Len::Fun(k, v) => k.of(&v.iter().map(f).collect::<Option<Vec<_>>>()?)?,
             _ => return None,
         })
+    }
+    /// Yüzdeyle mi yazıldı ya da içinde yüzde var mı?
+    pub fn part(&self) -> bool {
+        match self { Len::Pct(_) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) | Len::Fun(_, v) => v.iter().any(Len::part), Len::Mul(_, l) => l.part(), _ => false }
     }
     /// `0` harfinin enine bağlı mı?
     pub fn zero(&self) -> bool {
@@ -157,11 +162,11 @@ pub fn len(s: &str) -> Option<Len> {
         let all = || commas(a).into_iter().map(|x| calc(x, 0).map(|v| v.0)).collect::<Option<Vec<_>>>();
         return match f {
             "calc" | "-webkit-calc" => calc(a, 0).map(|v| v.0),
-            "min" => Some(Len::Min(all()?)),
-            "max" => Some(Len::Max(all()?)),
+            "min" => Some(Len::Min(all()?.into())),
+            "max" => Some(Len::Max(all()?.into())),
             "clamp" => {
                 let v = all()?;
-                (v.len() == 3).then(|| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()])]))
+                (v.len() == 3).then(|| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()].into())].into()))
             }
             "fit-content" => Some(Len::Fit),
             "env" => Some(ZERO),
@@ -219,13 +224,13 @@ fn apply(f: &str, a: &str, depth: u32) -> Option<(Len, bool)> {
     let plain = v.iter().all(|x| x.1);
     let l: Vec<Len> = v.into_iter().map(|x| x.0).collect();
     let n: Option<Vec<f32>> = l.iter().map(|x| if let Len::Px(v) = x { Some(*v) } else { None }).collect();
-    let edge = |v: &[Len]| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()])]);
+    let edge = |v: &[Len]| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()].into())].into());
     if f == "clamp" && l.len() != 3 { return None }
     if let Some(n) = n.filter(|n| !n.is_empty()) {
         let r = match f { "min" => n.iter().copied().fold(f32::INFINITY, f32::min), "max" => n.iter().copied().fold(f32::NEG_INFINITY, f32::max), "clamp" => n[1].min(n[2]).max(n[0]), _ => k?.of(&n)? };
         return Some((Len::Px(r), plain || f == "sign"));
     }
-    Some((match f { "min" => Len::Min(l), "max" => Len::Max(l), "clamp" => edge(&l), _ => Len::Fun(k?, l) }, false))
+    Some((match f { "min" => Len::Min(l.into()), "max" => Len::Max(l.into()), "clamp" => edge(&l), _ => Len::Fun(k?, l.into()) }, false))
 }
 
 fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
@@ -250,7 +255,7 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
         let k = if b[i] == b'-' { -1.0 } else { 1.0 };
         return Some(match (l, r) {
             ((Len::Px(x), n), (Len::Px(y), m)) if n == m => (Len::Px(x + k * y), n),
-            (l, r) => (Len::Sum(vec![l.0, if k < 0.0 { Len::Mul(-1.0, Box::new(r.0)) } else { r.0 }]), false),
+            (l, r) => (Len::Sum(vec![l.0, if k < 0.0 { Len::Mul(-1.0, Box::new(r.0)) } else { r.0 }].into()), false),
         });
     }
     if let Some(i) = mul {
@@ -1022,11 +1027,14 @@ pub struct Sheet {
     pub rules: Vec<Rule>,
     pub imports: Vec<Import>,
     pub faces: Vec<crate::text::FaceRule>,
+    /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
+    pub props: Vec<Prop>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
     asks: Vec<(String, String)>,
 }
+pub type Prop = (Arc<str>, bool, Option<Arc<str>>);
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import { pub url: String, pub layer: String, pub before: Vec<String> }
@@ -1281,6 +1289,18 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let i = ident(rule);
             let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
+            if name == "property" {
+                if q.starts_with("--") && out.props.len() < 5000 {
+                    let l = declarations(body);
+                    let get = |k: &str| l.iter().rev().find(|d| &*d.0 == k).map(|d| d.1.trim());
+                    // "*" dışındaki türlerde ilk değer şarttır; yoksa kural geçersizdir
+                    if let (Some(i @ ("true" | "false")), Some(t)) = (get("inherits"), get("syntax")) {
+                        let first = get("initial-value");
+                        if first.is_some() || t.trim_matches(['"', '\'']).trim() == "*" { out.props.push((q.into(), i == "true", first.map(Arc::from))) }
+                    }
+                }
+                continue
+            }
             let go = match name.as_str() {
                 "media" => media(q, m),
                 "supports" => supports(q),
@@ -1419,28 +1439,109 @@ pub fn url_of(s: &str) -> String {
     unesc(s.trim_matches(['"', '\'']))
 }
 
-/// `var(--x, yedek)` yerine değeri koyar. Uzunluk sınırı, katlanarak büyüyen tanımları durdurur.
-pub fn vars(v: &str, get: &HashMap<Arc<str>, Arc<str>>, depth: u32) -> Option<String> {
-    let Some(i) = v.find("var(") else { return Some(v.into()) };
-    if depth > 16 {
-        return None;
+/// `var(--x, yedek)` yerine değeri koyar. Öğelerin değişkenleri `settle` ile çözülmüş durur
+pub fn vars(v: &str, get: &Vars) -> Option<String> { fill(v, &mut |k| get.get(k).cloned(), 0) }
+/// Uzunluk ve derinlik sınırları, katlanarak büyüyen tanımları durdurur.
+fn fill(v: &str, get: &mut dyn FnMut(&str) -> Option<Arc<str>>, depth: u32) -> Option<String> {
+    let (mut out, mut r) = (String::new(), v);
+    while let Some(i) = r.find("var(") {
+        out.push_str(&r[..i]);
+        // "--my-var(" gibi başka bir adın sonu
+        if r[..i].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { out.push_str("var("); r = &r[i + 4..]; continue }
+        r = &r[i + 4..];
+        let mut d = 1;
+        let e = r.char_indices().find(|(_, c)| { d += match c { '(' => 1, ')' => -1, _ => 0 }; d == 0 })?.0;
+        let (name, alt) = r[..e].split_once(',').map_or((r[..e].trim(), None), |(a, b)| (a.trim(), Some(b)));
+        match get(name) {
+            Some(x) => out.push_str(x.trim()),
+            None if depth < 32 => out.push_str(fill(alt?, get, depth + 1)?.trim()),
+            None => return None,
+        }
+        r = &r[e + 1..];
+        if out.len() > 40_000 { return None }
     }
-    let r = &v[i + 4..];
-    let mut d = 1;
-    let e = r.char_indices().find(|(_, c)| { d += match c { '(' => 1, ')' => -1, _ => 0 }; d == 0 })?.0;
-    let (name, alt) = r[..e].split_once(',').map_or((r[..e].trim(), None), |(a, b)| (a.trim(), Some(b)));
-    // "initial" değeri değişkenin hiç tanımlanmamış sayılması demektir
-    let val = match get.get(name).filter(|x| x.trim() != "initial") {
-        Some(x) => vars(x, get, depth + 1).or_else(|| vars(alt?, get, depth + 1))?,
-        None => vars(alt?, get, depth + 1)?,
+    out.push_str(r);
+    Some(out)
+}
+/// Öğenin değişkenleri
+pub type Vars = HashMap<Arc<str>, Arc<str>>;
+/// Öğenin kendi tanımları (sonraki öncekini yener) ve üstünün değişkenlerinden öğenin değişkenleri.
+/// `props`: @property kuralları; `loose`: üstte içeri geçmeyen bir değer var. Hiçbir şey değişmiyorsa üstünki paylaşılır.
+pub fn settle<'a>(own: impl Iterator<Item = (&'a Arc<str>, &'a Arc<str>)>, up: &Arc<Vars>, props: &HashMap<Arc<str>, (bool, Option<Arc<str>>)>, loose: &mut bool) -> Arc<Vars> {
+    struct Work<'a, 'b> { own: HashMap<&'a str, (&'a Arc<str>, &'a Arc<str>)>, up: &'b Vars, props: &'b HashMap<Arc<str>, (bool, Option<Arc<str>>)>, done: HashMap<&'a str, Option<Arc<str>>>, path: Vec<(&'a str, bool)>, left: usize }
+    impl<'a> Work<'a, '_> {
+        fn first(&self, k: &str) -> Option<Arc<str>> { self.props.get(k)?.1.clone() }
+        /// Tanımı olmayan ya da "unset" yazılan değişken
+        fn plain(&self, k: &str) -> Option<Arc<str>> { if self.props.get(k).is_some_and(|p| !p.0) { self.first(k) } else { self.up.get(k).cloned() } }
+        fn get(&mut self, k: &str) -> Option<Arc<str>> {
+            let Some(&(name, v)) = self.own.get(k) else { return self.plain(k) };
+            if let Some(x) = self.done.get(k) { return x.clone() }
+            // Birbirini çağıran tanımların hepsi geçersizdir
+            if let Some(i) = self.path.iter().position(|p| p.0 == k) { self.path[i..].iter_mut().for_each(|p| p.1 = true); return None }
+            if self.path.len() > 100 { return None }
+            let t = v.trim();
+            let x = match t {
+                "initial" => self.first(k),
+                "inherit" => self.up.get(k).cloned(),
+                "unset" | "revert" | "revert-layer" => self.plain(k),
+                _ if !t.contains("var(") => Some(v.clone()),
+                _ => {
+                    self.path.push((name, false));
+                    let r = fill(t, &mut |k| self.get(k), 0);
+                    let ring = self.path.pop().is_some_and(|p| p.1);
+                    let r = r.filter(|r| !ring && r.len() <= self.left);
+                    if let Some(r) = &r { self.left -= r.len() }
+                    r.map(Arc::from).or_else(|| self.first(k))
+                }
+            };
+            self.done.insert(name, x.clone());
+            x
+        }
+    }
+    let mut w = Work { own: own.take(20_000).map(|(k, v)| (&**k, (k, v))).collect(), up, props, done: HashMap::new(), path: vec![], left: 4_000_000 };
+    let fresh = up.is_empty() && !props.is_empty();
+    if w.own.is_empty() && !fresh && !*loose { return up.clone() }
+    let mut new: Option<Vars> = None;
+    let mut put = |k: &Arc<str>, v: Option<Arc<str>>| if up.get(k) != v.as_ref() {
+        let m = new.get_or_insert_with(|| (**up).clone());
+        match v { Some(v) if m.len() < 5000 || m.contains_key(k) => { m.insert(k.clone(), v); } Some(_) => {} None => { m.remove(k); } }
     };
-    let out = format!("{}{}{}", &v[..i], val.trim(), &r[e + 1..]);
-    if out.len() > 40_000 { None } else { vars(&out, get, depth + 1) }
+    if fresh || *loose { for (k, p) in props { if (fresh || !p.0) && !w.own.contains_key(&**k) { put(k, p.1.clone()) } } }
+    *loose = false;
+    let names: Vec<&Arc<str>> = w.own.values().map(|v| v.0).collect();
+    for k in names {
+        let v = w.get(k);
+        *loose |= props.get(k).is_some_and(|p| !p.0 && p.1 != v);
+        put(k, v);
+    }
+    new.map_or_else(|| up.clone(), Arc::new)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settled_vars() {
+        let l = |t: &str| declarations(t);
+        let go = |own: &str, up: &Arc<Vars>, props: &HashMap<_, _>, loose: &mut bool| { let d = l(own); settle(d.iter().map(|x| (&x.0, &x.1)), up, props, loose) };
+        let (none, mut loose) = (HashMap::new(), false);
+        let up = go("--a:var(--b);--b:red;--c:var(--yok);--d:var(--yok, teal);--x:var(--x,1);--y:var(--z);--z:var(--y)", &Arc::default(), &none, &mut loose);
+        let get = |m: &Vars, k: &str| m.get(k).map(|v| v.trim().to_string());
+        assert_eq!((get(&up, "--a"), get(&up, "--c"), get(&up, "--d"), get(&up, "--x"), get(&up, "--y")), (Some("red".into()), None, Some("teal".into()), None, None));
+        // Üstteki değer kendi yerinde hesaplanmıştır; aynı değerler üsttekiyle ortaktır
+        assert_eq!(get(&go("--b:blue", &up, &none, &mut loose), "--a"), Some("red".into()));
+        assert!(Arc::ptr_eq(&go("--b:red;--d:inherit", &up, &none, &mut loose), &up));
+        assert_eq!(get(&go("--b:initial", &up, &none, &mut loose), "--b"), None);
+        // İçeri geçmeyen kayıtlı değişken
+        let props = HashMap::from([(Arc::from("--s"), (false, Some(Arc::from("solid"))))]);
+        let top = go("", &Arc::default(), &props, &mut loose);
+        let mid = go("--s:dashed", &top, &props, &mut loose);
+        assert_eq!((get(&top, "--s"), get(&mid, "--s"), loose), (Some("solid".into()), Some("dashed".into()), true));
+        assert_eq!((get(&go("", &mid, &props, &mut loose), "--s"), loose), (Some("solid".into()), false));
+        // Katlanarak büyüyen tanımlar bitmek zorundadır
+        let bomb = (0..60).map(|i| format!("--k{}:var(--k{i})var(--k{i})var(--k{i});", i + 1)).collect::<String>() + "--k0:xxxxxxxxxx";
+        assert!(go(&bomb, &Arc::default(), &none, &mut loose).len() < 60);
+    }
     const M: Media = Media { w: 1000.0, h: 700.0, dark: false };
     fn px(s: &str) -> Option<f32> {
         len(s)?.px(10.0, Some(200.0), Env { rem: 16.0, vw: 1000.0, vh: 700.0, ch: 0.5 })
@@ -1508,12 +1609,15 @@ mod tests {
             assert_eq!(media(q, M), r, "{q}");
         }
         let v: HashMap<Arc<str>, Arc<str>> = [("--a", "1px"), ("--b", "var(--a) var(--yok, 2px)"), ("--d", "var(--d)")].map(|(a, b)| (a.into(), b.into())).into();
-        assert_eq!(vars("x var(--b) y", &v, 0).as_deref(), Some("x 1px 2px y"));
-        assert!(vars("var(--d)", &v, 0).is_none() && vars("var(--yok)", &v, 0).is_none());
+        let settled = |v: &Vars| settle(v.iter(), &Arc::default(), &HashMap::new(), &mut false);
+        let v = settled(&v);
+        assert_eq!(vars("x var(--b) y", &v).as_deref(), Some("x 1px 2px y"));
+        assert!(vars("var(--d)", &v).is_none() && vars("var(--yok)", &v).is_none());
         let mut s = Sheet::default();
         sheet(".a{--acik:initial;--koyu: ;--b:var(--acik,#fff)var(--koyu,#000)}", M, &mut s);
         let v: HashMap<Arc<str>, Arc<str>> = s.rules[0].decls.iter().map(|d| (d.0.clone(), d.1.clone())).collect();
-        assert_eq!(vars("var(--b)", &v, 0).as_deref(), Some("#fff"));
+        let v = settled(&v);
+        assert_eq!(vars("var(--b)", &v).as_deref(), Some("#fff"));
         for x in ["a{", "}", "{", "a{b", "@media{", "a{b:'", "@import", "&", "a{&{&{&{"] {
             sheet(x, M, &mut Sheet::default());
         }
