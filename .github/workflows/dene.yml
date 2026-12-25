@@ -8,7 +8,7 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b, kutu, mac, exe]
+        options: [hepsi, windows-3b, kutu, mac]
         default: hepsi
   pull_request:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
@@ -29,7 +29,7 @@ jobs:
       - run: rustup update stable --no-self-update
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
-        if: inputs.ne != 'kutu' && inputs.ne != 'exe'
+        if: inputs.ne != 'kutu'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
         if: inputs.ne == 'kutu'
@@ -40,10 +40,10 @@ jobs:
           kutu/target/release/examples/sinama.exe && exit 0
           for d in x d; do echo "== $d"; KUTU_DENE=$d timeout 20 kutu/target/release/examples/sinama.exe || true; done; exit 1
       - name: Testler
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'exe'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         run: cargo test --release
       - name: Gerçek GitHub sürümüyle güncelleme
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'exe'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
@@ -55,18 +55,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
-      # Derlenen programın yayındakinden farkı günlüğe yazılır
-      - name: Fark
-        if: inputs.ne == 'exe'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.4.5 -R Ozispro/kizil -p '*Windows.exe' -D eski
-          sha256sum eski/*.exe target/release/kizil-motor.exe
-          zstd -19 --long=27 -T0 --patch-from=$(ls eski/*.exe) target/release/kizil-motor.exe -o fark.zst
-          sha256sum fark.zst; ls -l fark.zst
-          base64 -w 4000 fark.zst | sed 's/^/PARCA /'
   # Kızıl 0.5'e kadar Mac sürümü çıkmıyor: yalnızca istenince denenir
   mac:
     if: inputs.ne == 'mac'
