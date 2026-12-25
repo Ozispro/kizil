@@ -111,6 +111,8 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}
+<h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
@@ -122,6 +124,11 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.search(), &[("google", "Google"), ("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
+        opt(&s.str("renk", ""), &surum::COLORS.map(|c| (c.0, c.1))),
+        chk("dikey", false, "Sekmeler solda dursun", "Çok sekme açınca adları okunur kalır"),
+        chk("koyu", false, "Aydınlık siteleri de koyulaştır", "Koyu görünümü olmayan sitelerin renkleri Kızıl'da çevrilir. Beğenmediğin siteyi Sayfa araçları'ndan kendi rengine döndürebilirsin"),
+        opt(&s.str("uyku", "60"), &[("0", "Kapalı"), ("15", "15 dakika sonra"), ("30", "30 dakika sonra"), ("60", "1 saat sonra"), ("180", "3 saat sonra")]),
+        opt(&s.str("ram", "0"), &[("0", "Sınır yok"), ("1", "1 GB"), ("2", "2 GB"), ("3", "3 GB"), ("4", "4 GB"), ("6", "6 GB")]),
         chk("update", true, "Kendiliğinden güncelle", if !cfg!(target_os = "macos") { "Her açılışta bakar; yeni sürüm kendiliğinden iner, doğrulanır ve yeniden başlatınca açılır" } else { "Yeni sürüm çıkınca üstte haber verir" }),
         surum::version(),
         e(dns),
@@ -135,7 +142,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 
 pub fn about() -> String {
     shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{4}<h1>{2}</h1><span class=\"tag\">{3}</span> <span class=\"tag\">{1}</span>
-<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript'i açık kaynaklı V8 ve Boa çalıştırır. <b>+Fire</b>, betikleri V8 ile makine koduna çevirir; bu yüzden hızlıdır. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript'i açık kaynaklı V8 ve Boa çalıştırır. <b>Nitro+</b>, betikleri V8 ile makine koduna çeviren sürümüdür; bu yüzden hızlıdır ve daha deneyseldir. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
 <h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. İstisnalar V8'e, ekran kartına ve kapalı sürece bağlanan küçük parçalardır. {5}</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; oturumların bu bilgisayarda durur, gizli sekmelerinki diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
 <h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>

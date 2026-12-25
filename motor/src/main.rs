@@ -43,7 +43,7 @@ pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System,
 
 pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
 /// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
-pub const ENGINE: &str = "2.3.3 +Fire";
+pub const ENGINE: &str = "Nitro+ v1.1.1";
 /// Sayfa hataları uçbirime yazılsın mı? `KIZIL_GUNLUK=1 kizil` ile açılır: bozuk açılan bir site bildirilirken işe yarar.
 /// 2 verilirse +Fire sayfalarının yerleşimi de yazılır
 pub fn chatty() -> u8 {

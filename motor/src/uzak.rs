@@ -161,6 +161,8 @@ impl Kutu {
     }
     /// Kutu bu adresin sitesine mi ayrılmış? Bir süreçte yalnızca tek sitenin sayfaları açılır
     pub fn holds(&self, u: &Url) -> bool { self.site.as_ref() == Some(&site(u)) }
+    /// Sürecin numarası; bellek listesinde sekmesi böyle bulunur
+    pub fn pid(&self) -> u32 { hold(&self.kid).id() }
     pub fn send(&self, c: &Cmd) {
         if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..) | Cmd::Files(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
@@ -274,7 +276,7 @@ impl Gate {
             Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
-            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) => return Some(()),
+            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) | Ev::Pid(_) => return Some(()),
             e => e,
         };
         (self.out)(e);

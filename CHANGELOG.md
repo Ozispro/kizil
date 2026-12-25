@@ -2,6 +2,35 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+Öteki tarayıcıların en sevilen özellikleri Kızıl'da. Motorun yeni adı **KızılFire Nitro+ v1.1.1** (deneysel).
+
+**Sekmeler**
+
+- **Sekme grupları** (Chrome, Firefox, Edge): Sekmeleri adı ve rengi olan gruplara topla, gruba basınca daralt. Gruplar kapatıp açınca geri gelir.
+- **Dikey sekmeler** (Edge, Brave, Firefox): Sekmeler solda, adları okunur biçimde durur; istersen yalnızca simgeleri kalır.
+- **Sekmeyi sürükle:** Sekmenin yerini fareyle değiştir, gruba sürükleyerek kat.
+- **Sekmelerde ara** (Chrome): Ctrl+Shift+A. Adres kutusu da açık olan sayfayı önerir.
+- Sekmeyi çoğalt, öteki sekmeleri kapat.
+
+**Hız ve bellek**
+
+- **Uyuyan sekmeler** (Edge): Bir saat bakmadığın sekme uyur ve bellek kullanmaz, tıklayınca yeniden açılır.
+- **Bellek sınırı ve Performans sayfası** (Opera GX): Hangi sekmenin ne kadar bellek kullandığını gör, sınır koy, tek düğmeyle arkadakileri uyut.
+
+**Sayfa araçları**
+
+- **Okuma modu** (Firefox, Edge): F9. Yalnızca yazı ve resimler kalır.
+- **Koyu siteler** (Opera GX): Koyu görünümü olmayan siteyi de koyu göster; tek tek ya da hepsi.
+- **Ekran görüntüsü** (Firefox, Edge): Ctrl+Shift+S. Windows'ta Chromium ile açılan sayfalarda çalışmaz.
+- **Temiz bağlantı** (Brave): Kopyalanan adresten izleme ekleri çıkar.
+- **Bu siteyi unut** (Firefox, Brave) ve **Tertemiz başla** (Tor Browser): Bir siteden ya da bütün gezintiden bu bilgisayarda kalanları sil.
+
+**Görünüm**
+
+- **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+
 ## Kizil V.0.4.7
 
 **Değişen**

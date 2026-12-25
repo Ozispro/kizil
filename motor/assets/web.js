@@ -93,12 +93,14 @@
   // Yan yana iki sayfada tıklanan bölüm öne geçer (gömülü çerçeveye tıklanınca pencere odağı kaybeder)
   addEventListener('pointerdown', (e) => { if (e.isTrusted) send({ t: 'odak' }); }, true);
   addEventListener('blur', () => setTimeout(() => { if (document.hasFocus() && document.activeElement?.tagName === 'IFRAME') send({ t: 'odak' }); }, 0));
+  // Yarım kalmış yazısı olan sekme uyutulmaz
+  let wrote = false; addEventListener('input', (e) => { if (e.isTrusted && !wrote) { wrote = true; send({ t: 'yazdi' }); } }, true);
   // Tarayıcı kısayolları (sekme aç, kapat, değiştir…)
   addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
     const n = e.keyCode, c = !e.altKey && (C.mac ? e.metaKey || e.ctrlKey && e.key === 'Tab' : e.ctrlKey);
     // keyCode, klavye düzeni ve ekran klavyesi ne olursa olsun doludur
-    let k = e.altKey ? '' : n === 122 ? 'F' : !c ? '' : n === 9 ? '\t' : n >= 49 && n <= 57 && !e.shiftKey ? String.fromCharCode(n) : { 84: 'T', 87: 'W', 76: 'L', 72: 'H', 74: 'J', 68: 'D', 78: e.shiftKey && 'N', 89: e.shiftKey && 'Y' }[n] || '';
+    let k = e.altKey ? '' : n === 122 ? 'F' : n === 120 ? 'O' : !c ? '' : n === 9 ? '\t' : n >= 49 && n <= 57 && !e.shiftKey ? String.fromCharCode(n) : { 84: 'T', 87: 'W', 76: 'L', 72: 'H', 74: 'J', 68: 'D', 78: e.shiftKey && 'N', 89: e.shiftKey && 'Y', 65: e.shiftKey && 'A', 83: e.shiftKey && 'S' }[n] || '';
     // Bunları Chromium kendisi yapar; WebKit'te kısayol yoktur
     if (!k && C.kit) k = e.altKey ? !C.mac && !e.ctrlKey && !e.shiftKey && { 37: '<', 39: '>' }[n] || '' : n === 116 ? 'R' : !c ? '' : { 70: '/', 82: 'R', 187: '+', 107: '+', 189: '-', 109: '-', 48: '0', 96: '0' }[n] || '';
     if (!k) return;

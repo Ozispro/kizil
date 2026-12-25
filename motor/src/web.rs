@@ -29,6 +29,8 @@ pub enum WebEv {
     Up(String),
     Full(bool),
     Sound(bool),
+    /// Kullanıcı sayfadaki bir kutuya yazdı
+    Typed,
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -246,8 +248,9 @@ impl Shared {
                     Some("yer") => if same(&text("u")) { f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)) },
                     Some("odak") => f7(WebEv::Focus),
                     Some("simge") => f7(WebEv::Icon(text("u"))),
-                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
+                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNYAOS\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
+                    Some("yazdi") => f7(WebEv::Typed),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
                 }
@@ -384,6 +387,41 @@ impl View {
     pub fn wipe(&self) {
         let _ = self.v.clear_all_browsing_data();
     }
+    /// Sitenin çerezlerini siler; kaç tane olduğunu döndürür
+    pub fn forget(&self, site: &str) -> usize {
+        let l = self.v.cookies().unwrap_or_default();
+        let l: Vec<_> = l.iter().filter(|c| c.domain().is_some_and(|d| net::site(d.trim_start_matches('.')) == site)).collect();
+        for c in &l { let _ = self.v.delete_cookie(c); }
+        l.len()
+    }
+    /// Sayfanın görünen bölümünün görüntüsünü ister. false: bu sistemde yapılamıyor
+    #[cfg(target_os = "linux")]
+    pub fn shot(&self, f: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        use wry::WebViewExtUnix;
+        self.v.webview().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gtk::gio::Cancellable::NONE, move |r| f(r.ok().and_then(pixels)));
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn shot(&self, _: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool { false }
+}
+
+/// Görüntüyü düz RGBA piksellere çevirir
+#[cfg(target_os = "linux")]
+fn pixels(s: gtk::cairo::Surface) -> Option<(u32, u32, Vec<u8>)> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    let i = ImageSurface::try_from(s).ok()?;
+    let (w, h) = (i.width(), i.height());
+    // Kendi yüzeyimize kopyalanır: okuyabilmek için yüzeyin tek sahibi olmak gerekir
+    let mut o = ImageSurface::create(Format::Rgb24, w, h).ok()?;
+    let c = Context::new(&o).ok()?;
+    c.set_source_surface(&i, 0.0, 0.0).ok()?;
+    c.paint().ok()?;
+    drop(c);
+    let row = o.stride() as usize;
+    let d = o.data().ok()?;
+    let px = d.chunks_exact(row).flat_map(|r| r[..w as usize * 4].chunks_exact(4)).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+    Some((w as u32, h as u32, px))
 }
 
 /// Bizim motorun henüz kaldıramadığı bilinen uygulama siteleri; doğrudan sistem motorunda açılır.

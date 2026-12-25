@@ -21,11 +21,15 @@ use windows_sys::Win32::{
     Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
     System::{
         Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
-        Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
+        Diagnostics::{
+            Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
+            ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS},
+        },
         JobObjects::*,
         LibraryLoader::{GetProcAddress, LoadLibraryW},
         Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY},
         Pipes::CreatePipe,
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
         Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ},
         SystemServices::{PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY, PROCESS_MITIGATION_IMAGE_LOAD_POLICY, PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY},
         Threading::*,
@@ -36,7 +40,7 @@ fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> { s.as_ref().encode_wide().c
 fn last() -> io::Error { io::Error::last_os_error() }
 fn ok(r: i32) -> io::Result<()> { if r == 0 { Err(last()) } else { Ok(()) } }
 
-pub struct Kid { process: OwnedHandle, /** bırakılınca içindeki süreç de biter */ _job: OwnedHandle, _home: Home }
+pub struct Kid { id: u32, process: OwnedHandle, /** bırakılınca içindeki süreç de biter */ _job: OwnedHandle, _home: Home }
 /// Kutunun kabı. Windows onu bir klasör ve kayıtla birlikte tutar; kutu kapanınca silinir
 struct Home(Vec<u16>);
 impl Drop for Home { fn drop(&mut self) { unsafe { DeleteAppContainerProfile(self.0.as_ptr()); } } }
@@ -52,6 +56,7 @@ fn sweep() {
     }
 }
 impl Kid {
+    pub fn id(&self) -> u32 { self.id }
     pub fn stop(&mut self) { unsafe { TerminateProcess(self.process.as_raw_handle(), 1); } }
     /// Süreç kapandıysa neyle kapandığı
     pub fn code(&self) -> Option<u32> {
@@ -199,7 +204,37 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
         ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block.as_ptr().cast(), wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
         drop(OwnedHandle::from_raw_handle(pi.hThread));
-        Ok((Kid { process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job, _home: home }, in_w.into(), out_r.into()))
+        Ok((Kid { id: pi.dwProcessId, process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job, _home: home }, in_w.into(), out_r.into()))
+    }
+}
+
+/// (süreç, onu başlatan)
+pub fn table() -> Vec<(u32, u32)> {
+    let mut l = vec![];
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if s == INVALID_HANDLE_VALUE { return l }
+        let s = OwnedHandle::from_raw_handle(s);
+        let mut e: PROCESSENTRY32W = zeroed();
+        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(s.as_raw_handle(), &mut e);
+        while more != 0 {
+            l.push((e.th32ProcessID, e.th32ParentProcessID));
+            more = Process32NextW(s.as_raw_handle(), &mut e);
+        }
+    }
+    l
+}
+/// Sürecin kendine ait belleği (bayt)
+pub fn memory(id: u32) -> u64 {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if p.is_null() { return 0 }
+        let p = OwnedHandle::from_raw_handle(p);
+        let mut m: PROCESS_MEMORY_COUNTERS_EX = zeroed();
+        let n = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        m.cb = n;
+        if K32GetProcessMemoryInfo(p.as_raw_handle(), (&raw mut m).cast(), n) == 0 { 0 } else { m.PrivateUsage as u64 }
     }
 }
 

@@ -5,7 +5,7 @@
 //! özel sürümün kendisi hiçbir yerde yayınlanmaz. Bölümü olmayan program bildiğimiz Kızıl'dır.
 use crate::page::html_escape as e;
 use serde_json::Value;
-use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::OnceLock};
+use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, OnceLock}};
 
 /// Yeni programın özel sürümleri tanıdığı da bu yazının içinde geçmesinden anlaşılır; derleyici onu parçalamasın diye `mark` ile okunur
 static MARK: [u8; 16] = *b"KIZIL-OZEL-SURUM";
@@ -68,10 +68,24 @@ pub fn sky() -> &'static str { text("gok", "#26101a") }
 pub fn own() -> &'static str { text("motor", crate::web::OWN) }
 /// Motorun adı ve sürümü birlikte
 pub fn engine() -> String {
-    match text("motor_uzun", "") { "" => format!("{} v{}", crate::web::OWN, crate::ENGINE), t => t.into() }
+    match text("motor_uzun", "") { "" => format!("{} {} · deneysel", crate::web::OWN, crate::ENGINE), t => t.into() }
 }
-/// Kendi sayfalarımızda motorun adı
+/// Seçilebilen vurgu renkleri. Mor yok: o gizli sekmenin rengi
+pub const COLORS: [(&str, &str, [u8; 3]); 7] = [
+    ("", "Kızıl", [255, 51, 85]), ("mavi", "Mavi", [47, 116, 240]), ("yesil", "Yeşil", [22, 146, 92]), ("turuncu", "Turuncu", [214, 92, 24]), ("pembe", "Pembe", [214, 56, 142]), ("turkuaz", "Turkuaz", [12, 138, 158]), ("gri", "Gri", [104, 108, 128]),
+];
+static ACCENT: AtomicUsize = AtomicUsize::new(0);
+pub fn set_accent(k: &str) { ACCENT.store(COLORS.iter().position(|c| c.0 == k).unwrap_or(0), Relaxed) }
+pub fn accent() -> [u8; 3] { COLORS[ACCENT.load(Relaxed) % COLORS.len()].2 }
+pub fn hex(c: [u8; 3]) -> String { format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]) }
+/// Kendi sayfalarımızdaki kızıl tonları seçilen renge çevirir
+fn paint(html: String, c: [u8; 3]) -> String {
+    let mix = |to: f32, p: f32| hex(c.map(|v| (v as f32 * p + to * (1.0 - p)) as u8));
+    html.replace("#ff3355", &hex(c)).replace("#ff6b84", &mix(255.0, 0.62)).replace("#2a1119", &mix(14.0, 0.17)).replace("#26101a", &mix(15.0, 0.13))
+}
+/// Kendi sayfalarımızda motorun adı ve vurgu rengi
 pub fn dress(html: String) -> String {
+    let html = if ACCENT.load(Relaxed) == 0 { html } else { paint(html, accent()) };
     if own() == crate::web::OWN { html } else { html.replace(own(), crate::web::OWN).replace(crate::web::OWN, own()) }
 }
 

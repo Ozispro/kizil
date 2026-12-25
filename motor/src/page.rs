@@ -140,6 +140,8 @@ pub enum Cmd {
     /// Kayıtlı girişi sayfadaki kutulara yazar
     Fill(Box<crate::vault::Login>),
     Dark(bool),
+    /// Okuma modu: sayfanın asıl yazısını ister (`Ev::Article`)
+    Read,
     Show(bool),
     /// Pencere sayfa için tam ekrana geçti ya da tam ekrandan çıktı
     Full(bool),
@@ -194,6 +196,10 @@ pub enum Ev {
     /// `swap`: geçmişte yeni kayıt açma, sonuncunun yerine geç
     Commit { url: Url, own: bool, swap: bool },
     Title(String),
+    /// Sayfanın yazısı: başlığı ve bölümleri (`dom::Dom::article`)
+    Article(String, Vec<(u8, String)>),
+    /// Sekmenin sayfasını çalıştıran sürecin numarası
+    Pid(u32),
     Icon(Vec<[u8; 4]>),
     Progress(f32),
     Scene(Arc<Scene>),
@@ -971,7 +977,9 @@ impl Page {
         match self.wait.take() { Some(p) => self.page(p), None => (self.out)(Ev::Crash) }
     }
     fn kutu(&self) -> Option<Kutu> {
-        Kutu::open(&self.ctx, &self.tab, self.tx.clone(), (self.twin)())
+        let k = Kutu::open(&self.ctx, &self.tab, self.tx.clone(), (self.twin)())?;
+        (self.out)(Ev::Pid(k.pid()));
+        Some(k)
     }
     /// Bu adresteki betikli sayfa kutuya mı girer?
     fn boxable(&self, u: &Url) -> bool {
@@ -1118,6 +1126,7 @@ impl Page {
             Cmd::Pop(u) => { self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
             Cmd::Settle => self.judged = true,
             Cmd::Fill(l) => self.fill(&l),
+            Cmd::Read => self.article(),
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.meet(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
             Cmd::Text(t) => if crate::noisy() && !self.scripting && t.starts_with('\u{1}') { eprintln!("betik kapalı: aşama {} iş {}", self.phase, self.jobs.len()) } else if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
@@ -2447,6 +2456,13 @@ impl Page {
             self.jobs.push_back(Job::Input(n, "input"));
             self.jobs.push_back(Job::Input(n, "change"));
         }
+    }
+    fn article(&self) {
+        let Some(d) = self.dom.as_ref().filter(|_| !self.own) else { return };
+        let (title, mut l) = d.article();
+        // Resimlerin adresi sayfaya göre yazılmıştır
+        l.retain_mut(|b| b.0 != crate::dom::PICTURE || self.addr.join(&b.1).is_ok_and(|u| { b.1 = u.into(); b.1.starts_with("http") }));
+        (self.out)(Ev::Article(title, l));
     }
     fn fill(&mut self, l: &crate::vault::Login) {
         // Sayfa bu arada değişmiş olabilir

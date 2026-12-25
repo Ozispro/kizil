@@ -439,6 +439,11 @@ impl Jar {
         self.0.clear();
         KEPT.fetch_add(1, Relaxed);
     }
+    /// Sitenin çerezlerini siler; kaç tane olduğunu döndürür
+    pub fn forget(&mut self, site: &str) -> usize {
+        KEPT.fetch_add(1, Relaxed);
+        self.0.remove(site).map_or(0, |l| l.len())
+    }
     pub fn count(&self) -> usize {
         self.0.values().map(|v| v.len()).sum()
     }
@@ -1061,6 +1066,13 @@ impl Net {
             }
             None => f(&mut self.jar.lock().unwrap()),
         }
+    }
+    /// Bir sitenin çerezlerini, başka sitelerin içinde bıraktıkları ve kendi içindekilerle birlikte siler
+    pub fn forget_site(&self, site: &str) -> usize {
+        let n = self.jar.lock().unwrap().forget(site);
+        let mut p = self.parts.lock().unwrap();
+        p.retain(|k, _| &**k != site);
+        n + p.values_mut().map(|j| j.forget(site)).sum::<usize>()
     }
     pub fn clear_cookies(&self) {
         self.jar.lock().unwrap().clear();
