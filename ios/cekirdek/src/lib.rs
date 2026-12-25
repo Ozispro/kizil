@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! KızılFire'ın iOS uygulamasına gömülen hâli. Motorun dosyaları `motor/src` içindekilerin aynısıdır; burada yalnızca
 //! masaüstüne özgü parçaların (pencere, şifre kasası, sistem motoru) yerini tutanlar ve Swift'e açılan arayüz vardır.
-//! iOS çalışırken makine kodu üretmeye izin vermez: betikleri her sitede Boa yorumlar.
+//! iOS çalışırken makine kodu üretmeye izin vermez: V8 (+Fire siteleri) orada yalnızca yorumlayıcısıyla çalışır, ötekiler Boa ile.
 #![deny(unsafe_code)]
 // Motorun masaüstünde kullanılan ama burada gerekmeyen parçaları
 #![allow(dead_code)]
@@ -63,10 +63,7 @@ pub fn chatty() -> u8 { NOISY.load(std::sync::atomic::Ordering::Relaxed) as u8 }
 pub fn noisy() -> bool { chatty() > 0 }
 
 mod web {
-    use url::Url;
-    pub use crate::siteler::{sim, solid};
-    /// V8 yok: hiçbir site "+Fire" değildir
-    pub fn fire(_: &Url) -> bool { false }
+    pub use crate::siteler::{fire, sim, solid};
 }
 mod store {
     use std::path::PathBuf;

@@ -98,10 +98,13 @@ thread_local! {
     static TOTAL: RefCell<HashMap<String, (u32, f32)>> = RefCell::default();
 }
 
+/// Betik motorunun neden durdurulduğu günlüğe yazılır
+fn note(why: &str) { if crate::noisy() { eprintln!("betik durdu: {why}") } }
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
     let r = HERE.with(|h| h.borrow().upgrade()).ok_or(Halt::Stop)?;
-    let mut p = r.try_borrow_mut().map_err(|_| Halt::Stop)?;
+    let Ok(mut p) = r.try_borrow_mut() else { note("sayfa kilitli"); return Err(Halt::Stop) };
     if Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY {
+        note(if Instant::now() > p.until { "süre bitti" } else { "bellek bitti" });
         return Err(Halt::Stop);
     }
     Ok(f(&mut p))
@@ -274,18 +277,24 @@ impl Js {
 
     /// Tıklama olayları ve ardından öğenin kendi işi (bağlantı, kutu, düğme)
     fn tap(&mut self, me: &Rc<RefCell<Page>>, at: Option<Id>, hit: Option<Id>, (x, y): (f32, f32), new: bool, names: &[&str]) -> Done<()> {
-        let (hit, old, sy) = { let mut p = me.borrow_mut(); p.meet(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y) };
+        let (hit, old, sy, was) = { let mut p = me.borrow_mut(); p.meet(); let hit = at.map_or(hit, |a| p.dom.as_ref().and_then(|d| paint::target(d, a))); (hit, hit.and_then(|h| p.toggle(h)), p.y, p.focus.map(|f| f.0)) };
         let Some(t) = at.or(hit) else { return Ok(()) };
         let pos = V::List(vec![x.into(), (y - sy).into(), if new { 1 } else { 0 }.into(), new.into()]);
         let l = V::List(names.iter().map(|t| s(t)).collect());
         let ok = self.ask([s("mouse"), n(Some(t)), pos, l])?;
         let mut p = me.borrow_mut();
+        // Olayı dinleyen betik bir kutuyu odağa aldıysa (arama düğmesi) tıklamanın kalanı odağı geri almaz
+        let aimed = p.focus.filter(|f| Some(f.0) != was);
+        if aimed.is_some() { p.focus = None }
         match (old, hit) {
-            (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { p.values.extend(o); p.soon(0) },
+            (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { for (n, v) in o { p.store(n, v) } p.soon(0) },
             (_, Some(h)) if ok => p.click(h, x, new),
             (_, None) => p.leave(),
             _ => {}
         }
+        if p.focus.is_none() && aimed.is_some_and(|f| p.has(f.0)) { p.focus = aimed; p.soon(0) }
+        // Ham fare olaylarını almayan sayfada dokunulan düğme de odağa gelir (`:focus-within` ile açılan menüler)
+        if ok && names.len() > 1 { let f = p.focus.map(|f| f.0).or(hit); p.attend(f) }
         Ok(())
     }
 
@@ -328,7 +337,14 @@ impl Js {
             Job::Click { at, hit, x, y, new } => self.tap(me, at, hit, (x, y), new, &["pointerdown", "mousedown", "pointerup", "mouseup", "click"])?,
             Job::Mouse(m) => {
                 let quiet = matches!(m.kind, Act::Move | Act::Leave);
-                let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } (if m.kind == Act::Leave { None } else { p.placed(); p.under(m.x, m.y) }, p.y) };
+                let (at, sy) = {
+                    let mut p = me.borrow_mut();
+                    if !quiet { p.meet() }
+                    let at = if m.kind == Act::Leave { None } else { p.placed(); p.under(m.x, m.y) };
+                    // Parmakla dokunulan öğe, parmak kalkınca üstüne gelinmiş sayılır
+                    if if m.finger > 0 { m.kind == Act::Up } else { matches!(m.kind, Act::Move | Act::Leave | Act::Down) } { p.heat(at) }
+                    (at, p.y)
+                };
                 let v = [m.kind as u8 as f32, m.x, m.y - sy, m.button as f32, m.held as f32, m.mods as f32, m.by.0, m.by.1, m.finger as f32].map(V::from);
                 let r = self.gate([s("ptr"), n(at), V::List(v.into())])?;
                 let out = |e| (me.borrow().out)(e);
@@ -369,7 +385,7 @@ impl Js {
                 self.gate(v("keyup"))?;
             }
             #[cfg(feature = "cek")]
-            Job::Text(t) if t.starts_with('\u{1}') => self.d.eval(&t[1..], "")?,
+            Job::Text(t) if t.starts_with('\u{1}') => { self.gate([s("konsol")])?; self.d.eval(&t[1..], "")? }
             Job::Text(t) => {
                 let one = t.chars().count() == 1;
                 let code = t.chars().next().map_or(0, |c| c.to_ascii_uppercase() as u32);
@@ -452,7 +468,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         me.borrow_mut().give_up();
         return;
     }
-    let Some(x) = js.as_mut() else { return };
+    let Some(x) = js.as_mut() else { return note("motor yok") };
     let (t, what) = (Instant::now(), crate::noisy().then(|| j.name(me)));
     SPENT.with(|m| m.borrow_mut().clear());
     let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));
@@ -463,6 +479,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         // Yarım kalmış motor bırakılırken yeniden çökebilir; belleği feda edilir
         Err(_) => std::mem::forget(js.take()),
     }
+    note("sayfa göründüğü hâliyle kalır");
     me.borrow_mut().give_up();
 }
 
@@ -509,7 +526,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("inner", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { for k in &p.d().nodes[i].kids { html::write(p.d(), *k, &mut o, 0) } } o })?)) }),
     ("outer", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { html::write(p.d(), i, &mut o, 0) } o })?)) }),
     ("attr", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.has(i).then(|| p.d().attr(i, &k).map(String::from)).flatten())?)) }),
-    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.values.remove(&i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
+    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.unstore(i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style"); p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("names", |a| { let i = id(a, 0); let l = page(|p| match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Elem { attrs, .. }) => attrs.iter().map(|x| s(&x.0)).collect(), _ => vec![] })?; list(l) }),
     ("byid", |a| { let k = text(a, 0)?; Ok(n(page(|p| p.byid(&k))?)) }),
@@ -517,14 +534,14 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("all", |a| { let (i, q) = (id(a, 0), text(a, 1)?); match page(|p| p.query(i, &q, false))? { Some(l) => list(l.into_iter().map(|x| n(Some(x)))), None => Ok(V::Null) } }),
     ("is", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.selector(&q).map(|l| p.has(i) && p.d().is_elem(i) && l.iter().any(|x| x.matches(p.d(), i)))).map(|r| r.map_or(V::Null, V::from)) }),
     // Ekrandaki yeri ve ölçüsü; `transform` ile büyütülmüşse ardından kendi ölçüsü
-    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.plain_size(i, &r))))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.placed(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
     // Bilinen CSS özellikleri; desteklenen 2, yalnızca adı tanınan 1
     ("longs", |_| Ok(s(style::longs()))),
     ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.store(i, v); p.touch(false) })?; ok!(true) }),
     ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
     ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
     ("putfile", |a| {
@@ -533,8 +550,8 @@ pub const NATIVE: &[(&str, Native)] = &[
         ok!(true)
     }),
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
-    ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
-    ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } })?; ok!(true) }),
+    ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.store(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
+    ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } p.attend(p.has(i).then_some(i)) })?; ok!(true) }),
     ("act", |a| { let i = id(a, 0); page(|p| if let Some(t) = p.has(i).then(|| paint::target(p.d(), i)).flatten() { if p.toggle(t).is_some() { p.jobs.push_back(Job::Input(t, "input")); p.jobs.push_back(Job::Input(t, "change")) } else { p.click(t, 0.0, false) } })?; ok!(true) }),
     ("submit", |a| { let (f, b) = (id(a, 0), id(a, 1)); page(|p| if p.has(f) { let b = p.has(b).then_some(b); p.send_form(b, f) })?; ok!(true) }),
     ("listen", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if matches!(t.as_str(), "load" | "error") && p.has(i) && p.tag(i) == "img" && p.picture(i).is_some_and(|k| !p.sizes.contains_key(&k)) { p.watch(i) } if p.types.len() < 400 && p.types.insert(t) { p.soon(30) } })?; ok!(true) }),
@@ -610,6 +627,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
     ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t, &p.within()))?; ok!(true) }),
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
+    ("sound", |a| { let i = id(a, 0); page(|p| V::from(if p.has(i) { p.d().sound(i).map_or(-1.0, |v| v as u8 as f32) } else { -1.0 })) }),
+    ("warn", |a| { let t = text(a, 0)?; page(|p| if p.says < 30 { p.says += 1; (p.out)(Ev::Say(t.chars().take(160).collect())) })?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),

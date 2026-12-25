@@ -1259,11 +1259,11 @@ impl Layouter<'_> {
         let vec = b.node.filter(|n| matches!(b.k, Kind::Image(_)) && self.dom.tag(*n) == "svg").map(|n| crate::svg::shape(self.dom, n));
         let loose = self.loose(b);
         let (nw, nh) = match &b.k {
-            _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0, v.1)),
+            _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0 * s.zoom, v.1 * s.zoom)),
             Kind::Image(k) => match self.images.get(k) {
                 // Gelmeyen resmin yerine açıklaması yazılır
                 Some(n) if n.w <= 0.0 && b.label.as_ref().is_some_and(|l| !l.0.is_empty()) => { let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default(); (self.width(&s, &t) + 16.0, s.line_height()) }
-                Some(n) => (n.w / b.dense, n.h / b.dense),
+                Some(n) => (n.w / b.dense * s.zoom, n.h / b.dense * s.zoom),
                 None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
                 None => {
                     // Henüz gelmemiş resim: öznitelikteki oran korunur, sayfa sonradan zıplamaz
@@ -1277,7 +1277,7 @@ impl Layouter<'_> {
                     }
                 }
             },
-            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0, 150.0),
+            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0 * s.zoom, 150.0 * s.zoom),
             _ => {
                 let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default();
                 let n = b.node.unwrap_or(0);
@@ -1627,7 +1627,16 @@ impl Layouter<'_> {
     #[allow(clippy::too_many_arguments)]
     fn flow(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, fl: &mut Floats, ox: f32, oy: f32, e: &[f32; 4], cw: f32) -> f32 {
         if !b.inl.is_empty() {
-            return self.even(b, iw, ih, fl, ox, oy, e);
+            if b.s.trim == 0 { return self.even(b, iw, ih, fl, ox, oy, e) }
+            // Satırın harflerin üstünde ve altında bıraktığı boşluk kırpılır
+            let s = b.s.clone();
+            let f = self.sh.suit(&s);
+            let (a, d) = self.strut(&s, f);
+            let fc = self.sh.face(f).clone();
+            let caps = fc.caps();
+            let top = if s.trim & 1 > 0 { a - s.size * match s.edge.0 { 1 => caps.0, 2 => caps.1, _ => fc.asc } } else { 0.0 };
+            let low = if s.trim & 2 > 0 { d - s.size * if s.edge.1 == 1 { 0.0 } else { fc.desc } } else { 0.0 };
+            return (self.even(b, iw, ih, fl, ox, oy - top, e) - top - low).max(0.0);
         }
         // İlk/son çocuğun boşluğu dışarı taşıyorsa burada sayılmaz
         let (open_t, open_b) = (e[0] == 0.0 && !b.root(), e[2] == 0.0 && !b.root() && (matches!(b.s.h, Len::Auto) || b.s.h.part() && ih.is_none()) && b.s.aspect.is_none() && self.px(&b.s, &b.s.minh, None).is_none_or(|v| v == 0.0));

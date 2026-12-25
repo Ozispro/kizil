@@ -707,7 +707,6 @@ impl<K, V> std::ops::Deref for Noted<K, V> { type Target = HashMap<K, V>; fn der
 impl<K: Eq + std::hash::Hash + Clone, V> Noted<K, V> {
     fn insert(&mut self, k: K, v: V) -> Option<V> { self.news.insert(k.clone()); self.map.insert(k, v) }
     fn remove(&mut self, k: &K) -> Option<V> { self.news.insert(k.clone()); self.map.remove(k) }
-    fn extend(&mut self, l: impl IntoIterator<Item = (K, V)>) { for (k, v) in l { self.insert(k, v); } }
 }
 /// Yalnızca yazıcı için olan biçim ("print"); "not print" ise ekranı da kapsar
 fn paper(media: &str) -> bool { let m = media.to_ascii_lowercase(); m.split(',').all(|x| x.trim().starts_with("print")) }
@@ -1085,14 +1084,16 @@ impl Page {
                 let m = Mouse { kind: Act::Down, x, y, button: 0, held: 1, mods: new as u8, by: (0.0, 0.0), finger: 0 };
                 if self.through(&m) { self.through(&Mouse { kind: Act::Up, held: 0, ..m }); return }
                 let node = node.filter(|n| self.has(*n));
+                self.placed();
+                let at = self.under(x, y);
+                // Parmakla dokunulan öğe de üstüne gelinmiş sayılır
+                self.heat(at);
                 if self.scripting {
-                    self.placed();
-                    let at = self.under(x, y);
                     self.jobs.push_back(Job::Click { at, hit: node, x, y, new });
                 } else if let Some(n) = node { self.click(n, x, new) } else { self.leave() }
             }
             Cmd::Drawn => self.flying = None,
-            Cmd::Mouse(m) => if self.through(&m) {} else if { self.drag(&m); self.fire } {
+            Cmd::Mouse(m) => if self.through(&m) {} else if { self.drag(&m); self.fire && self.scripting } {
                 // Art arda gelen hareketlerin yalnızca sonuncusu işlenir
                 if let (Act::Move, Some(Job::Mouse(o))) = (m.kind, self.jobs.back_mut()) { if o.kind == Act::Move && o.finger == m.finger { *o = m; return } }
                 self.jobs.push_back(Job::Mouse(m));
@@ -1101,19 +1102,20 @@ impl Page {
             Cmd::Press(k) => if self.scripting { if k.down { self.meet() } self.jobs.push_back(Job::Press(k)) } else if k.down {
                 match (k.edit, k.text) { (Some(e), _) => self.key(e), (_, Some(t)) => self.type_in(&t), _ => {} }
             },
-            Cmd::Hover(x, y) => if self.scripting && !self.stale && self.shown {
+            Cmd::Hover(x, y) => if !self.stale && self.shown {
                 self.placed();
                 let n = self.under(x, y);
-                if n != self.over { let o = std::mem::replace(&mut self.over, n); self.jobs.push_back(Job::Hover(o.filter(|o| self.has(*o)), n)) }
+                self.heat(n);
+                if self.scripting && n != self.over { let o = std::mem::replace(&mut self.over, n); self.jobs.push_back(Job::Hover(o.filter(|o| self.has(*o)), n)) }
             },
             Cmd::Pop(u) => { self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
             Cmd::Settle => self.judged = true,
             Cmd::Fill(l) => self.fill(&l),
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.meet(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
-            Cmd::Text(t) => if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
+            Cmd::Text(t) => if crate::noisy() && !self.scripting && t.starts_with('\u{1}') { eprintln!("betik kapalı: aşama {} iş {}", self.phase, self.jobs.len()) } else if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
             Cmd::Choose(n, v) => {
-                self.values.insert(n, v);
+                self.store(n, v);
                 self.soon(0);
                 self.changed(n);
             }
@@ -1278,7 +1280,7 @@ impl Page {
         // Adımın gerektirdiğinden çok basamak yazılmaz
         let v = ((v * 1e6).round() / 1e6).to_string();
         if self.values.get(&n) == Some(&v) { return }
-        self.values.insert(n, v);
+        self.store(n, v);
         self.soon(0);
         if self.scripting && !matches!(self.jobs.back(), Some(Job::Input(o, "input")) if *o == n) { self.jobs.push_back(Job::Input(n, "input")) }
     }
@@ -1286,7 +1288,7 @@ impl Page {
     /// Betiksiz ya da Boa ile çalışan sayfada farenin ham hareketi: tıklama, sağ tık ve tekerlek
     fn point(&mut self, m: Mouse) {
         match m.kind {
-            Act::Move => if self.scripting { self.cmd(Cmd::Hover(m.x, m.y)) } else if !self.stale { self.placed(); let at = self.under(m.x, m.y); self.pointer(at) },
+            Act::Move => if self.scripting { self.cmd(Cmd::Hover(m.x, m.y)) } else if !self.stale { self.placed(); let at = self.under(m.x, m.y); self.heat(at); self.pointer(at) },
             Act::Down if m.button == 2 => (self.out)(Ev::Context),
             Act::Down => self.pressed = Some((m.x, m.y)).filter(|_| m.button == 0),
             Act::Up => if self.pressed.take().is_some_and(|p| (p.0 - m.x).hypot(p.1 - m.y) < 6.0) {
@@ -1526,6 +1528,7 @@ impl Page {
         });
         dom.declared();
         self.dom = Some(dom);
+        self.aimed();
         self.retitle();
         // Kendi kendini yenileyen sayfa en çok beş kez izlenir
         if let Some(u) = go.filter(|_| !own && self.refresh < 5).and_then(|u| self.url.join(&u).ok()).filter(|u| u.scheme().starts_with("http") && (!net::is_local(u) || net::is_local(&self.url))) {
@@ -1836,7 +1839,8 @@ impl Page {
         let key = keyer(self.url.clone(), self.own);
         let (Some(dom), Some((b, h, dark, env))) = (&self.dom, &self.tree) else { return };
         let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
-        bl.all = (self.scripting || self.framed || self.perch.is_some()).then(Vec::new);
+        // Öğelerin yeri betiklere ve `:hover` kurallarına gerekir
+        bl.all = (self.scripting || self.framed || self.perch.is_some() || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))).then(Vec::new);
         bl.rolls = self.rolls.clone();
         let (list, want, all) = bl.run(b);
         let laid = Laid { h: *h, dark: *dark, list };
@@ -1872,8 +1876,9 @@ impl Page {
     }
     /// Öğenin yerini öğrenir. Tek tek sorulan öğeler için liste kurulmaz, kutu ağacında yalnızca onlara inilir
     fn find(&mut self, n: Id) {
-        // Satır grubunun kendi kutusu yoktur: satırları kadar yer kaplar
-        if matches!(&*self.tag(n), "tbody" | "thead" | "tfoot") && !self.rects.contains_key(&n) && self.sought.insert(n) {
+        self.sift(n);
+        // Satır grubunun kendi kutusu yoktur (başka türlü dizilmedikçe): satırları kadar yer kaplar
+        if matches!(&*self.tag(n), "tbody" | "thead" | "tfoot") && !self.rects.contains_key(&n) {
             let l: Vec<Id> = self.d().elem_kids(n).collect();
             // Önce hepsi bulunur: çok satır sorulunca liste baştan kurulur, o ana dek toplanan silinir
             for k in &l { self.find(*k) }
@@ -1884,8 +1889,9 @@ impl Page {
                 (e[0], e[1]) = (e[0].min(q.r[0]), e[1].min(q.r[1]));
                 (e[2], e[3]) = (x1 - e[0], y1 - e[1]);
             }
-            return;
         }
+    }
+    fn sift(&mut self, n: Id) {
         if self.listed || !self.sought.insert(n) { return }
         if self.sought.len() > 24 { return self.list() }
         let key = keyer(self.url.clone(), self.own);
@@ -1945,7 +1951,7 @@ impl Page {
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
         // Saydam kalan iç sayfanın arkasında dıştaki görünür
         let back = if self.perch.is_some() && list.canvas.is_none() && !dark_page { Rgba(255, 255, 255, 0) } else { back };
-        let live = (self.scripting && !dom.tops.is_empty() || on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])) as u8 | (on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
+        let live = (self.scripting && !dom.tops.is_empty() || on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])) as u8 | ((on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
         let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire };
         if self.scripting && self.phase == 0 { self.first = self.first.max(words_in(&scene.list).0) }
         self.drew = Instant::now();
@@ -2336,6 +2342,49 @@ impl Page {
             _ => false,
         }
     }
+    /// Alanın değerini değiştirir; seçiciler (`:checked`) de görür
+    fn store(&mut self, n: Id, v: String) {
+        if let Some(d) = &mut self.dom { d.fill(n, Some(v.clone())) }
+        self.values.insert(n, v);
+    }
+    fn unstore(&mut self, n: Id) {
+        if let Some(d) = &mut self.dom { d.fill(n, None) }
+        self.values.remove(&n);
+    }
+    /// Farenin altındaki öğe (`:hover`). Biçimi değişen bir şey yoksa sayfa yeniden çizilmez
+    fn heat(&mut self, n: Option<Id>) { self.aura(n, ":hover") }
+    /// Odaktaki öğe (`:focus`); yazı kutusu olması gerekmez
+    fn attend(&mut self, n: Option<Id>) { self.aura(n, ":focus") }
+    fn aura(&mut self, n: Option<Id>, what: &str) {
+        let Some(d) = &mut self.dom else { return };
+        let now = d.line(n);
+        let hot = what == ":hover";
+        let was = if hot { &d.hot } else { &d.near };
+        if *was == now { return }
+        let moved: Vec<Id> = was.iter().filter(|i| !now.contains(i)).chain(now.iter().filter(|i| !was.contains(i))).copied().collect();
+        let ends = [was.first().copied(), now.first().copied()];
+        if hot { d.hot = now } else { d.near = now }
+        let name = if hot { what } else { ":near" };
+        let Some(c) = self.cascade.as_ref().filter(|c| c.knows(name) || c.knows(what)) else { return };
+        if c.knows(name) { for i in moved { d.mood(i, name) } }
+        if !hot { for i in ends.into_iter().flatten() { d.mood(i, what) } }
+        self.unread = true;
+        if self.stale || self.tree.is_none() { return self.soon(0) }
+        if self.sync().is_none() { return }
+        if self.dom.as_ref().zip(self.cascade.as_ref()).is_some_and(|(d, c)| self.tree.is_some() && self.looks.moot(c, d)) { return }
+        self.stale = true;
+        self.later(0);
+    }
+    /// Adresin `#` bölümü (`:target`)
+    fn aimed(&mut self) {
+        let f = net::unpercent(self.addr.fragment().unwrap_or(""));
+        let Some(d) = self.dom.as_mut() else { return };
+        let to = if f.is_empty() { None } else { d.by_id(&f) };
+        if d.aim == to { return }
+        let old = std::mem::replace(&mut d.aim, to);
+        for i in [old, to].into_iter().flatten() { d.mood(i, ":target") }
+        self.soon(0);
+    }
     fn has(&self, n: Id) -> bool {
         self.dom.as_ref().is_some_and(|d| n < d.nodes.len())
     }
@@ -2348,7 +2397,7 @@ impl Page {
         let bit = |b: bool| if b { "1" } else { "0" }.to_string();
         let mut old = vec![(n, bit(self.checked(n)))];
         match self.kind(n).as_str() {
-            "checkbox" => { let on = self.checked(n); self.values.insert(n, bit(!on)); }
+            "checkbox" => { let on = self.checked(n); self.store(n, bit(!on)); }
             "radio" => {
                 let (name, form) = (self.attr(n, "name"), self.form(n));
                 let mut same = vec![];
@@ -2356,10 +2405,10 @@ impl Page {
                 for x in same {
                     if self.form(x) == form {
                         old.push((x, bit(self.checked(x))));
-                        self.values.insert(x, "0".into());
+                        self.store(x, "0".into());
                     }
                 }
-                self.values.insert(n, "1".into());
+                self.store(n, "1".into());
             }
             _ => return None,
         }
@@ -2398,7 +2447,7 @@ impl Page {
         let named = |n: &&Id| { let t = ["autocomplete", "name", "id", "placeholder"].map(|a| self.attr(**n, a).unwrap_or_default().to_lowercase()).join(" "); ["user", "mail", "login", "kullan", "posta", "telefon", "phone"].iter().any(|w| t.contains(w)) };
         let user = texts.iter().find(named).or(texts.last().filter(|_| pass.is_some())).copied();
         for (n, v) in [(user, &l.user), (pass, &l.pass)] {
-            if let Some(n) = n { self.values.insert(n, v.clone()); self.changed(n) }
+            if let Some(n) = n { self.store(n, v.clone()); self.changed(n) }
         }
         self.soon(0);
     }
@@ -2420,14 +2469,14 @@ impl Page {
         self.jobs.push_back(Job::Focus(new));
     }
     fn leave(&mut self) {
-        if !self.scripting { self.flip(None) }
+        if !self.scripting { self.flip(None); self.attend(None) }
         if let Some(o) = self.focus.take() { self.soon(0); self.moved(Some(o.0)) }
     }
     /// Dosya kutusunun içindekiler; boş liste kutuyu boşaltır
     pub fn put_files(&mut self, n: Id, l: Vec<Doc>) {
         *self.marks.entry(n).or_default() += 1;
         let t = match l.as_slice() { [] => String::new(), [d] => d.name.clone(), l => format!("{} dosya", l.len()) };
-        if l.is_empty() { self.values.remove(&n); self.docs.remove(&n); } else { self.values.insert(n, t); self.docs.insert(n, l); }
+        if l.is_empty() { self.unstore(n); self.docs.remove(&n); } else { self.store(n, t); self.docs.insert(n, l); }
         self.soon(0);
     }
     fn value(&self, n: Id) -> String {
@@ -2488,6 +2537,11 @@ impl Page {
             self.soon(0);
         }
         self.press(n, x, new);
+        // Betikli sayfada odağı dom.js yönetir
+        if !self.scripting {
+            let f = self.dom.as_ref().and_then(|d| d.up(n, |d, i| matches!(d.tag(i), "button" | "input" | "select" | "textarea" | "summary") || d.tag(i) == "a" && d.attr(i, "href").is_some() || d.attr(i, "tabindex").is_some()));
+            self.attend(self.focus.map(|f| f.0).or(f));
+        }
         self.moved(old.map(|o| o.0));
     }
     fn press(&mut self, n: Id, x: f32, new: bool) {
@@ -2538,7 +2592,7 @@ impl Page {
                 match k.as_str() {
                     "checkbox" | "radio" => drop(self.toggle(n)),
                     "file" => if self.touched() || !self.scripting { (self.out)(Ev::Pick { node: n, accept: self.attr(n, "accept").unwrap_or_default(), multi: self.attr(n, "multiple").is_some() }) },
-                    "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.values.remove(&v); if self.docs.contains_key(&v) { self.put_files(v, vec![]) } } self.soon(0) }
+                    "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.unstore(v); if self.docs.contains_key(&v) { self.put_files(v, vec![]) } } self.soon(0) }
                     _ if self.editable(n) => {
                         let v = self.value(n);
                         // Tıklanan harfin yanına imleç koy
@@ -2574,6 +2628,13 @@ impl Page {
         if self.scripting {
             if let Some(f) = self.focus.filter(|_| std::mem::take(&mut self.typed)) { self.jobs.push_back(Job::Input(f.0, "change")) }
             return self.jobs.push_back(Job::Submit(form, by));
+        }
+        let free = self.attr(form, "novalidate").is_some() || by.is_some_and(|b| self.attr(b, "formnovalidate").is_some());
+        let mut bad = None;
+        if let Some(d) = self.dom.as_ref().filter(|_| !free) { d.walk(form, &mut |d, x| { if bad.is_none() && matches!(d.tag(x), "input" | "select" | "textarea") && d.sound(x) == Some(false) { bad = Some(x) } bad.is_none() }) }
+        if let Some(n) = bad {
+            if self.editable(n) { self.focus = Some((n, self.value(n).chars().count())); self.soon(0) }
+            return (self.out)(Ev::Say(if self.value(n).is_empty() || !self.editable(n) { "Lütfen gerekli alanları doldurun." } else { "Lütfen geçerli bir değer yazın." }.into()));
         }
         self.send_form(by, form);
     }
@@ -2641,7 +2702,7 @@ impl Page {
         v.truncate(max);
         self.focus = Some((n, p.min(v.len())));
         if self.attr(n, "readonly").is_none() {
-            self.values.insert(n, v.into_iter().collect());
+            self.store(n, v.into_iter().collect());
         }
         self.soon(0);
     }
@@ -2742,6 +2803,7 @@ impl Page {
                 for x in gone {
                     self.looks.forget(x);
                     self.values.map.remove(&x);
+                    if let Some(d) = &mut self.dom { d.vals.remove(&x); d.hot.retain(|i| *i != x); d.near.retain(|i| *i != x); if d.aim == Some(x) { d.aim = None } }
                     self.memo.gone(x);
                     self.vector.remove(&x);
                     self.ran.remove(&x);
@@ -2869,6 +2931,16 @@ impl Page {
     }
     /// getComputedStyle
     fn look(&mut self, n: Id, k: &str) -> Option<String> {
+        let v = self.gaze(n, k)?;
+        let z = if k.starts_with("--") { 1.0 } else { self.worn(n).map_or(1.0, |s| s.zoom) };
+        Some(style::unzoom(v, z))
+    }
+    /// Öğenin `offsetWidth`, `clientWidth` ölçüleri `zoom` uygulanmamış gibidir
+    pub fn plain_size(&mut self, n: Id, r: &[f32; 4]) -> Option<(f32, f32)> {
+        let f = self.full.get(&n).copied();
+        match self.worn(n).map_or(1.0, |s| s.zoom) { z if z == 1.0 => f, z => { let (w, h) = f.unwrap_or((r[2], r[3])); Some((w / z, h / z)) } }
+    }
+    fn gaze(&mut self, n: Id, k: &str) -> Option<String> {
         if !self.has(n) || !self.d().is_elem(n) { return None }
         // `getComputedStyle(öğe, '::before')`
         if let Some((part, k)) = k.strip_prefix("::").and_then(|k| k.split_once('/')) {
@@ -3040,10 +3112,12 @@ impl Page {
         let Some(u) = self.url.join(h.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else { return };
         let (mut a, mut b) = (u.clone(), self.addr.clone());
         (a.set_fragment(None), b.set_fragment(None));
-        if a == b && u.fragment().is_some() && u != self.addr {
+        if a == b && u.fragment().is_some() {
             let f = net::unpercent(u.fragment().unwrap_or(""));
             if let Some(y) = self.last.as_ref().and_then(|l| l.1.list.anchors.get(&f).copied()) { (self.out)(Ev::Scroll(y)) }
-            return self.shift_to(u, replace);
+            // Aynı yere gitmek sayfayı yeniden açmaz
+            if u != self.addr { self.shift_to(u, replace) }
+            return;
         }
         let r = Req::new(u, Kind::Page, Some(self.addr.clone()));
         if self.touched() && !replace { return (self.out)(Ev::Open(r, false)) }
@@ -3070,6 +3144,7 @@ impl Page {
     fn shift_to(&mut self, u: Url, replace: bool) {
         let old = self.addr.to_string();
         self.shift(u.clone());
+        self.aimed();
         if self.scripting { self.jobs.push_back(Job::Hash(old, u.to_string())) }
         (self.out)(Ev::Moved(u, !replace));
     }
@@ -3083,7 +3158,9 @@ impl Page {
         self.faults += 1;
         if crate::noisy() { eprintln!("betik: {}", e.chars().take(1200).collect::<String>()) }
     }
+    #[track_caller]
     fn quit(&mut self) {
+        if self.scripting && crate::noisy() { eprintln!("betik bırakıldı: {}", std::panic::Location::caller().line()) }
         self.scripting = false;
         (self.jobs, self.queue, self.timers, self.loose) = (VecDeque::new(), VecDeque::new(), vec![], vec![]);
         (self.chain, self.ranked, self.hinted, self.hints) = Default::default();
@@ -3369,7 +3446,11 @@ impl Page {
         };
         let (n, low) = words_in(&s.list);
         let scripts = self.scripting || self.faults > 0 || self.d().find("script").is_some();
-        if self.scripting && self.first > 400 && n * 5 < self.first * 2 {
+        // Çok yazısı kalan sayfa boşalmış sayılmaz: Trello önce sayfaya gömülü verisini de yazı diye gösterir
+        let gone = self.scripting && self.first > 400 && n < 1500 && n * 5 < self.first * 2;
+        if gone && crate::noisy() { eprintln!("betik sayfayı boşalttı: {} harften {n} kaldı", self.first) }
+        // Ayrıntılı günlükte (KIZIL_GUNLUK=2) sayfa olduğu gibi bırakılır ki neden boşaldığına bakılabilsin
+        if gone && crate::chatty() != 2 {
             // Betikler sayfayı boşalttı: aynı sayfa betiksiz, olduğu gibi gösterilir
             let (u, src) = (self.addr.clone(), std::mem::take(&mut self.src));
             self.plain = true;
@@ -3737,9 +3818,11 @@ pub(crate) mod tests {
         while Instant::now() < end {
             let e = rx.recv_timeout(Duration::from_millis(400));
             if let (Err(_), Some(s), Some(c)) = (&e, &scene, next) {
-                if let Some((x, y)) = s.list.fixed.iter().chain(&s.list.items).find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(*c).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
+                // "@yazı": fare yazının üstüne gelir, tıklamaz
+                let word = c.trim_start_matches('@');
+                if let Some((x, y)) = s.list.fixed.iter().chain(&s.list.items).find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(word).then_some((*x + 2.0, *base - 3.0)) } else { None }) {
                     let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
-                    p.send(Cmd::Click { node, x, y, new: false }).unwrap();
+                    p.send(if word != *c { Cmd::Hover(x, y) } else { Cmd::Click { node, x, y, new: false } }).unwrap();
                     next = clicks.next();
                 }
             }
@@ -4469,6 +4552,72 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(t.contains("yazılan içteki ardındaki true true bir iki1 bitti"), "{t}");
     }
 
+    /// Parça parça yazılan belge tek belge gibi okunur; <head> içinde yazılan gövde öğesi görünür
+    #[test]
+    fn written_in_pieces() {
+        let h = "<!doctype html><head><script>document.write('<b>baş</b>');document.write('<i>iki</i>')</script></head><body><p>ilk<script>document.write('bir ');document.write('iki');document.write('<table id=t><tr>');for(let i=0;i<3;i++)document.write('<td>'+i+'</td>');\
+            t.title='x';document.write('</tr></table>');document.write('sonra<br');document.write('>alt')</script><p>orta<script>document.write('<scr'+'ipt>');document.write('window.B=(window.B||0)+1');document.write('</scr'+'ipt>');document.write('<div>ardı</div>')</script><p id=o>\
+            <script>const a=document.body.innerHTML.replace(/<script>[^]*?<\\/script>/g,'');o.textContent=[B,a.slice(0,a.indexOf('<p id')).replace(/</g,'{')].join('|')+' bitti'</script>".replace("<\\\\/", "<\\/");
+        let (t, _) = play("https://deneme.test/", &[], &h, &[], "bitti", 8);
+        assert!(t.contains("1|{b>baş{/b>{i>iki{/i>{p>ilkbir iki{/p>{table id=\"t\" title=\"x\">{tbody>{tr>{td>0{/td>{td>1{/td>{td>2{/td>{/tr>{/tbody>{/table>sonra{br>alt{p>orta{/p>{div>ardı{/div> bitti"), "{t}");
+    }
+
+    /// Izgara yapılmış tablo satırının hücreleri sütunlarını doldurur; `flex-flow: wrap` yönü ilk hâline döndürür
+    #[test]
+    fn grid_rows_in_tables() {
+        let h = "<!doctype html><style>*{margin:0;padding:0}table{border-collapse:collapse;display:block}tr{display:grid;grid-template-columns:200px 1fr}.f{display:flex;flex-direction:column;width:300px}.f{flex-flow:wrap}</style><table><tr><td id=a>bir<td>iki</table><div class=f><i>uzun</i><i id=y>kısa</i></div><p id=o><script>\
+            const c=getComputedStyle(a);o.textContent=[a.offsetWidth,c.display,y.offsetLeft>0,getComputedStyle(y.parentNode).flexDirection].join('|')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("200|block|true|row bitti"), "{t}");
+    }
+
+    /// `text-box`: ilk satırın üstü ve son satırın altı kırpılır; `zoom` içinde `offsetWidth` ve hesaplanmış boylar büyütülmemiş gibidir
+    #[test]
+    fn trimmed_text() {
+        let h = "<!doctype html><style>body{margin:0;font:20px/30px serif}.a{text-box:trim-both cap alphabetic}.b{text-box-trim:trim-end;text-box-edge:ex alphabetic}#z{zoom:.5;width:300px;padding:10px;font-size:20px}</style><div class=a id=a>Yazı</div><div id=n>Yazı</div><div class=b id=b>Yazı</div><div id=z>k</div><p id=o><script>\
+            const g=e=>e.getBoundingClientRect(),s=getComputedStyle(z);o.textContent=[g(a).height>10&&g(a).height<16,g(n).height,g(b).height>18&&g(b).height<27,g(z).width,z.offsetWidth,z.clientHeight,s.fontSize,s.width].join('|')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("true|30|true|160|320|50|20px|300px bitti"), "{t}");
+    }
+
+    /// `zoom`: yazı, kutu, resim ve üstten gelen satır yüksekliği birlikte büyür, iç içe olanlar çarpılır (Chrome'un ölçüleri)
+    #[test]
+    fn zoomed_boxes() {
+        let h = "<!doctype html><style>*{box-sizing:border-box}body{margin:8px;font:16px/20px serif}.z{zoom:.5;width:400px;padding:10px;border:2px solid;background:linear-gradient(red 10px,blue 40px)}.z p{margin:1em 0;font-size:1.5em}.z .r{font-size:24px;width:50%;height:3rem}.y{zoom:150%;width:100px;margin:10px}.n{zoom:2}</style>\
+            <div class=z id=a><p id=b>yazı</p><div class=r id=c>iki<i id=d style='display:inline-block;width:calc(20px + 1em)'>x</i></div><svg id=e width=40 height=30></svg><div class=n id=g>ikişer</div></div><div class=y id=h>büyük</div><p id=o><script>\
+            o.textContent=[...'abcdegh'].map(i=>{const r=document.getElementById(i).getBoundingClientRect();return i+[r.y,r.width,r.height].join()}).join(' ')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("b26,188,10 c48,94,24 d48,22,10 e72,20,15 g"), "{t}");
+        assert!(t.contains(",188,20 h") && t.contains(",150,30 bitti"), "{t}");
+    }
+
+    /// Fareyle, odakla ve kutuyla açılan menüler; betikli ve betiksiz sayfada
+    #[test]
+    fn css_menus() {
+        for js in ["", "<script>onclick=()=>1</script>"] {
+            let h = format!("<!doctype html><style>.m{{height:40px;width:200px}}.m ul{{display:none;position:absolute;left:300px}}.m:hover ul,.t:focus-within ul{{display:block}}#c{{display:none}}#c:checked~nav{{display:block}}nav{{display:none}}</style>\
+                <div class=m><a>Menü</a><ul><li>altbir</ul></div><div class=t><button>Aç</button><ul style='display:'><li>odakta</ul></div><style>.t ul{{display:none}}</style><input type=checkbox id=c><label for=c>Kutu</label><nav>kutumenü</nav>{js}");
+            let see = |c: &[&str], w: &str| play("https://deneme.test/", &[], &h, c, w, 8).0;
+            let t = see(&["@Menü"], "altbir");
+            assert!(t.contains("altbir") && !t.contains("kutumenü") && !t.contains("odakta"), "{js} {t}");
+            let t = see(&["@Menü", "@Kutu", "Kutu"], "kutumenü");
+            assert!(t.contains("kutumenü") && !t.contains("altbir"), "{js} {t}");
+            let t = see(&["Aç"], "odakta");
+            assert!(t.contains("odakta"), "{js} {t}");
+        }
+    }
+
+    /// Alanların kuralları: `:invalid`, `validity`, `invalid` olayı ve gönderilmeyen form
+    #[test]
+    fn form_rules() {
+        let h = "<form id=f><input id=e type=email placeholder='' required><input id=n type=number min=2 max=9><input id=q pattern='[a-z]{2}'><input type=radio name=r required id=r1><input type=radio name=r id=r2><button id=b>git</button></form><p id=o><script>\
+            const r=[],w=()=>r.push([...f.querySelectorAll(':invalid')].map(x=>x.id).join('')+(e.matches(':placeholder-shown')?'?':'')+f.checkValidity()+(e.validity.typeMismatch?'t':'')+(n.validity.rangeOverflow?'o':'')+(q.validity.patternMismatch?'p':''));\
+            f.onsubmit=x=>{x.preventDefault();r.push('gönder')};f.addEventListener('invalid',x=>r.push('x'+x.target.id),true);\
+            w();e.value='a';n.value='11';q.value='abc';r2.checked=true;b.click();w();e.value='a@b.co';n.value='3';q.value='ab';b.click();w();e.setCustomValidity('olmaz');w();o.textContent=r.join(' ')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("xe xr1 xr2 er1r2?false xe xn xq xe xn xq enfalsetop gönder true xe false bitti"), "{t}");
+    }
+
     #[test]
     fn layers() {
         let h = "<style>@layer sifir,temel,parca;@layer parca{.p{color:rgb(1,0,0)}#a{width:11px}}@layer temel{.p{color:rgb(2,0,0);margin-top:5px!important}}@layer sifir{.p{margin-top:7px!important;height:3px}}div.b{width:12px}\
@@ -4489,7 +4638,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
         assert!(t.contains("true|0,1|rgb(4, 5, 6) bitti"), "{t}");
         // V8 ile açılan sayfanın ek nesneleri
-        let h = "<p id=o></p><script>const r=[];const f=new FontFace('D','url(x)');document.fonts.add(f);r.push(document.fonts.size,matchMedia('(min-width:1px)').matches,performance.getEntriesByType('navigation')[0].type,typeof navigator.serviceWorker.register,Notification.permission);\
+        let h = "<p id=o></p><script>const r=[];const f=new FontFace('D','url(http://127.0.0.1:9/x)');document.fonts.add(f);r.push(document.fonts.size,matchMedia('(min-width:1px)').matches,performance.getEntriesByType('navigation')[0].type,typeof navigator.serviceWorker.register,Notification.permission);\
             getSelection().selectAllChildren(document.body);r.push(getSelection().rangeCount,new Intl.DateTimeFormat('tr',{month:'long',timeZone:'UTC'}).format(new Date(0)),[...new Intl.Segmenter('tr',{granularity:'word'}).segment('bir iki')].length,Intl.DateTimeFormat().resolvedOptions().timeZone);\
             document.fonts.load('16px D').catch(e=>[e.name]).then(l=>{r.push(l[0],f.status);o.textContent=r.join('|')+' bitti'})</script>";
         let (t, _) = play("https://www.youtube.com/", &[], h, &[], "bitti", 8);
@@ -4576,7 +4725,8 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             .a .b{font-weight:bold}.a>.c{border:1px solid}.b+.c{background:#eee}.c~.d{border-left:3px solid blue}.a:first-child{margin-left:7px}li:nth-child(2n){color:green}.d:last-child{padding:9px}:empty{min-height:3px}
             .e:not(.f){letter-spacing:1px}.g:has(.h){padding-top:11px}[data-x]{text-transform:uppercase}[data-x='2']{width:70%}.a:has(>.b) .c{text-indent:4px}.f:nth-last-child(2){margin-bottom:8px}#i1{--k:20px;font-style:italic}
             .n:only-child{height:40px}p:first-of-type{color:blue}.b:not(:has(p)) span{color:purple}.d>:nth-child(3n+1){margin-right:6px}#i2 .k,#i2~.k{font-size:9px}input::placeholder{color:pink}.a input::placeholder{color:navy}.L::after{content:attr(title) ' son';display:block}
-            ::slotted(.a){margin:3px}details[open]{padding:4px}.c :is(.k,.l)>b{font-size:20px}.a.b.c{width:auto}ul:empty+*{color:teal}.K:has(+.H){padding-bottom:13px}";
+            ::slotted(.a){margin:3px}details[open]{padding:4px}.c :is(.k,.l)>b{font-size:20px}.a.b.c{width:auto}ul:empty+*{color:teal}.K:has(+.H){padding-bottom:13px}
+            .a:hover{padding-left:12px}.b:hover>.c{display:block}.d:focus-within{border-top:2px solid}.e:focus{width:55px}:checked+*{margin-left:9px}.g:has(:checked){color:olive}:invalid{height:41px}input:not(:placeholder-shown){width:77px}.c:not(:hover)+.k{letter-spacing:2px}.m:target{display:block}";
         const CLASSES: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM";
         struct Dice(u64);
         impl Dice {
@@ -4598,7 +4748,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
                         0 | 1 => t,
                         2 => format!("<br>{t}"),
                         3 => format!("<img {at} src=r{}.png alt=resim>", self.roll(4)),
-                        4 => format!("<input {at} placeholder=yaz>"),
+                        4 => format!("<input {at} {}>", self.pick(&["placeholder=yaz", "placeholder=yaz required", "type=checkbox", "type=checkbox checked", "type=radio name=r"])),
                         5 => format!("<button {at}>{t}</button>"),
                         6 => format!("<textarea {at}>{t}</textarea><select {at}><option>bir<option selected>iki</select>"),
                         7 => format!("<svg {at} width=20 height=10><rect width=5 height=5 fill=red /></svg>"),
@@ -4641,7 +4791,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
                     let all: Vec<Id> = { let mut l = vec![]; let body = d.find("body").unwrap(); d.deep(body, &mut |d, x| { if d.tag(x) != SHADE { l.push(x) } true }); l };
                     let elems: Vec<Id> = all.iter().copied().filter(|x| d.is_elem(*x)).collect();
                     let (n, m) = (elems[z.roll(elems.len())], elems[z.roll(elems.len())]);
-                    let what = z.roll(17);
+                    let what = z.roll(21);
                     let (class, words, html) = (z.class(), z.words(), z.html(2));
                     let (k, r) = (z.roll(1000), z.roll(1000));
                     let old = d.attr(n, "class").unwrap_or("").to_string();
@@ -4657,10 +4807,14 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
                             8 | 9 => html::parse_into(d, n, &html),
                             10 | 11 => if elems.len() > 6 && n != elems[0] { d.detach(n) },
                             12 => if n != elems[0] && n != m { let l = d.nodes[m].kids.clone(); d.insert(m, n, l.get(k % (l.len() + 1)).copied()) },
-                            13 => { p.values.insert(n, if k % 2 == 0 { words.clone() } else { String::new() }); }
+                            13 => p.store(n, if k % 2 == 0 { words.clone() } else { String::new() }),
                             14 => { p.sizes.insert(format!("https://deneme.test/a/r{}.png", k % 4).into(), Natural { w: (k % 90) as f32, h: (r % 70) as f32, loose: false }); }
                             15 => { p.rolls.insert(n, (0.0, (k % 40) as f32, 1)); p.misplace() }
-                            _ => p.vw = [640.0, 640.0, 580.0, 700.0][k % 4],
+                            16 => p.vw = [640.0, 640.0, 580.0, 700.0][k % 4],
+                            17 => p.heat((k % 5 > 0).then_some(n)),
+                            18 => p.attend((k % 5 > 0).then_some(n)),
+                            19 => { p.addr.set_fragment([Some("i1"), Some("i2"), None][k % 3]); p.aimed() }
+                            _ => { let l: Vec<Id> = elems.iter().copied().filter(|x| p.d().tag(*x) == "input").collect(); if !l.is_empty() { p.store(l[k % l.len()], ["", "1", "yazı"][r % 3].into()) } }
                         }
                         if !p.d().live(n) && what != 10 && what != 11 { panic!("ağaç") }
                         p.soon(0);

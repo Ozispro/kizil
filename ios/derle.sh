@@ -5,9 +5,10 @@
 # "bash derle.sh sanal" sanal iPhone için derler. Çıktı: Payload/Kizil.app
 set -euo pipefail
 cd "$(dirname "$0")"
-MIN=12.2
+# V8 iOS 14 ister
+MIN=14.0
 SDK=iphoneos HEDEF=arm64-apple-ios$MIN RUST=aarch64-apple-ios
-if [ "${1:-}" = sanal ]; then SDK=iphonesimulator HEDEF=arm64-apple-ios14.0-simulator RUST=aarch64-apple-ios-sim MIN=14.0; fi
+if [ "${1:-}" = sanal ]; then SDK=iphonesimulator HEDEF=arm64-apple-ios$MIN-simulator RUST=aarch64-apple-ios-sim; fi
 # Sürüm numarası masaüstüyle birlikte yürür; yayın dosyayı buna göre doğru sürüme ekler
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' ../motor/Cargo.toml | head -1)
 grep -q "^version = \"$V\"" cekirdek/Cargo.toml || { echo "cekirdek/Cargo.toml sürümü $V olmalı"; exit 1; }

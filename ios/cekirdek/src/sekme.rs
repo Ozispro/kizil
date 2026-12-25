@@ -351,7 +351,7 @@ mod tests {
             let mut b = [0; 4096];
             let n = s.read(&mut b).unwrap_or(0);
             let r = String::from_utf8_lossy(&b[..n]).into_owned();
-            let body = if r.starts_with("GET /iki") { "<title>iki</title><body><p>ikinci" } else { "<title>bir</title><style>body{margin:0}a{display:block;height:50px}input{display:block;margin:0;width:200px;height:40px}#u{height:3000px}</style><a href=/iki>git</a><input id=k><p id=o></p><div id=u></div><script>k.oninput=()=>document.title='yazdı:'+k.value</script>" };
+            let body = if r.starts_with("GET /iki") { "<title>iki</title><body><p>ikinci" } else if r.starts_with("GET /odak") { "<title>odak</title><style>*{margin:0;padding:0}button,input{display:block;width:200px;height:40px}</style><button id=b>Ara</button><input id=k><script>b.onclick=()=>{k.focus();location.href=location.href='#ara'};k.oninput=()=>document.title='yazdı:'+k.value</script>" } else { "<title>bir</title><style>body{margin:0}a{display:block;height:50px}input{display:block;margin:0;width:200px;height:40px}#u{height:3000px}</style><a href=/iki>git</a><input id=k><p id=o></p><div id=u></div><script>k.oninput=()=>document.title='yazdı:'+k.value</script>" };
             let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         });
         at
@@ -395,6 +395,16 @@ mod tests {
         s.hop(-1);
         until(&mut s, &rx, |e| e["t"] == "sahne" && e["y"] == 30.0);
         assert!(!s.can(-1) && s.can(1));
+
+        // Düğmenin betiği kutuyu odağa alır: klavye açık kalır, aynı `#` adresi sayfayı yeniden açmaz
+        s.go(&format!("{at}/odak"));
+        until(&mut s, &rx, |e| e["t"] == "baslik" && e["s"] == "odak");
+        until(&mut s, &rx, |e| e["t"] == "sahne");
+        s.tap(50.0, 20.0, 0.0);
+        until(&mut s, &rx, |e| { assert_ne!(e["t"], "git"); e["t"] == "sahne" && e["yazi"] == true });
+        std::thread::sleep(Duration::from_millis(300));
+        s.text("ş");
+        until(&mut s, &rx, |e| { assert_ne!(e["t"], "git"); e["t"] == "baslik" && e["s"] == "yazdı:ş" });
     }
 
     #[test]
@@ -413,13 +423,25 @@ mod tests {
         s.go(&std::env::var("ADRES").unwrap());
         let t = Instant::now();
         let mut n = 0;
+        // DOKUN="5:195,300 8:yaz=ankara 9:tus=1": saniyesi gelince dokunur, yazar
+        let mut todo: Vec<(f32, String)> = std::env::var("DOKUN").unwrap_or_default().split(' ').filter_map(|x| x.split_once(':').map(|(a, b)| (a.parse().unwrap(), b.replace('+', " ")))).collect();
+        let (mut y, mut snap) = (0.0, Instant::now());
         while t.elapsed() < Duration::from_secs(std::env::var("SURE").ok().and_then(|s| s.parse().ok()).unwrap_or(30)) {
+            while todo.first().is_some_and(|x| t.elapsed().as_secs_f32() > x.0) {
+                let x = todo.remove(0).1;
+                eprintln!("{:.1} DOKUN {x}", t.elapsed().as_secs_f32());
+                if let Some(x) = x.strip_prefix("yaz=") { s.text(x) } else if let Some(x) = x.strip_prefix("js=") { s.send(Cmd::Text(format!("\u{1}{}", std::fs::read_to_string(x).unwrap()))) } else if let Some(x) = x.strip_prefix("tus=") { s.key(x.parse().unwrap()) } else if let Some(x) = x.strip_prefix("kay=") { y = x.parse().unwrap(); s.scroll(y) } else {
+                    let (a, b) = x.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse::<f32>().unwrap())).unwrap();
+                    if s.raw() { s.finger(0, 1, a, b, 0.0); s.finger(2, 1, a, b, 0.0) } else { s.tap(a, b, 0.0) }
+                }
+            }
             for e in s.events().as_array().unwrap() {
-                eprintln!("{:.1} {e}", t.elapsed().as_secs_f32());
+                if !matches!(e["t"].as_str(), Some("ciz" | "yuzde")) { eprintln!("{:.1} {e}", t.elapsed().as_secs_f32()) }
                 if e["t"] == "git" { s.go(e["u"].as_str().unwrap()); }
-                if e["t"] == "sahne" {
-                    n += 1;
-                    let px: Vec<u8> = s.draw(780, 1480, 0.0, 0.0, 2.0).iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                if e["t"] == "ciz" { s.drawn() }
+                if e["t"] == "sahne" || e["t"] == "ciz" && snap.elapsed().as_secs_f32() > 1.0 {
+                    (n, snap) = (n + 1, Instant::now());
+                    let px: Vec<u8> = s.draw(780, 1480, 0.0, y * 2.0, 2.0).iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
                     s.drawn();
                     if n < 60 { image::RgbImage::from_raw(780, 1480, px).unwrap().save(std::env::temp_dir().join(format!("bak-{n:02}.png"))).unwrap() }
                 }

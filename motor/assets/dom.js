@@ -14,7 +14,7 @@
   let tick = 0; for (const k of ['put', 'off', 'fill', 'html', 'fold']) { const f = N[k]; N[k] = (a, b, c) => { tick++; return f(a, b, c); }; }
   for (const k of ['set', 'del']) { const f = N[k], L = new Set(['class', 'id', 'name', 'type', 'form', 'href']); N[k] = (a, b, c) => { if (L.has(b)) tick++; return f(a, b, c); }; }
   // Betiğin bastığı öğenin kendi işi; blob: bağlantısı dosya olarak verilir
-  const press = (e) => { if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$kz); };
+  const press = (e) => { const b = e.closest('button,input'), f = b && !b.disabled && (b.type === 'submit' || b.type === 'image') && b.form; if (f) return f.requestSubmit(b); if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$kz); };
   const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || '', c = FIRE && N.near(e); N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e)).replace('\n', () => (c ? '\n    kod: ' + c : '') + '\n')); } catch {} if (mishap) try { mishap(e); } catch {} };
 
   // Dev uzunluklar bütün programın belleğini tüketebilir; makul sınırın üstü hata verir
@@ -383,11 +383,25 @@
   const HTMLAnchorElement = el('HTMLAnchorElement', HTMLElement, { href: ['href', 'u'], target: '', rel: '', download: '', type: '' });
   ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin'].forEach((k) => def(HTMLAnchorElement.prototype, k, function () { try { return new URL(this.href)[k]; } catch { return ''; } }, function (v) { try { const u = new URL(this.href); u[k] = v; this.href = u.href; } catch {} })); HTMLAnchorElement.prototype.toString = function () { return this.href; };
   const valued = { value: null };
+  // Alanların kuralları: `required`, `type=email`, `min` gibi olanlara motor bakar, `pattern` buradadır
+  const verdict = (e) => {
+    const s = N.sound(e.$kz), v = e.value, box = e.type === 'checkbox' || e.type === 'radio', miss = s === 0 && (box || !v), text = s >= 0 && !!v && !box, kind = e.type, num = kind === 'number' || kind === 'range';
+    let pat = false; if (text && e.localName === 'input' && e.hasAttribute('pattern') && !num) { try { pat = !new RegExp(`^(?:${e.getAttribute('pattern')})$`, 'v').test(v); } catch {} }
+    const wrong = s === 0 && !miss, shape = wrong && (kind === 'email' || kind === 'url'), lo = wrong && !shape && e.min !== '' && (num ? +v < +e.min : v < e.min), hi = wrong && !shape && e.max !== '' && (num ? +v > +e.max : v > e.max), bad = wrong && num && v.trim() !== '' && isNaN(+v);
+    const r = { valueMissing: miss, typeMismatch: shape, patternMismatch: pat, tooLong: false, tooShort: false, rangeUnderflow: lo, rangeOverflow: hi, stepMismatch: wrong && !shape && !lo && !hi && !bad, badInput: bad, customError: s >= 0 && !!e.$_cv };
+    return Object.setPrototypeOf({ ...r, valid: !Object.values(r).some(Boolean) }, G.ValidityState?.prototype || Object.prototype);
+  };
+  const flawed = (e) => e.willValidate && !verdict(e).valid;
+  const blame = (e) => { const v = verdict(e); return v.valueMissing ? (e.type === 'checkbox' ? 'Devam etmek için bu kutuyu işaretleyin.' : e.type === 'radio' || e.localName === 'select' ? 'Lütfen listeden bir seçenek seçin.' : 'Lütfen bu alanı doldurun.') : v.typeMismatch && e.type === 'email' ? 'Lütfen bir e-posta adresi yazın.' : v.typeMismatch ? 'Lütfen bir adres (URL) yazın.' : v.patternMismatch ? 'Lütfen istenen biçime uyun.' + (e.title ? ' ' + e.title : '') : v.rangeUnderflow ? `Değer en az ${e.min} olmalı.` : v.rangeOverflow ? `Değer en çok ${e.max} olmalı.` : v.badInput ? 'Lütfen bir sayı yazın.' : 'Lütfen geçerli bir değer yazın.'; };
+  /** Hatalı alanlara `invalid` gönderir, ilkine gidip nedenini söyler. Hepsi doğruysa true */
+  const sift = (l) => { const bad = [...l].filter((e) => e instanceof Field && flawed(e)), say = bad.filter((e) => dispatch(e, new Event('invalid', { cancelable: true }))); if (say.length) { say[0].focus(); N.warn(say[0].$_cv || blame(say[0])); } return !bad.length; };
+  const passes = (f, by) => f.noValidate || !!by?.hasAttribute('formnovalidate') || sift(f.elements);
   class Field extends HTMLElement {
     get value() { return N.val(this.$kz); } set value(v) { N.setval(this.$kz, v === null || v === undefined ? '' : String(v)); }
     get form() { return this.closest('form'); } get labels() { if (this.type === 'hidden') return null; const l = new Set(this.id ? document.querySelectorAll(`label[for="${CSS.escape(this.id)}"]`) : []), up = this.closest('label'); if (up && !up.hasAttribute('for')) l.add(up); return pack(l); }
     get defaultValue() { return this.getAttribute('value') || ''; } set defaultValue(v) { this.setAttribute('value', v); }
-    checkValidity() { return !(this.required && !this.value); } reportValidity() { return this.checkValidity(); } setCustomValidity() {} get validity() { const v = this.checkValidity(); return { valid: v, valueMissing: !v }; } get validationMessage() { return ''; } get willValidate() { return true; }
+    checkValidity() { return !flawed(this) || (dispatch(this, new Event('invalid', { cancelable: true })), false); } reportValidity() { return sift([this]); } setCustomValidity(m) { this.$_cv = String(m ?? ''); }
+    get validity() { return verdict(this); } get validationMessage() { return flawed(this) ? this.$_cv || blame(this) : ''; } get willValidate() { return N.sound(this.$kz) >= 0; }
     select() {} setSelectionRange() {} get selectionStart() { return this.value.length; } set selectionStart(v) {} get selectionEnd() { return this.value.length; } set selectionEnd(v) {}
   }
   refl(Field, { name: '', disabled: ['disabled', 'b'], required: ['required', 'b'], readOnly: ['readonly', 'b'], placeholder: '', autocomplete: '', autofocus: ['autofocus', 'b'], min: '', max: '', step: '', pattern: '', maxLength: ['maxlength', 'n'], multiple: ['multiple', 'b'] });
@@ -405,7 +419,7 @@
   class HTMLFormElement extends HTMLElement {
     constructor(k, i) { super(k, i); return new Proxy(this, { get: (t, k, r) => (k in t || typeof k !== 'string' || k[0] === '$' ? Reflect.get(t, k, r) : r.elements[k]) }); }
     get elements() { return this.$_el ||= live(() => { const l = [...this.querySelectorAll('button,fieldset,input,object,output,select,textarea')].filter((e) => e.type !== 'image' && (!e.hasAttribute('form') || e.getAttribute('form') === this.id)); if (this.id) for (const e of document.querySelectorAll(`[form="${CSS.escape(this.id)}"]`)) if (!l.includes(e)) l.push(e); return l; }, HTMLFormControlsCollection); } [Symbol.iterator]() { return this.elements[Symbol.iterator](); }
-    get length() { return this.elements.length; } submit() { N.submit(this.$kz, -1); } requestSubmit(b) { if (dispatch(this, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b || null })) && !shuts(this, b)) N.submit(this.$kz, b ? b.$kz : -1); } reset() { for (const e of this.elements) { if (!(e instanceof Field)) continue; if (e.type === 'checkbox' || e.type === 'radio') e.checked = e.defaultChecked; else if (e.type !== 'submit') e.value = e.defaultValue || ''; } dispatch(this, new Event('reset', { bubbles: true })); } checkValidity() { return [...this.elements].every((e) => !(e instanceof Field) || e.checkValidity()); } reportValidity() { return this.checkValidity(); } } refl(HTMLFormElement, { action: ['action', 'u'], method: '', name: '', target: '', enctype: '', noValidate: ['novalidate', 'b'] });
+    get length() { return this.elements.length; } submit() { N.submit(this.$kz, -1); } requestSubmit(b) { if (passes(this, b) && dispatch(this, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: b || null })) && !shuts(this, b)) N.submit(this.$kz, b ? b.$kz : -1); } reset() { for (const e of this.elements) { if (!(e instanceof Field)) continue; if (e.type === 'checkbox' || e.type === 'radio') e.checked = e.defaultChecked; else if (e.type !== 'submit') e.value = e.defaultValue || ''; } dispatch(this, new Event('reset', { bubbles: true })); } checkValidity() { return [...this.elements].map((e) => !(e instanceof Field) || e.checkValidity()).every(Boolean); } reportValidity() { return sift(this.elements); } } refl(HTMLFormElement, { action: ['action', 'u'], method: '', name: '', target: '', enctype: '', noValidate: ['novalidate', 'b'] });
   const HTMLImageElement = el('HTMLImageElement', HTMLElement, { src: ['src', 'u'], srcset: '', sizes: '', alt: '', loading: '', decoding: '', crossOrigin: '', useMap: '', referrerPolicy: '' }); def(HTMLImageElement.prototype, 'currentSrc', function () { return N.current(this.$kz); });
   { const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'); def(HTMLImageElement.prototype, 'src', d.get, function (v) { d.set.call(this, v); }); const nat = (i) => (e) => { const v = N.natural(e.$kz); return v ? Math.round(v[i]) : 0; }, nw = nat(0), nh = nat(1); def(HTMLImageElement.prototype, 'naturalWidth', function () { return nw(this); }); def(HTMLImageElement.prototype, 'naturalHeight', function () { return nh(this); }); def(HTMLImageElement.prototype, 'complete', function () { const v = N.natural(this.$kz); return !v || !!v[2]; }); def(HTMLImageElement.prototype, 'width', function () { return Math.round(box(this)[2]) || parseInt(this.getAttribute('width'), 10) || nw(this); }, function (v) { this.setAttribute('width', v); }); def(HTMLImageElement.prototype, 'height', function () { return Math.round(box(this)[3]) || parseInt(this.getAttribute('height'), 10) || nh(this); }, function (v) { this.setAttribute('height', v); }); HTMLImageElement.prototype.decode = function () { return new Promise((ok, no) => { if (this.complete) return this.naturalWidth || !this.src ? ok() : no(new DOMException('Resim açılamadı', 'EncodingError')); this.addEventListener('load', () => ok(), { once: true }); this.addEventListener('error', () => no(new DOMException('Resim açılamadı', 'EncodingError')), { once: true }); }); }; }
   const HTMLScriptElement = el('HTMLScriptElement', HTMLElement, { src: ['src', 'u'], type: '', defer: ['defer', 'b'], noModule: ['nomodule', 'b'], charset: '', crossOrigin: '', integrity: '' }); def(HTMLScriptElement.prototype, 'text', function () { return this.textContent; }, function (v) { this.textContent = v; }); HTMLScriptElement.supports = (t) => ['classic', 'module', 'importmap'].includes(t);
@@ -727,7 +741,7 @@
     // `document.all` hep bir nesnedir: Google'ın denetleyicisi boş değeri `değer !== document.all` diye ayırır
     get timeline() { return this.$_tl ||= Object.defineProperty({}, 'currentTime', { get: () => performance.now(), enumerable: true }); } getAnimations() { return [...moving]; }
     get all() { return every(this, '*'); } get forms() { return every(this, 'form'); } get images() { return every(this, 'img'); } get links() { return every(this, 'a[href],area[href]'); } get scripts() { return every(this, 'script'); } get anchors() { return every(this, 'a[name]'); } get embeds() { return every(this, 'embed'); } get plugins() { return every(this, 'embed'); } get applets() { return live(() => []); }
-    write(...a) { const h = a.join(''), at = cur || this.body?.lastChild; const t = this.createElement('div'); t.innerHTML = h; const l = [...t.childNodes]; N.writes(true, t.$kz); try { if (cur && cur.isConnected) cur.after(...l); else if (this.body) this.body.append(...l); } finally { N.writes(false, -1); } } writeln(...a) { this.write(...a, '\n'); } open() { return this; } close() {}
+    write(...a) { scribe(this, a.join('')); } writeln(...a) { this.write(...a, '\n'); } open() { return this; } close() {}
     execCommand() { return false; } queryCommandSupported() { return false; } elementFromPoint(x, y) { const e = wrap(N.at(x, y)); return e && roots.size ? aim(e, this) : e; } elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); return e ? [e] : []; } getSelection() { return window.getSelection(); } exitFullscreen() { return Promise.resolve(); } startViewTransition(f) { f && f(); return { ready: Promise.resolve(), finished: Promise.resolve(), updateCallbackDone: Promise.resolve() }; }
   }
   // Canlandırmaların ara kareleri çizilmez; süresi dolunca sayfa haberini alır, istediyse son hâli öğede kalır
@@ -765,6 +779,45 @@
   };
   adopt(Document); mix(Document); handlers(Document.prototype); for (const k of ['onvisibilitychange', 'onfullscreenchange', 'onfullscreenerror', 'onfreeze', 'onresume', 'onpointerlockchange', 'onpointerlockerror']) if (!(k in Document.prototype)) Document.prototype[k] = null;
   let state = 'loading', cur = null;
+  // document.write: ayrı ayrı yazılan parçalar ("<table>", "<tr>…", "</table>") tek belge gibi okunur.
+  // Açık kalan öğelerin yalnızca adları saklanır; yeni parça onların içinde ayrıştırılıp sayfadaki ağaca eklenir
+  const TAIL = '\u0001kz', pen = { at: null, html: '', open: [], last: null, body: null };
+  // `old`: sayfadaki açık öğe, `rest`: içindeki açık öğeler. `fresh` ilk çocuğunda onları yineler
+  const graft = (old, rest, fresh, put) => {
+    let l = [...fresh.childNodes]; const end = old ? old.lastChild : pen.last;
+    if (rest.length) { const e = rest[0]; if (l[0]) graft(e, rest.slice(1), l[0], (m) => e.append(...m)); l = l.slice(1); }
+    else if (l[0]?.nodeType === 3 && end?.nodeType === 3 && end.isConnected) { end.data += l[0].data; l = l.slice(1); }
+    if (l.length) put(l);
+  };
+  const BLOCKS = /^(?:address|article|aside|blockquote|center|details|dialog|dir|div|dl|fieldset|fig(?:caption|ure)|footer|form|h[1-6r]|header|hgroup|main|menu|nav|ol|p|pre|section|summary|table|ul)$/;
+  const HEADS = /^(?:script|link|style|meta|title|base|noscript|template)$/;
+  const scribe = (doc, h) => {
+    if (pen.at !== cur || pen.last && !pen.last.isConnected) { pen.at = cur; pen.html = ''; pen.open = []; pen.last = null; }
+    pen.html += h;
+    if (/<(?:[a-z/!][^>]*)?$/i.test(pen.html)) return;
+    const t = doc.createElement('div'); t.innerHTML = pen.open.map((e) => `<${e.localName}>`).join('') + pen.html + `<!--${TAIL}-->`;
+    // Sondaki işaret açık kalan en iç öğeye düşer; yarım kalan betik ve biçim kapanana dek bekler
+    let e = t, path = []; while (e.lastChild) { e = e.lastChild; path.push(e); } if (e.nodeType !== 8 || e.data !== TAIL) return;
+    path.pop(); e.remove(); pen.html = '';
+    // Eski açık öğelerin yeni ağaçtaki yerine sayfadakiler geçer
+    const twin = new Map(); { let x = t; for (const o of pen.open) { x = x.firstChild; if (x) twin.set(x, o); } }
+    const open = path.map((x) => twin.get(x) || x);
+    const put = (m) => {
+      const at = pen.last || cur, head = at?.isConnected && doc.head?.contains(at);
+      // <head> içinde yazılan ilk gövde öğesi <body>'yi başlatır
+      const i = head ? m.findIndex((x) => x.nodeType === 1 ? !HEADS.test(x.localName) : x.nodeType === 3 && x.data.trim()) : -1, a = i < 0 ? m : m.slice(0, i), b = i < 0 ? [] : m.slice(i);
+      if (a.length) {
+        const p = at?.isConnected && at.parentElement, k = p && p.localName === 'p' ? a.findIndex((x) => BLOCKS.test(x.localName)) : -1;
+        // Açık <p> içinde yazılan blok onu kapatır, ardındakiler de dışarı çıkar
+        if (k >= 0) { const rest = []; for (let x = at.nextSibling; x; x = x.nextSibling) rest.push(x); if (k) at.after(...a.slice(0, k)); p.after(...a.slice(k), ...rest); }
+        else if (at?.isConnected) at.after(...a); else doc.body?.append(...a);
+        pen.last = a[a.length - 1]; if (pen.body === at) pen.body = pen.last;
+      }
+      if (b.length && doc.body) { if (pen.body?.parentNode === doc.body) pen.body.after(...b); else doc.body.prepend(...b); pen.last = pen.body = b[b.length - 1]; }
+    };
+    N.writes(true, t.$kz); try { graft(null, pen.open, t, put); } finally { N.writes(false, -1); }
+    pen.open = open;
+  };
   const document = new Document(KEY, 0); W.set(0, document);
   const sizeOf = (n) => (n instanceof CharacterData ? n.data.length : n.childNodes.length), indexOf = (n) => { const l = n.parentNode.childNodes; for (let i = 0; i < l.length; i++) if (l[i] === n) return i; return -1; };
   // İki sınır noktasının belgedeki sırası: -1, 0, 1
@@ -958,8 +1011,8 @@
   let longs; const LONG = () => (longs ||= N.longs().split(' ')); // hesaplanmış biçimde sıralanan adlar
   const computed = (e, p) => { const part = /^::?(before|after)$/i.exec(p ?? ''), lead = part ? `::${part[1].toLowerCase()}/` : '', see = (k) => (dirty.size && settle(), N.look(e.$kz, lead + dash(String(k)))) ?? '';
     return new Proxy({ getPropertyValue: see, getPropertyPriority: () => '', item: (i) => LONG()[i] ?? '', get length() { return LONG().length; } }, { get: (t, k) => (k in t ? t[k] : typeof k !== 'string' ? k === Symbol.iterator ? () => LONG().values() : k === Symbol.toStringTag ? 'CSSStyleDeclaration' : undefined : digits.test(k) ? LONG()[k] : styled(k) ? see(k) : undefined), has: (t, k) => typeof k === 'string' && (k in t || styled(k) > 1) }); };
-  const console = {}; ['log', 'info', 'warn', 'error', 'debug', 'trace', 'table', 'dir', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'timeLog', 'assert', 'count', 'clear'].forEach((k) => { console[k] = (...a) => { try { N.log(a.map((x) => (typeof x === 'object' && x ? (x instanceof Error ? String(x) : '[nesne]') : String(x))).join(' ')); } catch {} }; });
-  const navigator = { userAgent: N.agent(), appName: 'Netscape', appVersion: '5.0', appCodeName: 'Mozilla', product: 'Gecko', platform: 'Win32', vendor: '', language: 'tr-TR', languages: ['tr-TR', 'tr', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: 0, doNotTrack: '1', globalPrivacyControl: true, plugins: [], mimeTypes: [], webdriver: false, javaEnabled: () => false, sendBeacon: () => true, vibrate: () => false, clipboard: { writeText: (s) => { N.copyText(str(s)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('İzin yok', 'NotAllowedError')) }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) }, geolocation: { getCurrentPosition: (_, e) => e && e({ code: 1, message: 'İzin yok' }), watchPosition: () => 0, clearWatch() {} } };
+  const console = {}; ['log', 'info', 'warn', 'error', 'debug', 'trace', 'table', 'dir', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'timeLog', 'assert', 'count', 'clear'].forEach((k) => { console[k] = (...a) => { try { N.log(a.map((x) => (typeof x === 'object' && x ? (x instanceof Error ? String(x) : '[nesne]') : String(x))).join(' ')); } catch {} }; }); const plainLog = { ...console };
+  const navigator = { userAgent: N.agent(), appName: 'Netscape', appVersion: '5.0', appCodeName: 'Mozilla', product: 'Gecko', platform: 'Win32', vendor: '', language: 'tr-TR', languages: ['tr-TR', 'tr', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 4, maxTouchPoints: N.agent().includes('iPhone') ? 5 : 0, doNotTrack: '1', globalPrivacyControl: true, plugins: [], mimeTypes: [], webdriver: false, javaEnabled: () => false, sendBeacon: () => true, vibrate: () => false, clipboard: { writeText: (s) => { N.copyText(str(s)); return Promise.resolve(); }, readText: () => Promise.reject(new DOMException('İzin yok', 'NotAllowedError')) }, permissions: { query: () => Promise.resolve({ state: 'denied', addEventListener() {} }) }, geolocation: { getCurrentPosition: (_, e) => e && e({ code: 1, message: 'İzin yok' }), watchPosition: () => 0, clearWatch() {} } };
   const CSS = { escape: (s) => String(s).replace(/[^\w\u0080-\uffff-]/g, '\\$&').replace(/^(-?)(\d)/, (_, a, d) => `${a}\\3${d} `), supports: (...a) => N.supports(a.length > 1 ? `(${a[0]}:${a[1]})` : a[0]) };
   const perf = { now: () => N.now(), timeOrigin: Date.now(), mark() {}, measure() {}, getEntriesByType: () => [], getEntriesByName: () => [], getEntries: () => [], clearMarks() {}, clearMeasures() {}, timing: { navigationStart: Date.now() }, navigation: { type: 0 } };
   const crypto = { getRandomValues(a) { new Uint8Array(a.buffer, a.byteOffset, a.byteLength).set(new Uint8Array(N.rand(a.byteLength))); return a; }, randomUUID() { const h = [...new Uint8Array(N.rand(16))]; h[6] = h[6] & 15 | 64; h[8] = h[8] & 63 | 128; const s = h.map((x) => x.toString(16).padStart(2, '0')).join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; } };
@@ -1070,6 +1123,8 @@
     if (op === 'brought') { const p = I.get(a); I.delete(a); if (!p) return; if (b) b.then(() => p[0](c), p[1]); else p[1](c instanceof Error ? c : new TypeError(String(c))); return; }
     if (op === 'await') { a.then(null, report); return; }
     if (op === 'timer') { const t = T.get(a); if (!t) return; if (!t.rep) T.delete(a); try { t.f.apply(G, t.a); } catch (e) { report(e); } return; }
+    // Deneme betikleri, sayfa konsolu susturmuş olsa da yazabilsin
+    if (op === 'konsol') { try { Object.assign(window.console, plainLog); } catch {} return; }
     if (op === 'script') { cur = a < 0 ? null : wrap(a); if (cur && !lent) lend(cur); return; }
     if (op === 'loaded') { const e = wrap(a); if (e) dispatch(e, new Event(b)); return; }
     if (op === 'ready') { lend(); state = 'interactive'; dispatch(document, new Event('readystatechange')); dispatch(document, new Event('DOMContentLoaded', { bubbles: true })); return; }
@@ -1080,7 +1135,7 @@
     if (op === 'key') { const e = document.$_a && document.$_a.isConnected ? document.$_a : document.body; if (!e) return true; const v = new KeyboardEvent(b, { bubbles: true, cancelable: true, key: c, code: c.length === 1 ? 'Key' + c.toUpperCase() : c, keyCode: d, which: d }); v.isTrusted = true; const ok = dispatch(e, v); if (ok && b === 'keydown' && c === 'Escape') shutTop(); return ok; }
     if (op === 'input') { const e = wrap(a); if (e) { const v = new (b === 'input' ? InputEvent : Event)(b, { bubbles: true }); if (b === 'click') v.composed = true; v.isTrusted = true; dispatch(e, v); } return; }
     if (op === 'focus') { const o = document.$_a, e = a < 0 ? null : wrap(a); if (o === e) return; document.$_a = e; if (o) { dispatch(o, new FocusEvent('blur')); dispatch(o, new FocusEvent('focusout', { bubbles: true })); } if (e) { dispatch(e, new FocusEvent('focus')); dispatch(e, new FocusEvent('focusin', { bubbles: true })); } return; }
-    if (op === 'submit') { const f = wrap(a), by = b < 0 ? null : wrap(b); return dispatch(f, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by })) && !shuts(f, by); }
+    if (op === 'submit') { const f = wrap(a), by = b < 0 ? null : wrap(b); return passes(f, by) && dispatch(f, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: by })) && !shuts(f, by); }
     if (a === '$bak') return looks();
     if (op === 'win') { const v = new Event(a); dispatch(a === 'scroll' ? document : G, a === 'scroll' ? new Event('scroll', { bubbles: true }) : v); looks(); return; }
     if (op === 'roll') { dispatch(wrap(a), new Event('scroll')); looks(); return; }

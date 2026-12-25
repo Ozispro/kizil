@@ -5,7 +5,7 @@ name: iOS
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'motor/src/**', 'motor/yama/**', 'motor/ates/**', '.github/dene/ios.sh', '.github/workflows/ios.yml']
 permissions:
   contents: read
 concurrency:
@@ -35,7 +35,7 @@ jobs:
       - name: Sanal iPhone'da aç
         if: matrix.tur == 'sanal'
         timeout-minutes: 15
-        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/ https://m.youtube.com/
+        run: bash .github/dene/ios.sh ios/Payload/Kizil.app goruntu https://tr.wikipedia.org/wiki/Ankara https://www.bbc.com/turkce https://sozluk.gov.tr/ https://www.meb.gov.tr/ https://m.youtube.com/ 'https://m.youtube.com/watch?v=aqz-KE-bpKQ' https://claude.ai/
       - uses: actions/upload-artifact@v4
         if: always() && matrix.tur == 'sanal'
         with:

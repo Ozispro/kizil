@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
+import AVFoundation
 import UIKit
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -8,6 +9,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Kayit.basla()
+        // KızılFire'ın videoları telefon sessizdeyken de duyulur; ses ancak bir şey çalınca açılır
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         UINavigationBar.appearance().barStyle = .black
         UINavigationBar.appearance().barTintColor = Renk.bar
         UINavigationBar.appearance().tintColor = Renk.kizil

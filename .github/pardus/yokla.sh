@@ -38,13 +38,22 @@ sor() {
 }
 # Başında % olan sitenin stil dosyaları iki motorda ayrıştırılıp karşılaştırılır (kurallar.cjs)
 stiller() { echo "### $1"; timeout 200 node "$(dirname "$Y")/kurallar.cjs" "$(adres "${1#%}")" target/dene/kizil-motor 2>&1 | cut -c1-700 | head -120; }
+# Başında ! olan site takılıyor demektir: 14. ve 17. saniyede işlem yapan iş parçacıklarının yığını yazılır
+takilan() {
+  local d; d=$(mktemp -d); command -v gdb >/dev/null || sudo apt-get install -y -q gdb >/dev/null 2>&1
+  KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=11000 TIKLA="?$(dirname "$Y")/burada.js;?$(dirname "$Y")/burada.js" timeout -s KILL 50 target/dene/kizil-motor --cek "$(adres "$1")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1 & sleep 14
+  { echo "### !$1"; for i in 1 2; do
+      for p in $(pgrep -f kizil-motor | head -12); do echo "süreç $p $(cat /proc/"$p"/comm 2>/dev/null)"; ps -L -o tid=,pcpu=,comm= -p "$p" | sort -rnk2 | head -3
+        sudo timeout 40 gdb -p "$p" -batch -ex 'set print frame-arguments none' -ex 'thread apply all bt 40' 2>/dev/null | awk '/^Thread/{n=0;b=$0} {l[n++]=$0} /^$/{t="";for(i=0;i<n;i++)t=t"\n"l[i]; if(t ~ /"sekme"/ || t !~ /epoll_wait|futex_wait|syscall|cond_wait|poll \(/)print substr(t,1,6000); n=0}'; done; sleep 3; done
+    wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ|betik|panicked|yakalanan|motor)' "$d/p.txt" | tail -60 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
+}
 one() {
-  case $1 in %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
+  case $1 in !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
   local s=${1#+} d; d=$(mktemp -d)
   KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   { echo "### $s"; echo "eksik: $(sed -n 's/^konsol: eksik //p' "$d/p.txt" | grep -v '^_\|^goog\|^webpack' | tr '\n' ' ' | cut -c1-1500)"
     grep -aE '^(konsol: )?(iz: |uzun iş|yükleme sürüyor|yüklendi|bütün işler|dinlenme|yönlendirme koşul|boş sayfa|ilk ekran)' "$d/p.txt" | cut -c1-1500 | head -24
     sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|yakalanan|yönlendirme|    kod:|adres|aç |ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|motor değişiyor|boş sayfa|ilk ekran|hata|sayfa kutusu|kutu:|alınamadı|ağ: )' | cut -c1-900 | awk '/^iz:/ || !s[$0]++' | awk '/^iz:/ { if (++n > 9) next } /^ağ:/ { if (++m > 14) next } { print }' | head -110; echo "son: $(tail -4 "$d/p.txt" | cut -c1-300 | tr '\n' '|')"; } >"$d/o.txt"; [ "$1" = "$s" ] || timeout 60 node "$(dirname "$Y")/krom.cjs" "$(adres "$s")" 2>&1 | head -90 >>"$d/o.txt"; cat "$d/o.txt"
 }
-export -f one fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
+export -f one takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}

@@ -576,7 +576,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             store.save()
             if let u = aktif.url, Motor.webkit(u) != (aktif.web != nil) { change(aktif, webkit: Motor.webkit(u), remember: false) }
         }
-        sheet("Motor", "Otomatikte siteler KızılFire ile açılır. YouTube, banka ve alışveriş gibi ağır siteler ile KızılFire'ın açamadıkları WebKit'e geçer.", [
+        sheet("Motor", "Otomatikte siteler (YouTube da) KızılFire ile açılır. Banka ve alışveriş gibi ağır siteler ile KızılFire'ın açamadıkları WebKit'e geçer.", [
             ("Otomatik (önerilen)", .default, { pick(nil) }),
             ("Her zaman KızılFire", .default, { pick("fire") }),
             ("Her zaman WebKit", .default, { pick("webkit") }),
