@@ -151,7 +151,9 @@ impl Fonts {
             let f = f.trim_matches(['"', '\'']);
             let list: &[&str] = match f.to_ascii_lowercase().as_str() {
                 "sans-serif" | "ui-sans-serif" => &SANS,
-                "system-ui" | "blinkmacsystemfont" => &UI,
+                "system-ui" => &UI,
+                // Yalnız Mac'te vardır; ötekilerde sıradaki ada geçilir
+                "blinkmacsystemfont" | "-apple-system" if cfg!(target_os = "macos") => &UI,
                 "arial" => &["Arial", "Liberation Sans"],
                 "times new roman" => &["Times New Roman", "Liberation Serif"],
                 "courier new" => &["Courier New", "Liberation Mono"],
