@@ -54,6 +54,8 @@ pub struct Bx {
     /// ilk ve son satırın taban çizgisi (kutunun üstünden)
     pub base: Option<(f32, f32)>,
     pub mark: Option<(Option<String>, Arc<str>)>,
+    /// `subgrid`: üst ızgaranın bu öğeye düşen sütunları ve satırları, aralarındaki boşluklarla
+    cut: Option<Box<(Option<(Vec<f32>, f32)>, Option<(Vec<f32>, f32)>)>>,
     pub span: (usize, usize),
     pub label: Option<(String, bool)>,
     pub hint: Option<Rgba>,
@@ -110,7 +112,7 @@ impl Bx {
         self.kids.iter().find_map(|k| k.of(n, on))
     }
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -156,10 +158,15 @@ impl Bx {
 pub struct Natural {
     pub w: f32,
     pub h: f32,
+    /// Boyunu söylemeyen SVG dosyası: yalnızca oranı belli, eni kabı belirler
+    pub loose: bool,
 }
 
 /// Simge dosyası anahtarlarının öneki
 pub const SPRITE: &str = "simge:";
+
+/// Boşluktan sonraki ilk harf
+fn ahead(it: &(impl Iterator<Item = char> + Clone)) -> Option<char> { it.clone().find(|c| !matches!(c, ' ' | '\n' | '\t' | '\r' | '\u{c}')).filter(|c| *c != '\0') }
 
 pub struct Layouter<'a> {
     pub dom: &'a Dom,
@@ -414,7 +421,8 @@ enum P {
 impl Layouter<'_> {
     fn view(&self) -> View { View { env: self.env, dark: self.dark, k: self.dpr } }
     fn px(&self, s: &Style, l: &Len, base: Option<f32>) -> Option<f32> {
-        l.px(s.size, base, self.env).filter(|v| v.is_finite()).map(|v| v.clamp(-1e6, 1e6))
+        let env = if l.zero() { Env { ch: self.sh.zeroed(&s.family, s.weight, s.italic), ..self.env } } else { self.env };
+        l.px(s.size, base, env).filter(|v| v.is_finite()).map(|v| v.clamp(-1e6, 1e6))
     }
     fn or0(&self, s: &Style, l: &Len, base: f32) -> f32 {
         self.px(s, l, Some(base)).unwrap_or(0.0)
@@ -533,6 +541,7 @@ impl Layouter<'_> {
                     }
                     let look = self.looks.get(self.css, self.dom, k, s);
                     let st = look.s.clone();
+                    if st.zero() { self.sh.zero(&st.family, st.weight, st.italic); }
                     if st.display == Display::None {
                         continue;
                     }
@@ -625,7 +634,14 @@ impl Layouter<'_> {
             Display::Grid | Display::InlineGrid => Kind::Grid,
             Display::Table => Kind::Table,
             Display::RowGroup => {
-                // Satır grubu saydamdır; satırlar doğrudan tabloya girer
+                // Satırlar doğrudan tabloya girer; grubun rengi, kendi zemini olmayan satıra boyanır
+                let mut kids = kids;
+                for k in &mut kids {
+                    if let Node::Box(x) = k { if x.k == Kind::Row {
+                        if let Some(m) = &x.made { x.s = m.s.clone() }
+                        if s.bg.3 > 0 && x.s.bg.3 == 0 && !x.s.pictured() { Arc::make_mut(&mut x.s).bg = s.bg }
+                    } }
+                }
                 out.extend(kids.into_iter().filter(|k| !matches!(k, Node::Text(t, ..) if t.trim().is_empty())));
                 return;
             }
@@ -961,7 +977,10 @@ impl Layouter<'_> {
     }
 
     fn content(&mut self, b: &mut Bx) -> (f32, f32) {
+        // Sorgulanan kapsayıcının eni içindekilere bakmaz
+        if b.s.cont.0 > 0 { return (0.0, 0.0) }
         match &b.k {
+            Kind::Image(_) if self.vast(b) => return (0.0, 0.0),
             Kind::Image(_) | Kind::Control => {
                 let ch = self.tall.0;
                 let (w, _) = self.natural(b, None, (ch >= 0.0).then_some(ch));
@@ -1027,7 +1046,8 @@ impl Layouter<'_> {
                         let brk = !matches!(s.white, White::Nowrap | White::Pre);
                         let mut cur = String::new();
                         let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
-                        for c in t.chars().chain(['\u{0}']) {
+                        let (mut it, mut prev) = (t.chars().chain(['\u{0}']), None);
+                        while let Some(c) = it.next() {
                             if c == '\n' && keep || c == '\n' && s.white == White::PreLine || matches!(c, ' ' | '\n' | '\t' | '\r' | '\0' | '\u{200b}') {
                                 if !cur.is_empty() {
                                     let w = self.sh.width(f, s.size, s.spacing, &cur);
@@ -1050,11 +1070,14 @@ impl Layouter<'_> {
                                     word = 0.0;
                                 }
                                 if c != '\u{200b}' {
-                                    let w = self.sh.glyph(f, ' ').adv * s.size + s.spacing + s.gapw;
+                                    let near = if sp == 0.0 { self.sh.gap(f, prev, ahead(&it)) } else { 0.0 };
+                                    let w = (self.sh.glyph(f, ' ').adv + near) * s.size + s.spacing + s.gapw;
+                                    prev = None;
                                     sp = if keep { sp + w } else if line > 0.0 { w } else { 0.0 };
                                 }
                             } else {
                                 cur.push(c);
+                                prev = Some(c);
                             }
                         }
                     }
@@ -1067,28 +1090,29 @@ impl Layouter<'_> {
                         let out = b.kids[*k].out();
                         let (a, c) = if out { (0.0, 0.0) } else { self.intrinsic(&mut b.kids[*k]) };
                         line += sp + c;
+                        // `nowrap` içinde kutuların arası da bölünmez: en dar en, hepsinin toplamıdır
+                        let whole = matches!(ends.last().map_or(b.s.white, |e: &(f32, White)| e.1), White::Nowrap | White::Pre);
+                        if whole { word += sp + c } else { lo = lo.max(word).max(a); word = 0.0 }
                         sp = 0.0;
-                        lo = lo.max(word).max(a);
-                        word = 0.0;
                     }
                     // Satır içi öğenin iki yanındaki boşluk da yer tutar
                     Inl::Open(s, _) => {
                         let e = self.edges(s, 0.0);
-                        ends.push(e[1] + self.or0(s, &s.m[1], 0.0));
+                        ends.push((e[1] + self.or0(s, &s.m[1], 0.0), s.white));
                         let e = e[3] + self.or0(s, &s.m[3], 0.0);
                         line += e;
                         word += e;
                     }
                     Inl::Close => {
-                        let e = ends.pop().unwrap_or(0.0);
+                        let e = ends.pop().map_or(0.0, |e| e.0);
                         line += e;
                         word += e;
                     }
                 }
             }
             // Yazı yukarı yuvarlanır ki küsurat yüzünden kırılmasın. Blokların genişliği olduğu gibi kalır: yan yana tam sığan sütunlar alta kaymaz
-            hi = hi.max(line).ceil();
-            lo = lo.max(word).ceil();
+            hi = (hi.max(line) * 64.0).ceil() / 64.0;
+            lo = (lo.max(word) * 64.0).ceil() / 64.0;
             b.inl = inl;
         } else {
             let mut fl = 0f32;
@@ -1106,6 +1130,12 @@ impl Layouter<'_> {
         (lo, hi.max(lo))
     }
 
+    /// Yalnızca oranı belli çizim (SVG): eni kabı belirler, içeriğin eni sorulunca yer istemez
+    fn loose(&self, b: &Bx) -> bool {
+        let Kind::Image(k) = &b.k else { return false };
+        match b.node.filter(|n| self.dom.tag(*n) == "svg") { Some(n) => crate::svg::shape(self.dom, n).2 == 2, None => self.images.get(k).is_some_and(|n| n.loose) }
+    }
+    fn vast(&self, b: &Bx) -> bool { matches!(b.s.w, Len::Auto) && matches!(b.s.h, Len::Auto) && self.loose(b) }
     /// Resim ve form öğelerinin kendi içerik boyutu
     fn natural(&mut self, b: &Bx, cw: Option<f32>, ch: Option<f32>) -> (f32, f32) {
         let s = b.s.clone();
@@ -1115,7 +1145,11 @@ impl Layouter<'_> {
         let fix = |v: f32, p: f32| (if s.border_box { v - p } else { v }).max(0.0);
         let mut w = self.px(&s, &s.w, cw).map(|v| fix(v, px));
         let mut h = self.px(&s, &s.h, ch).map(|v| fix(v, py));
+        // Satır içi SVG'nin boyu özniteliklerindedir, çizilmesi beklenmez
+        let vec = b.node.filter(|n| matches!(b.k, Kind::Image(_)) && self.dom.tag(*n) == "svg").map(|n| crate::svg::shape(self.dom, n));
+        let loose = self.loose(b);
         let (nw, nh) = match &b.k {
+            _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0, v.1)),
             Kind::Image(k) => match self.images.get(k) {
                 Some(n) => (n.w / b.dense, n.h / b.dense),
                 None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
@@ -1131,6 +1165,7 @@ impl Layouter<'_> {
                     }
                 }
             },
+            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0, 150.0),
             _ => {
                 let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default();
                 let n = b.node.unwrap_or(0);
@@ -1142,14 +1177,21 @@ impl Layouter<'_> {
                 if self.dom.tag(n) == "textarea" {
                     let g = |a: &str, d: f32| self.dom.attr(n, a).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(d);
                     let (cols, rows) = (g("cols", 20.0), g("rows", 2.0));
-                    let nw = w.unwrap_or_else(|| self.width(&s, "0") * cols + if s.snug { 0.0 } else { 15.0 });
+                    let nw = w.unwrap_or_else(|| self.sh.cols(f, s.size, cols, false) + if s.snug { 0.0 } else { 15.0 });
                     let rows = if s.snug { let f = self.sh.pick(&s.family, s.weight, s.italic); self.sh.rows(f, s.size, s.spacing, &t, nw).len() as f32 } else { rows };
                     (nw, lh * rows)
-                } else { (if box_ { s.size * 11.0 } else { self.width(&s, &t) }, lh) }
+                } else { if self.dom.tag(n) == "select" {
+                    let mut w = 0f32;
+                    let mut l = vec![];
+                    self.dom.walk(n, &mut |d, x| { if d.tag(x) == "option" && l.len() < 400 { l.push(d.text(x)) } true });
+                    for o in l { w = w.max(self.width(&s, &o.split_whitespace().collect::<Vec<_>>().join(" "))) }
+                    (w, lh)
+                } else { (if box_ { self.sh.cols(f, s.size, self.dom.attr(n, "size").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(20.0), true) } else { self.width(&s, &t) }, lh) } }
             }
         };
-        let ratio = s.aspect.or((nw > 0.0 && nh > 0.0 && matches!(b.k, Kind::Image(_))).then(|| nw / nh));
+        let ratio = s.aspect.or((nw > 0.0 && nh > 0.0 && (vec.map_or(matches!(b.k, Kind::Image(_)), |v| v.2 > 0) || b.node.is_some_and(|n| self.dom.tag(n) == "video"))).then(|| nw / nh));
         if let Some(r) = ratio {
+            if loose && w.is_none() && h.is_none() { w = Some(cw.map_or(300.0, |c| (c - px - self.or0(&s, &s.m[1], c) - self.or0(&s, &s.m[3], c)).max(0.0))) }
             match (w, h) {
                 (Some(x), None) => h = Some(x / r),
                 (None, Some(y)) => w = Some(y * r),
@@ -1201,6 +1243,7 @@ impl Layouter<'_> {
     }
 
     pub fn page(&mut self, b: &mut Bx) -> f32 {
+        self.sh.rezero();
         let (vw, vh) = (self.env.vw, self.env.vh);
         let mut f = Floats::default();
         self.block(b, vw, Some(vh), None, None, &mut f, 0.0, 0.0);
@@ -1526,7 +1569,8 @@ impl Layouter<'_> {
                     let sw = self.sh.glyph(f, ' ').adv * s.size + s.spacing + s.gapw;
                     let mut word = String::new();
                     let mut col = 0;
-                    for c in t.chars().chain(['\u{0}']) {
+                    let (mut it, mut prev) = (t.chars().chain(['\u{0}']), None);
+                    while let Some(c) = it.next() {
                         let nl = c == '\n' && !matches!(s.white, White::Normal | White::Nowrap);
                         let ws = matches!(c, ' ' | '\n' | '\t' | '\r' | '\u{c}');
                         let cjk = matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}');
@@ -1554,8 +1598,9 @@ impl Layouter<'_> {
                                     space = true;
                                     continue;
                                 }
-                                for _ in 0..n2 {
-                                    st.push(Piece { k: P::Space(s.clone(), *n), x: 0.0, w: sw, a, d, shift });
+                                let near = self.sh.gap(f, prev.take(), ahead(&it)) * s.size;
+                                for i in 0..n2 {
+                                    st.push(Piece { k: P::Space(s.clone(), *n), x: 0.0, w: if i == 0 { sw + near } else { sw }, a, d, shift });
                                 }
                             }
                             if wrap {
@@ -1567,6 +1612,7 @@ impl Layouter<'_> {
                         } else {
                             col += 1;
                             word.push(c);
+                            prev = Some(c);
                             if cjk || (matches!(c, '-' | '–' | '—') && word.chars().nth(1).is_some()) && wrap || s.breaks && word.len() >= 400 {
                                 let w = self.sh.width(f, s.size, s.spacing, &word);
                                 self.word(&mut st, b, Piece { k: P::Word(std::mem::take(&mut word), s.clone(), *n), x: 0.0, w, a, d, shift }, wrap, f, iw, fl, ox, oy, e);
@@ -1587,8 +1633,9 @@ impl Layouter<'_> {
                     let mut c = std::mem::replace(&mut b.kids[*k], Bx::new(None, bs.clone(), Kind::Block));
                     let s = c.s.clone();
                     if c.out() {
-                        let blk = blockish(&s) && !matches!(s.display, Display::Inline);
-                        (c.x, c.y) = (e[3] + if blk { 0.0 } else { st.x }, e[0] + st.y);
+                        // Blok, satırda yazı varsa altına iner
+                        let down = if !s.flowy && !st.cur.is_empty() { s.line_height().max(bs.line_height()) } else { 0.0 };
+                        (c.x, c.y) = (e[3] + if s.flowy { st.x } else { 0.0 }, e[0] + st.y + down);
                     } else if s.float != 0 {
                         // Satırda yer yoksa float, satır bittikten sonra bir alta yerleşir
                         let (l, r) = fl.band(oy + st.y, 1.0, ox, ox + iw);
@@ -1939,7 +1986,8 @@ impl Layouter<'_> {
                 (basis.map_or(natural, side), if ks.scroll { 0.0 } else { set.map_or(natural, side) })
             } else {
                 self.grown = !col && !s.wrap && matches!(s.items, Align::Auto | Align::Stretch);
-                let (mi, ma) = self.intrinsic(k);
+                let (mi, mut ma) = self.intrinsic(k);
+                if self.vast(k) { ma = iw }
                 let mm = m[1] + m[3];
                 (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)) })
             };
@@ -2085,7 +2133,7 @@ impl Layouter<'_> {
                 let (a0, a1) = if col { (&ks.m[0], &ks.m[2]) } else { (&ks.m[3], &ks.m[1]) };
                 p += if matches!(a0, Len::Auto) { share } else if col { it.m[0] } else { it.m[3] };
                 let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
-                if !col && al == Align::Stretch && matches!(ks.h, Len::Auto) && (c - it.m[0] - it.m[2] - k.h).abs() > 0.5 && ks.aspect.is_none() {
+                if !col && al == Align::Stretch && matches!(ks.h, Len::Auto) && !matches!((&ks.m[0], &ks.m[2]), (Len::Auto, _) | (_, Len::Auto)) && (c - it.m[0] - it.m[2] - k.h).abs() > 0.5 && ks.aspect.is_none() {
                     // Uzun içerik de satırın boyuna iner: taşan bölüm alanın içinde kayar
                     let mh = self.px(&ks, &ks.maxh, ih).unwrap_or(f32::INFINITY);
                     let ml = self.px(&ks, &ks.minh, ih).unwrap_or(0.0);
@@ -2125,10 +2173,14 @@ impl Layouter<'_> {
         if col { main_used } else { cross }
     }
 
+    /// Boyu kendinden gelen öğe: resim ve gömülü pencere. Metin kutusu, seçim listesi ve düğme ise bulunduğu yere gerilir
+    fn stiff(&self, k: &Bx) -> bool {
+        match k.k { Kind::Image(_) => true, Kind::Control => !k.node.is_some_and(|n| matches!(self.dom.tag(n), "input" | "select" | "textarea")), _ => false }
+    }
     /// Sütun yönlü flex'te öğenin eni: gerilir ya da içeriği kadar olur
     fn across(&mut self, k: &mut Bx, iw: f32, stretch: bool, m: &[f32; 4]) -> Option<f32> {
         let image = matches!(k.k, Kind::Image(_));
-        if !matches!(k.s.w, Len::Auto) || matches!(k.k, Kind::Control) || image && !stretch { return None }
+        if !matches!(k.s.w, Len::Auto) || self.stiff(k) && !image || image && !stretch { return None }
         let (mm, room) = (m[1] + m[3], iw - m[1] - m[3]);
         if stretch && !matches!(k.s.m[1], Len::Auto) && !matches!(k.s.m[3], Len::Auto) {
             return Some(room);
@@ -2286,8 +2338,25 @@ impl Layouter<'_> {
 
     /// Öğelerin sütunlardan istediği yer
     fn needs(&mut self, cols: &[Track], kids: &mut [Bx], pos: &[Option<Cell>]) -> Vec<Need> {
-        kids.iter_mut().zip(pos).filter_map(|(k, p)| {
+        let mut inner = vec![];
+        let mut l: Vec<Need> = kids.iter_mut().zip(pos).filter_map(|(k, p)| {
             let p = (*p)?;
+            // Sütunları paylaşan ızgaranın içindekiler doğrudan bu sütunlardan yer ister
+            if k.k == Kind::Grid && k.s.cols.sub {
+                let mut s = (*k.s).clone();
+                s.cols = Arc::new(Tracks { list: vec![Track::Len(Len::Auto); p.2], ..Default::default() });
+                let (_, _, at) = self.cells(&s, &k.kids, None, None, (0.0, 0.0));
+                let e = self.edges(&s, 0.0);
+                let m = [self.or0(&s, &s.m[3], 0.0) + e[3], self.or0(&s, &s.m[1], 0.0) + e[1]];
+                let mut ks = std::mem::take(&mut k.kids);
+                for mut n in self.needs(&cols[p.0.min(cols.len())..], &mut ks, &at) {
+                    let more = if n.at == 0 { m[0] } else { 0.0 } + if n.at + n.n >= p.2 { m[1] } else { 0.0 };
+                    (n.at, n.least, n.lo, n.hi) = (n.at + p.0, n.least + more, n.lo + more, n.hi + more);
+                    inner.push(n);
+                }
+                k.kids = ks;
+                return None;
+            }
             let was = std::mem::replace(&mut self.tall.0, -1.0);
             let (lo, hi) = self.intrinsic(k);
             self.tall.0 = was;
@@ -2302,11 +2371,22 @@ impl Layouter<'_> {
                 };
             }
             Some(Need { at: p.0, n: p.2, least, lo, hi })
-        }).collect()
+        }).collect();
+        l.append(&mut inner);
+        l
     }
 
     fn grid(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, e: &[f32; 4]) -> f32 {
-        let s = b.s.clone();
+        let mut s = b.s.clone();
+        if let Some(c) = &b.cut {
+            let m = Arc::make_mut(&mut s);
+            let fix = |(l, g): &(Vec<f32>, f32), a: f32, z: f32| {
+                let n = l.len();
+                (Arc::new(Tracks { list: l.iter().enumerate().map(|(i, v)| Track::Len(Len::Px((v - if i == 0 { a } else { 0.0 } - if i + 1 == n { z } else { 0.0 }).max(0.0)))).collect(), ..Default::default() }), Len::Px(*g))
+            };
+            if let Some(l) = &c.0 { (m.cols, m.gap.1) = fix(l, e[3], e[1]) }
+            if let Some(l) = &c.1 { if l.0.is_empty() { m.gap.0 = Len::Px(l.1) } else { (m.rows, m.gap.0) = fix(l, e[0], e[2]) } }
+        }
         let (rg, cg) = (self.or0(&s, &s.gap.0, ih.unwrap_or(0.0)).max(0.0), self.or0(&s, &s.gap.1, iw).max(0.0));
         let light = std::mem::replace(&mut self.light, true);
         let mut kids = std::mem::take(&mut b.kids);
@@ -2341,10 +2421,25 @@ impl Layouter<'_> {
             let ks = k.s.clone();
             margins[i] = std::array::from_fn(|j| self.or0(&ks, &ks.m[j], w));
             let m = margins[i];
-            let fill = js(k) == Align::Stretch && matches!(ks.w, Len::Auto) && !matches!(k.k, Kind::Image(_) | Kind::Control) && !(matches!(ks.m[1], Len::Auto) || matches!(ks.m[3], Len::Auto));
+            let fill = js(k) == Align::Stretch && matches!(ks.w, Len::Auto) && !self.stiff(k) && !(matches!(ks.m[1], Len::Auto) || matches!(ks.m[3], Len::Auto));
             let mx = self.px(&ks, &ks.maxw, Some(w)).unwrap_or(f32::INFINITY);
             let fw = if fill { Some((w - m[1] - m[3]).min(mx).max(0.0)) } else if matches!(ks.w, Len::Auto) && !matches!(k.k, Kind::Image(_) | Kind::Control) { let (lo, hi) = self.intrinsic(k); Some((hi - m[1] - m[3]).min((w - m[1] - m[3]).max(lo - m[1] - m[3])).min(mx)) } else { None };
+            let share = k.k == Kind::Grid && ks.rows.sub;
+            if share || k.k == Kind::Grid && ks.cols.sub {
+                let cut = (ks.cols.sub.then(|| (cw[p.0.min(cw.len())..(p.0 + p.2).min(cw.len())].to_vec(), cg + ax)), share.then(|| (vec![], rg)));
+                if k.cut.as_deref() != Some(&cut) { (k.cut, k.placed) = (Some(cut.into()), false); k.renew() }
+            } else if k.cut.is_some() { k.cut = None; k.renew() }
             self.item(k, w, None, fw, None);
+            if share {
+                let e = self.edges(&ks, w);
+                let l = k.lines.as_ref().map(|l| l.1.clone()).unwrap_or_default();
+                let n = l.len();
+                for (j, h) in l.into_iter().enumerate() {
+                    let h = h + if j == 0 { m[0] + e[0] } else { 0.0 } + if j + 1 == n { m[2] + e[2] } else { 0.0 };
+                    tall.push(Need { at: p.1 + j.min(p.3.max(1) - 1), n: 1, least: h, lo: h, hi: h });
+                }
+                continue;
+            }
             let h = k.h + m[0] + m[2];
             // Kendi içinde kayan ya da en küçük boyu yazılı öğe, satırı içeriği kadar uzatmaz
             let least = if self.px(&ks, &ks.h, None).is_some() { h } else {
@@ -2358,7 +2453,7 @@ impl Layouter<'_> {
             };
             tall.push(Need { at: p.1, n: p.3, least, lo: h, hi: h });
         }
-        let rh = self.tracks(&s, &rows, &tall, ih.map_or(Room::Max, Room::Px), rg, matches!(s.content, Align::Auto | Align::Stretch));
+        let rh = self.tracks(&s, &rows, &tall, ih.map_or(Room::Free, Room::Px), rg, matches!(s.content, Align::Auto | Align::Stretch));
         let mut ys = offsets(&rh, rg);
         let tall = (ys.last().copied().unwrap_or(0.0) - rg).max(0.0);
         let off = |a: Align, free: f32| match a { Align::Center => free / 2.0, Align::End => free, _ => 0.0 };
@@ -2371,7 +2466,13 @@ impl Layouter<'_> {
             let ks = k.s.clone();
             let m = margins[i];
             let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
-            if al == Align::Stretch && matches!(ks.h, Len::Auto) && (h - m[0] - m[2] - k.h).abs() > 0.5 && !matches!(k.k, Kind::Image(_) | Kind::Control) && ks.aspect.is_none() {
+            if k.k == Kind::Grid && ks.rows.sub {
+                let cut = (k.cut.take().and_then(|c| c.0), Some((rh[p.1.min(rh.len())..(p.1 + p.3).min(rh.len())].to_vec(), rg)));
+                (k.cut, k.placed) = (Some(cut.into()), false);
+                k.renew();
+                let kw = k.w;
+                self.item(k, w, Some(h), Some(kw), Some(h - m[0] - m[2]));
+            } else if al == Align::Stretch && matches!(ks.h, Len::Auto) && !matches!((&ks.m[0], &ks.m[2]), (Len::Auto, _) | (_, Len::Auto)) && (h - m[0] - m[2] - k.h).abs() > 0.5 && !self.stiff(k) && ks.aspect.is_none() {
                 let kw = k.w;
                 self.item(k, w, Some(h), Some(kw), Some(h - m[0] - m[2]));
             } else if matches!(ks.h, Len::Pct(_)) {
@@ -2410,7 +2511,7 @@ impl Layouter<'_> {
         let gaps = |w: &Need| gap * (range(w).len() as f32 - 1.0).max(0.0);
         // Yalnız sabit üst sınırlı sütunlara yayılan öğe, onların toplamından fazlasını isteyemez
         let bound = |w: &Need| range(w).map(|i| match kind[i].1 { B::Px(v) | B::Fit(v) => v, _ => f32::INFINITY }).sum::<f32>() + gaps(w);
-        let tight = total.is_none();
+        let tight = matches!(room, Room::Min | Room::Max);
         let mut order: Vec<(bool, usize, usize)> = items.iter().enumerate().filter(|(_, w)| !range(w).is_empty()).map(|(i, w)| { let x = range(w).any(|i| fr(i).is_some()); (x, if x { 0 } else { w.n }, i) }).collect();
         order.sort_unstable();
         for g in order.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
@@ -2479,7 +2580,7 @@ impl Layouter<'_> {
         let allgaps = gap * (n as f32 - 1.0).max(0.0);
         // İçerikle büyüyen sütunlar en geniş hâllerine yaklaşır
         match room {
-            Room::Max => base.clone_from(&cap),
+            Room::Max | Room::Free => base.clone_from(&cap),
             Room::Min => {}
             Room::Px(total) => for _ in 0..n {
                 let free = total - allgaps - base.iter().sum::<f32>();
@@ -2504,7 +2605,7 @@ impl Layouter<'_> {
             let one = match room {
                 Room::Min => 0.0,
                 Room::Px(total) => share(&base, 0..n, total - allgaps),
-                Room::Max => {
+                Room::Max | Room::Free => {
                     let a = (0..n).filter_map(|i| fr(i).map(|f| base[i] / f.max(1.0))).fold(0f32, f32::max);
                     items.iter().filter(|w| range(w).any(|i| fr(i).is_some())).map(|w| share(&base, range(w), w.hi - gaps(w))).fold(a, f32::max)
                 }
@@ -2730,7 +2831,19 @@ impl Layouter<'_> {
                     let (t, r, bo, l) = (g(0), g(1), g(2), g(3));
                     let m: [f32; 4] = std::array::from_fn(|i| self.or0(&ks, &ks.m[i], c.2));
                     let rep = matches!(k.k, Kind::Image(_) | Kind::Control);
-                    let fw = match (l, r) { (Some(l), Some(r)) if matches!(ks.w, Len::Auto) && !rep => { let mx = self.px(&ks, &ks.maxw, Some(c.2)).unwrap_or(f32::INFINITY); Some((c.2 - l - r - m[1] - m[3]).max(0.0).min(mx)) } _ => None };
+                    let fw = match (l, r) { (Some(l), Some(r)) if matches!(ks.w, Len::Auto) && !rep => { let mx = self.px(&ks, &ks.maxw, Some(c.2)).unwrap_or(f32::INFINITY); Some((c.2 - l - r - m[1] - m[3]).max(0.0).min(mx)) }
+                        // Yazılı kenarla öteki uç arasına sığar
+                        _ if matches!(ks.w, Len::Auto) && !rep => {
+                            let room = c.2 - l.unwrap_or(if r.is_some() { 0.0 } else { (k.x - c.0).max(0.0) }) - r.unwrap_or(0.0) - m[1] - m[3];
+                            if room < c.2 - m[1] - m[3] - 0.01 {
+                                let e = self.edges(&ks, c.2);
+                                let side = |v: f32| if ks.border_box { v.max(e[1] + e[3]) } else { v + e[1] + e[3] };
+                                let (mn, mx) = (self.px(&ks, &ks.minw, Some(c.2)).map_or(0.0, side), self.px(&ks, &ks.maxw, Some(c.2)).map_or(f32::INFINITY, side));
+                                let (lo, hi) = self.intrinsic(k);
+                                Some((hi - m[1] - m[3]).min(room.max(lo - m[1] - m[3])).min(mx).max(mn))
+                            } else { None }
+                        }
+                        _ => None };
                     let fh = match (t, bo) { (Some(t), Some(b)) if matches!(ks.h, Len::Auto) && !rep && !(ks.aspect.is_some() && !matches!(ks.w, Len::Auto)) => Some((c.3 - t - b - m[0] - m[2]).max(0.0)), _ => None };
                     self.item(k, c.2, Some(c.3), fw, fh);
                     let (ax, ay) = (matches!(ks.m[1], Len::Auto) && matches!(ks.m[3], Len::Auto), matches!(ks.m[0], Len::Auto) && matches!(ks.m[2], Len::Auto));
@@ -2847,7 +2960,8 @@ type Cell = (usize, usize, usize, usize);
 struct Need { at: usize, n: usize, least: f32, lo: f32, hi: f32 }
 /// Izgaraya ayrılan yer: belli ya da içeriğe göre (en dar, en geniş)
 #[derive(Clone, Copy, PartialEq)]
-enum Room { Px(f32), Min, Max }
+enum Room { Px(f32), Min, Max, /// Boyu belirsiz ızgaranın satırları
+    Free }
 /// Öğe içeriğinden küçük olamaz mı: yayıldığı sütunlardan biri içeriğe göre olmalı, birden çoksa hiçbiri `fr` olmamalı
 fn loose(t: &[Track], at: usize, n: usize) -> bool {
     let auto = |x: &Track| matches!(x, Track::Len(Len::Auto | Len::Fr(_)) | Track::MinMax(Len::Auto, _) | Track::Fit(_));
@@ -2905,4 +3019,13 @@ mod tests {
         assert_eq!(case("istanbul ılık iğde'nin izmir’in", 3, true), "İstanbul Ilık İğde'nin İzmir’in");
         assert_eq!((case("title", 1, false), case("TITLE", 2, false), case("in it", 3, false)), ("TITLE".into(), "title".into(), "In It".into()));
     }
+}
+
+/// Kapsayıcı sorgularına konu olan kutuların iç eni ve boyu; yalnız enine bakılanın boyu 0 yazılır
+pub fn boxes(b: &Bx, env: Env, out: &mut Vec<(Id, f32, f32)>) {
+    if let (Some(n), true) = (b.node, b.s.cont.0 > 0) {
+        let p = |i: usize| b.s.border(i) + b.s.p[i].px(b.s.size, Some(b.w), env).unwrap_or(0.0);
+        out.push((n, (b.w - p(1) - p(3)).max(0.0), if b.s.cont.0 > 1 { (b.h - p(0) - p(2)).max(0.0) } else { 0.0 }));
+    }
+    for k in &b.kids { boxes(k, env, out) }
 }

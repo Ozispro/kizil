@@ -1340,7 +1340,7 @@ impl Page {
                 self.busy = self.busy.saturating_sub(1);
                 let n = match d {
                     Some((b, n)) => { self.bytes.insert(k.clone(), b); n }
-                    None => Natural { w: 0.0, h: 0.0 },
+                    None => Natural { w: 0.0, h: 0.0, loose: false },
                 };
                 self.sizes.insert(k.clone(), n);
                 self.seen(&k);
@@ -1674,7 +1674,7 @@ impl Page {
             self.sets = seen;
             match &mut self.cascade {
                 Some(c) => match c.reset(base, shades) { Some(l) => for s in l { self.looks.rescope(dom, s) }, None => anew = 2 },
-                None => { self.cascade = Some(Cascade::new(base, shades, Env { rem: 16.0, vw: self.vw, vh: self.vh })); anew = 2 }
+                None => { self.cascade = Some(Cascade::new(base, shades, Env { rem: 16.0, vw: self.vw, vh: self.vh, ch: 0.5 })); anew = 2 }
             }
         }
         let css = self.cascade.as_mut()?;
@@ -1688,9 +1688,9 @@ impl Page {
                 "video" if live && d.attr(n, "poster").is_none_or(|p| p.trim().is_empty()) => if !self.sizes.contains_key(&*format!("{FILM}{n}")) { areas.push((format!("{FILM}{n}"), 300.0, 150.0)) },
                 _ => {}
             } true });
-            for (k, w, h) in areas { if !self.sizes.get(&*k).is_some_and(|z| (z.w, z.h) == (w, h)) { self.sizes.insert(k.into(), Natural { w, h }); } }
+            for (k, w, h) in areas { if !self.sizes.get(&*k).is_some_and(|z| (z.w, z.h) == (w, h)) { self.sizes.insert(k.into(), Natural { w, h, loose: false }); } }
         }
-        if !self.sizes.contains_key("") { self.sizes.insert("".into(), Natural { w: 0.0, h: 0.0 }); }
+        if !self.sizes.contains_key("") { self.sizes.insert("".into(), Natural { w: 0.0, h: 0.0, loose: false }); }
         // Sayfadaki bir simge değiştiyse onu kullanan öğeler de değişir
         let drawn = |n: Id| { let mut hit = dom.up(n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some(); if !hit { dom.walk(n, &mut |d, x| { hit |= d.tag(x) == "svg"; !hit }) } hit };
         let iconic = std::mem::take(&mut self.iconic) || !self.uses.is_empty() && (log.fresh.iter().any(|n| drawn(*n)) || log.kids.iter().chain(log.attrs.keys().map(|k| &k.0)).any(|n| dom.up(*n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some()));
@@ -1701,7 +1701,7 @@ impl Page {
         // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
         let html = dom.elem_kids(0).next();
         if anew == 2 || html.is_some_and(|h| !self.looks.valid(h)) {
-            css.env = Env { rem: 16.0, vw: self.vw, vh: self.vh };
+            css.env = Env { rem: 16.0, vw: self.vw, vh: self.vh, ch: 0.5 };
             let rem = html.map_or(16.0, |h| css.style(dom, h, &Style::root()).0.size.max(1.0));
             css.env.rem = rem;
             if rem != self.rem { (self.rem, anew) = (rem, 2) }
@@ -1726,20 +1726,36 @@ impl Page {
         self.sync()?;
         let styled = from.elapsed();
         let (key, live) = (keyer(self.url.clone(), self.own), self.rich());
-        let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
-        let ads = (!self.own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads });
-        let mut l = Layouter { dom, css, looks: &mut self.looks, kept: HashMap::new(), shows: &mut self.shows, uses: &mut self.uses, gen: self.types_gen, light: false, tall: (-1.0, false), grown: false, tally: 0, sh: &mut self.sh, env: css.env, dpr: self.k, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || self.own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live, ads };
-        let mut b = l.tree(self.tree.take().map(|t| t.0));
-        let built = from.elapsed();
-        let h = l.page(&mut b);
-        let (env, dark, want) = (l.env, l.dark_page, l.wanted);
-        self.looks.settle();
-        self.tree = Some((b, h, dark, env));
+        let mut wants = vec![];
+        let mut built;
+        let mut round = 0;
+        loop {
+            let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
+            let ads = (!self.own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads });
+            let mut l = Layouter { dom, css, looks: &mut self.looks, kept: HashMap::new(), shows: &mut self.shows, uses: &mut self.uses, gen: self.types_gen, light: false, tall: (-1.0, false), grown: false, tally: 0, sh: &mut self.sh, env: css.env, dpr: self.k, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || self.own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live, ads };
+            let mut b = l.tree(self.tree.take().map(|t| t.0));
+            built = Instant::now();
+            let h = l.page(&mut b);
+            let (env, dark) = (l.env, l.dark_page);
+            wants.append(&mut l.wanted);
+            self.looks.settle();
+            self.tree = Some((b, h, dark, env));
+            // Kapsayıcı sorgusu olan sayfa, kapsayıcıların yeni boyuna göre bir daha yerleştirilir
+            round += 1;
+            if round > 4 || !css.asks() { break }
+            let mut l = vec![];
+            if let Some(t) = &self.tree { layout::boxes(&t.0, t.3, &mut l) }
+            let old = &css.boxes;
+            l.retain(|(n, w, h)| old.get(n).is_none_or(|o| (o.0 - w).abs() > 0.05 || (o.1 - h).abs() > 0.05));
+            if l.is_empty() { break }
+            let (dom, css) = (self.dom.as_ref()?, self.cascade.as_mut()?);
+            for (n, w, h) in l { css.boxes.insert(n, (w, h)); self.looks.resized(dom, n) }
+        }
         self.misplace();
         (self.stale, self.unsent) = (false, true);
-        for k in want { self.want(k) }
+        for k in wants { self.want(k) }
         for u in self.sh.wants() { self.want_font(u) }
-        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms (biçim {}, kutular {})", from.elapsed().as_millis(), styled.as_millis(), (built - styled).as_millis()) }
+        if crate::noisy() && from.elapsed().as_millis() > 100 { eprintln!("yerleşim: {} ms (biçim {}, kutular {})", from.elapsed().as_millis(), styled.as_millis(), built.duration_since(from + styled).as_millis()) }
         Some(())
     }
 
@@ -1783,6 +1799,20 @@ impl Page {
     }
     /// Öğenin yerini öğrenir. Tek tek sorulan öğeler için liste kurulmaz, kutu ağacında yalnızca onlara inilir
     fn find(&mut self, n: Id) {
+        // Satır grubunun kendi kutusu yoktur: satırları kadar yer kaplar
+        if matches!(&*self.tag(n), "tbody" | "thead" | "tfoot") && !self.rects.contains_key(&n) && self.sought.insert(n) {
+            let l: Vec<Id> = self.d().elem_kids(n).collect();
+            // Önce hepsi bulunur: çok satır sorulunca liste baştan kurulur, o ana dek toplanan silinir
+            for k in &l { self.find(*k) }
+            for k in l {
+                let Some(q) = self.rects.get(&k).map(|s| Spot { r: s.r, ..*s }) else { continue };
+                let e = &mut self.rects.entry(n).or_insert(Spot { r: q.r, ..q }).r;
+                let (x1, y1) = ((e[0] + e[2]).max(q.r[0] + q.r[2]), (e[1] + e[3]).max(q.r[1] + q.r[3]));
+                (e[0], e[1]) = (e[0].min(q.r[0]), e[1].min(q.r[1]));
+                (e[2], e[3]) = (x1 - e[0], y1 - e[1]);
+            }
+            return;
+        }
         if self.listed || !self.sought.insert(n) { return }
         if self.sought.len() > 24 { return self.list() }
         let key = keyer(self.url.clone(), self.own);
@@ -1908,7 +1938,7 @@ impl Page {
     fn depth(&mut self, n: Id, w: f32) -> Option<f32> {
         if self.tag(n) != "textarea" { return None }
         let s = self.worn(n)?;
-        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh };
+        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 };
         let p: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(w), env).unwrap_or(0.0));
         let t = self.current(n);
         let f = self.sh.pick(&s.family, s.weight, s.italic);
@@ -2091,7 +2121,7 @@ impl Page {
     fn maker<T>(&mut self, root: Id, f: impl FnOnce(Maker) -> T) -> Option<T> {
         self.byid("");
         let dom = self.dom.take()?;
-        let (css, env) = (self.cascade.take(), Env { rem: self.rem, vw: self.vw, vh: self.vh });
+        let (css, env) = (self.cascade.take(), Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 });
         let none;
         let c = match &css { Some(c) => c, None => { none = Cascade::new(Arc::default(), HashMap::new(), env); &none } };
         let ids = self.ids.take().unwrap_or_default();
@@ -2427,8 +2457,10 @@ impl Page {
                         let at = self.last.as_ref().and_then(|l| l.1.list.hits.iter().find(|h| h.1 == n)).map_or(0.0, |h| h.0.x);
                         let (mut w, mut i) = (4.0, 0);
                         let f = self.sh.pick(&"Arial, sans-serif".into(), 400, false);
+                        let mut last = None;
                         for c in v.chars() {
-                            let a = self.sh.glyph(f, c).adv * 13.333;
+                            let g = self.sh.glyph(f, c);
+                            let a = (g.adv + self.sh.near(last.replace(g), g)) * 13.333;
                             if w + a / 2.0 > x - at { break }
                             w += a;
                             i += 1;
@@ -2666,7 +2698,7 @@ impl Page {
     fn picture(&self, n: Id) -> Option<Arc<str>> { self.chosen(n).map(|c| c.0) }
     /// `<img>` hangi dosyayı gösteriyor ve o dosyanın yoğunluğu
     fn chosen(&self, n: Id) -> Option<(Arc<str>, f32)> {
-        let (s, k) = if self.tag(n) == "img" { layout::img_pick(self.d(), n, layout::View { env: Env { rem: self.rem, vw: self.vw, vh: self.vh }, dark: self.dark, k: self.k })? } else { (self.attr(n, "src").filter(|s| !s.trim().is_empty())?, 1.0) };
+        let (s, k) = if self.tag(n) == "img" { layout::img_pick(self.d(), n, layout::View { env: Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 }, dark: self.dark, k: self.k })? } else { (self.attr(n, "src").filter(|s| !s.trim().is_empty())?, 1.0) };
         if s.starts_with("data:") || s.starts_with("blob:") { return Some((s.as_str().into(), k)) }
         self.url.join(s.trim()).ok().filter(|u| u.scheme().starts_with("http")).map(|u| (u.as_str().into(), k))
     }
@@ -2730,7 +2762,7 @@ impl Page {
         if big { self.fresh() } else if self.unread { self.catch_up(false) }
         let s = self.worn(n)?;
         let r = if big { self.find(n); self.full.get(&n).copied().or(self.rects.get(&n).map(|p| (p.r[2], p.r[3]))) } else { None };
-        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh };
+        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 };
         if matches!(k, "grid-template-columns" | "grid-template-rows") {
             // Izgaranın yerleşimde bulunan sütunları ve satırları
             let (mut on, mut x) = (HashSet::new(), Some(n));
@@ -2738,7 +2770,42 @@ impl Page {
             let l = self.tree.as_ref().and_then(|t| t.0.of(n, &on)).and_then(|b| b.lines.as_deref());
             if let Some(l) = l.map(|l| if k.ends_with('s') && k.contains("col") { &l.0 } else { &l.1 }).filter(|l| !l.is_empty()) { return Some(l.iter().map(|v| format!("{}px", (v * 1000.0).round() / 1000.0)).collect::<Vec<_>>().join(" ")) }
         }
+        let env = if s.zero() { Env { ch: self.sh.zero(&s.family, s.weight, s.italic), ..env } } else { env };
+        let auto = |l: &crate::css::Len| matches!(l, crate::css::Len::Auto);
+        if matches!(k, "min-width" | "min-height") && auto(if k == "min-width" { &s.minw } else { &s.minh }) && self.d().over(n).and_then(|p| self.worn(p)).is_some_and(|p| matches!(p.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)) { return Some("auto".into()) }
+        if let Some(v) = self.seated(n, k, &s, env) { return Some(format!("{}px", (v * 1000.0).round() / 1000.0)) }
         style::text(&s, k, r, env).or_else(|| style::plain(&s, k, env, |k, up| self.written(Some(n), k, &|_, _| !up)))
+    }
+    /// `auto` bırakılmış yerin ve kenar boşluğunun ekranda aldığı değer
+    fn seated(&mut self, n: Id, k: &str, s: &style::Style, env: Env) -> Option<f32> {
+        let at = |k: &str| ["top", "right", "bottom", "left"].iter().position(|x| *x == k);
+        let (edge, i) = match k.strip_prefix("margin-") { Some(k) => (true, at(k)?), None => (false, at(k)?) };
+        if s.display == Display::None || !matches!(if edge { &s.m[i] } else { &s.inset[i] }, crate::css::Len::Auto) { return None }
+        if !edge && s.pos == Pos::Relative { return Some(s.inset[(i + 2) % 4].px(s.size, None, env).map_or(0.0, |v| -v)) }
+        let out = matches!(s.pos, Pos::Absolute | Pos::Fixed);
+        // Boşluk yalnız yatayda ve akışta, yer yalnız sayfaya göre konmuş öğede hesaplanır
+        if edge == out || edge && (i % 2 == 0 || s.float != 0 || matches!(s.display, Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)) { return None }
+        self.find(n);
+        let r = self.rects.get(&n)?.r;
+        let mut up = self.d().over(n).filter(|p| self.d().is_elem(*p));
+        let mut b = None;
+        while let Some(p) = up.filter(|_| s.pos != Pos::Fixed) {
+            let w = self.worn(p)?;
+            if edge && !matches!(w.display, Display::Block | Display::ListItem | Display::InlineBlock) { return None }
+            if edge || w.pos != Pos::Static || w.shift.is_some() { b = Some((p, w)); break }
+            up = self.d().over(p).filter(|p| self.d().is_elem(*p));
+        }
+        let c = match b {
+            Some((p, w)) => {
+                self.find(p);
+                let q = self.rects.get(&p)?.r;
+                let e: [f32; 4] = std::array::from_fn(|i| w.border(i) + if edge { w.p[i].px(w.size, Some(q[2]), env).unwrap_or(0.0) } else { 0.0 });
+                [q[0] + e[3], q[1] + e[0], q[2] - e[1] - e[3], q[3] - e[0] - e[2]]
+            }
+            None => [0.0, 0.0, self.vw, self.vh],
+        };
+        let m = |i: usize| if edge { 0.0 } else { s.m[i].px(s.size, Some(c[2]), env).unwrap_or(0.0) };
+        Some(match i { 0 => r[1] - c[1] - m(0), 1 => c[0] + c[2] - r[0] - r[2] - m(1), 2 => c[1] + c[3] - r[1] - r[3] - m(2), _ => r[0] - c[0] - m(3) }.max(if edge { 0.0 } else { f32::MIN }))
     }
     /// Öğenin hesaplanmış biçemi
     fn worn(&mut self, n: Id) -> Option<Arc<style::Style>> {
@@ -2825,7 +2892,7 @@ impl Page {
                 let l = f.look();
                 // Boyu belli olan video sayfadaki yerini alır
                 let key: Arc<str> = format!("{FILM}{n}").into();
-                if l.w > 0 && !self.sizes.get(&key).is_some_and(|z| (z.w, z.h) == (l.w as f32, l.h as f32)) { self.sizes.insert(key, Natural { w: l.w as f32, h: l.h as f32 }); self.stale = true; self.soon(0) }
+                if l.w > 0 && !self.sizes.get(&key).is_some_and(|z| (z.w, z.h) == (l.w as f32, l.h as f32)) { self.sizes.insert(key, Natural { w: l.w as f32, h: l.h as f32, loose: false }); self.stale = true; self.soon(0) }
                 V::List(vec![(l.ready as u32).into(), l.time.into(), l.dur.into(), l.w.into(), l.h.into(), l.ended.into(), l.seeking.into(), l.stuck.into(), l.shown.into(), l.lost.into(), l.fail.map_or(V::Null, V::Str)])
             }
             "time" => f.look().time.into(),
@@ -3642,6 +3709,23 @@ pub(crate) mod tests {
         assert!(t.contains(want), "{t} {l:?}");
     }
 
+    /// Kutusunun enine bakan kurallar, üst ızgaranın sütunlarını kullanan ızgara, 0fr satır, yazılmamış yeri korunan konumlu öğe,
+    /// yalnızca oranı belli SVG ve esnek kutuda uzayan yazı kutusu: beklenen sayılar Chrome'un verdikleridir
+    #[test]
+    fn newer_layouts() {
+        let html = r#"<!DOCTYPE html><style>body{margin:0;font:16px/20px serif;width:600px}i,b,u{display:block}.k{container-type:inline-size;width:400px}.y{height:20px}@container (min-width:300px){.y{height:90px;width:50cqw}}@container (min-width:500px){.y{height:1px}}#n{container:ad/inline-size;width:200px}@container ad (width < 250px){#n i{height:33px}}@container baska (width < 250px){#n i{height:5px}}#s{display:grid;grid-template-columns:100px 1fr 60px;gap:10px;width:300px}#s>div{display:grid;grid-column:1/-1;grid-template-columns:subgrid}#r{display:grid;grid-template-columns:1fr 1fr}#r>div{display:grid;grid-row:span 2;grid-template-rows:subgrid}#a{display:grid;grid-template-rows:0fr}#a>div{overflow:hidden;min-height:0}#m{position:relative;height:20px}#m u{position:absolute;width:9px;height:9px}.f{display:flex;width:300px}.f>*{flex:1}</style><div class=k><i class=y id=y></i></div><div id=n><i></i></div><div id=s><div><b></b><b id=s2>x</b><b></b></div></div><div id=r><div><b style="height:30px"></b><b></b></div><div><b style="height:10px"></b><b id=r2>x</b></div></div><div id=a><div><b style="height:50px"></b></div></div><div id=m><i style="height:7px"></i><u id=mu></u></div><div class=f><div><svg id=v1 viewBox="0 0 10 10" style="width:100%;max-width:16px"></svg></div><div><svg id=v2 viewBox="0 0 20 10" style="display:block"></svg></div></div><div class=f style="height:50px"><button id=d style="margin:auto 0;height:20px;padding:0;border:0"></button><input id=g style="padding:0;border:0"></div><p id=o></p><script>
+const r=e=>e.getBoundingClientRect(),L=[];L.push(r(y).height,r(y).width,r(n).height,r(s2).left,r(s2).width,r(r2).top-r(document.getElementById('r')).top,r(a).height,r(mu).top-r(m).top,r(v1).width,r(v1).height,r(v2).width,r(v2).height,r(d).height,r(g).height,CSS.supports('container-type','inline-size'),CSS.supports('grid-template-columns','subgrid'),getComputedStyle(n).containerType,getComputedStyle(n).containerName);
+document.getElementById('n').style.width='300px';L.push(r(n).height);o.textContent='Kap '+L.join(' ')</script>"#;
+        let ratio = r#"<!doctype html><p id=o></p><style>.f{display:flex;width:300px}.f>*{flex:1}i,b{display:inline-block}</style><i id=a><svg viewBox="0 0 20 10"></svg></i><i id=a1><svg viewBox="0 0 20 10" style="width:100%"></svg></i><div class=f><div id=b><img style="display:block" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 5'/%3E"></div><b id=c></b></div><i id=d style="width:min-content"><svg viewBox="0 0 20 10"></svg></i><i id=e style="width:max-content"><svg viewBox="0 0 20 10"></svg></i><i id=e2><svg viewBox="0 0 20 10" style="height:20px"></svg></i><div style="width:200px"><i id=f><svg viewBox="0 0 20 10"></svg></i></div><div class=f><div id=g><svg style="display:block"></svg></div><b></b></div><div class=f><div id=h><svg style="display:block" viewBox="0 0 20 10" width=200></svg></div><b></b></div><div style="display:flex;width:400px"><svg id=j viewBox="0 0 20 10"></svg><b style="width:200px"></b></div><div style="display:flex;width:400px"><img id=k src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 5'/%3E"></div><div style="display:grid;width:400px;grid-template-columns:auto 1fr"><svg id=l viewBox="0 0 20 10"></svg><b></b></div>
+<script>addEventListener('load',()=>o.textContent='Oran '+(['a','a1','b','d','e','e2','f','g','h','j','k','l'].map(i=>{const r=document.getElementById(i).getBoundingClientRect();return i+':'+Math.round(r.width)+'x'+Math.round(r.height)}).join(' ')))</script>"#;
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Kap", 10);
+            assert!(t.contains("Kap 90 200 33 110 120 30 0 7 16 16 150 75 20 50 true true inline-size ad 0"), "{u}: {t} {l:?}");
+            let (t, l) = play(u, &[], ratio, &[], "Oran", 10);
+            for x in ["b:150x75", "e2:40x24", "g:300x150", "h:200x100", "j:267x133", "k:400x200", "l:0x0"] { assert!(t.contains(x), "{u}: {x} {t} {l:?}") }
+        }
+    }
+
     /// Kesilen satırlar, birleşen tablo çizgileri, sütunlar, içeriği kadar geniş düğme, `content: attr()`, uzayan resim, gelirken derlenen WebAssembly
     #[test]
     fn page_looks() {
@@ -4334,7 +4418,7 @@ pub(crate) mod tests {
                             10 | 11 => if elems.len() > 6 && n != elems[0] { d.detach(n) },
                             12 => if n != elems[0] && n != m { let l = d.nodes[m].kids.clone(); d.insert(m, n, l.get(k % (l.len() + 1)).copied()) },
                             13 => { p.values.insert(n, if k % 2 == 0 { words.clone() } else { String::new() }); }
-                            14 => { p.sizes.insert(format!("https://deneme.test/a/r{}.png", k % 4).into(), Natural { w: (k % 90) as f32, h: (r % 70) as f32 }); }
+                            14 => { p.sizes.insert(format!("https://deneme.test/a/r{}.png", k % 4).into(), Natural { w: (k % 90) as f32, h: (r % 70) as f32, loose: false }); }
                             15 => { p.rolls.insert(n, (0.0, (k % 40) as f32, 1)); p.misplace() }
                             _ => p.vw = [640.0, 640.0, 580.0, 700.0][k % 4],
                         }
@@ -4354,7 +4438,10 @@ pub(crate) mod tests {
                 let one: Vec<_> = few.iter().map(|n| { a.find(*n); (a.spot(*n), a.full.get(n).copied(), a.areas.get(n).map(|x| (x.r, x.max))) }).collect();
                 a.list();
                 b.list();
-                for (n, one) in few.iter().zip(one) { let two = (a.spot(*n), a.full.get(n).copied(), a.areas.get(n).map(|x| (x.r, x.max))); assert!(same(&one, &two), "{n} {}: {one:?} {two:?} {near}", a.d().tag(*n)) }
+                for (n, one) in few.iter().zip(one) {
+                    // Satır grubunun yeri listede yoktur, sorulunca satırlarından bulunur
+                    if matches!(a.d().tag(*n), "tbody" | "thead" | "tfoot") { a.find(*n); b.find(*n) }
+                    let two = (a.spot(*n), a.full.get(n).copied(), a.areas.get(n).map(|x| (x.r, x.max))); assert!(same(&one, &two), "{n} {}: {one:?} {two:?} {near}", a.d().tag(*n)) }
                 let (x, y) = (a.ready.take().unwrap(), b.ready.take().unwrap());
                 // Hata çıkarsa: yeri ayrılan ilk öğeler ve sayfanın kendisi
                 let show = |a: &Page, b: &Page| {

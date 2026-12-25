@@ -573,8 +573,8 @@ mod tests {
             <script>document.cookie='ana=1';let n=0;addEventListener('message',e=>{{o.textContent+=(e.origin===location.origin?'':e.origin==='{far}'?'uzak:':e.origin+':')+e.data+'; ';if(e.source===ic.contentWindow&&!n++){{ic.contentWindow.postMessage('gitmez','https://baska.test');ic.contentWindow.postMessage('gider','{far}')}}}})</script>{}{}{}{}{}{}{}",
             f("src=/ayni"), f("sandbox src=/kum"), f("sandbox=allow-scripts src=/kum"), f("src=/yasak"), f("src=/ata"), f("srcdoc=\"<script>parent.postMessage('yazılı '+document.cookie,'*')</script>\""), f("src='data:text/html,<script>parent.postMessage(1+document.cookie,&quot;*&quot;)</script>'"));
         let (t, l) = play_in(c.clone(), &at, &[], &html, &["tıkla"], "tık ", 20);
-        for x in ["uzak:ic ic=1200ad", "uzak:yankı gidertruetrue", "; ayni ana=1,ic=1", "null:kum [ic=1]", "yazılı ana=1", "null:1;", "uzak:tık 42"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
-        assert!(!t.contains("gitmez") && !t.contains("yasak") && !t.contains("ata;") && t.matches("kum").count() == 1, "{t}");
+        for x in ["uzak:ic ic=1200ad", "uzak:yankı gidertruetrue", "ayni ana=1,ic=1", "null:kum [ic=1]", "yazılı ana=1", "null:1;", "uzak:tık 42"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
+        assert!(!t.contains("uzak:ayni") && !t.contains("null:ayni") && !t.contains("gitmez") && !t.contains("yasak") && !t.contains("ata;") && t.matches("kum").count() == 1, "{t}");
         // İçteki sayfanın yazdıkları, aynı adres kendi sekmesinde açılınca görünmez
         let read = "<body><script>document.body.append('['+document.cookie+localStorage.length+'] bitti')</script>";
         let (t, _) = play_in(c, &format!("{far}/"), &[], read, &[], "bitti", 20);

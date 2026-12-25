@@ -260,8 +260,10 @@ fn glyphs(pm: &mut Pixmap, sh: &mut Shaper, t: &str, face: u16, px: f32, spacing
     let (w, h) = (pm.width() as i64, pm.height() as i64);
     let (by, mut x) = (y.round() as i64, x);
     let d = pm.data_mut();
+    let mut last = None;
     for ch in t.chars() {
         let g = sh.glyph(face, ch);
+        x += sh.near(last.replace(g), g) * px;
         if g.id != 0 && ch != ' ' && x < w as f32 + px && x > -px * 3.0 {
             let q = (x * 4.0).round() as i64;
             let b = sh.bitmap(g, px, q.rem_euclid(4) as u8);
@@ -474,16 +476,17 @@ fn fit(vb: Option<&str>, par: Option<&str>, w: f32, h: f32) -> Transform {
     Transform::from_row(kx, 0.0, 0.0, ky, dx - v[0] * kx, dy - v[1] * ky)
 }
 /// <svg> öğesinin kendi ölçüsü (en, boy); yüzdeyle verilen yön belirsizdir
-pub fn natural(d: &Dom, n: Id) -> (f32, f32) {
+pub fn natural(d: &Dom, n: Id) -> (f32, f32) { let r = shape(d, n); (r.0, r.1) }
+/// Boyu ve oranı: oranı yoksa 0, boyu belliyse 1, yalnızca oranı belliyse (eni kabı belirler) 2
+pub fn shape(d: &Dom, n: Id) -> (f32, f32, u8) {
     let g = |k: &str| d.attr(n, k).filter(|v| !v.contains('%')).and_then(|v| len(v, 0.0, 16.0)).filter(|v| *v > 0.0);
     let v = d.attr(n, "viewBox").or_else(|| d.attr(n, "viewbox")).map(list).filter(|v| v.len() == 4 && v[2] > 0.0 && v[3] > 0.0);
     match (g("width"), g("height"), v) {
-        (Some(w), Some(h), _) => (w, h),
-        (Some(w), None, Some(v)) => (w, w * v[3] / v[2]),
-        (None, Some(h), Some(v)) => (h * v[2] / v[3], h),
-        (w, h, None) => (w.unwrap_or(300.0), h.unwrap_or(150.0)),
-        // Yalnızca oran bellidir: eni kabı belirler
-        (None, None, Some(v)) => { let k = 300.0 / v[2]; (300.0, v[3] * k) }
+        (Some(w), Some(h), _) => (w, h, 1),
+        (Some(w), None, Some(v)) => (w, w * v[3] / v[2], 1),
+        (None, Some(h), Some(v)) => (h * v[2] / v[3], h, 1),
+        (w, h, None) => (w.unwrap_or(300.0), h.unwrap_or(150.0), 0),
+        (None, None, Some(v)) => (300.0, v[3] * 300.0 / v[2], 2),
     }
 }
 
@@ -1101,7 +1104,7 @@ mod tests {
         let d = crate::html::parse(html, false);
         let n = d.find("svg").unwrap();
         let mut sh = Shaper::new(crate::text::Fonts::load());
-        let css = Cascade::new(Arc::default(), HashMap::new(), crate::css::Env { rem: 16.0, vw: 800.0, vh: 600.0 });
+        let css = Cascade::new(Arc::default(), HashMap::new(), crate::css::Env { rem: 16.0, vw: 800.0, vh: 600.0, ch: 0.5 });
         let mut memo = Memo::default();
         let mut byid = |i: &str| d.by_id(i);
         let mut pic = |_: &str| None;
@@ -1150,7 +1153,7 @@ mod tests {
         assert!(matches!(&a.ops[0].what, What::Text { t, .. } if &**t == "Merhaba"));
         assert!(a.ops[0].at.tx < 40.0);
         let mut sh = Shaper::new(crate::text::Fonts::load());
-        let css = Cascade::new(Arc::default(), HashMap::new(), crate::css::Env { rem: 16.0, vw: 800.0, vh: 600.0 });
+        let css = Cascade::new(Arc::default(), HashMap::new(), crate::css::Env { rem: 16.0, vw: 800.0, vh: 600.0, ch: 0.5 });
         let (mut memo, mut byid, mut pic) = (Memo::default(), |i: &str| d.by_id(i), |_: &str| None);
         let mut m = Maker::new(&d, &css, Arc::default(), &mut sh, &mut memo, &mut byid, &mut pic, 1.0, Rc::new(Look::from(&Style::root())));
         assert_eq!(m.bbox(d.by_id("k").unwrap()), R::new(5.0, 6.0, 7.0, 8.0));

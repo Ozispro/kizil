@@ -53,15 +53,28 @@ pub enum Track { Len(Len), MinMax(Len, Len), /** fit-content(…) */ Fit(Len) }
 pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …) ve listedeki yeri
     pub auto: Option<Vec<Track>>, pub fit: bool, pub auto_at: usize,
     /// Çizgi adları: (kaçıncı çizgi, kendini çoğaltan bölümden sonra mı, ad)
-    pub names: Vec<(usize, bool, String)> }
+    pub names: Vec<(usize, bool, String)>, /// Üst ızgaranın çizgileri kullanılır
+    pub sub: bool }
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line { pub at: Option<i32>, pub span: i32, pub name: Option<String> }
+
+/// `@container` sorgularının baktığı kutu; boyu son yerleşimden bilinir
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cont { up: Option<Arc<Cont>>, names: Option<Arc<str>>, kind: u8, size: Option<(f32, f32)> }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     // miras alınanlar
     pub color: Rgba,
     pub size: f32,
+    /// Üstteki kapsayıcılar (`container-type`), en yakını önce
+    pub inside: Option<Arc<Cont>>,
+    /// Kendisi kapsayıcıysa: türü (1 en, 2 en ve boy) ve adları
+    pub cont: (u8, Option<Arc<str>>),
+    /// Akıştan çıkmadan önce satır içiydi: yeri yazılmadıysa satırda kaldığı noktadır
+    pub flowy: bool,
+    /// Yazı boyu piksel ya da rem ile yazıldı: `monospace` yazıda küçülmez
+    pub fixed: bool,
     pub family: Arc<str>,
     pub weight: u16,
     pub italic: bool,
@@ -207,7 +220,7 @@ impl Style {
     pub fn holds(&self) -> bool { self.alone & (2 | 4 | 32 | 64 | 128) != 0 }
     pub fn root() -> Self {
         Style {
-            color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
+            color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
             visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
@@ -220,7 +233,7 @@ impl Style {
     pub fn child(&self) -> Self {
         let r = Style::root();
         Style {
-            color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
+            color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
             list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
@@ -228,7 +241,7 @@ impl Style {
     /// İçindekilere `o` ile aynı şeyi mi aktarır?
     pub fn passes(&self, o: &Style) -> bool {
         macro_rules! same { ($($f:ident)*) => { $(self.$f == o.$f)&&* } }
-        same!(color size weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks link soft fill deco deco_color opacity sieve family list glow svg ink vars)
+        same!(color inside size fixed weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks link soft fill deco deco_color opacity sieve family list glow svg ink vars)
     }
     /// Üstün yazısına çekilen çizgi satır içindekilere de çizilir, saydamlığı içindekilerle çarpılır. `free`: üst katmandaki öğe
     fn drawn(&mut self, up: &Style, free: bool) {
@@ -257,6 +270,8 @@ impl Style {
 
 pub struct Cascade {
     pub dark: bool,
+    /// Kapsayıcıların son yerleşimdeki iç boyu
+    pub boxes: HashMap<Id, (f32, f32)>,
     /// Belge betikler açıkken ayrıştırıldı: <noscript> gizlenir
     pub scripts: bool,
     /// Kural takımları; ilki belgenin kendisinindir
@@ -320,6 +335,7 @@ fn tracks(s: &str) -> Option<Tracks> {
     if s == "none" {
         return Some(t);
     }
+    if s.starts_with("subgrid") { t.sub = true; return Some(t) }
     fn name(t: &mut Tracks, w: &str) {
         let at = (t.list.len(), t.auto.is_some());
         t.names.extend(w.trim_matches(['[', ']']).split_ascii_whitespace().map(|n| (at.0, at.1, n.to_string())));
@@ -562,6 +578,8 @@ pub fn counter(kind: &str, n: i32) -> String {
 pub fn marker(kind: &str, n: i32) -> Option<String> {
     match kind {
         "disc" | "circle" | "square" => None,
+        "disclosure-closed" => Some("▸".into()),
+        "disclosure-open" => Some("▾".into()),
         k if k.starts_with(['"', '\'']) => Some(unquote(k)),
         k => Some(counter(k, n) + "."),
     }
@@ -630,6 +648,8 @@ pub struct Set {
     uses: By<u32, Uses>,
     /// `:has()` kullanılıyor
     has: bool,
+    /// Kapsayıcının boyuna bağlı kural var
+    asks: bool,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
 /// Kuralların katmanları (@layer): sonra adı geçen güçlüdür, içteki katman dıştakinin kendi kurallarından zayıftır
@@ -692,6 +712,7 @@ impl Set {
             });
         }
         c.has = c.uses.values().any(|u| u.has);
+        c.asks = c.rules.iter().any(|r| r.2.asks.is_some() || r.2.decls.iter().any(|d| cq(&d.1)));
         c
     }
     /// `!important` bildirimlerde katmanların sırası terstir; katman yoksa None
@@ -715,6 +736,7 @@ impl Set {
 }
 /// Akıştan çıkan öğe blok gibi davranır
 fn blockify(s: &mut Style) {
+    s.flowy = matches!(s.display, Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid);
     s.display = match s.display {
         Display::Inline | Display::InlineBlock | Display::Row | Display::RowGroup | Display::Cell | Display::Caption => Display::Block,
         Display::InlineFlex => Display::Flex,
@@ -724,11 +746,47 @@ fn blockify(s: &mut Style) {
     if matches!(s.pos, Pos::Absolute | Pos::Fixed) { s.float = 0 }
 }
 
+/// Kapsayıcının boyuyla ölçülen birim (`cqw`, `cqi` …) geçiyor mu?
+fn cq(v: &str) -> bool { v.contains("cq") && v.as_bytes().windows(3).any(|w| (w[0].is_ascii_digit() || w[0] == b'.') && &w[1..] == b"cq") }
+impl Style {
+    /// Kapsayıcı sorgusu: adı uyan en yakın kapsayıcı koşulu sağlıyor mu?
+    fn meets(&self, name: &str, q: &str) -> bool {
+        let tall = q.contains("height") || q.contains("aspect") || q.contains("orientation");
+        let mut c = self.inside.as_ref();
+        while let Some(x) = c {
+            if x.kind > tall as u8 && (name.is_empty() || x.names.as_ref().is_some_and(|n| n.split_whitespace().any(|n| n == name))) {
+                return q.is_empty() || x.size.is_some_and(|(w, h)| crate::css::media(q, crate::css::Media { w, h, dark: false }));
+            }
+            c = x.up.as_ref();
+        }
+        false
+    }
+    /// Boylarından biri `ch` ile mi yazılmış?
+    pub fn zero(&self) -> bool { [&self.w, &self.h, &self.minw, &self.minh, &self.maxw, &self.maxh, &self.basis].into_iter().chain(&self.p).chain(&self.m).chain(&self.inset).any(Len::zero) }
+    /// `12cqw` gibi uzunlukları piksele çevirir; kapsayıcı yoksa pencereye göredir
+    fn in_box(&self, v: &str, e: Env) -> String {
+        let find = |k: u8| { let mut c = self.inside.as_ref(); while let Some(x) = c { if x.kind >= k { return x.size } c = x.up.as_ref() } None };
+        let (w, h) = (find(1).map_or(e.vw, |z| z.0), find(2).map_or(e.vh, |z| z.1));
+        let b = v.as_bytes();
+        let (mut o, mut i) = (String::with_capacity(v.len()), 0);
+        while let Some(j) = v[i..].find("cq").map(|j| i + j) {
+            let from = b[i..j].iter().rposition(|c| !(c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'+'))).map_or(i, |k| i + k + 1);
+            let r = &v[j + 2..];
+            let (len, base) = if r.starts_with("min") { (5, w.min(h)) } else if r.starts_with("max") { (5, w.max(h)) } else { match r.bytes().next() { Some(b'w' | b'i') => (3, w), Some(b'h' | b'b') => (3, h), _ => (2, 0.0) } };
+            match v[from..j].parse::<f32>() { Ok(n) if len > 2 => { o += &v[i..from]; o += &format!("{}px", n * base / 100.0) } _ => o += &v[i..j + len] }
+            i = j + len;
+        }
+        o + &v[i..]
+    }
+}
+
 impl Cascade {
+    /// Kuralların bir bölümü kapsayıcının boyuna bağlı mı?
+    pub fn asks(&self) -> bool { self.sets.iter().any(|s| s.asks) }
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
         let mut sets = vec![base];
         let shades = shades.into_iter().map(|(n, s)| { let i = sets.iter().position(|x| Arc::ptr_eq(x, &s)).unwrap_or_else(|| { sets.push(s); sets.len() - 1 }); (n, i as u32) }).collect();
-        Self { sets, shades, env, dark: false, scripts: false, marks: Marks::default(), chain: Default::default() }
+        Self { sets, shades, env, boxes: HashMap::new(), dark: false, scripts: false, marks: Marks::default(), chain: Default::default() }
     }
     /// Biçim sayfaları yeniden dizildi. None: belgenin kuralları değişti, hiçbir biçim saklanamaz; yoksa kuralları değişen gölge kökleri.
     /// Saklanan biçimler kurallarını takımın sırasıyla andığı için eski takımlar yerinde kalır
@@ -745,7 +803,7 @@ impl Cascade {
             self.shades = next;
             if self.sets.len() < 64 + shades.len() * 2 { return Some(l) }
         }
-        *self = Self { dark: self.dark, scripts: self.scripts, ..Self::new(base, shades, self.env) };
+        *self = Self { boxes: std::mem::take(&mut self.boxes), dark: self.dark, scripts: self.scripts, ..Self::new(base, shades, self.env) };
         None
     }
     /// `n` öğesinin üstündeki adlar. Art arda sorulan öğeler çoğunlukla aynı yerdedir: zincirin ortak bölümü saklanır
@@ -804,7 +862,7 @@ impl Cascade {
     pub fn raw(&self, d: &Dom, n: Id) -> Vec<(Arc<str>, Arc<str>)> {
         let m = self.hits(&self.matched(d, n));
         let urgent = Set::urgent(&m);
-        let all = |m: &[Hit], imp: bool| -> Vec<_> { m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter()).filter(|x| x.2 == imp).map(|x| (x.0.clone(), x.1.clone())).collect() };
+        let all = |m: &[Hit], imp: bool| -> Vec<_> { m.iter().filter(|r| r.0 > 0 && r.2.asks.is_none() && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter()).filter(|x| x.2 == imp).map(|x| (x.0.clone(), x.1.clone())).collect() };
         let mut l = all(&m, false);
         l.extend(all(urgent.as_ref().unwrap_or(&m), true));
         l
@@ -817,6 +875,9 @@ impl Cascade {
         let mut s = parent.child();
         s.link |= d.tag(n) == "a" && d.attr(n, "href").is_some();
         self.apply(&mut s, parent, m, El::None, hints, inline);
+        // Tarayıcıların eski kuralı: boyu yazılmamış `monospace` yazı 16 değil 13 pikseldir
+        let mono = |s: &Style| s.family.trim().eq_ignore_ascii_case("monospace");
+        if !s.fixed && !Arc::ptr_eq(&s.family, &parent.family) { match (mono(parent), mono(&s)) { (false, true) => s.size *= 0.8125, (true, false) => s.size /= 0.8125, _ => {} } }
         if self.scripts && d.tag(n) == "noscript" { s.display = Display::None }
         // Üst katmandaki öğe akışta yer tutmaz
         if let Some((_, modal)) = d.tops.iter().find(|t| t.0 == n) {
@@ -836,7 +897,8 @@ impl Cascade {
     }
     /// Öğenin bütün biçimleri; çizilecek olanlara üstün çizgisi ve saydamlığı işlenmiştir
     fn look(&self, d: &Dom, n: Id, up: &Arc<Style>, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> Look {
-        let (own, b, a) = self.work(d, n, up, m, hints, inline);
+        let (mut own, b, a) = self.work(d, n, up, m, hints, inline);
+        if own.cont.0 > 0 { own.inside = Some(Cont { up: own.inside.take(), names: own.cont.1.clone(), kind: own.cont.0, size: self.boxes.get(&n).copied() }.into()) }
         let own = Arc::new(own);
         let free = d.tops.iter().any(|t| t.0 == n);
         let s = if up.deco != 0 || (up.opacity < 1.0 || up.sieve.is_some()) && !free { let mut t = (*own).clone(); t.drawn(up, free); if t == *own { own.clone() } else { t.into() } } else { own.clone() };
@@ -858,6 +920,8 @@ impl Cascade {
         m.iter().any(|r| r.2.sel.el == El::Placeholder).then(|| { let mut p = s.child(); self.apply(&mut p, s, &m, El::Placeholder, &[], &[]); let c = p.color; Rgba(c.0, c.1, c.2, (c.3 as f32 * p.opacity) as u8) })
     }
     fn apply<'a>(&self, s: &mut Style, parent: &Style, m: &[Hit<'a>], el: El, hints: &'a [Decl], inline: &'a [Decl]) {
+        let met: Vec<Hit<'a>>;
+        let m = if m.iter().any(|r| r.2.asks.is_some()) { met = m.iter().copied().filter(|r| r.2.asks.as_ref().is_none_or(|q| q.iter().all(|q| parent.meets(&q.0, &q.1)))).collect(); &met[..] } else { m };
         let from = |m: &[Hit<'a>], ua: bool| m.iter().filter(|r| (r.0 == 0) == ua && r.2.sel.el == el).flat_map(|r| r.2.decls.iter()).collect::<Vec<&'a Decl>>();
         let list = |m: &[Hit<'a>]| -> Vec<&'a Decl> { from(m, true).into_iter().chain(hints).chain(from(m, false)).chain(inline).collect() };
         let all = list(m);
@@ -926,6 +990,8 @@ impl Cascade {
             picked = t;
             picked.as_str()
         } else { v0 };
+        let sized;
+        let v0 = if cq(v0) { sized = s.in_box(v0, self.env); sized.as_str() } else { v0 };
         let v = if v0.bytes().any(|b| b.is_ascii_uppercase()) && !v0.contains(['"', '\'', '(']) { low = v0.to_ascii_lowercase(); low.as_str() } else { v0 };
         let e = self.env;
         let em = s.size;
@@ -947,8 +1013,8 @@ impl Cascade {
             s.tied |= v == "inherit" && !inh;
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
-                "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
-                "letter-spacing" => spacing; "word-spacing" => gapw; "accent-color" => accent; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
+                "color" => color; "font-size" => size, fixed; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
+                "letter-spacing" => spacing; "word-spacing" => gapw; "accent-color" => accent; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, fixed, family, weight, italic, lh;
                 "background" => bg, back; "background-color" => bg; "background-image" => back; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip, over;
                 "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch, turn, flip, tf; "transform-origin" => pin;
@@ -980,6 +1046,7 @@ impl Cascade {
                     "smaller" => r / 1.2, "larger" => r * 1.2,
                     _ => match len(v).and_then(|l| l.px(r, Some(r), e)) { Some(x) => x, None => return },
                 };
+                s.fixed = match v { "smaller" | "larger" => parent.fixed, _ if v.ends_with('%') || v.ends_with("em") && !v.ends_with("rem") => parent.fixed, _ => v.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+')) || v.contains('(') };
                 s.size = n.clamp(0.0, 400.0);
             }
             "font-family" => s.family = v0.into(),
@@ -1035,6 +1102,9 @@ impl Cascade {
             "break-inside" | "page-break-inside" | "-webkit-column-break-inside" => s.solid = v.starts_with("avoid"),
             "word-spacing" => s.gapw = px(v).unwrap_or(0.0),
             "accent-color" => s.accent = if v == "auto" { None } else { color(v).or(s.accent) },
+            "container-type" => s.cont.0 = match v { "inline-size" => 1, "size" => 2, _ => 0 },
+            "container-name" => s.cont.1 = (v != "none").then(|| v0.into()),
+            "container" => { let (n, t) = v0.split_once('/').unwrap_or((v0, "")); self.set(s, parent, "container-name", n.trim()); self.set(s, parent, "container-type", t.trim()) }
             "border-spacing" => s.bspace = words(v).first().and_then(|x| px(x)).unwrap_or(0.0),
             "-webkit-line-clamp" | "line-clamp" => s.clamp = v.parse().unwrap_or(0),
             "display" => { s.boxy = matches!(v, "-webkit-box" | "-webkit-inline-box"); s.display = match v {
@@ -1440,7 +1510,6 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
             "hspace" => { put("margin-left", size(v)); put("margin-right", size(v)) }
             "vspace" => { put("margin-top", size(v)); put("margin-bottom", size(v)) }
             "type" if matches!(t, "ol" | "li") => put("list-style-type", match v.as_str() { "a" => "lower-alpha", "A" => "upper-alpha", "i" => "lower-roman", "I" => "upper-roman", _ => "decimal" }.into()),
-            "size" if t == "input" => put("width", format!("{}ch", v.parse::<f32>().unwrap_or(20.0).clamp(1.0, 300.0) * 1.1 + 1.5)),
             _ => {}
         }
     }
@@ -1487,6 +1556,9 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     let col = |c: Rgba| if c.3 == 255 { format!("rgb({}, {}, {})", c.0, c.1, c.2) } else { format!("rgba({}, {}, {}, {})", c.0, c.1, c.2, (c.3 as f32 / 2.55).round() / 100.0) };
     let base = size.map(|z| z.0);
     let len = |l: &Len, auto: &str| l.px(s.size, base, env).map_or(auto.to_string(), px);
+    // Yüzdeyle yazılan sınır yüzde kalır
+    let part = |l: &Len, auto: &str| if let Len::Pct(p) = l { format!("{p}%") } else { len(l, auto) };
+    let gap = |l: &Len| if *l == ZERO { "normal".to_string() } else { len(l, "normal") };
     let al = |a: Align| match a { Align::Center => "center", Align::End => "flex-end", Align::Stretch => "stretch", Align::Between => "space-between", Align::Around => "space-around", Align::Evenly => "space-evenly", Align::Baseline => "baseline", Align::Start => "flex-start", Align::Auto => "normal" };
     if k.starts_with("--") { return Some(s.vars.get(k).map_or(String::new(), |v| v.trim().to_string())) }
     let side = |p: &str| ["top", "right", "bottom", "left"].iter().position(|x| p == *x);
@@ -1553,7 +1625,10 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
             }
         }).collect::<Vec<_>>().join(", ")),
         "font-size" => px(s.size),
-        "font-family" => s.family.to_string(),
+        "font-family" => {
+            // Adlar ayrı ayrı yazılır: boşluk içermeyen adın tırnağı düşer
+            s.family.split(',').map(|f| { let f = f.trim().trim_matches(['"', '\'']); if f.contains(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_')) || f.starts_with(|c: char| c.is_ascii_digit()) { format!("\"{f}\"") } else { f.into() } }).collect::<Vec<_>>().join(", ")
+        }
         "font-weight" => s.weight.to_string(),
         "font-style" => if s.italic { "italic" } else { "normal" }.into(),
         "line-height" => if matches!(s.lh, LineH::Normal) { "normal".into() } else { px(s.line_height()) },
@@ -1568,7 +1643,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
                 _ => len(if i == 0 { &s.w } else { &s.h }, "auto"),
             }
         }
-        "min-width" => len(&s.minw, "0px"), "min-height" => len(&s.minh, "0px"), "max-width" => len(&s.maxw, "none"), "max-height" => len(&s.maxh, "none"),
+        "min-width" => part(&s.minw, "0px"), "min-height" => part(&s.minh, "0px"), "max-width" => part(&s.maxw, "none"), "max-height" => part(&s.maxh, "none"),
         "z-index" => s.z.map_or("auto".into(), |z| z.to_string()),
         "float" | "css-float" => match s.float { 0 => "none", x if x < 0 => "left", _ => "right" }.into(),
         "overflow" | "overflow-x" | "overflow-y" => {
@@ -1580,9 +1655,11 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
         "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
         "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
-        "flex-grow" => s.grow.to_string(), "flex-shrink" => s.shrink.to_string(), "flex-basis" => len(&s.basis, "auto"), "order" => s.order.to_string(),
+        "flex-grow" => s.grow.to_string(), "flex-shrink" => s.shrink.to_string(), "flex-basis" => part(&s.basis, "auto"), "order" => s.order.to_string(),
         "letter-spacing" => if s.spacing == 0.0 { "normal".into() } else { px(s.spacing) },
         "text-indent" => px(s.indent),
+        "container-type" => ["normal", "inline-size", "size"][s.cont.0.min(2) as usize].into(),
+        "container-name" => s.cont.1.as_deref().unwrap_or("none").into(),
         "white-space" => match s.white { White::Normal => "normal", White::Nowrap => "nowrap", White::Pre => "pre", White::PreWrap => "pre-wrap", White::PreLine => "pre-line" }.into(),
         "text-transform" => ["none", "uppercase", "lowercase", "capitalize"][s.upper.min(3) as usize].into(),
         "text-overflow" => if s.ellipsis { "ellipsis" } else { "clip" }.into(),
@@ -1597,8 +1674,8 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
         "box-shadow" if s.shadow.is_none() => "none".into(),
         "text-shadow" if s.glow.is_none() => "none".into(),
-        "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
-        "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
+        "justify-content" => al(s.justify).into(), "align-items" => if s.items == Align::Stretch { "normal" } else { al(s.items) }.into(),
+        "gap" | "column-gap" => gap(&s.gap.1), "row-gap" => gap(&s.gap.0),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
         "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, {}, {}, {}, {}, {})", s.turn.map_or(s.stretch.map_or(1.0, |z| z.0), |t| t[0]), s.turn.map_or(0.0, |t| t[1]), s.turn.map_or(0.0, |t| t[2]), s.turn.map_or(s.stretch.map_or(1.0, |z| z.1), |t| t[3]), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
         "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
@@ -1782,6 +1859,8 @@ impl Looks {
             x = d.over(p);
         }
     }
+    /// Kapsayıcının boyu değişti: kendi biçimi, ona bağlı olarak da içindekilerinki yenilenir
+    pub fn resized(&mut self, d: &Dom, n: Id) { self.memo.clear(); self.stale(d, n, SELF) }
     fn stale(&mut self, d: &Dom, n: Id, m: u8) {
         if let Some(Some(s)) = self.by.get_mut(n) { if s.stale & m != m { s.stale |= m; self.soil(d, n, false) } }
     }
@@ -1912,7 +1991,7 @@ mod tests {
     use super::*;
     fn of(html: &str, css: &str, id: &str) -> Style {
         let d = crate::html::parse(html, false);
-        let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0 };
+        let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0, ch: 0.5 };
         let mut a = Sheet::default();
         sheet(css, Media { w: 1000.0, h: 700.0, dark: false }, &mut a);
         let c = Cascade::new(Set::new(&[(0, &ua(false), "", &[]), (1, &a, "", &[])]).into(), HashMap::new(), env);
@@ -1949,7 +2028,7 @@ mod tests {
         let s = b("background:linear-gradient(#0008,#0008),url(\"a(1).png\")no-repeat right 10px top/cover,#eee");
         let k = s.back.clone().unwrap();
         assert_eq!((k.pics.len(), k.url().map(|u| &**u), k.size(1), k.rep(0), k.rep(1), s.bg), (3, Some("a(1).png"), &BgSize::Cover, (true, true), (false, false), Rgba(238, 238, 238, 255)));
-        assert!(matches!(k.pics[0], Pic::Grad(_)) && k.place(1).0.px(16.0, Some(100.0), Env { rem: 16.0, vw: 0.0, vh: 0.0 }) == Some(90.0) && k.place(1).1 == ZERO);
+        assert!(matches!(k.pics[0], Pic::Grad(_)) && k.place(1).0.px(16.0, Some(100.0), Env { rem: 16.0, vw: 0.0, vh: 0.0, ch: 0.5 }) == Some(90.0) && k.place(1).1 == ZERO);
         let k = b("background-image:url(a.png),url(b.png),url(c.png);background-size:10px,contain;background-position-x:5px;background-position-y:bottom").back.unwrap();
         assert_eq!((k.size(0), k.size(1), k.size(2), k.place(2).clone()), (&BgSize::Fixed(Len::Px(10.0), Len::Auto), &BgSize::Contain, &BgSize::Fixed(Len::Px(10.0), Len::Auto), (Len::Px(5.0), Len::Pct(100.0))));
         // Yazının içine boyanan zemin ve yazı rengindeki alt çizgi
@@ -1964,7 +2043,7 @@ mod tests {
     #[test]
     fn quotes() {
         let d = crate::html::parse("<q>a</q>", false);
-        let c = Cascade::new(Set::new(&[(0, &ua(false), "", &[])]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let c = Cascade::new(Set::new(&[(0, &ua(false), "", &[])]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0, ch: 0.5 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }
@@ -1984,7 +2063,7 @@ mod tests {
         assert_eq!(s.back.unwrap().url().map(|u| &**u), Some("a.png"));
         let s = of("<div id=x>", ":root{--c:#123456;--p:calc(var(--q)*2);--q:5px} div{color:var(--c);width:var(--p);display:grid;grid-template-columns:repeat(2,1fr) minmax(0,3fr);flex:1;grid-area:2/1/3/span 2}", "x");
         assert_eq!((s.color, s.cols.list.len(), s.grow, s.basis.clone()), (Rgba(0x12, 0x34, 0x56, 255), 3, 1.0, Len::Pct(0.0)));
-        assert_eq!(s.w.px(16.0, None, Env { rem: 16.0, vw: 0.0, vh: 0.0 }), Some(10.0));
+        assert_eq!(s.w.px(16.0, None, Env { rem: 16.0, vw: 0.0, vh: 0.0, ch: 0.5 }), Some(10.0));
         assert_eq!((s.gr.0.at, s.gc.1.span), (Some(2), 2));
         assert_eq!(of("<div style='background:url(https://a.com/b.png?x=1) 10px 0'><b id=x>", "", "x").weight, 700);
         assert_eq!(of("<div id=x style='background:url(https://a.com/b.png?x=1) 10px 0'>", "", "x").back.unwrap().url().map(|u| &**u), Some("https://a.com/b.png?x=1"));

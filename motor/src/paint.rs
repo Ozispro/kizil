@@ -163,13 +163,20 @@ fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option
     resvg::usvg::Tree::from_data(d, &o).ok()
 }
 const MAX_SIDE: u32 = 16_000;
+/// SVG dosyasının kökünde ne en ne boy yazıyor
+fn loose(d: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(&d[..d.len().min(8192)]);
+    let Some(r) = t.find("<svg").and_then(|i| t[i..].split('>').next()) else { return false };
+    let has = |k: &str| r.split(|c: char| c.is_ascii_whitespace() || c == '"' || c == '\'').any(|w| w.strip_prefix(k).is_some_and(|x| x.starts_with('=')) || w == k);
+    r.contains("viewBox") && !has("width") && !has("height")
+}
 /// Resmin kendi boyutu; bozuk ya da aşırı büyükse None
 pub fn natural(d: &[u8], db: &Arc<fontdb::Database>) -> Option<Natural> {
     if is_svg(d) {
         let s = svg(d, db, None)?.size();
-        return Some(Natural { w: s.width(), h: s.height() });
+        return Some(Natural { w: s.width(), h: s.height(), loose: loose(d) });
     }
-    measure(d).map(|(w, h)| Natural { w: w as f32, h: h as f32 })
+    measure(d).map(|(w, h)| Natural { w: w as f32, h: h as f32, loose: false })
 }
 /// Fare imleci dosyası (CUR), türü ve tıklama noktası dışında simge dosyasıyla (ICO) aynıdır: öyle okunur. PhET'in eski
 /// simülasyonları imleçlerini resim olarak yükler ve hepsi yüklenmeden açılmaz
@@ -689,7 +696,7 @@ impl<'a> Builder<'a> {
                 Some(n) if n.w > 0.0 => {
                     let mut q = inn;
                     if s.fit > 0 && n.h > 0.0 {
-                        let n = Natural { w: n.w / b.dense, h: n.h / b.dense };
+                        let n = Natural { w: n.w / b.dense, h: n.h / b.dense, loose: n.loose };
                         let f = match s.fit { 1 => (inn.w / n.w).min(inn.h / n.h), 2 => (inn.w / n.w).max(inn.h / n.h), _ => 1.0 };
                         q = R::new(inn.x + (inn.w - n.w * f) / 2.0, inn.y + (inn.h - n.h * f) / 2.0, n.w * f, n.h * f);
                     }
@@ -1538,7 +1545,7 @@ impl Canvas {
             }
             None => (r, None),
         };
-        let env = Env { rem: 16.0, vw: 0.0, vh: 0.0 };
+        let env = Env { rem: 16.0, vw: 0.0, vh: 0.0, ch: 0.5 };
         let a = g.angle.to_radians();
         let (dx, dy) = (a.sin(), -a.cos());
         // Dairesel ve açısal geçişin ortası, alanın ortasına göre
@@ -1558,7 +1565,7 @@ impl Canvas {
         } else { (1.0, 1.0) };
         let len = if g.conic { 1.0 } else if g.radial { rx } else { (q.w * dx.abs() + q.h * dy.abs()).max(if rep2.is_some() { 0.01 } else { 1.0 }) };
         let n = g.stops.len();
-        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| s.1.as_ref().and_then(|l| l.px(16.0, Some(len / k), Env { rem: 16.0, vw: 0.0, vh: 0.0 })).map(|v| v * k / len)).collect();
+        let mut at: Vec<Option<f32>> = g.stops.iter().map(|s| s.1.as_ref().and_then(|l| l.px(16.0, Some(len / k), Env { rem: 16.0, vw: 0.0, vh: 0.0, ch: 0.5 })).map(|v| v * k / len)).collect();
         at[0] = at[0].or(Some(0.0));
         at[n - 1] = at[n - 1].or(Some(1.0));
         let mut pos = vec![0f32; n];
@@ -1720,9 +1727,10 @@ impl Canvas {
         let (cx0, cy0, cx1, cy1) = (clip.x.floor().max(0.0) as i64, clip.y.floor().max(0.0) as i64, ((clip.x + clip.w).ceil() as i64).min(self.w as i64), ((clip.y + clip.h).ceil() as i64).min(self.h as i64));
         let by = base.round() as i64;
         let round = self.clip.last().is_some_and(|c| c.1 != [0.0; 4]);
-        let mut x = x;
+        let (mut x, mut last) = (x, None);
         for ch in t.chars() {
             let g = sh.glyph(face, ch);
+            x += sh.near(last.replace(g), g) * px;
             if g.id != 0 && ch != ' ' && x < cx1 as f32 + px && x > cx0 as f32 - px * 3.0 {
                 let q = (x * 4.0).round() as i64;
                 let b = sh.bitmap(g, px, q.rem_euclid(4) as u8);

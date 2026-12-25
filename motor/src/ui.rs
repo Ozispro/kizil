@@ -1510,8 +1510,10 @@ impl App {
         if w > r.w {
             let dots = self.sh.width(f, size, 0.0, "…");
             let (mut x, mut o) = (0.0, String::new());
+            let mut last = None;
             for ch in s.chars() {
-                let a = self.sh.glyph(f, ch).adv * size;
+                let g = self.sh.glyph(f, ch);
+                let a = (g.adv + self.sh.near(last.replace(g), g)) * size;
                 if x + a + dots > r.w { break }
                 x += a;
                 o.push(ch);
@@ -2148,10 +2150,13 @@ impl App {
             let fc = self.sh.face(f).clone();
             let base = r.y + r.h / 2.0 + (fc.asc - fc.desc) * 14.0 / 2.0;
             let mut x = (r.x - off) * k;
+            let mut last = None;
             for (i, c) in e.t.iter().enumerate() {
+                let g = self.sh.glyph(f, *c);
+                x += self.sh.near(last.replace(g), g) * 14.0 * k;
                 let p = e.fresh.iter().find(|f| f.0 <= i && i < f.1).map_or(1.0, |f| ease(f.2, FADE));
                 self.cv.text(&mut self.sh, x, (base + 5.0 * (1.0 - p)) * k, c.encode_utf8(&mut [0; 4]), f, 14.0 * k, 0.0, Rgba(INK.0, INK.1, INK.2, (255.0 * (0.35 + 0.65 * p)) as u8));
-                x += self.sh.glyph(f, *c).adv * 14.0 * k;
+                x += g.adv * 14.0 * k;
             }
         } else {
             let t = e.text();
@@ -2345,9 +2350,10 @@ impl App {
         }
         let i = best?.1;
         let It::Text { x, text, face, size, spacing, .. } = &s.list.items[i] else { return None };
-        let (mut cx, mut n) = (*x, 0);
+        let (mut cx, mut n, mut last) = (*x, 0, None);
         for c in text.chars() {
-            let a = self.sh.glyph(*face, c).adv * size + spacing;
+            let g = self.sh.glyph(*face, c);
+            let a = (g.adv + self.sh.near(last.replace(g), g)) * size + spacing;
             if cx + a / 2.0 > px { break }
             cx += a;
             n += 1;
@@ -2484,7 +2490,8 @@ impl App {
                         // Tıklanan harfe git
                         let f = self.sh.pick(&"system-ui".into(), 400, false);
                         let (mut cx, mut n) = (182.0, 0);
-                        for c in &e.t { let a = self.sh.glyph(f, *c).adv * 14.0; if cx + a / 2.0 > x { break } cx += a; n += 1 }
+                        let mut last = None;
+                        for c in &e.t { let g = self.sh.glyph(f, *c); let a = (g.adv + self.sh.near(last.replace(g), g)) * 14.0; if cx + a / 2.0 > x { break } cx += a; n += 1 }
                         e.go(n, false);
                     }
                     self.addr = Some(e);

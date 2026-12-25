@@ -35,7 +35,8 @@ pub const ZERO: Len = Len::Px(0.0);
 
 /// Uzunlukları piksele çevirmek için gereken ortam
 #[derive(Clone, Copy, Debug)]
-pub struct Env { pub rem: f32, pub vw: f32, pub vh: f32 }
+pub struct Env { pub rem: f32, pub vw: f32, pub vh: f32, /// `0` harfinin yazı boyuna oranı
+    pub ch: f32 }
 
 impl Len {
     /// None: auto ya da yüzdenin dayanağı belli değil
@@ -47,7 +48,7 @@ impl Len {
             Len::U(v, u) => v * match u {
                 Unit::Em => em,
                 Unit::Rem => e.rem,
-                Unit::Ch => em * 0.5,
+                Unit::Ch => em * e.ch,
                 Unit::Vw => e.vw / 100.0,
                 Unit::Vh => e.vh / 100.0,
                 Unit::Vmin => e.vw.min(e.vh) / 100.0,
@@ -59,6 +60,10 @@ impl Len {
             Len::Max(v) => v.iter().map(f).collect::<Option<Vec<_>>>()?.into_iter().fold(f32::NEG_INFINITY, f32::max),
             _ => return None,
         })
+    }
+    /// `0` harfinin enine bağlı mı?
+    pub fn zero(&self) -> bool {
+        match self { Len::U(_, Unit::Ch) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) => v.iter().any(Len::zero), Len::Mul(_, l) => l.zero(), _ => false }
     }
 }
 
@@ -142,7 +147,7 @@ pub fn len(s: &str) -> Option<Len> {
         "vh" | "svh" | "dvh" | "lvh" | "vb" => Len::U(v, Unit::Vh),
         "vmin" => Len::U(v, Unit::Vmin),
         "vmax" => Len::U(v, Unit::Vmax),
-        "ch" | "ex" | "ic" => Len::U(v, Unit::Ch),
+        "ch" => Len::U(v, Unit::Ch), "ex" => Len::U(v * 0.5, Unit::Em), "ic" => Len::U(v, Unit::Em),
         "lh" | "rlh" => Len::U(v * 1.4, Unit::Em),
         "pt" => Len::Px(v * 4.0 / 3.0),
         "pc" => Len::Px(v * 16.0),
@@ -941,6 +946,8 @@ pub struct Rule {
     pub decls: Arc<Vec<Decl>>,
     /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`. `style::Set` içinde ise katmanın gücü
     pub layer: u32,
+    /// İçinde bulunduğu `@container` sorguları: (kapsayıcının adı, koşul). Hepsi sağlanmalıdır
+    pub asks: Option<Arc<Vec<(String, String)>>>,
 }
 /// Katmana konmamış kural bütün katmanlardan güçlüdür
 pub const FREE: u32 = u32::MAX;
@@ -952,6 +959,8 @@ pub struct Sheet {
     pub faces: Vec<crate::text::FaceRule>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
+    /// Okunmakta olan yerin `@container` sorguları
+    asks: Vec<(String, String)>,
 }
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
 #[derive(Clone, Debug, PartialEq)]
@@ -993,7 +1002,7 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
     if f.starts_with('(') || f.starts_with("not ") {
         return clause(f, m, depth + 1);
     }
-    let e = Env { rem: 16.0, vw: m.w, vh: m.h };
+    let e = Env { rem: 16.0, vw: m.w, vh: m.h, ch: 0.5 };
     let px = |s: &str| len(s).and_then(|l| l.px(16.0, None, e));
     let feat = |s: &str| match s.trim() { "width" | "device-width" => Some(m.w), "height" | "device-height" => Some(m.h), _ => None };
     if f.contains(['<', '>']) {
@@ -1076,7 +1085,7 @@ pub fn supports(q: &str) -> bool {
         "color" | "background-color" => v == "currentcolor" || color(&v).is_some(),
         "display" => ["none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "list-item", "table", "inline-table", "table-row", "table-cell", "table-caption", "table-row-group", "contents", "flow-root"].contains(&&*v),
         "position" => ["static", "relative", "absolute", "fixed", "sticky"].contains(&&*v),
-        _ => !v.contains("subgrid") && !v.contains("masonry") && !v.starts_with("-moz-") && !v.contains("anchor("),
+        _ => !v.contains("masonry") && !v.starts_with("-moz-") && !v.contains("anchor("),
     }
 }
 
@@ -1210,18 +1219,23 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let go = match name.as_str() {
                 "media" => media(q, m),
                 "supports" => supports(q),
-                // Kapsayıcı sorgusu pencere genişliğine göre yanıtlanır (yaklaşık)
-                "container" => q.find('(').is_some_and(|i| !q.contains("style(") && media(&q[i..], m)),
+                "container" => !q.contains("style(") && !q.contains("scroll-state("),
                 "layer" | "scope" => true,
                 _ => false,
             };
             if go {
+                let asked = name == "container";
+                if asked {
+                    let i = if q.starts_with('(') || q.starts_with("not") && !q[3..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { 0 } else { ident(q) };
+                    out.asks.push((q[..i].to_string(), q[i..].trim().to_ascii_lowercase().replace("inline-size", "width").replace("block-size", "height")));
+                }
                 let name = if name == "layer" { sublayer(at.layer, &if q.is_empty() { nameless() } else { q.to_string() }) } else { at.layer.into() };
                 if name != at.layer { layer(out, name.clone()); }
                 match parent {
                     Some(p) => nested(p, body, m, out, &name, depth),
                     None => inner(body, m, out, In { parent: None, layer: &name }, depth + 1),
                 }
+                if asked { out.asks.pop(); }
             }
             continue;
         }
@@ -1278,7 +1292,8 @@ fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u3
     if !d.is_empty() {
         if let Some(l) = selectors(sel, 0) {
             let (d, n) = (Arc::new(d), layer(out, lay.into()));
-            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n }));
+            let asks = (!out.asks.is_empty()).then(|| Arc::new(out.asks.clone()));
+            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n, asks: asks.clone() }));
         }
     }
     if body.contains('{') {
@@ -1331,7 +1346,7 @@ mod tests {
     use super::*;
     const M: Media = Media { w: 1000.0, h: 700.0, dark: false };
     fn px(s: &str) -> Option<f32> {
-        len(s)?.px(10.0, Some(200.0), Env { rem: 16.0, vw: 1000.0, vh: 700.0 })
+        len(s)?.px(10.0, Some(200.0), Env { rem: 16.0, vw: 1000.0, vh: 700.0, ch: 0.5 })
     }
     #[test]
     fn values() {
