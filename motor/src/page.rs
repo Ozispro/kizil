@@ -3444,7 +3444,10 @@ impl Page {
         };
         let (n, low) = words_in(&s.list);
         let scripts = self.scripting || self.faults > 0 || self.d().find("script").is_some();
-        if self.scripting && self.first > 400 && n * 5 < self.first * 2 {
+        let gone = self.scripting && self.first > 400 && n * 5 < self.first * 2;
+        if gone && crate::noisy() { eprintln!("betik sayfayı boşalttı: {} harften {n} kaldı", self.first) }
+        // Ayrıntılı günlükte (KIZIL_GUNLUK=2) sayfa olduğu gibi bırakılır ki neden boşaldığına bakılabilsin
+        if gone && crate::chatty() != 2 {
             // Betikler sayfayı boşalttı: aynı sayfa betiksiz, olduğu gibi gösterilir
             let (u, src) = (self.addr.clone(), std::mem::take(&mut self.src));
             self.plain = true;
