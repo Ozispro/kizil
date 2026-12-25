@@ -307,7 +307,15 @@ pub const CURSORS: [&str; 25] = ["pointer", "text", "move", "grab", "grabbing", 
 /// Sayfada çalışacak betik var mı
 fn active(s: &[u8]) -> bool {
     let has = |w: &[u8]| s.windows(w.len()).any(|x| x == w);
-    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || has(b" onclick=")
+    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || handled(s)
+}
+/// Olay özniteliği (`<body onload="…">`, `onclick=…`) taşıyan sayfanın `<script>` öğesi olmayabilir: banka onayı böyle gönderilir
+fn handled(s: &[u8]) -> bool {
+    s.windows(3).enumerate().any(|(i, w)| w[0].is_ascii_whitespace() && w[1..].eq_ignore_ascii_case(b"on") && {
+        let r = &s[i + 3..];
+        let n = r.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+        n > 2 && r[n..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'=')
+    })
 }
 
 /// Derin iç içe betiklerin yığını taşırmaması için ayrılan yer. Yalnızca adres alanıdır, kullanılmayan kısmı bellek tüketmez.
@@ -540,6 +548,8 @@ struct Page {
     /// Yeni bir simge dosyası indi
     iconic: bool,
     /// Yazı tipleri her değiştiğinde artar
+    /// Bu sayfaya hangi sayfadan gelindi (`document.referrer`)
+    pub came: String,
     types_gen: u32,
     basis: Option<Basis>,
     /// Belgedeki değişiklikler biçimlere daha işlenmedi; biçim sayfaları yeniden dizilecek
@@ -772,7 +782,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1011,6 +1021,7 @@ impl Page {
             Cmd::Own(u, h) => {
                 self.trip += 1;
                 (self.far, self.next, self.wait) = (None, None, None);
+                self.came.clear();
                 self.open(u, &h, true);
             }
             Cmd::Size(w, h, k) => {
@@ -1312,10 +1323,15 @@ impl Page {
         if self.boxable(&r.url) && self.next.is_none() && !self.far.as_ref().is_some_and(|k| k.holds(&r.url)) { self.next = self.kutu() }
         if let Some(w) = &self.role { r.within = cerceve::within(w) }
         let n = self.ctx.net.clone();
-        let from = r.url.clone();
+        let (from, came) = (r.url.clone(), r.from.clone());
         self.trip += 1;
         let (tx, g) = (self.tx.clone(), self.trip);
-        self.ctx.rt.spawn(async move { let _ = tx.send(Cmd::Net(g, What::Page(n.get(r).await, from))); });
+        self.ctx.rt.spawn(async move {
+            let mut got = n.get(r).await;
+            // Sunucu bu adı kendisi yazamaz
+            if let Ok(r) = &mut got { r.head.remove(net::CAME); if let Some(c) = came.and_then(|c| net::referrer(&c, &r.url)) { r.head.insert(net::CAME.into(), c); } }
+            let _ = tx.send(Cmd::Net(g, What::Page(got, from)));
+        });
     }
     fn progress(&self) {
         let left = self.busy + self.sheets_left;
@@ -1455,6 +1471,7 @@ impl Page {
         // Robot denetimi yapan ara sayfalar yalnızca tam bir tarayıcıyı geçirir
         let guard = r.head.contains_key("cf-mitigated") || matches!(r.status, 403 | 429 | 503) && (r.head.get("server").is_some_and(|s| s.to_ascii_lowercase().contains("cloudflare")) || src.contains("captcha") || src.contains("challenge"));
         self.fetched = 0;
+        self.came = r.head.get(net::CAME).cloned().unwrap_or_default();
         self.csp = Csp::new(r.head.get("content-security-policy").map_or("", String::as_str));
         self.judged = false;
         self.open(r.url, &src, false);
@@ -1710,8 +1727,7 @@ impl Page {
                 k.push(ua as usize);
                 if let Some(s) = seen.get(&k) { return s.1.clone() }
                 let e = self.sets.remove(&k).unwrap_or_else(|| {
-                    let u = if ua { style::ua(self.fire) } else { Sheet::default() };
-                    let mut v = vec![(0u8, &u, "", &[][..])];
+                    let mut v = if ua { vec![(0u8, style::ua(self.fire), "", &[][..])] } else { vec![] };
                     v.extend(l.iter().map(|(s, at)| (1, &**s, at.0.as_str(), &at.1[..])));
                     let s = Set::new(&v).into();
                     (l, s)
@@ -1724,7 +1740,10 @@ impl Page {
             let shades = by.into_iter().map(|(n, l)| (n, set(l, false))).collect();
             self.sets = seen;
             match &mut self.cascade {
-                Some(c) => match c.reset(base, shades) { Some(l) => for s in l { self.looks.rescope(dom, s) }, None => anew = 2 },
+                Some(c) => match c.reset(base, shades) { Some((l, shift)) => {
+                    if let Some(s) = shift { self.looks.shift(c, dom, &s); self.iconic = true }
+                    for s in l { self.looks.rescope(dom, s) }
+                }, None => anew = 2 },
                 None => { self.cascade = Some(Cascade::new(base, shades, Env { rem: 16.0, vw: self.vw, vh: self.vh, ch: 0.5 })); anew = 2 }
             }
         }
@@ -2034,7 +2053,7 @@ impl Page {
     /// Yazıda gerçekten kullanılan yazı tipini indirir. Başka kaynaktan yalnızca o site izin verirse alınır.
     fn want_font(&mut self, l: Vec<String>) {
         self.fetched += 1;
-        if self.fetched > 60 { return }
+        if self.fetched > 60 { return self.sh.arrived(&l, None) }
         self.busy += 1;
         self.total += 1;
         let (net, from, base, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone(), self.blobs.clone());
@@ -2051,6 +2070,12 @@ impl Page {
             }
             What::Font(l, None)
         });
+    }
+    /// `document.fonts`: yüzler ve durumları; `ask` verilirse o yüz istenir
+    pub fn fonts(&mut self, ask: Option<usize>) -> String {
+        if self.stale || self.unread { self.arrange(); }
+        if let Some(i) = ask { self.sh.ask(i); for u in self.sh.wants() { self.want_font(u) } }
+        self.sh.roll_call()
     }
     fn want(&mut self, k: Arc<str>) {
         if k.is_empty() || &*k == layout::SPRITE || k.starts_with("tuval:") || k.starts_with(LIVE) || k.starts_with(FILM) || k.starts_with(FRAME) || !self.asked.insert(k.clone()) || self.asked.len() > 800 {
@@ -3437,24 +3462,39 @@ fn side(d: &Dom, n: Id, a: &str, or: u32) -> u32 {
     d.attr(n, a).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|v| *v >= 0.0).map_or(or, |v| v.min(1e6) as u32)
 }
 fn absolute(t: &str, base: &Url) -> String {
-    // @import "x.css" biçimi de aynı yoldan geçer
-    let t = &t.replace("@import \"", "@import url(\"").replace("@import '", "@import url('");
-    let t = &if t.contains("@import url(") { t.split_inclusive(';').map(|x| match x.find("@import url(").filter(|i| !x[*i..].contains(')')) { Some(_) => x.replacen(['"', '\''], "", 1).replacen(['"', '\''], ")", 1), None => x.to_string() }).collect::<String>() } else { t.to_string() };
-    let mut o = String::with_capacity(t.len());
-    let mut r = t.as_str();
-    while let Some(i) = r.find("url(") {
-        o += &r[..i + 4];
-        r = &r[i + 4..];
-        let Some(e) = r.find(')') else { break };
-        let u = r[..e].trim().trim_matches(['"', '\'']);
-        // Tırnak içinde ) geçen data: adresleri olduğu gibi kalır
-        if u.is_empty() || u.starts_with("data:") || u.starts_with('#') { continue }
-        match base.join(u) {
-            Ok(a) => { o += &format!("\"{}\"", a.as_str().replace('"', "%22")); r = &r[e..] }
-            Err(_) => {}
+    let b = t.as_bytes();
+    let mut o = String::with_capacity(t.len() + t.len() / 16);
+    // `kept`: buraya kadarı yazıldı
+    let (mut i, mut kept) = (0, 0);
+    let quoted = |i: usize| { let mut e = i + 1; while e < b.len() && b[e] != b[i] { e += 1 + (b[e] == b'\\') as usize } e.min(b.len()) };
+    let full = |u: &str| if u.is_empty() || u.starts_with('#') || u.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("data:")) { None } else { base.join(u).ok().map(|a| a.as_str().replace('"', "%22")) };
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => i = t[i + 2..].find("*/").map_or(b.len(), |e| i + e + 4),
+            // Tırnağın içi yazıdır: gömülü resmin içinde geçen `url(` adres değildir. `@import "x.css"` ise adrestir
+            b'"' | b'\'' => {
+                let e = quoted(i);
+                if t[kept..i].trim_end().ends_with("@import") {
+                    if let Some(a) = t.get(i + 1..e).and_then(full) { o += &t[kept..i]; o += &format!("url(\"{a}\")"); kept = (e + 1).min(b.len()) }
+                }
+                i = e + 1;
+            }
+            b'\\' => i += 2,
+            b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url(")) && (i == 0 || !matches!(b[i - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')) => {
+                let mut a = i + 4;
+                while b.get(a).is_some_and(u8::is_ascii_whitespace) { a += 1 }
+                let (from, e, end) = match b.get(a) {
+                    Some(b'"' | b'\'') => { let e = quoted(a); (a + 1, e, e + 1) }
+                    _ => { let e = t[a.min(t.len())..].find(')').map_or(b.len(), |e| a + e); (a, e, e) }
+                };
+                // Tırnaksız adreste ayraç olmaz: `url(var(--x))` geçersizdir, olduğu gibi kalır
+                if let Some(u) = t.get(from..e).filter(|u| from != a || !u.contains('(')).and_then(|u| full(u.trim())) { o += &t[kept..a]; o += &format!("\"{u}\""); kept = end.min(b.len()) }
+                i = end;
+            }
+            _ => i += 1,
         }
     }
-    o + r
+    o + &t[kept.min(t.len())..]
 }
 
 pub fn data_url(s: &str) -> Option<Vec<u8>> {
@@ -4342,6 +4382,15 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(o.iter().any(|x| x.starts_with("başlık HEPSİ TAMAM")), "{o:?}");
     }
 
+    /// `<script>` öğesi olmayan sayfa da `<body onload>` ile formunu gönderir; adlı form belgenin alanıdır
+    #[test]
+    fn body_handlers() {
+        let h = "<body onload=\"document.f2.kod.value='7';document.title='SONUÇ '+[typeof onload,document.body.onload===window.onload,'f2' in document,document.f2===document.forms[0],document.yok]\"><form name=f2><input name=kod></form>";
+        let (_, o) = play("https://deneme.test/", &[], h, &[], "SONUÇ", 3);
+        assert!(o.iter().any(|x| x == "başlık SONUÇ function,true,true,true,"), "{o:?}");
+        assert!(active(b"<body\nONLOAD = 'x()'>") && !active(b"<p>a on b = 3, one=1</p>"));
+    }
+
     /// Sayfa içi kaydırma, yapışkan başlık, görünürlük/boyut gözcüleri, sayaç ve tablosuz hücre
     #[test]
     fn inner_scroll() {
@@ -4442,9 +4491,9 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         // V8 ile açılan sayfanın ek nesneleri
         let h = "<p id=o></p><script>const r=[];const f=new FontFace('D','url(x)');document.fonts.add(f);r.push(document.fonts.size,matchMedia('(min-width:1px)').matches,performance.getEntriesByType('navigation')[0].type,typeof navigator.serviceWorker.register,Notification.permission);\
             getSelection().selectAllChildren(document.body);r.push(getSelection().rangeCount,new Intl.DateTimeFormat('tr',{month:'long',timeZone:'UTC'}).format(new Date(0)),[...new Intl.Segmenter('tr',{granularity:'word'}).segment('bir iki')].length,Intl.DateTimeFormat().resolvedOptions().timeZone);\
-            document.fonts.load('16px D').then(l=>{r.push(l.length,f.status);o.textContent=r.join('|')+' bitti'})</script>";
+            document.fonts.load('16px D').catch(e=>[e.name]).then(l=>{r.push(l[0],f.status);o.textContent=r.join('|')+' bitti'})</script>";
         let (t, _) = play("https://www.youtube.com/", &[], h, &[], "bitti", 8);
-        assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|1|loaded bitti"), "{t}");
+        assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|NetworkError|error bitti"), "{t}");
     }
 
     #[test]
@@ -4666,6 +4715,10 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert_eq!(data_url("data:image/svg+xml,%3Csvg%3E").unwrap(), b"<svg>");
         let b = Url::parse("https://a.com/css/x.css").unwrap();
         assert_eq!(absolute("a{b:url( '../i.png' )} c{d:url(data:x)}", &b), "a{b:url(\"https://a.com/i.png\")} c{d:url(data:x)}");
+        // Gömülü resmin içindeki `url(%23a)` adres değildir; tırnağı kapatırsa arkasındaki kurallar kaybolur
+        let kept = "a{b:url(\"data:image/svg+xml,<svg mask='url(%23m)'/>\")} i{b:url('data:x,\\'url(q)')} c{content:'url(x.png)'} /* url(y) */ d{e:url(var(--z))} f{g:url()}";
+        assert_eq!(absolute(kept, &b), kept);
+        assert_eq!(absolute("a{b:URL(x.png),url( \"ü (1).png\" )}@import/**/url(k.css);", &b), "a{b:URL(\"https://a.com/css/x.png\"),url( \"https://a.com/css/%C3%BC%20(1).png\" )}@import/**/url(\"https://a.com/css/k.css\");");
         assert_eq!(absolute("@import \"y.css\";@import 'z.css' print;a{}", &b), "@import url(\"https://a.com/css/y.css\");@import url(\"https://a.com/css/z.css\") print;a{}");
         assert_eq!(decode_text(&[0xFE, 0xF0], "text/html; charset=windows-1254"), "şğ");
         assert_eq!(decode_text(b"<meta charset=\"iso-8859-9\">\xfe", ""), "<meta charset=\"iso-8859-9\">ş");

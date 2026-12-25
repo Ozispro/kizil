@@ -34,7 +34,7 @@ form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;bord
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
 <div class=\"top\">{}<h1>{}</h1><span class=\"tag\">{}</span></div><div style=\"padding:0 24px\"><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"{}\"><button>Ara</button></form></div>{}<div class=\"g\">{tiles}</div>
-<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::today()))
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::turn(s.v["kose"].as_u64().unwrap_or(0))))
 }
 
 fn enc(u: &str) -> String {

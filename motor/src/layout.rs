@@ -2458,17 +2458,17 @@ impl Layouter<'_> {
             let was = std::mem::replace(&mut self.tall.0, -1.0);
             let (lo, hi) = self.intrinsic(k);
             self.tall.0 = was;
-            let mut least = lo;
+            let (mut least, mut soft) = (lo, false);
             if self.px(&k.s, &k.s.w, None).is_none() {
                 let pad = { let e = self.edges(&k.s, 0.0); e[1] + e[3] };
                 let m = self.or0(&k.s, &k.s.m[1], 0.0) + self.or0(&k.s, &k.s.m[3], 0.0);
                 least = match self.px(&k.s, &k.s.minw, None) {
                     Some(v) => (if k.s.border_box { v.max(pad) } else { v + pad } + m).min(lo),
                     None if k.s.scroll || !loose(cols, p.0, p.2) => pad + m,
-                    None => lo,
+                    None => { soft = true; lo }
                 };
             }
-            Some(Need { at: p.0, n: p.2, least, lo, hi })
+            Some(Need { at: p.0, n: p.2, least, lo, hi, soft })
         }).collect();
         l.append(&mut inner);
         l
@@ -2538,9 +2538,9 @@ impl Layouter<'_> {
                     let at = q.at.min(p.3.max(1) - 1);
                     let n = q.n.min(p.3.max(1) - at);
                     let more = if at == 0 { m[0] + e[0] } else { 0.0 } + if at + n == p.3 { m[2] + e[2] } else { 0.0 };
-                    tall.push(Need { at: p.1 + at, n, least: q.least + more, lo: q.lo + more, hi: q.hi + more });
+                    tall.push(Need { at: p.1 + at, n, least: q.least + more, lo: q.lo + more, hi: q.hi + more, soft: false });
                 }
-                if k.asks.is_empty() { let h = m[0] + e[0] + m[2] + e[2]; tall.push(Need { at: p.1, n: p.3, least: h, lo: h, hi: h }) }
+                if k.asks.is_empty() { let h = m[0] + e[0] + m[2] + e[2]; tall.push(Need { at: p.1, n: p.3, least: h, lo: h, hi: h, soft: false }) }
                 continue;
             }
             let h = k.h + m[0] + m[2];
@@ -2554,7 +2554,7 @@ impl Layouter<'_> {
                     None => h,
                 }
             };
-            tall.push(Need { at: p.1, n: p.3, least, lo: h, hi: h });
+            tall.push(Need { at: p.1, n: p.3, least, lo: h, hi: h, soft: false });
         }
         if b.cut.as_ref().and_then(|c| c.1.as_ref()).is_some_and(|l| l.0.first().is_some_and(|v| *v < 0.0)) { b.asks = tall.clone() }
         let rh = self.tracks(&s, &rows, &tall, ih.map_or(Room::Free, Room::Px), rg, matches!(s.content, Align::Auto | Align::Stretch));
@@ -2614,8 +2614,7 @@ impl Layouter<'_> {
         let range = |w: &Need| w.at.min(n)..(w.at + w.n).min(n);
         let gaps = |w: &Need| gap * (range(w).len() as f32 - 1.0).max(0.0);
         // Yalnız sabit üst sınırlı sütunlara yayılan öğe, onların toplamından fazlasını isteyemez
-        let bound = |w: &Need| range(w).map(|i| match kind[i].1 { B::Px(v) | B::Fit(v) => v, _ => f32::INFINITY }).sum::<f32>() + gaps(w);
-        let tight = matches!(room, Room::Min | Room::Max);
+        let bound = |w: &Need| range(w).map(|i| match kind[i].1 { B::Px(v) => v, _ => f32::INFINITY }).sum::<f32>() + gaps(w);
         let mut order: Vec<(bool, usize, usize)> = items.iter().enumerate().filter(|(_, w)| !range(w).is_empty()).map(|(i, w)| { let x = range(w).any(|i| fr(i).is_some()); (x, if x { 0 } else { w.n }, i) }).collect();
         order.sort_unstable();
         for g in order.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
@@ -2636,7 +2635,7 @@ impl Layouter<'_> {
                     let w = &items[*w];
                     let idx: Vec<usize> = range(w).filter(|i| sel(*i)).collect();
                     if idx.is_empty() { continue }
-                    let want = match step { 0 if tight => w.lo.min(bound(w)).max(w.least), 0 => w.least.min(bound(w).max(w.least.min(w.lo))), 1 | 3 => w.lo, 2 if idx.iter().all(|i| kind[*i].0 != B::Max) => w.hi.min(bound(w)), _ => w.hi };
+                    let want = match step { 0 if w.soft => w.least.min(bound(w)), 0 => w.least, 1 | 3 => w.lo, 2 if idx.iter().all(|i| kind[*i].0 != B::Max) => w.hi.min(bound(w)), _ => w.hi };
                     let size = |i: usize| if step > 2 && cap[i].is_finite() { cap[i] } else { base[i] };
                     let mut left = want - range(w).map(size).sum::<f32>() - gaps(w);
                     idx.iter().for_each(|i| hit[*i] = true);
@@ -3116,14 +3115,14 @@ fn blockify(b: &mut Bx) {
 type Cell = (usize, usize, usize, usize);
 /// Bir öğenin yayıldığı sütunlardan (`at`, `n`) istediği: en az, en dar ve en geniş hâli
 #[derive(Debug, Clone)]
-struct Need { at: usize, n: usize, least: f32, lo: f32, hi: f32 }
+struct Need { at: usize, n: usize, least: f32, lo: f32, hi: f32, /** `least` içerikten geldi: sütunların üst sınırını aşamaz */ soft: bool }
 /// Izgaraya ayrılan yer: belli ya da içeriğe göre (en dar, en geniş)
 #[derive(Clone, Copy, PartialEq)]
 enum Room { Px(f32), Min, Max, /// Boyu belirsiz ızgaranın satırları
     Free }
 /// Öğe içeriğinden küçük olamaz mı: yayıldığı sütunlardan biri içeriğe göre olmalı, birden çoksa hiçbiri `fr` olmamalı
 fn loose(t: &[Track], at: usize, n: usize) -> bool {
-    let auto = |x: &Track| matches!(x, Track::Len(Len::Auto | Len::Fr(_)) | Track::MinMax(Len::Auto, _) | Track::Fit(_));
+    let auto = |x: &Track| matches!(x, Track::Len(Len::Auto | Len::Fr(_) | Len::Pct(_)) | Track::MinMax(Len::Auto | Len::Pct(_), _) | Track::Fit(_));
     let fr = |x: &Track| matches!(x, Track::Len(Len::Fr(_)) | Track::MinMax(_, Len::Fr(_)));
     let t = &t[at.min(t.len())..(at + n).min(t.len())];
     t.iter().any(auto) && (n == 1 || !t.iter().any(fr))

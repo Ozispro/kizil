@@ -4,7 +4,7 @@
 # Siteleri pencere açmadan yükler, sonra yokla.js ile neyin boş kaldığını sorar:
 #   yokla.sh "a.com b.com"
 # Çıktıda yalnız öğe adları, ölçüler, hatalar ve bellek vardır, sitenin yazıları yoktur
-set -u
+set -uf
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get update -q >/dev/null
 sudo apt-get install -y -q --no-install-recommends libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev fonts-dejavu-core fonts-liberation imagemagick >/dev/null
@@ -13,7 +13,7 @@ Y=$(cd "$(dirname "$0")" && pwd)/yokla.js
 cd "$(dirname "$0")/../../motor" || exit 1
 cargo build --profile dene --features cek 2>&1 | tail -2
 # Başında + olan siteye Chrome'la da bakılır
-case " $1" in *' +'*|*' ='*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
+case " $1" in *' +'*|*' ='*|*' %'*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
 # Başında = olan sitenin yerleşimi Chrome'la ölçülerek karşılaştırılır (olcu.cjs), yanına iki küçük resim konur
 # Yolu ya da sorgusu olmayan adresin sonuna / gelir
 adres() { case $1 in */*|*\?*) echo "https://$1";; *) echo "https://$1/";; esac; }
@@ -28,13 +28,23 @@ fark() {
     fi
     convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 55 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
+# Sonunda @seçici,seçici olan sitede yalnız o öğeler sorulur (sor.js)
+sor() {
+  local s=${1%%@*} d; d=$(mktemp -d)
+  sed "s/'SORU'/'${1#*@}'/" "$S" >"$d/sor.js"
+  KIZIL_GUNLUK=2 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$d/sor.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(sor|kural|betik|yüklendi|alınamadı)' | cut -c1-2600 | awk '!v[$0]++'
+    convert "$d/p.png" -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
+}
+# Başında % olan sitenin stil dosyaları iki motorda ayrıştırılıp karşılaştırılır (kurallar.cjs)
+stiller() { echo "### $1"; timeout 200 node "$(dirname "$Y")/kurallar.cjs" "$(adres "${1#%}")" target/dene/kizil-motor 2>&1 | cut -c1-700 | head -120; }
 one() {
-  case $1 in =*) fark "$1"; return;; esac
+  case $1 in %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
   local s=${1#+} d; d=$(mktemp -d)
   KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   { echo "### $s"; echo "eksik: $(sed -n 's/^konsol: eksik //p' "$d/p.txt" | grep -v '^_\|^goog\|^webpack' | tr '\n' ' ' | cut -c1-1500)"
     grep -aE '^(konsol: )?(iz: |uzun iş|yükleme sürüyor|yüklendi|bütün işler|dinlenme|yönlendirme koşul|boş sayfa|ilk ekran)' "$d/p.txt" | cut -c1-1500 | head -24
     sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|yakalanan|yönlendirme|    kod:|adres|aç |ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|motor değişiyor|boş sayfa|ilk ekran|hata|sayfa kutusu|kutu:|alınamadı|ağ: )' | cut -c1-900 | awk '/^iz:/ || !s[$0]++' | awk '/^iz:/ { if (++n > 9) next } /^ağ:/ { if (++m > 14) next } { print }' | head -110; echo "son: $(tail -4 "$d/p.txt" | cut -c1-300 | tr '\n' '|')"; } >"$d/o.txt"; [ "$1" = "$s" ] || timeout 60 node "$(dirname "$Y")/krom.cjs" "$(adres "$s")" 2>&1 | head -90 >>"$d/o.txt"; cat "$d/o.txt"
 }
-export -f one fark adres; export Y
+export -f one fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}

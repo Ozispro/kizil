@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: pardus-${{ inputs.yokla && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
   paket:
     if: ${{ !inputs.yokla }}
@@ -47,7 +50,8 @@ jobs:
         working-directory: motor
   dene:
     if: ${{ !inputs.yokla }}
-    # Yayındaki sürüm derlemeyi beklemeden denenir
+    # Paketi beklerken makine tutmasın: sıra doluyken paket hiç başlayamıyordu
+    needs: paket
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +147,7 @@ jobs:
           restore-keys: yokla-
       - env:
           SITELER: ${{ inputs.yokla || needs.karar.outputs.yokla }}
-        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_-')"
+        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_@#,^:*[]-')"
         timeout-minutes: 50
   uzun:
     needs: karar

@@ -279,7 +279,21 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Ok(v) = s.parse::<f32>() {
         return Some((Len::Px(v), true));
     }
+    // Renklerdeki açı, derece olarak sayıya döner
+    if let Some(v) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k)) { return Some((Len::Px(v), true)) }
     len(s).map(|l| (l, false))
+}
+/// Yalnız yüzdelerden oluşan hesabın sonucu
+fn share(l: &Len) -> Option<f32> {
+    Some(match l {
+        Len::Pct(v) => *v,
+        Len::Px(v) => *v,
+        Len::Sum(l) => l.iter().map(share).sum::<Option<f32>>()?,
+        Len::Mul(k, l) => k * share(l)?,
+        Len::Min(l) => l.iter().map(share).try_fold(f32::INFINITY, |a, b| Some(a.min(b?)))?,
+        Len::Max(l) => l.iter().map(share).try_fold(f32::NEG_INFINITY, |a, b| Some(a.max(b?)))?,
+        _ => return None,
+    })
 }
 
 fn to_lab(c: Rgba) -> [f32; 3] {
@@ -351,41 +365,58 @@ pub fn color(s: &str) -> Option<Rgba> {
         if f == "light-dark" {
             return color(commas(a).first()?);
         }
-        // Göreli renk: "from <renk> l c h / .5"
-        let rel;
-        let a = match a.strip_prefix("from ") {
-            Some(r) if f.starts_with("ok") || f.starts_with("rgb") => {
-                let w = words(r);
-                let c = color(w.first()?)?;
-                let l = to_lab(c);
-                let v = |t: &str| match (t, f) {
-                    ("l", _) => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", _) => l[1].hypot(l[2]), ("h", _) => l[2].atan2(l[1]).to_degrees(),
-                    ("r", _) => c.0 as f32, ("g", _) => c.1 as f32, ("b", _) => c.2 as f32, ("alpha", _) => c.3 as f32 / 255.0, _ => f32::NAN,
-                };
-                rel = w[1..].iter().map(|t| { let x = v(t); if x.is_nan() { t.to_string() } else { x.to_string() } }).collect::<Vec<_>>().join(" ");
-                rel.as_str()
+        // Göreli renk: "from <renk> l c h / .5"; bileşen adları `calc()` içinde de geçebilir
+        let (mut rel, mut veil) = (String::new(), 255);
+        let a = if let Some(r) = a.strip_prefix("from ") {
+            let r = r.trim_start();
+            let c = color(words(r).first()?)?;
+            veil = c.3;
+            let u = [c.0, c.1, c.2].map(|v| v as f32 / 255.0);
+            let (top, low) = (u[0].max(u[1]).max(u[2]), u[0].min(u[1]).min(u[2]));
+            let d = top - low;
+            let hue = 60.0 * if d <= 0.0 { 0.0 } else if top == u[0] { ((u[1] - u[2]) / d).rem_euclid(6.0) } else if top == u[1] { (u[2] - u[0]) / d + 2.0 } else { (u[0] - u[1]) / d + 4.0 };
+            let l = to_lab(c);
+            let v = |t: &str| Some(match (t, f) {
+                ("alpha", _) => c.3 as f32 / 255.0,
+                ("l", "oklch" | "oklab") => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", "oklch") => l[1].hypot(l[2]), ("h", "oklch") => l[2].atan2(l[1]).to_degrees().rem_euclid(360.0),
+                ("r", "rgb" | "rgba") => c.0 as f32, ("g", "rgb" | "rgba") => c.1 as f32, ("b", "rgb" | "rgba") => c.2 as f32,
+                ("r", "color") => u[0], ("g", "color") => u[1], ("b", "color") => u[2],
+                ("h", "hsl" | "hsla" | "hwb") => hue, ("w", "hwb") => low * 100.0, ("b", "hwb") => 100.0 - top * 100.0,
+                ("l", "hsl" | "hsla") => (top + low) * 50.0,
+                ("s", "hsl" | "hsla") => if d <= 0.0 { 0.0 } else { d / (1.0 - (top + low - 1.0).abs()) * 100.0 },
+                _ => return None,
+            });
+            let r = &r[words(r)[0].len()..];
+            let mut at = 0;
+            while at < r.len() {
+                let n = r[at..].find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '%' | '-' | '_'))).unwrap_or(r.len() - at);
+                match v(&r[at..at + n]) { Some(x) => rel.push_str(&x.to_string()), None => rel.push_str(&r[at..at + n]) }
+                at += n;
+                if let Some(c) = r[at..].chars().next() { rel.push(c); at += c.len_utf8() }
             }
-            _ => a,
-        };
-        let a = a.replace(['/', ','], " ");
-        let mut p = words(&a);
+            rel.as_str()
+        } else { a };
+        // `calc()` içindeki bölme işareti ayraç değildir
+        let mut p = split(a, |c| c.is_whitespace() || matches!(c, '/' | ','));
         let space = if f == "color" && !p.is_empty() { p.remove(0) } else { "" };
         let num = |i: usize, full: f32| -> Option<f32> {
-            let x = p.get(i)?;
+            let x = *p.get(i)?;
             match x.strip_suffix('%') {
                 Some(v) => v.parse::<f32>().ok().map(|v| v / 100.0 * full),
-                None if *x == "none" => Some(0.0),
-                None => x.trim_end_matches("deg").parse().ok(),
+                None if x == "none" => Some(0.0),
+                None => match calc(x.strip_prefix("calc").unwrap_or(x), 0)? { (Len::Px(v), true) => Some(v), (l, _) => Some(share(&l)? / 100.0 * full) },
             }
         };
-        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { 255 };
+        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { veil };
         return match f {
             "rgb" | "rgba" => Some(Rgba(num(0, 255.0)?.round() as u8, num(1, 255.0)?.round() as u8, num(2, 255.0)?.round() as u8, al)),
             "hsl" | "hsla" => {
-                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) / 30.0, num(1, 1.0)?, num(2, 1.0)?);
+                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) as f64 / 30.0, num(1, 1.0)?, num(2, 1.0)?);
                 let (s, l) = (if s > 1.0 { s / 100.0 } else { s }, if l > 1.0 { l / 100.0 } else { l });
+                // 25,5 gibi yarımlar küçük sayı türünde aşağı kayar
+                let [s, l] = [s, l].map(|v| (v as f64 * 1e6).round() / 1e6);
                 let a = s * l.min(1.0 - l);
-                let c = |n: f32| {
+                let c = |n: f64| {
                     let k = (n + h) % 12.0;
                     ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
                 };
@@ -605,6 +636,8 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     *spec += v.iter().map(|s| s.spec).max().unwrap_or(0);
                     (depth < 6).then_some(v)
                 };
+                // `:not()` ile `:has()` öyle değildir: tek tanınmayan parça kuralı düşürür
+                let all = |spec: &mut u32| sub(spec).filter(|v| v.len() == commas(arg).len());
                 let p = match name.as_str() {
                     "before" => { el = El::Before; continue }
                     "after" => { el = El::After; continue }
@@ -623,7 +656,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "last-of-type" => Pseudo::LastT,
                     "only-of-type" => Pseudo::OnlyT,
                     "root" | "scope" => Pseudo::Root,
-                    "link" | "any-link" => Pseudo::Link,
+                    "link" | "any-link" | "-webkit-any-link" => Pseudo::Link,
                     "empty" => Pseudo::Empty,
                     "checked" => Pseudo::Checked,
                     "fullscreen" | "-webkit-full-screen" => Pseudo::Full,
@@ -643,10 +676,10 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "nth-last-child" => { let (a, b) = nth(arg)?; Pseudo::NthLast(a, b) }
                     "nth-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthT(a, b) }
                     "nth-last-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthLastT(a, b) }
-                    "not" => Pseudo::Not(sub(&mut spec)?),
+                    "not" => Pseudo::Not(all(&mut spec)?),
                     "is" | "matches" | "-webkit-any" => Pseudo::Is(sub(&mut spec)?),
                     "where" => Pseudo::Is(sub(&mut 0)?),
-                    "has" => Pseudo::Has(sub(&mut spec)?),
+                    "has" => Pseudo::Has(all(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
                     "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
@@ -1012,21 +1045,25 @@ impl Selector {
 
 pub type Decl = (Arc<str>, Arc<str>, bool);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     pub sel: Selector,
     pub decls: Arc<Vec<Decl>>,
-    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`. `style::Set` içinde ise katmanın gücü
+    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`
     pub layer: u32,
     /// İçinde bulunduğu `@container` sorguları: (kapsayıcının adı, koşul). Hepsi sağlanmalıdır
     pub asks: Option<Arc<Vec<(String, String)>>>,
+    /// Seçicinin `key`, `needs` ve `never` sonuçları: takım her kurulduğunda yeniden hesaplanmaz
+    pub key: u32,
+    pub needs: [u32; 4],
+    pub never: bool,
 }
 /// Katmana konmamış kural bütün katmanlardan güçlüdür
 pub const FREE: u32 = u32::MAX;
 
 #[derive(Default, Debug)]
 pub struct Sheet {
-    pub rules: Vec<Rule>,
+    pub rules: Vec<Arc<Rule>>,
     pub imports: Vec<Import>,
     pub faces: Vec<crate::text::FaceRule>,
     /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
@@ -1035,6 +1072,8 @@ pub struct Sheet {
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
     asks: Vec<(String, String)>,
+    /// Kuralların özeti, ilk sorulduğunda çıkarılır
+    pub digest: std::sync::OnceLock<crate::style::Digest>,
 }
 pub type Prop = (Arc<str>, bool, Option<Arc<str>>);
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
@@ -1165,13 +1204,34 @@ pub fn supports(q: &str) -> bool {
 }
 
 pub fn strip_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut r = s;
-    while let Some(i) = r.find("/*") {
-        out.push_str(&r[..i]);
-        r = r[i + 2..].find("*/").map_or("", |e| &r[i + 2 + e + 2..]);
+    let b = s.as_bytes();
+    let (mut out, mut from, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            out.push_str(&s[from..i]);
+            i = s[i + 2..].find("*/").map_or(s.len(), |e| i + e + 4);
+            from = i;
+        } else { i = lump(b, i) }
     }
-    out + r
+    out + s.get(from..).unwrap_or("")
+}
+/// `i` konumundaki parçanın bittiği yer: tırnaklı yazı, tırnaksız `url(…)`, kaçışlı ya da tek harf. Yazının ve adresin içindeki
+/// `/*`, `{`, `;` ve tırnak anlamsızdır: `[accept="image/*"]`, `url(data:image/svg+xml,<svg xmlns='…'>)`
+fn lump(b: &[u8], i: usize) -> usize {
+    let end = |mut i: usize, q: u8, line: bool| {
+        while i < b.len() && b[i] != q && !(line && b[i] == b'\n') { i += 1 + (b[i] == b'\\') as usize }
+        (i + 1).min(b.len())
+    };
+    match b[i] {
+        b'\\' => (i + 2).min(b.len()),
+        q @ (b'"' | b'\'') => end(i + 1, q, true),
+        b'u' | b'U' if b.len() > i + 4 && b[i..i + 4].eq_ignore_ascii_case(b"url(") => {
+            let j = i + 4 + b[i + 4..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+            // Tırnaklı adres sıradan bir işlev gibi okunur
+            if matches!(b.get(j), Some(b'"' | b'\'')) { i + 3 } else { end(j, b')', false) }
+        }
+        _ => i + 1,
+    }
 }
 
 /// `{`, `;` ya da `}` konumunu bulur; tırnak ve parantezleri atlar.
@@ -1179,19 +1239,12 @@ fn scan(s: &str, stop: &[u8]) -> Option<usize> {
     let (b, mut i, mut d) = (s.as_bytes(), 0, 0);
     while i < b.len() {
         match b[i] {
-            b'\\' => i += 1,
-            q @ (b'"' | b'\'') => {
-                i += 1;
-                while i < b.len() && b[i] != q && b[i] != b'\n' {
-                    i += 1 + (b[i] == b'\\') as usize;
-                }
-            }
             b'(' => d += 1,
-            b')' => d -= 1,
-            c if d <= 0 && stop.contains(&c) => return Some(i),
+            b')' => d = (d - 1).max(0),
+            c if d == 0 && stop.contains(&c) => return Some(i),
             _ => {}
         }
-        i += 1;
+        i = lump(b, i);
     }
     None
 }
@@ -1237,8 +1290,9 @@ pub fn declarations(s: &str) -> Vec<Decl> {
             };
             let mut k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
             if let Some(r) = k.strip_prefix("-webkit-").filter(|r| SAME.contains(r)) { k = r.to_string() }
+            // Sayfanın içine gömülü yazı tipi ve resim uzun olabilir.
             // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
-            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < 60_000 {
+            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < if v.contains("data:") { 16 << 20 } else { 60_000 } {
                 out.push((k.into(), v.into(), imp));
             }
         }
@@ -1378,10 +1432,10 @@ fn layer(out: &mut Sheet, name: String) -> u32 {
 }
 /// @font-face
 fn face(body: &str) -> Option<crate::text::FaceRule> {
-    let mut f = crate::text::FaceRule { family: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
+    let mut f = crate::text::FaceRule { family: String::new(), name: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
     for (k, v, _) in declarations(body) {
         match &*k {
-            "font-family" => f.family = unesc(v.trim().trim_matches(['"', '\''])).to_lowercase(),
+            "font-family" => { f.name = unesc(v.trim().trim_matches(['"', '\''])); f.family = f.name.to_lowercase() }
             "font-style" => f.italic = v.trim_start().starts_with("italic") || v.trim_start().starts_with("oblique"),
             "font-weight" => {
                 let n: Vec<u16> = v.split_whitespace().filter_map(|w| match w { "normal" => Some(400), "bold" => Some(700), w => w.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n as u16) }).collect();
@@ -1416,7 +1470,7 @@ fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u3
         if let Some(l) = selectors(sel, 0) {
             let (d, n) = (Arc::new(d), layer(out, lay.into()));
             let asks = (!out.asks.is_empty()).then(|| Arc::new(out.asks.clone()));
-            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n, asks: asks.clone() }));
+            out.rules.extend(l.into_iter().map(|sel| Arc::new(Rule { key: sel.key(), needs: sel.needs(), never: sel.never(), sel, decls: d.clone(), layer: n, asks: asks.clone() })));
         }
     }
     if body.contains('{') {
@@ -1569,6 +1623,11 @@ mod tests {
         assert_eq!(color("color-mix(in oklab, red 40%, transparent)"), Some(Rgba(255, 0, 0, 102)));
         assert_eq!(color("oklch(from #ff0000 l c h / 0.5)"), Some(Rgba(255, 0, 0, 128)));
         assert_eq!(color("oklch(62.8% 0.2577 29.23)"), Some(Rgba(255, 0, 0, 255)));
+        // Hesaplı ve göreli bileşenler (Bulma, shadcn)
+        for (c, w) in [("hsl(221,14%,calc(90% + 0%))", Rgba(226, 228, 233, 255)), ("hsla(200,100%,65%,calc(1 - .5))", Rgba(77, 196, 255, 128)), ("rgb(calc(1 + 2),4,5)", Rgba(3, 4, 5, 255)),
+            ("rgb(0 0 0 / calc(1 / 4))", Rgba(0, 0, 0, 64)), ("hsl(0.5turn 50% 50%)", Rgba(64, 191, 191, 255)), ("hsl(from red h s calc(l - 20))", Rgba(153, 0, 0, 255)), ("rgb(from #11223344 r g b)", Rgba(17, 34, 51, 68)), ("hwb(from #336699 h w b)", Rgba(51, 102, 153, 255))] {
+            assert_eq!(color(c), Some(w), "{c}");
+        }
         assert_eq!(color("color-mix(in srgb, red)"), None);
     }
     #[test]
@@ -1609,6 +1668,16 @@ mod tests {
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
         assert_eq!(s.imports, [Import { url: "a.css".into(), layer: String::new(), before: vec![] }]);
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
+        // Yazının ve tırnaksız adresin içindeki yorum başı, ayraç ve tırnak kuralı bozmaz
+        for t in ["a[b=\"image/*\"]{x:y}", "a{b:url(data:x,<svg a='>)}", "a{b:url(//x/*.png)}", "a{b:c)}", "a{b:url( \"x)y\" )}/* ' */", "a{b:\"}\\\"\"}"] {
+            let mut o = Sheet::default();
+            sheet(&format!("{t}@media (max-width:1px){{p{{c:d}}}}q{{e:f}}/*son*/"), Media { w: 9.0, h: 9.0, dark: false }, &mut o);
+            assert_eq!(o.rules.len(), 2, "{t}");
+        }
+        // Sayfaya gömülü uzun yazı tipi atılmaz, adı yazıldığı gibi de saklanır
+        let mut t = Sheet::default();
+        sheet(&format!("@font-face{{font-family:'Ab C';src:url(data:font/ttf;base64,{})}}", "A".repeat(90_000)), Media { w: 9.0, h: 9.0, dark: false }, &mut t);
+        assert_eq!((t.faces[0].name.as_str(), t.faces[0].family.as_str(), t.faces[0].urls[0].len()), ("Ab C", "ab c", 90_021));
         assert_eq!(&*s.rules[0].decls[1].1, "url('x;y}')");
         assert!(s.rules[6].decls[0].2 && &*s.rules[6].decls[0].0 == "--A");
         for (q, r) in [("screen", true), ("print", false), ("not print", true), ("(prefers-color-scheme: dark)", false), ("(400px <= width <= 1000px)", true), ("print, (min-width:1px)", true), ("(min-aspect-ratio: 4/3)", true), ("(max-aspect-ratio: 1/1)", false), ("(min-resolution: 2dppx)", false), ("(min-resolution: 192dpi)", false), ("(min-resolution: 96dpi)", true), ("(max-resolution: 1.5x)", true), ("(forced-colors: active)", false), ("(prefers-contrast: no-preference)", true), ("(display-mode: standalone)", false), ("only screen and (max-width:999px)", false)] {

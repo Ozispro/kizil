@@ -526,6 +526,12 @@ impl<'a> Builder<'a> {
                 };
                 cut = Some((R::new(at.x + cx - a, at.y + cy - d, 2.0 * a, 2.0 * d), [if (a - d).abs() < 0.01 { a } else { -a }; 4]));
             }
+            Some(Path::Rect(e)) if b.out() => {
+                let q = |i: usize, auto: f32| if e[i] == Len::Auto { auto } else { em(&e[i], 0.0) };
+                let (t, r, d, l) = (q(0, -1e5), q(1, 1e5), q(2, 1e5), q(3, -1e5));
+                cut = Some((R::new(at.x + l, at.y + t, (r - l).max(0.0), (d - t).max(0.0)), [0.0; 4]));
+            }
+            Some(Path::Rect(_)) => {}
             Some(Path::Poly(l)) => path = l.iter().map(|p| (em(&p.0, at.w) / at.w.max(0.01), em(&p.1, at.h) / at.h.max(0.01))).collect(),
             None => {}
         }

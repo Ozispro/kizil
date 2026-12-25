@@ -555,6 +555,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("locate", |a| { let (t, at) = (text(a, 0)?, text(a, 1)?); Ok(opt(page(|p| p.locate(&t, &at))?)) }),
     ("draw", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| p.draw(i, &t))?; ok!(true) }),
     ("resize", |a| { let i = id(a, 0); page(|p| { p.boards.remove(&i); p.pics.retain(|k, _| *k.0 != *format!("tuval:{i}")); })?; ok!(true) }),
+    ("faces", |a| { let i = a.num(0).filter(|i| *i >= 0.0).map(|i| i as usize); Ok(V::from(page(|p| p.fonts(i))?)) }),
     ("measure", |a| { let (f, t) = (text(a, 0)?, text(a, 1)?); let v = page(|p| crate::canvas::measure(&mut p.sh, &f, &t))?; list(v.map(|v| V::Num(v as f64))) }),
     ("pixels", |a| {
         let (i, x, y, w, h) = (id(a, 0), num(a, 1) as i32, num(a, 2) as i32, num(a, 3).clamp(1.0, 16384.0) as u32, num(a, 4).clamp(1.0, 16384.0) as u32);
@@ -589,6 +590,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("current", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.picture(i)).flatten().map_or(String::new(), |k| k.to_string()))?)) }),
     ("watch", |a| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
     ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.chosen(i)).flatten().map(|(k, d)| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [(s.w / d).round(), (s.h / d).round(), 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("came", |_| Ok(s(&page(|p| p.came.clone())?))),
     ("url", |_| Ok(s(&page(|p| p.addr.to_string())?))),
     ("base", |_| Ok(s(&page(|p| p.url.to_string())?))),
     ("parse", |a| {
