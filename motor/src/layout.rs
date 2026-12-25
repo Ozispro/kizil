@@ -1627,7 +1627,16 @@ impl Layouter<'_> {
     #[allow(clippy::too_many_arguments)]
     fn flow(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, fl: &mut Floats, ox: f32, oy: f32, e: &[f32; 4], cw: f32) -> f32 {
         if !b.inl.is_empty() {
-            return self.even(b, iw, ih, fl, ox, oy, e);
+            if b.s.trim == 0 { return self.even(b, iw, ih, fl, ox, oy, e) }
+            // Satırın harflerin üstünde ve altında bıraktığı boşluk kırpılır
+            let s = b.s.clone();
+            let f = self.sh.suit(&s);
+            let (a, d) = self.strut(&s, f);
+            let fc = self.sh.face(f).clone();
+            let caps = fc.caps();
+            let top = if s.trim & 1 > 0 { a - s.size * match s.edge.0 { 1 => caps.0, 2 => caps.1, _ => fc.asc } } else { 0.0 };
+            let low = if s.trim & 2 > 0 { d - s.size * if s.edge.1 == 1 { 0.0 } else { fc.desc } } else { 0.0 };
+            return (self.even(b, iw, ih, fl, ox, oy - top, e) - top - low).max(0.0);
         }
         // İlk/son çocuğun boşluğu dışarı taşıyorsa burada sayılmaz
         let (open_t, open_b) = (e[0] == 0.0 && !b.root(), e[2] == 0.0 && !b.root() && (matches!(b.s.h, Len::Auto) || b.s.h.part() && ih.is_none()) && b.s.aspect.is_none() && self.px(&b.s, &b.s.minh, None).is_none_or(|v| v == 0.0));

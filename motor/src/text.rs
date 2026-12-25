@@ -317,6 +317,12 @@ fn icons(b: &[u8]) -> Icons {
 }
 
 impl Face {
+    /// Büyük harfin ve `x` harfinin yüksekliği, yazı boyuna oranla (`text-box`)
+    pub fn caps(&self) -> (f32, f32) {
+        let f = ttf_parser::Face::parse(self.font.data(), 0).ok();
+        let of = |v: Option<i16>, d: f32| v.filter(|v| *v > 0).map_or(d, |v| v as f32 / self.units);
+        f.map_or((0.7, 0.5), |f| (of(f.capital_height(), 0.7), of(f.x_height(), 0.5)))
+    }
     fn columns(&self, index: u32) -> (f32, f32) {
         let zero = self.font.font().h_advance_unscaled(self.font.font().glyph_id('0')) / self.units;
         let Ok(f) = ttf_parser::Face::parse(self.font.data(), index) else { return (zero, zero) };

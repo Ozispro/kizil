@@ -2931,6 +2931,16 @@ impl Page {
     }
     /// getComputedStyle
     fn look(&mut self, n: Id, k: &str) -> Option<String> {
+        let v = self.gaze(n, k)?;
+        let z = if k.starts_with("--") { 1.0 } else { self.worn(n).map_or(1.0, |s| s.zoom) };
+        Some(style::unzoom(v, z))
+    }
+    /// Öğenin `offsetWidth`, `clientWidth` ölçüleri `zoom` uygulanmamış gibidir
+    pub fn plain_size(&mut self, n: Id, r: &[f32; 4]) -> Option<(f32, f32)> {
+        let f = self.full.get(&n).copied();
+        match self.worn(n).map_or(1.0, |s| s.zoom) { z if z == 1.0 => f, z => { let (w, h) = f.unwrap_or((r[2], r[3])); Some((w / z, h / z)) } }
+    }
+    fn gaze(&mut self, n: Id, k: &str) -> Option<String> {
         if !self.has(n) || !self.d().is_elem(n) { return None }
         // `getComputedStyle(öğe, '::before')`
         if let Some((part, k)) = k.strip_prefix("::").and_then(|k| k.split_once('/')) {
@@ -4542,6 +4552,15 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             <script>const a=document.body.innerHTML.replace(/<script>[^]*?<\\/script>/g,'');o.textContent=[B,a.slice(0,a.indexOf('<p id')).replace(/</g,'{')].join('|')+' bitti'</script>".replace("<\\\\/", "<\\/");
         let (t, _) = play("https://deneme.test/", &[], &h, &[], "bitti", 8);
         assert!(t.contains("1|{b>baş{/b>{i>iki{/i>{p>ilkbir iki{/p>{table id=\"t\" title=\"x\">{tbody>{tr>{td>0{/td>{td>1{/td>{td>2{/td>{/tr>{/tbody>{/table>sonra{br>alt{p>orta{/p>{div>ardı{/div> bitti"), "{t}");
+    }
+
+    /// `text-box`: ilk satırın üstü ve son satırın altı kırpılır; `zoom` içinde `offsetWidth` ve hesaplanmış boylar büyütülmemiş gibidir
+    #[test]
+    fn trimmed_text() {
+        let h = "<!doctype html><style>body{margin:0;font:20px/30px serif}.a{text-box:trim-both cap alphabetic}.b{text-box-trim:trim-end;text-box-edge:ex alphabetic}#z{zoom:.5;width:300px;padding:10px;font-size:20px}</style><div class=a id=a>Yazı</div><div id=n>Yazı</div><div class=b id=b>Yazı</div><div id=z>k</div><p id=o><script>\
+            const g=e=>e.getBoundingClientRect(),s=getComputedStyle(z);o.textContent=[g(a).height>10&&g(a).height<16,g(n).height,g(b).height>18&&g(b).height<27,g(z).width,z.offsetWidth,z.clientHeight,s.fontSize,s.width].join('|')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("true|30|true|160|320|50|20px|300px bitti"), "{t}");
     }
 
     /// `zoom`: yazı, kutu, resim ve üstten gelen satır yüksekliği birlikte büyür, iç içe olanlar çarpılır (Chrome'un ölçüleri)

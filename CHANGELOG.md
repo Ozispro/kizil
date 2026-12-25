@@ -19,6 +19,7 @@ KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır
 **Hız ve bellek**
 
 - Bir site sonradan biçim kuralı eklediğinde yalnızca etkilenen öğeler yeniden hesaplanır. Büyük bir deneme sayfasında bu iş 24 milisaniyeden 3 milisaniyeye indi.
+- 56 gerçek sitede ölçüldü: KızılFire site başına ortalama 217 MB, WebKit 722 MB bellek kullanıyor.
 - Üç boyutlu PhET simülasyonları daha az bellek harcar ve zayıf bilgisayarlarda daha hızlı çalışır.
 
 **Düzeltilen**
@@ -27,6 +28,7 @@ KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır
 - İç içe hesaplanan boylar okunmuyordu; TradingView gibi sitelerde düğmeler küçücük kalıyordu.
 - Sayfanın parça parça yazdığı tablolar ve yazılar ters sırada ya da boş çıkabiliyordu. Bu daha çok eski sitelerde oluyordu.
 - Bir bölümü büyütülmüş ya da küçültülmüş sayfalar (`zoom`) doğru ölçüde çizilir.
+- Notion ve GitHub gibi sitelerde başlıkların altındaki fazla boşluk gitti (`text-box`).
 - Hesapla yazılmış renkler yok sayılıyordu, bazı sitelerde düğmelerin arka planı görünmüyordu.
 - Üç boyutlu simülasyon açıkken Kızıl kapanınca çökmüyor. Windows'ta aynı anda iki üç boyutlu sayfa açmak da çökertmiyor.
 

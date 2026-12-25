@@ -111,6 +111,9 @@ pub struct Style {
     pub breaks: bool,
     /// `text-wrap: balance`: satırlar birbirine yakın uzunlukta
     pub balance: bool,
+    /// `text-box-trim`: ilk satırın üstü (1) ve son satırın altı (2) kırpılır; `text-box-edge`: üstte 1 büyük harf, 2 `x` boyu, altta 1 taban çizgisi
+    pub trim: u8,
+    pub edge: (u8, u8),
     /// `zoom`: üsttekilerle çarpılmış büyütme; mutlak uzunluklar okunurken bununla çarpılır
     pub zoom: f32,
     pub vars: Arc<HashMap<Arc<str>, Arc<str>>>,
@@ -235,7 +238,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, side: false, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, balance: false, zoom: 1.0, vars: Arc::default(), axes: None, loose: false,
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, balance: false, trim: 0, edge: (0, 0), zoom: 1.0, vars: Arc::default(), axes: None, loose: false,
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
@@ -250,14 +253,14 @@ impl Style {
         let r = BASE.get_or_init(Style::root).clone();
         Style {
             color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, side: self.side, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, balance: self.balance, zoom: self.zoom, vars: self.vars.clone(), loose: self.loose, axes: self.axes.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, balance: self.balance, edge: self.edge, zoom: self.zoom, vars: self.vars.clone(), loose: self.loose, axes: self.axes.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
     /// İçindekilere `o` ile aynı şeyi mi aktarır?
     pub fn passes(&self, o: &Style) -> bool {
         macro_rules! same { ($($f:ident)*) => { $(self.$f == o.$f)&&* } }
-        same!(color inside size fixed weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks zoom link soft fill deco deco_color opacity sieve family list glow svg ink vars axes)
+        same!(color inside size fixed weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks zoom edge link soft fill deco deco_color opacity sieve family list glow svg ink vars axes)
     }
     /// Üstün yazısına çekilen çizgi satır içindekilere de çizilir, saydamlığı içindekilerle çarpılır. `free`: üst katmandaki öğe
     fn drawn(&mut self, up: &Style, free: bool) {
@@ -826,6 +829,8 @@ fn blockify(s: &mut Style) {
 }
 
 /// Kapsayıcının boyuyla ölçülen birim (`cqw`, `cqi` …) geçiyor mu?
+/// Hesaplanmış değer `zoom` uygulanmamış gibi söylenir
+pub fn unzoom(v: String, z: f32) -> String { if z == 1.0 || !v.contains("px") { v } else { swell(&v, 1.0 / z, 1.0) } }
 /// `zoom`: değerdeki uzunlukları `z` ile, yazı boyuna bağlı olanları `em` ile çarpar
 fn swell(v: &str, z: f32, em: f32) -> String {
     let (b, mut o, mut i) = (v.as_bytes(), String::with_capacity(v.len() + 8), 0);
@@ -838,7 +843,7 @@ fn swell(v: &str, z: f32, em: f32) -> String {
             let j = b[i..].iter().position(|c| !(c.is_ascii_digit() || *c == b'.')).map_or(b.len(), |k| i + k);
             let e = b[j..].iter().position(|c| !(c.is_ascii_alphabetic() || *c == b'%')).map_or(b.len(), |k| j + k);
             let k = match &v[j..e] { "px" | "rem" | "vw" | "vh" | "dvh" | "svh" | "lvh" | "dvw" | "svw" | "lvw" | "vi" | "vb" | "vmin" | "vmax" | "pt" | "pc" | "in" | "cm" | "mm" => z, "em" | "%" => em, _ => 1.0 };
-            match v[i..j].parse::<f32>() { Ok(n) if k != 1.0 => { o += &(n * k).to_string(); o += &v[j..e] } _ => o += &v[i..e] }
+            match v[i..j].parse::<f32>() { Ok(n) if k != 1.0 => { o += &((n * k * 1000.0).round() / 1000.0).to_string(); o += &v[j..e] } _ => o += &v[i..e] }
             i = e;
             continue;
         }
@@ -1227,6 +1232,11 @@ impl Cascade {
             "text-wrap-style" => s.balance = v == "balance",
             "text-wrap" if matches!(v, "balance" | "pretty" | "stable" | "wrap" | "auto") => { s.balance = v == "balance"; if s.white == White::Nowrap { s.white = White::Normal } }
             "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" => s.white = match v { "nowrap" => White::Nowrap, "pre" => White::Pre, "pre-wrap" | "break-spaces" | "preserve" => White::PreWrap, "pre-line" => White::PreLine, "normal" | "wrap" | "balance" | "pretty" | "collapse" => White::Normal, _ => return },
+            "text-box" | "text-box-trim" | "text-box-edge" => {
+                let l: Vec<&str> = v.split_ascii_whitespace().collect();
+                if k != "text-box-edge" { s.trim = l.iter().find_map(|w| match *w { "none" | "normal" => Some(0), "trim-start" => Some(1), "trim-end" => Some(2), "trim-both" => Some(3), _ => None }).unwrap_or(if k == "text-box" { 3 } else { 0 }) }
+                if k != "text-box-trim" { s.edge = (l.iter().find_map(|w| match *w { "cap" => Some(1), "ex" => Some(2), _ => None }).unwrap_or(0), l.contains(&"alphabetic") as u8) }
+            }
             "overflow-wrap" | "word-wrap" | "word-break" => s.breaks = matches!(v, "break-word" | "anywhere" | "break-all"),
             "letter-spacing" => s.spacing = if v == "normal" { 0.0 } else { len(v).and_then(|l| l.px(em, Some(em), e)).unwrap_or(0.0) },
             // Eksen adı 0: harfler yazı boyuna göre seçilmesin
