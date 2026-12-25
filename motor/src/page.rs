@@ -3104,6 +3104,7 @@ impl Page {
             "seek" => { f.seek(num(a, 2)); V::Undef }
             "set" => { f.set(&a.text(2)?, a.num(3).unwrap_or(f64::NAN)); V::Undef }
             "clear" => { f.clear(); V::Undef }
+            "shut" => { self.films.remove(&n); let key: Arc<str> = format!("{FILM}{n}").into(); self.reels.remove(&key); V::Undef }
             _ => V::Undef,
         })
     }

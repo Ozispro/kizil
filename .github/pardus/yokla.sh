@@ -47,13 +47,15 @@ takilan() {
         sudo timeout 40 gdb -p "$p" -batch -ex 'set print frame-arguments none' -ex 'thread apply all bt 40' 2>/dev/null | awk '/^Thread/{n=0;b=$0} {l[n++]=$0} /^$/{t="";for(i=0;i<n;i++)t=t"\n"l[i]; if(t ~ /"sekme"/ || t !~ /epoll_wait|futex_wait|syscall|cond_wait|poll \(/)print substr(t,1,6000); n=0}'; done; sleep 3; done
     wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ|betik|panicked|yakalanan|motor)' "$d/p.txt" | tail -60 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
 }
-# Başında ~ olan sitede sayfa kurulurken neyin beklendiği iki motorda da izlenir (izle.js)
+# Başında ~ olan sitede sayfa kurulurken neyin beklendiği iki motorda da izlenir (izle.js); sonra ortasına
+# (sunuların başlat düğmesi) tıklanır ve üç saniye sonraki görüntüler yan yana konur
 izle() {
   local s=${1#\~} d K; d=$(mktemp -d); K=$(dirname "$Y"); cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
   # Kutu diskteki betiği okuyamaz
-  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=12000 timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle >"$d/k.txt" 2>&1
-  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | cut -c1-900 | head -330; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200; } >"$d/o.txt"; cat "$d/o.txt"
+  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA=620,392 timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" >"$d/k.txt" 2>&1
+  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | cut -c1-900 | head -330; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
+    convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
   case $1 in \~*) izle "$1"; return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac

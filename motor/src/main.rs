@@ -16,6 +16,7 @@ mod html;
 mod import;
 mod intro;
 mod layout;
+mod mp3;
 mod mp4;
 mod net;
 mod own;

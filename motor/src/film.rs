@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
-//! +Fire sayfalarının video ve ses oynatıcısı (MP4 içinde H.264 ve AAC). Çözme bir iş parçacığında, kareyi renklendirip
+//! +Fire sayfalarının video ve ses oynatıcısı (MP4 içinde H.264 ve AAC, düz MP3). Çözme bir iş parçacığında, kareyi renklendirip
 //! zamanında gösterme başka bir iş parçacığında yapılır: sayfanın betiği meşgulken de görüntü akar. Saat, sesin duyulan
 //! yeridir; ses aygıtı yoksa bilgisayarın saati. Zamanlar mikrosaniyedir.
-use crate::mp4::{Conf, Data, Feed, Got, Sample};
+use crate::{mp3::Mp3, mp4::{Conf, Data, Feed, Got, Sample}};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use openh264::{decoder::{Decoder, DecoderConfig, Flush}, formats::YUVSource, OpenH264API};
 use std::{collections::VecDeque, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender, TryRecvError}, Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
+use symphonia_bundle_mp3::MpaDecoder;
 use symphonia_codec_aac::AacDecoder;
-use symphonia_core::{codecs::audio::{well_known::CODEC_ID_AAC, AudioCodecParameters, AudioDecoder, AudioDecoderOptions}, packet::PacketRef, units::{Duration as Len, Timestamp}};
+use symphonia_core::{codecs::audio::{well_known::{CODEC_ID_AAC, CODEC_ID_MP3}, AudioCodecParameters, AudioDecoder, AudioDecoderOptions}, packet::PacketRef, units::{Duration as Len, Timestamp}};
 
 /// Örnekler arasındaki bu kadar boşluk kesinti sayılmaz
 const GAP: i64 = 120_000;
@@ -298,7 +299,7 @@ impl Row {
 
 /// `hold`: baştan sona gelen dosyanın henüz kullanılmayan baytları (`base` yerinden başlar), `table`: verisi beklenen örnekler
 #[derive(Default)]
-struct Buf { id: u32, feed: Feed, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
+struct Buf { id: u32, feed: Feed, /** MP3 dosyasıysa `feed` yerine bu okur */ mp3: Option<Mp3>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
 /// Baştan sona indirilen dosyanın en büyük boyu
 const WHOLE: usize = 160 << 20;
 impl Buf {
@@ -380,6 +381,8 @@ impl State {
     }
     fn row(&self, k: usize) -> Option<&Row> { self.bufs.iter().map(|b| &b.rows[k]).find(|r| r.on) }
     fn rows(&self) -> impl Iterator<Item = &Row> { (0..2).filter_map(|k| self.row(k)) }
+    /// Görüntüsü olmayan ses dosyası mı? Sayfada onlarcası olabilir (sunular)
+    fn only_sound(&self) -> bool { self.row(1).is_some() && self.row(0).is_none() }
     /// Bütün parçaların bitişi
     fn finish(&self) -> i64 { self.rows().map(Row::stop).max().unwrap_or(0) }
     fn now(&mut self, sh: &Shared) -> i64 {
@@ -473,7 +476,7 @@ fn annexb(d: &[u8], n: usize, out: &mut Vec<u8>) -> bool {
 }
 
 struct Eye { conf: Arc<Conf>, d: Decoder, due: Vec<(i64, i64)>, bad: u32 }
-struct Ear { conf: Arc<Conf>, d: AacDecoder, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
+struct Ear { conf: Arc<Conf>, d: Box<dyn AudioDecoder>, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
 enum Do { Video(Sample, bool), Audio(Sample, bool), Drain, Open, Opened(Option<Out>), Close }
 
 /// Çözen iş parçacığı
@@ -489,8 +492,8 @@ fn work(sh: &Shared) {
                 if s.play && !s.ended { used = Instant::now() }
                 if lost || out.is_some() && used.elapsed() > Duration::from_secs(60) { break Do::Close }
                 if let Some(r) = &coming { match r.try_recv() { Ok(o) => break Do::Opened(o), Err(TryRecvError::Disconnected) => break Do::Opened(None), Err(TryRecvError::Empty) => {} } }
-                // Aygıt, ses verisi gelince açılır; oynat düğmesine basılana kadar hazır olur
-                if out.is_none() && coming.is_none() && s.row(1).is_some() && tried.is_none_or(|t| s.play && t.elapsed() > Duration::from_secs(5)) { break Do::Open }
+                // Videonun ses aygıtı, ses verisi gelince açılır; oynat düğmesine basılana kadar hazır olur
+                if out.is_none() && coming.is_none() && s.row(1).is_some() && (s.play || !s.only_sound()) && tried.is_none_or(|t| s.play && t.elapsed() > Duration::from_secs(5)) { break Do::Open }
                 if s.fail.is_none() {
                     if let Some(o) = &out { if (sh.ring().q.len() as f64) < o.rate as f64 * AHEAD { if let Some((x, r)) = s.next(1) { break Do::Audio(x, r) } } }
                     if s.show && s.frames.len() < QUEUE {
@@ -524,11 +527,15 @@ fn work(sh: &Shared) {
             // Kaybolan aygıtın yerine yarım saniye sonra yenisi aranır; boşta kapanan, oynat düğmesine basılınca açılır
             Do::Close => { (out, tried) = (None, Instant::now().checked_sub(Duration::from_millis(4500))); let mut s = sh.lock(); s.loud = false; s.start(1, 0, sh) }
             Do::Audio(x, reset) => {
-                let Conf::Audio { asc, rate: hz, .. } = &*x.conf else { continue };
+                let (asc, hz) = match &*x.conf { Conf::Audio { asc, rate, .. } => (Some(asc), rate), Conf::Mp3 { rate, .. } => (None, rate), _ => continue };
                 let to = out.as_ref().map_or(48000, |o| o.rate);
                 if reset || !ear.as_ref().is_some_and(|e| alike(&e.conf, &x.conf)) {
-                    let p = AudioCodecParameters { codec: CODEC_ID_AAC, extra_data: Some(asc.clone().into()), ..Default::default() };
-                    match AacDecoder::try_new(&p, &AudioDecoderOptions::default()) {
+                    let (mut p, o) = (AudioCodecParameters { codec: CODEC_ID_AAC, ..Default::default() }, AudioDecoderOptions::default());
+                    let d: Result<Box<dyn AudioDecoder>, _> = match asc {
+                        Some(a) => { p.extra_data = Some(a.clone().into()); AacDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
+                        None => { p.codec = CODEC_ID_MP3; MpaDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
+                    };
+                    match d {
                         Ok(d) => ear = Some(Ear { conf: x.conf.clone(), d, rate: Rate::new(*hz, to), speed: Speed { k: rate, buf: vec![], pos: 0.0, next: None }, next: None, pcm: vec![] }),
                         Err(e) => { let mut s = sh.lock(); s.fail = Some(format!("ses: {e}")); drop(s); (sh.tell)(Note::State); continue }
                     }
@@ -789,8 +796,9 @@ impl Film {
             }
         }
         let (mut dur, mut size, shift, from, to) = (None, None, us(shift), us(from), us(to));
-        let mut got = b.feed.push(d)?;
-        if b.feed.whole {
+        if b.feed.whole && !b.feed.ready && b.hold.is_empty() && b.mp3.is_none() && Mp3::is(d) { b.mp3 = Some(Mp3::new(b.size)) }
+        let mut got = match &mut b.mp3 { Some(m) => m.push(d)?, None => b.feed.push(d)? };
+        if b.mp3.is_some() { b.feed.ready |= got.iter().any(|g| matches!(g, Got::Head(..))) } else if b.feed.whole {
             let mut far = vec![];
             for g in &mut got { if let Got::Samples(l) = g { if matches!(l.first(), Some(Sample { data: Data::At(..), .. })) { far.append(l) } } }
             let at = |s: &Sample| if let Data::At(a, _) = s.data { a } else { 0 };
@@ -816,6 +824,7 @@ impl Film {
         // Tampon bilinen süreyi aşarsa süre uzar
         let f = s.finish();
         if s.dur.is_some_and(|d| f > d) { s.dur = Some(f) }
+        if s.play && !s.loud && s.wait.is_none() && s.only_sound() { s.wait = Some(Instant::now()) }
         drop(s);
         self.0.cv.notify_all();
         Ok(())
@@ -855,7 +864,14 @@ impl Film {
     pub fn set(&self, k: &str, v: f64) {
         let mut s = self.0.lock();
         match k {
-            "play" => { s.play = v != 0.0; if !s.play { s.halt(&self.0) } }
+            "play" => {
+                // Yalnız ses taşıyan dosyanın aygıtı oynatılınca açılır: başı kaçmasın diye beklenir
+                if v != 0.0 && !s.play && !s.loud && s.only_sound() { s.wait = Some(Instant::now()) }
+                s.play = v != 0.0;
+                if !s.play { s.halt(&self.0) }
+            }
+            // İndirilen dosyanın boyu
+            "size" => if let Some(b) = s.bufs.last_mut() { b.size = v.max(0.0) as usize },
             "rate" if v > 0.0 && v != s.rate => {
                 let now = s.now(&self.0);
                 s.base = now;
@@ -977,6 +993,56 @@ pub mod tests {
             assert_eq!(number(&f), last);
             assert!(f.0.lock().bufs[0].hold.is_empty());
         }
+    }
+    /// Düz MP3: etiketi ve süre bilgisi olan da olmayan da, bayt bayt gelse de tam süresiyle çalar
+    #[test]
+    fn mp3_files() {
+        for (d, exact) in [(&include_bytes!("../assets/deneme/ton.mp3")[..], true), (&include_bytes!("../assets/deneme/duz.mp3")[..], false)] {
+            for step in [7, 3000] {
+                let (f, _rx) = film();
+                let id = f.file();
+                f.set("size", d.len() as f64);
+                for (i, c) in d.chunks(step).enumerate() {
+                    f.append(id, c, 0.0, 0.0, f64::INFINITY).unwrap();
+                    // Süre, dosyanın başı gelir gelmez bilinir
+                    if i * step > 1000 && i * step < 2000 { let l = f.look(); assert!((l.dur - 1.5).abs() < 0.08, "{l:?}") }
+                }
+                f.set("end", 1.0);
+                let l = until(&f, |l| l.ready == 4);
+                assert!((l.dur - 1.5).abs() < if exact { 0.03 } else { 0.08 } && l.audio && !l.video && l.time == 0.0, "{l:?}");
+                f.seek(1.0);
+                until(&f, |l| !l.seeking);
+                f.set("play", 1.0);
+                let l = until(&f, |l| l.ended);
+                assert!((l.time - l.dur).abs() < 0.01 && l.fail.is_none(), "{l:?}");
+            }
+        }
+        // MP3 gibi başlayan başka bir dosya hata verir
+        let (f, _rx) = film();
+        let id = f.file();
+        let junk: Vec<u8> = (0..300_000u32).map(|i| if i == 0 { 255 } else { (i.wrapping_mul(2654435761) >> 25) as u8 }).collect();
+        assert!(junk.chunks(4096).any(|c| f.append(id, c, 0.0, 0.0, f64::INFINITY).is_err()));
+    }
+    /// Çözülen MP3 doğru perdede ve yükseklikte
+    #[test]
+    fn mp3_sound() {
+        let mut m = Mp3::new(0);
+        let l: Vec<Sample> = m.push(include_bytes!("../assets/deneme/ton.mp3")).unwrap().into_iter().filter_map(|g| if let Got::Samples(l) = g { Some(l) } else { None }).flatten().collect();
+        let mut d = MpaDecoder::try_new(&AudioCodecParameters { codec: CODEC_ID_MP3, ..Default::default() }, &AudioDecoderOptions::default()).unwrap();
+        let (mut all, mut v) = (vec![], vec![]);
+        for x in &l {
+            let Data::Own(b) = &x.data else { panic!() };
+            let b = d.decode_ref(&PacketRef::new(0, Timestamp::new(0), Len::new(0), b)).unwrap();
+            let n = b.num_planes();
+            b.copy_to_vec_interleaved::<f32>(&mut v);
+            all.extend(v.chunks(n).map(|c| c[0]));
+        }
+        let mid = &all[11025..55125];
+        let hz = mid.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+        assert!((438..=442).contains(&hz), "{hz}");
+        // Baştaki sessizlik eksi zamandadır: ses sıfırda başlar
+        let start = all.iter().position(|v| v.abs() > 0.02).unwrap() as i64 * 1_000_000 / 44100 + l[0].pts;
+        assert!(start.abs() < 3000, "{start}");
     }
     #[test]
     fn keeps_pitch_and_level() {

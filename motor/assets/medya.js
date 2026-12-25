@@ -176,6 +176,7 @@
   // ---- video ve ses ----
   // Yalnızca MP4 içinde H.264 ve AAC-LC; en çok 1080p (saniyede 30 kareden fazlasında 720p)
   const plays = (t) => {
+    if (/^\s*audio\/(?:mpeg|mp3|x-mp3|x-mpeg)\s*(?:;\s*codecs\s*=\s*"?mp3"?\s*)?$/i.test(String(t))) return 'probably';
     const m = /^\s*(video|audio)\/(?:mp4|x-m4v|x-m4a|m4a)\s*(;.*)?$/i.exec(String(t)); if (!m) return ''; const p = (k) => new RegExp('[;\\s]' + k + '\\s*=\\s*("[^"]*"|[^;\\s]+)', 'i').exec(m[2] || '')?.[1].replace(/"/g, ''); const w = +(p('width') || 0), h = +(p('height') || 0), f = +(p('framerate') || 0);
     if (w > 1920 || h > 1920 || w * h > 1920 * 1088 || f > 61 || f > 31 && w * h > 1280 * 736 || /^(rec2020|bt2020|smpte2084)/i.test(p('eotf') || '') || p('cryptoblockformat') || /^(smpte|arib|pq|hlg)/i.test(p('eotf') || '')) return '';
     const c = p('codecs'); if (c === undefined) return 'maybe';
@@ -192,7 +193,9 @@
   const say = (e, t) => dispatch(e, new Event(t)), later = (e, ...l) => { const m = reel(e), g = m.gen; setTimeout(() => { for (const t of l) if (m.gen === g) say(e, t); }, 0); };
   const mute = (e, m) => (m.mute ?? e.hasAttribute('muted')), level = (e, m) => { if (m.on) { N.film('set', e.$kz, 'vol', m.vol); N.film('set', e.$kz, 'mute', mute(e, m) ? 1 : 0); } };
   const settle2 = (m, err) => { for (const [ok, no] of m.wait.splice(0)) err ? no(err) : ok(); };
-  const turnOn = (e, m) => { if (!m.on) { if (!N.film('open', e.$kz)) return false; m.on = true; alive.set(e.$kz, e); } level(e, m); N.film('set', e.$kz, 'rate', m.rate); N.film('set', e.$kz, 'play', m.paused ? 0 : 1); return true; };
+  // Sunuların onlarca ses dosyası olur: en eskiden çalınıp duranın oynatıcısı kapatılır, yeniden istenirse kaldığı yerden açılır
+  const spare = () => { let o = null; for (const [k, e] of alive) { const m = reel(e); if (m.on && m.paused && !m.ms && m.net === 1 && e.localName === 'audio' && !m.look.w && (!o || m.used < o[2].used)) o = [k, e, m]; } if (!o) return false; const [k, e, m] = o, l = peek(e, m); m.start = l.ended ? 0 : l.time; m.on = false; m.flow = 0; m.gen++; m.look = NONE; m.loaded = false; m.seeking = false; alive.delete(k); N.film('shut', k); return true; };
+  const turnOn = (e, m) => { m.used = N.now(); if (!m.on) { if (alive.size >= 12) spare(); if (!N.film('open', e.$kz)) return false; m.on = true; alive.set(e.$kz, e); } level(e, m); N.film('set', e.$kz, 'rate', m.rate); N.film('set', e.$kz, 'play', m.paused ? 0 : 1); return true; };
   const failed = (e, m, code, why) => { m.err = new MediaError(code, why || ''); m.net = code === 4 ? 3 : 1; settle2(m, new DOMException(why || 'Oynatılamıyor', 'NotSupportedError')); say(e, 'error'); };
   const film = (e) => {
     const m = reel(e), o = m.look, l = m.look = peek(e, m), g = m.gen, go = (...t) => { for (const x of t) { if (m.gen !== g) return false; say(e, x); } return m.gen === g; };
@@ -207,7 +210,7 @@
     if (l.ready < 3 && o.ready >= 3 && !m.paused && !l.ended && !l.seeking) { if (!go('timeupdate', 'waiting')) return; }
     const t = N.now(); if (!m.paused && l.time !== o.time && t - m.tick > 200) { m.tick = t; go('timeupdate'); }
   };
-  const TYPES = /\.(webm|ogv|ogg|oga|mp3|wav|flac|m3u8|mpd)([?#]|$)/i;
+  const TYPES = /\.(webm|ogv|ogg|oga|wav|flac|m3u8|mpd)([?#]|$)/i;
   const open = (e) => {
     const m = reel(e), g = ++m.gen; if (m.flow) { stopFlow(m.flow); m.flow = 0; } if (m.ms) { m.ms.$close(); m.ms = null; }
     if (m.net !== 0) { if (m.net === 2) say(e, 'abort'); settle2(m, new DOMException('Yeni kaynak yüklendi', 'AbortError')); say(e, 'emptied'); if (m.gen !== g) return; if (!m.paused) { m.paused = true; } }
@@ -220,7 +223,7 @@
   // Tek dosya: gelen baytlar oynatıcıya aktarılır, başı yeten video indirilirken başlar
   const pull = (e, blob) => {
     const m = reel(e), g = m.gen; if (m.flow || !turnOn(e, m)) return; const id = N.film('file', e.$kz); if (blob) { m.flow = -1; setTimeout(() => { if (m.gen !== g) return; const x = N.film('append', e.$kz, id, blob.$_b, 0, 0, Infinity); if (x) failed(e, m, 4, x); else { N.film('set', e.$kz, 'end', 1); m.net = 1; film(e); } }, 0); return; }
-    m.flow = flow('GET', m.src, new Headers(), null, (k, a) => { if (m.gen !== g) return; if (k === 'head') { if (a >= 400) { stopFlow(m.flow); failed(e, m, 4, 'Dosya alınamadı: ' + a); } } else if (k === 'data') { const x = N.film('append', e.$kz, id, new Uint8Array(a), 0, 0, Infinity); if (x) { stopFlow(m.flow); failed(e, m, 4, x); } else { say(e, 'progress'); film(e); } } else if (k === 'end') { N.film('set', e.$kz, 'end', 1); m.net = 1; say(e, 'suspend'); film(e); } else failed(e, m, m.look.ready ? 2 : 4, a); });
+    m.flow = flow('GET', m.src, new Headers(), null, (k, a, url, h) => { if (m.gen !== g) return; if (k === 'head') { if (a >= 400) { stopFlow(m.flow); failed(e, m, 4, 'Dosya alınamadı: ' + a); } else { const l = new Headers(heads(h)); if (!l.has('content-encoding')) N.film('set', e.$kz, 'size', +l.get('content-length') || 0); } } else if (k === 'data') { const x = N.film('append', e.$kz, id, new Uint8Array(a), 0, 0, Infinity); if (x) { stopFlow(m.flow); failed(e, m, 4, x); } else { say(e, 'progress'); film(e); } } else if (k === 'end') { N.film('set', e.$kz, 'end', 1); m.net = 1; say(e, 'suspend'); film(e); } else failed(e, m, m.look.ready ? 2 : 4, a); });
   };
   const M = HTMLMediaElement.prototype; for (const k of ['currentTime', 'volume', 'muted', 'preload']) delete M[k];
   tell(M, {
@@ -272,7 +275,7 @@
     addSourceBuffer(t) { if (!t) throw new TypeError('Tür boş'); if (!MediaSource.isTypeSupported(t)) throw new DOMException('Tür desteklenmiyor', 'NotSupportedError'); if (this.$st !== 'open') throw new DOMException('Kaynak açık değil', 'InvalidStateError'); if (this.$_l.length > 7) throw new DOMException('Çok fazla tampon', 'QuotaExceededError'); const b = new SourceBuffer(this, N.film('buf', this.$_e.$kz)); this.$_l.push(b); this.sourceBuffers.$set(this.$_l); this.activeSourceBuffers.$set(this.$_l); dispatch(this.sourceBuffers, new Event('addsourcebuffer')); return b; }
     removeSourceBuffer(b) { if (!this.$_l.includes(b)) throw new DOMException('Tampon burada değil', 'NotFoundError'); b.updating = false; b.$_n++; N.film('unbuf', this.$_e.$kz, b.$id); b.$_s = null; this.$_l = this.$_l.filter((x) => x !== b); this.sourceBuffers.$set(this.$_l); this.activeSourceBuffers.$set(this.$_l); dispatch(this.sourceBuffers, new Event('removesourcebuffer')); }
     endOfStream(why) { this.$chk(); this.$st = 'ended'; if (why) return void this.$fail(why === 'network' ? 'Ağ hatası' : 'Çözülemedi'); N.film('set', this.$_e.$kz, 'end', 1); setTimeout(() => dispatch(this, new Event('sourceended')), 0); this.$late(); } setLiveSeekableRange(a, b) { this.$live = [a, b]; } clearLiveSeekableRange() { this.$live = null; }
-    static isTypeSupported(t) { return plays(t) === 'probably'; } static get canConstructInDedicatedWorker() { return false; }
+    static isTypeSupported(t) { return plays(t) === 'probably' && /mp4/i.test(t); } static get canConstructInDedicatedWorker() { return false; }
   }
   for (const [C, l] of [[SourceBufferList, ['addsourcebuffer', 'removesourcebuffer']], [SourceBuffer, ['updatestart', 'update', 'updateend', 'error', 'abort']], [MediaSource, ['sourceopen', 'sourceended', 'sourceclose']]]) for (const t of l) C.prototype['on' + t] = null;
   class MediaMetadata { constructor(o = {}) { Object.assign(this, { title: '', artist: '', album: '', artwork: [] }, o); } }

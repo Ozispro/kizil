@@ -2880,6 +2880,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "softbuffer",
+ "symphonia-bundle-mp3 0.6.1",
  "symphonia-codec-aac 0.6.1",
  "symphonia-core 0.6.1",
  "tokio",
