@@ -16,8 +16,8 @@ V.0.4 siteye göre motoru kendisi seçer, ikisi de aynı sekmede açılır. Eski
 
 ## Hangi dosyayı indireyim?
 
-- **Windows:** `Kizil-V.0.4.5-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
-- **Pardus, Debian, Ubuntu:** `Kizil-V.0.4.5-Pardus.deb` dosyasına çift tıklayıp kur ya da `sudo apt install ./Kizil-V.0.4.5-Pardus.deb` yaz. Pardus 23+, Debian 12+ ve Ubuntu 24.04+, 64 bit. Akıllı tahtadaki Pardus ETAP 23'te kurulum için `etapadmin` hesabı gerekir. Diğer Linux'lar için `-Linux.tar.gz` (webkit2gtk-4.1 gerekir).
+- **Windows:** `Kizil-V.0.4.6-Windows.exe` tek başına çalışır; tarayıcın .exe indirmeye izin vermezse aynı adlı `.zip` dosyasını al. `Kizil-V.0.2.x-Windows.zip` içindeki iki dosya aynı klasörde durmalı.
+- **Pardus, Debian, Ubuntu:** `Kizil-V.0.4.6-Pardus.deb` dosyasına çift tıklayıp kur ya da `sudo apt install ./Kizil-V.0.4.6-Pardus.deb` yaz. Pardus 23+, Debian 12+ ve Ubuntu 24.04+, 64 bit. Akıllı tahtadaki Pardus ETAP 23'te kurulum için `etapadmin` hesabı gerekir. Diğer Linux'lar için `-Linux.tar.gz` (webkit2gtk-4.1 gerekir).
 - **macOS:** 0.5'e kadar yeni Mac sürümü çıkmıyor; son Mac dosyası [V.0.4.4](../../releases/tag/v0.4.4) sürümünde, `-Mac.zip`. Uygulama Apple'a onaylatılmadı; ilk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver.
 - **iPhone / iPad:** Son dosya [V.0.4.4](../../releases/tag/v0.4.4) sürümünde. `-iOS.ipa` imzasızdır. Windows'ta [Sideloadly](https://sideloadly.io) ile kendi Apple hesabınla kurulur. Ücretsiz hesapta 7 günde bir yenilemek gerekir.
 

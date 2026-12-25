@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // yokla.sh ile gerçek sitede çalışır: boş kalan bölümlerin ve kaymayan sayfanın nedenini arar. Yazı ve içerik basmaz.
 (() => {
-  const w = (...a) => console.log('? ' + a.join(' ')), H = document.documentElement, B = document.body;
+  // Bazı siteler console.log'u susturur (Trello)
+  const say = /K[iı]z[iı]l/i.test(navigator.userAgent) ? console.timeLog : console.log;
+  const w = (...a) => say('? ' + a.join(' ')), H = document.documentElement, B = document.body;
   const name = (e) => !e ? '-' : e.localName + (e.id ? '#' + String(e.id).slice(0, 24) : '') + '.' + String(e.getAttribute('class') || '').trim().split(/\s+/).slice(0, 4).join('.').slice(0, 70);
   const rect = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height].map(Math.round).join(','); };
   const css = (e, ...k) => { const c = getComputedStyle(e); return k.map((x) => x + '=' + String(c[x]).slice(0, 60)).join(' '); };
