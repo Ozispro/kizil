@@ -41,9 +41,9 @@ stiller() { echo "### $1"; timeout 200 node "$(dirname "$Y")/kurallar.cjs" "$(ad
 # Başında ! olan site takılıyor demektir: 14. ve 17. saniyede işlem yapan iş parçacıklarının yığını yazılır
 takilan() {
   local d; d=$(mktemp -d); command -v gdb >/dev/null || sudo apt-get install -y -q gdb >/dev/null 2>&1
-  KUTUSUZ=1 KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=20000 timeout -s INT 40 target/dene/kizil-motor --cek "$(adres "$1")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1 & sleep 14
+  KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=20000 timeout -s INT 40 target/dene/kizil-motor --cek "$(adres "$1")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1 & sleep 14
   { echo "### !$1"; for i in 1 2; do
-      for p in $(pgrep kizil-motor); do ps -L -o tid=,pcpu=,comm= -p "$p" | sort -rnk2 | head -3
+      for p in $(pgrep -f kizil-motor | head -12); do echo "süreç $p $(cat /proc/"$p"/comm 2>/dev/null)"; ps -L -o tid=,pcpu=,comm= -p "$p" | sort -rnk2 | head -3
         sudo timeout 40 gdb -p "$p" -batch -ex 'set print frame-arguments none' -ex 'thread apply all bt 40' 2>/dev/null | awk '/^Thread/{n=0;b=$0} {l[n++]=$0} /^$/{t="";for(i=0;i<n;i++)t=t"\n"l[i]; if(t !~ /epoll_wait|futex_wait|syscall|cond_wait|poll \(/)print substr(t,1,6000); n=0}'; done; sleep 3; done
     wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ)' "$d/p.txt" | tail -40 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
 }
