@@ -1,0 +1,45 @@
+
+(kizil:4607): dbind-WARNING **: 19:10:07.757: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+konsol: eksik ReportingObserver
+konsol: eksik FORCE_SERVER_ENV
+konsol: eksik process
+konsol: eksik testScreenReaderDelay
+konsol: eksik trustedTypes
+konsol: eksik mozInnerScreenX
+konsol: eksik litHtmlVersions
+konsol: eksik __preheatEventBuffer
+konsol: eksik __REACT_DEVTOOLS_GLOBAL_HOOK__
+konsol: eksik setImmediate
+konsol: eksik TextEvent
+konsol: eksik Deno
+konsol: eksik Bun
+konsol: eksik onstatechange
+konsol: eksik __GITHUB_UI_TEST_QUERY_PERSISTENCE_DISABLED__
+konsol: eksik global
+konsol: eksik __staticRouterHydrationData
+konsol: eksik PerformanceEventTiming
+konsol: eksik PerformanceElementTiming
+konsol: eksik LayoutShift
+konsol: eksik onturbo:load
+konsol: eksik __SAFE_STORAGE_CLEAR_ALL_CACHES__
+ağ: 200 github.com/Ozispro/kizil/recently-touched-branches
+ağ: 200 github.com/Ozispro/kizil/branch-and-tag-count
+konsol: eksik GraphQLTraces
+ağ: 200 github.com/Ozispro/kizil/latest-commit
+konsol: yakalanan Error
+    kod: =e.memoizedState;null!==t&&(fU._currentValue=t.memoizedState,en(eo,e));var n=cE(t=er.current,e.type);t!==n&&(en(el,e),en(er,n))}function ec(e){el.current===e&&(et(er),et(el)),eo.current===e&&(et(eo),fU._currentValue=X)}function ef(e){if(void 0===t3)try{throw Error()}catch(e){var t=e.stack.trim().match(/\n( *(at )?)/);t3=t&&t[1]||"",t4=-1<e.stack.indexOf(`
+    at ef (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:1:4280)
+    at https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:6:339
+    at em (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:6:670)
+    at rA (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:30215)
+    at r4 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:31090)
+    at iy (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:82367)
+    at sE (https://github.githubassets.com/assets/r
+konsol: eksik onrelative-time-updated
+ağ: 200 github.com/Ozispro/kizil/tree-commit-info
+yüklendi: 0.8 sn, kutuda V8
+bütün işler: modül 81 kez 0.3 sn, zamanlayıcı 19 kez 0.2 sn
+ağ: 200 github.com/Ozispro/kizil/_sidebar
+ağ: 200 github.com/Ozispro/kizil/refs
+ağ: 200 github.com/Ozispro/kizil/overview-files/main
+dinlenme: betik 32 MB, program 50, resim dosyası 0, açık resim 0, tuval 0, öğe 3449

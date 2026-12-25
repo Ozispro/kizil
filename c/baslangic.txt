@@ -1,0 +1,14 @@
+
+(kizil:4449): dbind-WARNING **: 19:09:47.674: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+ağ: betik 200 66 KB text/javascript tr.wikipedia.org …/w/load.php
+konsol: eksik ReportingObserver
+konsol: eksik RLCONF
+konsol: eksik RLSTATE
+konsol: eksik RLPAGEMODULES
+konsol: eksik RLQ
+ağ: betik 200 166 KB text/javascript tr.wikipedia.org …/w/load.php
+konsol: eksik define
+konsol: eksik jQuery
+konsol: eksik $
+yüklendi: 3.3 sn, kutuda V8
+bütün işler: 
