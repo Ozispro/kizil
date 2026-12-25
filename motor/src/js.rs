@@ -15,7 +15,7 @@ mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
 /// Tek işin en uzun süresi. Eski bir telefon aynı işi bilgisayardan çok daha geç bitirir; orada erken durdurulan betik
 /// sayfayı boş bırakıyordu. Pencere ayrı iş parçacığındadır, beklerken donmaz.
 const LONGEST: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 45 } else { 10 });
@@ -63,6 +63,8 @@ pub enum Job {
     Flow(u32, Flow),
     /// Arka plan işçisinin iletisi
     Crew(u32, Vec<u8>),
+    /// Sayfanın içindeki ya da (yoksa) dışındaki sayfadan: ne oldu, gönderenin kaynağı, ileti
+    Nest(Option<Id>, &'static str, String, Vec<u8>),
     /// Oynatıcının durumu değişti
     Film(Id),
     /// Ses kaynağının çalması bitti
@@ -70,6 +72,8 @@ pub enum Job {
     Win(&'static str),
     Hash(String, String),
     Pop,
+    /// Sayfa duruldu: kullanılmayan bellek geri verilir
+    Rest,
     Code(String),
 }
 impl Job {
@@ -79,7 +83,7 @@ impl Job {
         match self {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
-            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
@@ -183,6 +187,8 @@ trait Dil {
     fn graph(&mut self, m: usize) -> Done<Graph>;
     /// Çizgesi hazır modülü çalıştırır. `call`: sonucu bekleyen import() çağrısı
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()>;
+    fn slim(&mut self) {}
+    fn heap(&mut self) -> usize { 0 }
 }
 impl Dil for Vm {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>> { Vm::gate(self, a) }
@@ -192,6 +198,8 @@ impl Dil for Vm {
     fn known(&self, key: &str) -> Option<Option<usize>> { Vm::known(self, key) }
     fn graph(&mut self, m: usize) -> Done<Graph> { Ok(Vm::graph(self, m)) }
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()> { Vm::launch(self, m, call) }
+    fn slim(&mut self) { Vm::slim(self) }
+    fn heap(&mut self) -> usize { Vm::heap(self) }
 }
 const HOOKS: ates::Hooks = ates::Hooks {
     locate: |name, by| page(|p| p.locate(name, by)).ok().flatten(),
@@ -221,7 +229,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("gl.js")? + &f("isci.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("ek.js")? + &f("gl.js")? + &f("isci.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -351,6 +359,7 @@ impl Js {
                 self.gate([s("flow"), i.into(), s(k), v])?;
             }
             Job::Crew(i, b) => { self.gate([s("crew"), i.into(), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
+            Job::Nest(i, k, from, b) => { self.gate([s("nest"), n(i), s(k), s(&from), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
             Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
             Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
             Job::Key(k) => {
@@ -359,6 +368,8 @@ impl Js {
                 if self.ask(v("keydown"))? { me.borrow_mut().edited(|p| p.key(k)) }
                 self.gate(v("keyup"))?;
             }
+            #[cfg(feature = "cek")]
+            Job::Text(t) if t.starts_with('\u{1}') => self.d.eval(&t[1..], "")?,
             Job::Text(t) => {
                 let one = t.chars().count() == 1;
                 let code = t.chars().next().map_or(0, |c| c.to_ascii_uppercase() as u32);
@@ -390,6 +401,14 @@ impl Js {
             Job::Keep(i) => drop(self.gate([s("keep"), n(Some(i))])?),
             Job::Hash(a, b) => drop(self.gate([s("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate([s("pop")])?),
+            Job::Rest => {
+                let now = self.d.heap();
+                let mut p = me.borrow_mut();
+                // Az büyümüş belleği yeniden taramaya değmez
+                if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1); drop(p) }
+                kutu::trim();
+                if crate::noisy() { let h = self.d.heap() >> 20; eprintln!("dinlenme: betik {h} MB, {}", me.borrow().weight()) }
+            }
         }
         Ok(())
     }
@@ -449,6 +468,10 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
 
 // ---- yerel işlevler ----
 
+fn hash(h: &str) -> ring::hmac::Algorithm {
+    use ring::hmac::*;
+    match h { "SHA-1" => HMAC_SHA1_FOR_LEGACY_USE_ONLY, "SHA-384" => HMAC_SHA384, "SHA-512" => HMAC_SHA512, _ => HMAC_SHA256 }
+}
 macro_rules! ok { ($e:expr) => { Ok(V::from($e)) }; }
 
 pub const NATIVE: &[(&str, Native)] = &[
@@ -497,8 +520,18 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.placed(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
+    // Bilinen CSS özellikleri; desteklenen 2, yalnızca adı tanınan 1
+    ("longs", |_| Ok(s(style::longs()))),
+    ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
+    ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
+    ("putfile", |a| {
+        let (i, d) = (id(a, 0), crate::page::Doc { name: text(a, 1)?, kind: text(a, 2)?, time: num(a, 3), data: a.bytes(4).unwrap_or_default() });
+        page(|p| if p.has(i) && p.kind(i) == "file" { let mut l = p.docs.remove(&i).unwrap_or_default(); if l.iter().map(|d| d.data.len()).sum::<usize>() + d.data.len() <= crate::page::HEFTY { l.push(d) } p.put_files(i, l) })?;
+        ok!(true)
+    }),
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
     ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
     ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } })?; ok!(true) }),
@@ -553,8 +586,9 @@ pub const NATIVE: &[(&str, Native)] = &[
         page(|p| { let (gen, tx) = (p.gen, p.tx.clone()); p.sound.call(&op, a, move |i| drop(tx.send(Cmd::Net(gen, What::Hushed(i))))) })?.map_err(Halt::Range)
     }),
     ("solid", |a| { let i = id(a, 0); page(|p| p.solid.insert(i))?; ok!(true) }),
+    ("current", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.picture(i)).flatten().map_or(String::new(), |k| k.to_string()))?)) }),
     ("watch", |a| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
-    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.picture(i)).flatten().map(|k| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [s.w, s.h, 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.chosen(i)).flatten().map(|(k, d)| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [(s.w / d).round(), (s.h / d).round(), 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("url", |_| Ok(s(&page(|p| p.addr.to_string())?))),
     ("base", |_| Ok(s(&page(|p| p.url.to_string())?))),
     ("parse", |a| {
@@ -571,14 +605,17 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("push", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); ok!(page(|p| p.push(&u, r))?) }),
     ("back", |a| { let d = num(a, 0) as i32; page(|p| (p.out)(Ev::Hop(d)))?; ok!(true) }),
     ("pop", |a| { let u = text(a, 0)?; page(|p| if p.touched() { if let Ok(u) = Url::parse(&u) { p.gesture = Instant::now() - Duration::from_secs(60); p.follow(u.as_str(), true) } })?; ok!(true) }),
-    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr))?))),
-    ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t))?; ok!(true) }),
+    ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
+    ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t, &p.within()))?; ok!(true) }),
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
+    // Yazı kutusundaki metnin, kaydırmadan görünmesi için gereken boyu
+    ("depth", |a| { let i = id(a, 0); page(|p| { let r = p.rect(i)?; p.depth(i, r[2]) }).map(|v| v.map_or(V::Null, |v| V::Num(v as f64))) }),
+    ("span", |a| { let i = id(a, 0); match page(|p| p.span(i))? { Some((w, h)) => list([V::Num(w as f64), V::Num(h as f64)]), None => Ok(V::Null) } }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
@@ -590,6 +627,16 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
+    // Beklemeli istek (`open(…, false)`): yanıt gelene kadar sayfanın betikleri durur
+    ("await", |a| {
+        let (m, u, h, t) = (text(a, 0)?, text(a, 1)?, text(a, 2)?, text(a, 3)?);
+        let b = if a.none(4) { None } else { a.bytes(4) };
+        let f = page(|p| p.fetch_now(m, u, h, t, b))?;
+        match ates::waiting(f) {
+            Ok(r) => { let h: String = r.head.iter().filter(|h| !h.0.starts_with("set-cookie")).map(|h| format!("{}: {}\n", h.0, h.1)).collect(); Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&h), V::Bytes(r.body)])) }
+            Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli: {e}") } Ok(V::Null) }
+        }
+    }),
     ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
     ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
     // Canlı bağlantıya ileti: tür, içerik
@@ -618,7 +665,68 @@ pub const NATIVE: &[(&str, Native)] = &[
             _ => Ok(V::Undef),
         }
     }),
+    // Sayfanın içindeki sayfalar
+    ("nest", |a| {
+        let op = text(a, 0)?;
+        match &*op {
+            "who" => page(|p| p.perch.as_ref().map_or(V::Null, |w| V::List([w.name.as_str(), if w.lone { "null" } else { "" }].into_iter().chain(w.above.iter().map(String::as_str)).map(s).collect()))),
+            // (düğüm, kime, ileti)
+            "say" => { let (n, to, b) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| p.say_in(n, to, b))?; ok!(true) }
+            // (kime, ileti, en dıştakine mi)
+            "up" => { let (to, b, top) = (text(a, 1)?, a.pack(2)?, yes(a, 3)); page(|p| (p.out)(Ev::Up(Up::Say { from: String::new(), to, body: b, top })))?; ok!(true) }
+            "html" => { let (n, h) = (id(a, 1), text(a, 2)?); page(|p| p.write_in(n, h))?; ok!(true) }
+            "go" => { let (u, top) = (text(a, 1)?, yes(a, 2)); page(|p| if let Some(u) = p.resolve(&u) { p.go_up(u, top) })?; ok!(true) }
+            _ => Ok(V::Undef),
+        }
+    }),
     ("film", |a| { let (op, n) = (text(a, 0)?, id(a, 1)); page(|p| p.film(&op, n, a))? }),
+    // Sıkıştırma: tür, sıkıştır mı, bayt
+    ("zip", |a| {
+        use flate2::{read::*, Compression};
+        use std::io::Read;
+        const MOST: u64 = 256 << 20;
+        let (k, pack, b) = (text(a, 0)?, yes(a, 1), a.bytes(2).unwrap_or_default());
+        let (b, c, mut o) = (&b[..], Compression::default(), vec![]);
+        let r = match (&*k, pack) {
+            ("gzip", true) => GzEncoder::new(b, c).read_to_end(&mut o), ("deflate", true) => ZlibEncoder::new(b, c).read_to_end(&mut o), (_, true) => DeflateEncoder::new(b, c).read_to_end(&mut o),
+            ("gzip", _) => GzDecoder::new(b).take(MOST).read_to_end(&mut o), ("deflate", _) => ZlibDecoder::new(b).take(MOST).read_to_end(&mut o), _ => DeflateDecoder::new(b).take(MOST).read_to_end(&mut o),
+        };
+        Ok(if r.is_ok() { V::Bytes(o) } else { V::Null })
+    }),
+    // crypto.subtle
+    ("digest", |a| { let (h, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); Ok(V::Bytes(ring::digest::digest(hash(&h).digest_algorithm(), &b).as_ref().to_vec())) }),
+    ("hmac", |a| { let (h, k, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default(), a.bytes(2).unwrap_or_default()); Ok(V::Bytes(ring::hmac::sign(&ring::hmac::Key::new(hash(&h), &k), &b).as_ref().to_vec())) }),
+    // (yöntem, özet, anahtar, tuz, bilgi, tur, uzunluk)
+    ("derive", |a| {
+        use ring::{hkdf, pbkdf2};
+        struct Len(usize);
+        impl hkdf::KeyType for Len { fn len(&self) -> usize { self.0 } }
+        let (m, h, k, salt, info, n, len) = (text(a, 0)?, text(a, 1)?, a.bytes(2).unwrap_or_default(), a.bytes(3).unwrap_or_default(), a.bytes(4).unwrap_or_default(), num(a, 5) as u32, num(a, 6) as usize);
+        if len == 0 || len > 1 << 16 { return Ok(V::Null) }
+        let mut o = vec![0; len];
+        if m == "HKDF" {
+            let h = match &*h { "SHA-1" => hkdf::HKDF_SHA1_FOR_LEGACY_USE_ONLY, "SHA-256" => hkdf::HKDF_SHA256, "SHA-384" => hkdf::HKDF_SHA384, _ => hkdf::HKDF_SHA512 };
+            let key = hkdf::Salt::new(h, &salt).extract(&k);
+            return Ok(if key.expand(&[&info], Len(len)).and_then(|x| x.fill(&mut o)).is_ok() { V::Bytes(o) } else { V::Null });
+        }
+        // Tur sayısı sayfanın süresini aşmasın
+        let Some(n) = std::num::NonZeroU32::new(n).filter(|n| n.get() as usize * len.div_ceil(20) <= 40_000_000) else { return Ok(V::Null) };
+        let h = match &*h { "SHA-1" => pbkdf2::PBKDF2_HMAC_SHA1, "SHA-256" => pbkdf2::PBKDF2_HMAC_SHA256, "SHA-384" => pbkdf2::PBKDF2_HMAC_SHA384, _ => pbkdf2::PBKDF2_HMAC_SHA512 };
+        pbkdf2::derive(h, n, &salt, &k, &mut o);
+        Ok(V::Bytes(o))
+    }),
+    // (şifrele mi, anahtar, başlangıç sayısı, veri, ek veri)
+    ("seal", |a| {
+        use ring::aead::*;
+        let (on, k, iv, mut d, extra) = (yes(a, 0), a.bytes(1).unwrap_or_default(), a.bytes(2).unwrap_or_default(), a.bytes(3).unwrap_or_default(), a.bytes(4).unwrap_or_default());
+        let how = if k.len() == 16 { &AES_128_GCM } else { &AES_256_GCM };
+        let (Ok(k), Ok(iv)) = (UnboundKey::new(how, &k), Nonce::try_assume_unique_for_key(&iv)) else { return Ok(V::Null) };
+        let k = LessSafeKey::new(k);
+        if on { return Ok(if k.seal_in_place_append_tag(iv, Aad::from(&extra), &mut d).is_ok() { V::Bytes(d) } else { V::Null }) }
+        let n = match k.open_in_place(iv, Aad::from(&extra), &mut d) { Ok(x) => x.len(), Err(_) => return Ok(V::Null) };
+        d.truncate(n);
+        Ok(V::Bytes(d))
+    }),
     ("encode", |a| Ok(V::Bytes(text(a, 0)?.into_bytes()))),
     ("decode", |a| {
         let (l, b, strict) = (text(a, 0)?, a.bytes(1).unwrap_or_default(), yes(a, 2));
@@ -628,8 +736,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("charset", |a| { let l = text(a, 0)?; Ok(opt(encoding_rs::Encoding::for_label(l.as_bytes()).map(|e| e.name().to_ascii_lowercase()))) }),
     ("fetch", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { Some(text(a, 5)?) }; page(|p| p.fetch(i, m, u, h, t, b))?; ok!(true) }),
-    ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.tab, k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
-    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.tab, k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
+    ("seed", |a| { let k = yes(a, 0); let l = page(|p| p.ctx.seed(&p.place(), k, &p.addr))?; let l: Vec<V> = l.into_iter().flat_map(|(k, v)| [s(&k), s(&v)]).collect(); list(l) }),
+    ("keep", |a| { let (k, n, d) = (yes(a, 0), text(a, 1)?, a.none(2)); let v = text(a, 2)?; page(|p| p.ctx.keep(&p.place(), k, &p.addr, n, (!d).then_some(v)))?; ok!(true) }),
     // URL.createObjectURL ile adres verilen dosya ve adresin geri alınması
     ("hold", |a| { let (u, t, b) = (text(a, 0)?, text(a, 1)?, a.bytes(2).unwrap_or_default()); page(|p| p.blobs.put(u, t, b))?; ok!(true) }),
     ("revoke", |a| { let u = text(a, 0)?; page(|p| p.blobs.revoke(&u))?; ok!(true) }),
@@ -637,7 +745,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
     ("noisy", |_| ok!(crate::chatty() as f64)),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
-    ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
+    ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if let (true, Some(at)) = (crate::noisy(), t.strip_prefix("?kural ")) { p.rules_at(at) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
 ];
 
 pub const FRAG: &str = "#parça";

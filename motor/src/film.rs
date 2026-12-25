@@ -5,6 +5,7 @@
 //! yeridir; ses aygıtı yoksa bilgisayarın saati. Zamanlar mikrosaniyedir.
 use crate::mp4::{Conf, Data, Feed, Got, Sample};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
 use openh264::{decoder::{Decoder, DecoderConfig, Flush}, formats::YUVSource, OpenH264API};
 use std::{collections::VecDeque, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender, TryRecvError}, Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
 use symphonia_codec_aac::AacDecoder;
@@ -148,6 +149,7 @@ impl Out {
         rx
     }
     fn open(ring: &Arc<Mutex<Ring>>) -> Option<(cpal::Stream, u32, Arc<AtomicBool>)> {
+        kutu::hold_sound();
         let d = cpal::default_host().default_output_device()?;
         let c = d.default_output_config().ok()?;
         let (f, rate, ch, bad) = (c.sample_format(), c.sample_rate(), c.channels() as usize, Arc::new(AtomicBool::new(false)));

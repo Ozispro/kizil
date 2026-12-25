@@ -8,7 +8,7 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b, kutu]
+        options: [hepsi, windows-3b, kutu, cokme, mac]
         default: hepsi
   pull_request:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
@@ -16,49 +16,75 @@ permissions:
   contents: read
 jobs:
   windows:
+    if: inputs.ne != 'mac'
     runs-on: windows-latest
+    env:
+      # İşlev adları ayrı .pdb dosyasında kalır; program aynıdır, çökerse yeri okunabilir
+      CARGO_PROFILE_RELEASE_STRIP: none
     defaults:
       run:
         working-directory: motor
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: win-
       - run: rustup update stable --no-self-update
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
-        if: inputs.ne != 'kutu'
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
+      # Çizim sürerken kapanınca çökmemeli, asılı kalmamalı
+      - run: cargo run --release --manifest-path gl/Cargo.toml --example kapanis 200
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
-        if: inputs.ne != 'windows-3b'
-        continue-on-error: true
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'cokme'
         shell: bash
         run: |
           cargo build --release --manifest-path kutu/Cargo.toml --example sinama
-          for d in x e p ep n np; do for z in '' 1; do echo "== $d duz:$z"; ( export KUTU_DENE=$d; [ -z $z ] || export KUTU_DUZ=1; timeout 20 kutu/target/release/examples/sinama.exe ) || true; done; done
+          kutu/target/release/examples/sinama.exe
       - name: Testler
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'cokme'
         run: cargo test --release
+      # Hata vermeden kapanan denemenin yeri: hata ayıklayıcı çöken iş parçacığının çağrılarını yazar. Yalnızca istenince
+      - name: Çöküyorsa nerede
+        if: inputs.ne == 'cokme'
+        shell: bash
+        run: |
+          cargo test --profile dene --no-run 2>&1 | tee ../derleme.txt | grep -E "^(error|    Finished|  Executable)" || true
+          B=$(grep -oE 'target[^ )]*kizil_motor-[0-9a-f]*\.exe' ../derleme.txt | tail -1 | tr '\\' '/'); echo "$B"
+          C="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"; ls "$C" || true
+          timeout 300 "$C" -g -G -c "kn 40; ~*kn 14; q" "$(cygpath -w "$B")" 2>&1 | grep -v "^ModLoad" | tail -260 | cut -c1-220 || true
+          "$B" --test-threads=1 2>&1 | tail -5
       - name: Sayfa denemeleri, bu kez kutunun içinde
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
-        continue-on-error: true
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'cokme'
         shell: bash
         run: |
           KUTULU=1 cargo test --release page::
       - name: Gerçek GitHub sürümüyle güncelleme
-        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu'
+        if: inputs.ne != 'windows-3b' && inputs.ne != 'kutu' && inputs.ne != 'cokme'
         # Ortak makinelerde GitHub'ın istek sınırı dolmuş olabilir
         continue-on-error: true
         run: cargo test --release -- --ignored --exact update::tests::github
       # Yayındaki gibi derlenir ve gerçekten açılır: pencere, bir PhET simülasyonu, YouTube
       - run: cargo build --release
-        if: inputs.ne != 'kutu'
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
+      - name: 3B simülasyonların hepsi
+        if: inputs.ne == 'windows-3b'
+        timeout-minutes: 8
+        run: ../.github/dene/windows3b.ps1 target/release/kizil-motor.exe
       - name: Pencereyi aç
-        if: inputs.ne != 'kutu'
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme' && inputs.ne != 'windows-3b'
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
-  # Derlenir ve açılır; uygulama paketi yayında hazırlanır
+  # Kızıl 0.5'e kadar Mac sürümü çıkmıyor: yalnızca istenince denenir
   mac:
-    if: inputs.ne != 'windows-3b'
+    if: inputs.ne == 'mac'
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"

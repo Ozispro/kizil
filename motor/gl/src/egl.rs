@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! Ekran dışı OpenGL ES 3 bağlamı. Linux'ta Mesa'nın ya da ekran kartının EGL'si, Windows'ta programın içindeki ANGLE (Direct3D 11) kullanılır.
 //! Ekran kartı sınama çiziminden geçemezse aynı kitaplığın işlemciyle çizen sürücüsüne geçilir.
-use std::{cell::Cell, ffi::{c_char, c_void, CStr, CString}, path::PathBuf, ptr::null, sync::{Mutex, OnceLock}};
+use std::{cell::Cell, ffi::{c_char, c_void, CStr, CString}, path::PathBuf, ptr::null, sync::{atomic::{AtomicPtr, Ordering::Relaxed}, Mutex, OnceLock}};
 
 type P = *const c_void;
 type Get = unsafe extern "system" fn(*const c_char) -> P;
@@ -38,6 +38,8 @@ unsafe impl Sync for Screen {}
 
 pub struct Context { c: P, s: P }
 thread_local!(static NOW: Cell<P> = const { Cell::new(null()) });
+/// Son çizen bağlam, bütün iş parçacıkları içinde
+static LAST: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 const NONE: i32 = 0x3038;
 /// İşareti duran dosya: ekran kartının sürücüsü önceki çalışmada programı düşürdü
@@ -141,7 +143,9 @@ impl Screen {
         }
     }
     fn enter(&self, x: &Context) -> bool {
-        if NOW.get() == x.c { return true }
+        if LAST.swap(x.c as _, Relaxed) == x.c as _ && NOW.get() == x.c { return true }
+        // Arada başka sayfa çizdiyse ANGLE ortak aygıtın ayarlarını ancak bağlam yeniden bağlanınca tazeler
+        if NOW.get() == x.c { self.leave() }
         let ok = unsafe { (self.e.eglBindAPI)(0x30A0) != 0 && (self.e.eglMakeCurrent)(self.d, x.s, x.s, x.c) != 0 };
         NOW.set(if ok { x.c } else { null() });
         ok
@@ -165,16 +169,20 @@ fn screen() -> Option<&'static Screen> {
             if weak && !soft { continue }
             if !soft { if let Some(p) = &mark { let _ = std::fs::write(p, env!("CARGO_PKG_VERSION")); } }
             match Screen::open(e, d, soft) {
-                Ok(s) => {
+                Ok(mut s) => {
+                    let mut cpu = false;
                     let ok = s.context().is_some_and(|c| {
                         // `Drop` bu işlevin sonucunu bekler: burada elle bırakılır
                         let c = std::mem::ManuallyDrop::new(c);
                         let ok = s.enter(&c) && crate::trial(&|n| s.e.proc(n));
+                        // Ekran kartı olmayan Windows kendi işlemciyle çizen aygıtını kart diye verir
+                        let name: Option<unsafe extern "system" fn(u32) -> *const c_char> = unsafe { std::mem::transmute(s.e.proc("glGetString")) };
+                        cpu = ok && name.is_some_and(|f| text(unsafe { f(0x1F01) }).contains("Microsoft Basic Render"));
                         s.leave();
                         unsafe { (s.e.eglDestroyContext)(s.d, c.c) };
                         ok
                     });
-                    if ok { if soft && !weak { calm() } return Some(s) }
+                    if ok { if soft && !weak { calm() } s.soft |= cpu; return Some(s) }
                     unsafe { (s.e.eglTerminate)(s.d) };
                     e = s.e;
                 }

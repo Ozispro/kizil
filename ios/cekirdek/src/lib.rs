@@ -11,12 +11,16 @@
 mod ads;
 #[path = "../../../motor/src/canvas.rs"]
 mod canvas;
+#[path = "../../../motor/src/cerceve.rs"]
+mod cerceve;
 #[path = "../../../motor/src/css.rs"]
 mod css;
 #[path = "../../../motor/src/dom.rs"]
 mod dom;
 #[path = "../../../motor/src/film.rs"]
 mod film;
+#[path = "../../../motor/src/hatir.rs"]
+mod hatir;
 #[path = "../../../motor/src/html.rs"]
 mod html;
 #[path = "../../../motor/src/layout.rs"]

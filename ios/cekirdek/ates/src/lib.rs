@@ -59,6 +59,9 @@ pub struct Dead;
 pub enum Graph { Ready, Missing(Vec<String>), Bad(String) }
 
 pub fn prepare() {}
+/// Geliştirme anahtarı; burada yalnızca yeri var
+pub static NOSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn waiting<T>(f: impl FnOnce() -> T) -> T { f() }
 /// Masaüstündeki V8'in Chrome sürümü; siteler tarayıcının yaşını bundan anlar. `motor/ates` ile birlikte yükseltilir
 pub fn chrome() -> String { "158".into() }
 

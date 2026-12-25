@@ -11,9 +11,10 @@ say() { echo "### $*" | tee -a "$O/sonuc.txt"; }
 say "$PRETTY_NAME, paket $(dpkg-deb -f "$DEB" Version)"
 apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=1 update -q >"$O/apt.txt" 2>&1 || { say "Pardus deposu okunamadı"; grep -E "^(Err|E:|W:)" "$O/apt.txt" | head -8; }
 # Pardus deposu her ağa açık değil. Kapalıysa aynı sürümün Debian deposu kullanılır (Pardus'un "-deb" deposu onun kopyasıdır)
-if ! apt-cache show libgtk-3-0t64 libgtk-3-0 >/dev/null 2>&1; then
+# Depo yarım da okunabiliyor (bir bölümü gelir, gerisi gelmez): paketin bütün bağımlılıkları bulunabiliyor mu diye bakılır
+if ! apt-get install -s "$DEB" >"$O/pardus-deposu.txt" 2>&1; then
   C=$([ "${VERSION_ID%%.*}" = 23 ] && echo bookworm || echo trixie)
-  say "Pardus deposuna ulaşılamadı, Debian $C deposu kullanılıyor"
+  say "Pardus deposuna ulaşılamadı ya da eksik ($(grep -c "Depends:" "$O/pardus-deposu.txt") bağımlılık yok), Debian $C deposu kullanılıyor"
   K="[signed-by=$S/debian.pgp]"
   printf 'deb %s http://deb.debian.org/debian %s main\ndeb %s http://deb.debian.org/debian %s-updates main\ndeb %s http://deb.debian.org/debian-security %s-security main\n' "$K" $C "$K" $C "$K" $C >/etc/apt/sources.list
   apt-get update -q >>"$O/apt.txt" 2>&1 || grep -E "^(Err|E:|W:)" "$O/apt.txt" | tail -8

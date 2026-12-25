@@ -72,10 +72,10 @@ pub const TOPICS: &[Topic] = &[
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
     Topic { id: "motor", icon: "uyari", title: "Site bozuk ya da açılmıyor", words: "çalışmıyor hata sorun motor kızılfire chromium webkit düğmeler yavaş beyaz ekran giriş oturum tanımıyor", place: Some(Place::Engine), say: "Bir site açıkken motor düğmesi burada çıkar",
         steps: &["Adres kutusunun sağındaki <b>KızılFire</b> ya da <b>__MOTOR__</b> yazan düğmeye bas.", "Site öteki motorla açılır ve Kızıl bunu hatırlar."],
-        tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "KızılFire oturumları program kapanınca silinir. Hep açık kalsın istediğin siteyi __MOTOR__'a al.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
+        tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
     Topic { id: "reklam", icon: "kalkan", title: "Reklamlar ve gizlilik", words: "adblock engelle izleyici çerez sil oturum kapat dns https güvenlik", place: Some(SETTINGS), say: "Reklam ve gizlilik ayarları burada",
         steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Güvenlik ve gizlilik</b> bölümünden seç.", "Alttaki <b>Kaydet</b>'e bas."],
-        tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
+        tips: &["Reklam engelleyici açık gelir. __REKLAM__", "Şifreli DNS, hangi siteye girdiğini sorarken bağlantıyı şifreler. __DNS__", "Bir siteye girince Kızıl'ı kapatıp açsan da girişin açık kalır. İstemezsen <b>Oturumları hatırla</b>'yı kapat.", "Her yerden çıkmak için Ayarlar'da <b>Bütün çerezleri ve oturumları sil</b>'e bas."] },
     Topic { id: "guncelle", icon: "yukari", title: "Kızıl'ı güncelle", words: "yeni sürüm versiyon update yükle animasyon", place: Some(SETTINGS), say: "Şimdi denetle düğmesi Ayarlar'ın içinde",
         steps: &["__YUKLE__"],
         tips: &["<b>Sonra</b> dersen menünün en üstünde bekler.", "Kendin bakmak için <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Şimdi denetle</b>'ye bas.", "Kapatmak için <b>Kendiliğinden güncelle</b>'nin işaretini kaldır, <b>Kaydet</b>'e bas."] },
@@ -206,7 +206,7 @@ mod tests {
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
     }

@@ -86,7 +86,13 @@ struct Builder {
     body: Id,
     in_body: bool,
     scripts: bool,
+    /// Yorumların belgede duracağı yer
+    spot: Spot,
 }
+
+/// React gibi kitaplıklar yorumları işaret olarak kullanır: hepsi yazıldığı yerde durmalıdır
+#[derive(Clone, Copy, PartialEq)]
+enum Spot { BeforeHtml, BeforeHead, Inside, AfterHead, AfterBody, AfterHtml }
 
 impl Builder {
     fn cur(&self) -> Id {
@@ -120,6 +126,7 @@ impl Builder {
             return;
         }
         let blank = t.chars().all(|c| c.is_ascii_whitespace());
+        if !blank { self.spot = Spot::Inside }
         if !self.in_body {
             if blank {
                 return;
@@ -152,13 +159,21 @@ impl Builder {
         // Betik çalışmayacaksa yorum bellekte yer tutmasın
         if !self.scripts || self.dom.full() { return }
         let n = self.dom.make(Data::Comment(if matches!(t, ">" | "->") { String::new() } else { t.into() }));
-        let p = self.cur();
-        self.dom.append(p, n);
+        let (p, before) = match self.spot {
+            Spot::BeforeHtml => (0, Some(self.html)),
+            Spot::BeforeHead => (self.html, Some(self.head)),
+            Spot::Inside => (self.cur(), None),
+            Spot::AfterHead => (self.html, Some(self.body)),
+            Spot::AfterBody => (self.html, None),
+            Spot::AfterHtml => (0, None),
+        };
+        self.dom.insert(p, n, before);
     }
     fn open(&mut self, tag: &str, attrs: Vec<(String, String)>, selfclose: bool) {
         if self.dom.full() {
             return;
         }
+        self.spot = if tag == "html" && self.spot == Spot::BeforeHtml { Spot::BeforeHead } else { Spot::Inside };
         match tag {
             "html" | "body" | "head" => {
                 let n = match tag { "html" => self.html, "body" => self.body, _ => self.head };
@@ -248,8 +263,12 @@ impl Builder {
     }
     fn end(&mut self, tag: &str) {
         match tag {
-            "head" => return self.body_mode(),
-            "html" | "body" => return,
+            "head" => {
+                if !self.in_body { self.spot = Spot::AfterHead }
+                return self.body_mode();
+            }
+            "body" => { self.spot = Spot::AfterBody; return }
+            "html" => { self.spot = Spot::AfterHtml; return }
             "br" => return self.open("br", vec![], false),
             _ => {}
         }
@@ -283,17 +302,28 @@ pub fn parse(src: &str, scripts: bool) -> Dom {
     dom.append(0, html);
     dom.append(html, head);
     dom.append(html, body);
-    let mut b = Builder { dom, stack: vec![head], html, head, body, in_body: false, scripts };
+    let mut b = Builder { dom, stack: vec![head], html, head, body, in_body: false, scripts, spot: Spot::BeforeHtml };
     run(&mut b, src);
     b.dom
 }
 
 /// innerHTML için: `into` altına ekler.
 pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
-    // Tablonun içine yazılan satırlar da bir <tbody>'nin içinde durur
-    let table = dom.tag(into) == "table";
-    let frag = parse(&format!("<body>{}{src}", if table { "<table>" } else { "" }), true);
-    let body = frag.find(if table { "table" } else { "body" }).unwrap_or(0);
+    // Bu öğelerin içi işaretleme değildir
+    let tag = dom.tag(into);
+    if matches!(tag, "script" | "style" | "textarea" | "title" | "iframe" | "noembed" | "xmp" | "noframes" | "noscript") {
+        let t = if matches!(tag, "textarea" | "title") { unescape(src, false) } else { src.to_string() };
+        if !t.is_empty() {
+            let n = dom.make(Data::Text(t));
+            dom.append(into, n);
+        }
+        return;
+    }
+    // Tablonun içine yazılan satırlar da bir <tbody>'nin içinde durur; SVG'nin içinde `<path/>` kapanmış sayılır
+    let svg = tag != "foreignObject" && dom.up(into, |d, n| matches!(d.tag(n), "svg" | "foreignObject")).is_some_and(|n| dom.tag(n) == "svg");
+    let shell = if svg { "svg" } else if tag == "table" { "table" } else { "" };
+    let frag = parse(&format!("<body>{}{src}", if shell.is_empty() { String::new() } else { format!("<{shell}>") }), true);
+    let body = frag.find(if shell.is_empty() { "body" } else { shell }).unwrap_or(0);
     fn copy(from: &Dom, n: Id, to: &mut Dom, p: Id, depth: usize) {
         for k in &from.nodes[n].kids {
             if to.full() || depth > MAX_DEPTH {
@@ -502,6 +532,14 @@ mod tests {
     fn empty_comments() {
         assert_eq!(body("a<!-->b<!-- x -->c"), "abc");
         assert_eq!(body("a<!--->b<!---->c<!-- -- > -->d"), "abcd");
+    }
+    #[test]
+    fn comments_stay_put() {
+        let full = |s: &str| { let (d, mut o) = (parse(s, true), String::new()); write(&d, 0, &mut o, 0); o };
+        let s = "<!--$--><html lang=\"tr\"><!--a--><head><!--b--><title>x</title><!--c--></head><!--d--><body><!--e--><p>y<!--f--></p></body><!--g--></html><!--/$-->";
+        assert_eq!(full(&format!("<!doctype html>{s}")), s);
+        assert_eq!(full("<p>x</p><!--a-->"), "<html><head></head><body><p>x</p><!--a--></body></html>");
+        assert_eq!(full("<body>x</body></html><p>y</p><!--a-->"), "<html><head></head><body>x<p>y</p><!--a--></body></html>");
     }
     #[test]
     fn raw_text_end() {

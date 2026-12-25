@@ -2,6 +2,31 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.5
+
+Windows ve Pardus/Linux sürümü. Bundan sonraki güncellemeler kendiliğinden kurulur.
+
+**Yeni**
+
+- **Kendiliğinden güncelleme:** Kızıl her açılışta bakar, yeni sürümü indirir, doğrular ve yeniden başlatınca açar. Pardus'ta yönetici parolası istemez; bu sürümün .deb paketi bir kez kurulur. İstemezsen Ayarlar'dan kapatabilirsin.
+- **Üç boyutlu PhET simülasyonları:** KızılFire artık WebGL çiziyor; Molekül Şekilleri, Özkütle gibi simülasyonlar kendi motorumuzda açılır. Ekran kartı uygun değilse simülasyon öteki motorla açılır.
+- **Siteler, Pardus ve Linux'ta:** Betikli her site kendi kapalı sürecinde, V8 ile açılır: daha hızlıdır, sayfa bilgisayarındaki dosyalara ulaşamaz. Canlı bağlantılar (WebSocket), arka plan işçileri ve HTTP/2 de geldi.
+- **Sayfa içindeki sayfalar:** Sitelerin içine gömülen sayfalar (iframe) KızılFire'da görünür.
+- **Oturumların açık kalır:** KızılFire'da girdiğin sitelerden Kızıl kapanınca çıkılmaz. İstemezsen Ayarlar'da **Oturumları hatırla**'yı kapat. Gizli sekmeler hiçbir şey yazmaz.
+- **İndirilenler düğmesi:** Araç çubuğunda ilerleme görünür; durdurabilir, dosyayı açabilir, klasöründe gösterebilirsin. Liste program kapanınca silinmez.
+- **Sabitleme:** Sekmeler en solda simge olarak durur ve açılışta geri gelir. Adres kutusundaki iğne, siteyi araç çubuğuna sabitler.
+
+**Düzeltilen**
+
+- Açılır menüler ve kipli pencereler KızılFire'da açılıyor.
+- Pardus ve Linux'ta öteki motorun gösteremediği dosyalar iniyor.
+
+**Bilinen eksikler**
+
+- Windows'ta siteler henüz kapalı süreçte açılmıyor; PhET ve YouTube dışındaki betikleri eskisi gibi Boa çalıştırıyor.
+- YouTube, banka, alışveriş ve sohbet siteleri hâlâ doğrudan Chromium ya da WebKit ile açılır.
+- macOS ve iOS dosyaları bu sürümde yok.
+
 ## Kizil V.0.4.4
 
 YouTube için düzeltme sürümü.

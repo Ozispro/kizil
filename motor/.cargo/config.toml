@@ -6,3 +6,5 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # derlemeyi yine Visual C++ yapar
 [env]
 BINDGEN_EXTRA_CLANG_ARGS_x86_64-pc-windows-msvc = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+# ANGLE iş parçacıkları için Microsoft'un <future>'ını kullanınca V8'in içindeki C++ kitaplığıyla çakışıp bağlanmıyor. Bize gerekmez
+CXXFLAGS_x86_64-pc-windows-msvc = "-DANGLE_STD_ASYNC_WORKERS=0"

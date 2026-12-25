@@ -101,21 +101,10 @@ pub fn lesson(id: &str) -> String {
 pub fn today() -> String {
     let Some(v) = skin() else { return String::new() };
     let day = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() / 86400) as usize;
-    let l: Vec<&Value> = notes(v).collect();
+    // Bu sürümde olmayan bir özelliğin köşesi çıkmaz
+    let l: Vec<&Value> = notes(v).filter(|n| crate::guide::TOPICS.iter().any(|t| n["id"] == t.id)).collect();
     if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[day % l.len()])) }
 }
-const CROWN: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"21\" viewBox=\"0 0 30 21\" style=\"display:block;margin:0 0 2px\"><path d=\"M3 17L1 5L8.5 10.5L15 1L21.5 10.5L29 5L27 17Z\" fill=\"#ffc53d\" stroke=\"#c98a00\" stroke-width=\"1\"/><rect x=\"3\" y=\"17\" width=\"24\" height=\"3.5\" fill=\"#ffa800\"/></svg>";
-/// Ayarlar sayfasındaki kişiler
-pub fn people() -> String {
-    let Some(v) = skin() else { return String::new() };
-    let s = |v: &Value, k: &str| e(v[k].as_str().unwrap_or_default());
-    let l: String = v["kisiler"].as_array().into_iter().flatten().map(|p| {
-        let more = s(p, "not");
-        format!("<div class=\"set\"><div>{}{}{}</div><span class=\"tag\">{}</span></div>", if p["tac"] == true { CROWN } else { "" }, s(p, "ad"), if more.is_empty() { more } else { format!("<p>{more}</p>") }, s(p, "is"))
-    }).collect();
-    if l.is_empty() { l } else { format!("<h2>{}</h2>{l}", s(v, "kisiler_baslik")) }
-}
-
 /// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
 pub fn make(a: &[String]) -> io::Result<()> {
     let [json, from, to] = a else { return Err(io::Error::other("--ozel bolum.json program cikti")) };
@@ -171,7 +160,7 @@ mod tests {
         // Bozuk uzunluk
         fs::write(&new, [b"x".as_slice(), &u64::MAX.to_le_bytes(), &MARK].concat()).unwrap();
         assert!(tail(&new).unwrap().is_none());
-        assert!(!special() && today().is_empty() && people().is_empty());
+        assert!(!special() && today().is_empty());
         let _ = fs::remove_dir_all(d);
     }
 }

@@ -293,20 +293,44 @@ struct Cookie {
     same: u8,
     end: Option<Instant>,
 }
-/// Çerezler yalnızca bellektedir; tarayıcı kapanınca silinir.
+/// Çerez ya da localStorage her değişince artar: diske yazılacak yeni bir şey var (hatir.rs)
+pub static KEPT: AtomicU64 = AtomicU64::new(0);
+/// 1970'ten beri geçen saniye
+pub fn unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+/// Çerezin Expires tarihi (RFC 6265 5.1.1), 1970'ten beri saniye olarak
+fn date(s: &str) -> Option<i64> {
+    let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+    for t in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == ':')).filter(|t| !t.is_empty()) {
+        let n = t.parse::<i64>().ok();
+        if time.is_none() && t.contains(':') {
+            let mut p = t.split(':').map(|x| x.parse::<i64>().ok());
+            time = match (p.next()?, p.next()?, p.next().flatten()) { (Some(h @ 0..24), Some(m @ 0..60), Some(s @ 0..60)) => Some(h * 3600 + m * 60 + s), _ => return None };
+        } else if let (None, Some(d @ 1..=31), true) = (day, n, t.len() < 3) { day = Some(d) }
+        else if let (None, Some(m)) = (month, t.get(..3).and_then(|m| "janfebmaraprmayjunjulaugsepoctnovdec".find(&m.to_ascii_lowercase()).filter(|i| i % 3 == 0))) { month = Some(m as i64 / 3 + 1) }
+        else if let (None, Some(y)) = (year, n) { year = Some(match y { 0..70 => y + 2000, 70..100 => y + 1900, _ => y }) }
+    }
+    let (t, d, m, y) = (time?, day?, month?, year.filter(|y| (1601..10_000).contains(y))?);
+    // Mart'la başlayan yılda artık gün en sona düşer
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    Some((365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468) * 86_400 + t)
+}
 #[derive(Default)]
 pub struct Jar(HashMap<String, Vec<Cookie>>);
 impl Jar {
     pub fn set(&mut self, u: &Url, line: &str) {
         let Some(host) = u.host_str().map(|h| h.to_ascii_lowercase()) else { return };
         let mut it = line.split(';');
-        let Some((n, v)) = it.next().and_then(|p| p.split_once('=')) else { return };
+        // Adsız çerez: `document.cookie = "deneme"`. Adlı bir çerez gibi görünemez
+        let (n, v) = it.next().map_or(("", ""), |p| p.split_once('=').unwrap_or(("", p)));
         let (n, v) = (n.trim(), v.trim());
-        if n.is_empty() || line.len() > 4096 || line.bytes().any(|b| b < 32 && b != b'\t') {
+        if n.is_empty() && (v.is_empty() || v.contains('=') || v.starts_with("__")) || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
             return;
         }
         let dir = u.path().rsplit_once('/').map_or("/", |x| if x.0.is_empty() { "/" } else { x.0 });
         let mut c = Cookie { name: n.into(), value: v.into(), domain: host.clone(), exact: true, path: dir.into(), secure: false, hidden: false, same: 1, end: None };
+        let mut aged = false;
         for a in it {
             let (k, v) = a.split_once('=').unwrap_or((a, ""));
             let v = v.trim();
@@ -328,11 +352,14 @@ impl Jar {
                 "samesite" => c.same = match v.to_ascii_lowercase().as_str() { "none" => 0, "strict" => 2, _ => 1 },
                 "max-age" => {
                     if let Ok(s) = v.parse::<i64>() {
+                        aged = true;
                         c.end = Some(Instant::now() + Duration::from_secs(s.clamp(0, 34_560_000) as u64));
                     }
                 }
-                // Geçmiş tarih silme demektir
-                "expires" if c.end.is_none() && v.split([' ', '-']).any(|y| y.parse::<u32>().is_ok_and(|y| (1970..2020).contains(&y))) => c.end = Some(Instant::now()),
+                // Geçmiş tarih silme demektir. Max-Age varsa o geçerlidir
+                "expires" if !aged => {
+                    if let Some(t) = date(v) { c.end = Some(Instant::now() + Duration::from_secs((t - unix()).clamp(0, 34_560_000) as u64)) }
+                }
                 _ => {}
             }
         }
@@ -349,13 +376,23 @@ impl Jar {
         if c.end.is_none_or(|e| e > Instant::now()) && v.len() < 150 {
             v.push(c);
         }
+        KEPT.fetch_add(1, Relaxed);
+    }
+    /// Süresi belli çerezler: `set` ile geri verilecek adres ve satır, bittiği an (1970'ten beri saniye). Oturumluklar burada yoktur
+    pub fn dump(&self) -> Vec<(String, String, i64)> {
+        let (now, at) = (Instant::now(), unix());
+        self.0.values().flatten().filter_map(|c| {
+            let left = c.end?.checked_duration_since(now).filter(|d| d.as_secs() > 0)?;
+            let l = [format!("{}={}; Path={}; SameSite={}", c.name, c.value, c.path, ["None", "Lax", "Strict"][c.same as usize]).as_str(), if c.exact { "" } else { "; Domain=" }, if c.exact { "" } else { &c.domain }, if c.secure { "; Secure" } else { "" }, if c.hidden { "; HttpOnly" } else { "" }].concat();
+            Some((format!("https://{}/", c.domain), l, at + left.as_secs() as i64))
+        }).collect()
     }
     /// document.cookie: HttpOnly çerezler görünmez
     pub fn script(&self, u: &Url) -> String {
         self.list(u, false, false, true)
     }
     pub fn from_script(&mut self, u: &Url, line: &str) {
-        let n = line.split(['=', ';']).next().unwrap_or("").trim();
+        let n = line.split(';').next().and_then(|p| p.split_once('=')).map_or("", |p| p.0.trim());
         let own = u.host_str().is_some_and(|h| self.0.get(&site(h)).into_iter().flatten().any(|c| c.hidden && c.name == n));
         // Betik HttpOnly çerezin üstüne yazamaz, böyle bir çerez de oluşturamaz
         if !own && !line.split(';').skip(1).any(|a| a.trim().eq_ignore_ascii_case("httponly")) { self.set(u, line) }
@@ -376,10 +413,11 @@ impl Jar {
                 && !(cross && (c.same == 2 || c.same == 1 && post))
         }).collect();
         v.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
-        v.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+        v.iter().map(|c| if c.name.is_empty() { c.value.clone() } else { format!("{}={}", c.name, c.value) }).collect::<Vec<_>>().join("; ")
     }
     pub fn clear(&mut self) {
         self.0.clear();
+        KEPT.fetch_add(1, Relaxed);
     }
     pub fn count(&self) -> usize {
         self.0.values().map(|v| v.len()).sum()
@@ -437,10 +475,20 @@ pub struct Req {
     /// İsteği başlatan sayfa
     pub from: Option<Url>,
     pub extra: Option<Box<Extra>>,
+    pub within: Within,
+}
+/// Başka sitenin sayfasında duran sayfanın (iframe) çerezleri ve kayıtları, dıştaki siteye göre ayrı tutulur:
+/// aynı içeriği (video, reklam, beğen düğmesi) koyan siteler kullanıcıyı birbirinin üstünden tanıyamaz
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Within {
+    /// iframe'in kendisi açılıyor
+    pub frame: bool,
+    /// Dıştaki site
+    pub part: Option<Arc<str>>,
 }
 impl Req {
     pub fn new(url: Url, kind: Kind, from: Option<Url>) -> Self {
-        Self { url, kind, body: None, from, extra: None }
+        Self { url, kind, body: None, from, extra: None, within: Within::default() }
     }
 }
 #[derive(Debug)]
@@ -483,6 +531,8 @@ pub struct Net {
     /// Her siteye aynı anda açılan bağlantıların sırası: hepsi, içinden resimler
     lanes: Mutex<HashMap<String, Arc<(tokio::sync::Semaphore, tokio::sync::Semaphore)>>>,
     pub jar: Mutex<Jar>,
+    /// Başka sitelerin içindeki sayfaların çerezleri: dıştaki site → çerezler
+    parts: Mutex<HashMap<Arc<str>, Jar>>,
     hsts: Mutex<HashSet<String>>,
     /// https desteklemediği görülen siteler
     plain: Mutex<HashSet<String>>,
@@ -574,7 +624,7 @@ impl Net {
     }
     /// Gizli sekmeler kapandı: gezinmeden kalan her şey silinir
     pub fn forget(&self) {
-        self.jar.lock().unwrap().clear();
+        self.clear_cookies();
         self.cache.lock().unwrap().clear();
         self.idle.lock().unwrap().clear();
         self.many.lock().unwrap().clear();
@@ -606,6 +656,7 @@ impl Net {
             fresh: tokio::sync::Notify::new(),
             lanes: Mutex::default(),
             jar: Mutex::default(),
+            parts: Mutex::default(),
             hsts: Mutex::default(),
             plain: Mutex::default(),
             short: Mutex::default(),
@@ -830,10 +881,10 @@ impl Net {
         }
         // İsteğin nereden ve ne için geldiği: siteler sahte istekleri bununla ayırır, göndermeyeni eski tarayıcı ya da robot sayan var
         if tls {
-            let (dest, mode) = match r.kind { Kind::Page => ("document", "navigate"), Kind::Style => ("style", "no-cors"), Kind::Image => ("image", "no-cors"), Kind::Script => ("script", "no-cors"), Kind::Fetch => ("empty", "cors") };
+            let (dest, mode) = match r.kind { Kind::Page if r.within.frame => ("iframe", "navigate"), Kind::Page => ("document", "navigate"), Kind::Style => ("style", "no-cors"), Kind::Image => ("image", "no-cors"), Kind::Script => ("script", "no-cors"), Kind::Fetch => ("empty", "cors") };
             let whence = match &r.from { None => "none", Some(_) if same => "same-origin", Some(_) if cross => "cross-site", Some(_) => "same-site" };
             h += &format!("Sec-Fetch-Dest: {dest}\r\nSec-Fetch-Mode: {mode}\r\nSec-Fetch-Site: {whence}\r\n");
-            if !sub { h += "Sec-Fetch-User: ?1\r\n" }
+            if !sub && !r.within.frame { h += "Sec-Fetch-User: ?1\r\n" }
         }
         // Başka siteye yalnızca kök adres gider; https'ten http'ye hiçbir şey gitmez
         if let Some(f) = r.from.as_ref().filter(|f| f.scheme().starts_with("http") && (tls || f.scheme() == "http")) {
@@ -842,7 +893,7 @@ impl Net {
         // Üçüncü taraf istekler çerez gönderemez
         // Başka kaynağa giden betik istekleri de kimlik bilgisi taşımaz
         if !(sub && cross || fetch && !same) {
-            let c = self.jar.lock().unwrap().get(u, cross, body.is_some());
+            let c = self.pot(&r.within, u, |j| j.get(u, cross && r.within.part.is_none(), body.is_some()));
             if !c.is_empty() {
                 h += &format!("Cookie: {c}\r\n");
             }
@@ -878,7 +929,7 @@ impl Net {
         };
         let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
         let (most, first) = (limits(r.kind), patience(r.kind));
-        let public = (sub || body.is_some()) && r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
+        let public = (sub || r.within.frame || body.is_some()) && r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
         let key = place(u);
         let again = body.is_none() && matches!(method, "GET" | "HEAD" | "OPTIONS");
         let mut stale = false;
@@ -914,8 +965,7 @@ impl Net {
             }
         };
         if !(sub && cross || fetch && !same) {
-            let mut j = self.jar.lock().unwrap();
-            cookies.iter().take(60).for_each(|c| j.set(u, c));
+            self.pot(&r.within, u, |j| cookies.iter().take(60).for_each(|c| j.set(u, c)));
         }
         if tls && head.get("strict-transport-security").is_some_and(|v| !v.replace(' ', "").contains("max-age=0")) {
             self.hsts.lock().unwrap().insert(host.to_string());
@@ -933,11 +983,27 @@ impl Net {
     }
 
     /// document.cookie: betiğin görebildiği çerezler
-    pub fn cookie(&self, u: &Url) -> String {
-        match &self.far { Some(l) => l.cookie(), None => self.jar.lock().map(|j| j.script(u)).unwrap_or_default() }
+    pub fn cookie(&self, u: &Url, w: &Within) -> String {
+        match &self.far { Some(l) => l.cookie(), None => self.pot(w, u, |j| j.script(u)) }
     }
-    pub fn set_cookie(&self, u: &Url, line: &str) {
-        match &self.far { Some(l) => l.set_cookie(line), None => if let Ok(mut j) = self.jar.lock() { j.from_script(u, line) } }
+    pub fn set_cookie(&self, u: &Url, line: &str, w: &Within) {
+        match &self.far { Some(l) => l.set_cookie(line), None => self.pot(w, u, |j| j.from_script(u, line)) }
+    }
+    /// Bu isteğin çerezlerinin durduğu yer
+    fn pot<R>(&self, w: &Within, u: &Url, f: impl FnOnce(&mut Jar) -> R) -> R {
+        let own = |p: &&Arc<str>| Some(&***p) != u.host_str().map(site).as_deref();
+        match w.part.as_ref().filter(own) {
+            Some(p) => {
+                let mut m = self.parts.lock().unwrap();
+                if m.len() > 100 && !m.contains_key(p) { m.clear() }
+                f(m.entry(p.clone()).or_default())
+            }
+            None => f(&mut self.jar.lock().unwrap()),
+        }
+    }
+    pub fn clear_cookies(&self) {
+        self.jar.lock().unwrap().clear();
+        self.parts.lock().unwrap().clear();
     }
     /// Bu sayfadan gidenlerde söylenen ad. PhET'in simülasyonları da yeteneği adından anlar, orada kendi adımız yeter
     pub fn agent(&self, page: &Url) -> &'static str {
@@ -967,7 +1033,7 @@ impl Net {
             }
             let _ = u.set_username("");
             let _ = u.set_password(None);
-            if let (Kind::Style | Kind::Image | Kind::Script | Kind::Fetch, Some(t)) = (r.kind, &top) {
+            if let (true, Some(t)) = (r.kind != Kind::Page || r.within.frame, &top) {
                 if self.adblock.load(Relaxed) && self.block.read().unwrap().hit(&u, t) {
                     self.blocked.fetch_add(1, Relaxed);
                     return Err(err(BLOCKED));
@@ -976,7 +1042,7 @@ impl Net {
             let host = u.host_str().unwrap_or("").to_string();
             let sub = r.kind != Kind::Page;
             // Güvenli sayfanın içinde şifresiz istek yapılmaz
-            let must = self.hsts.lock().unwrap().contains(&host) || sub && top.as_ref().is_some_and(|t| t.scheme() == "https") || self.https_only.load(Relaxed);
+            let must = self.hsts.lock().unwrap().contains(&host) || (sub || r.within.frame) && top.as_ref().is_some_and(|t| t.scheme() == "https") || self.https_only.load(Relaxed);
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
@@ -1074,7 +1140,7 @@ impl Net {
         if names.bytes().any(|b| !(32..127).contains(&b)) { return Err(lost()) }
         if !names.is_empty() { m += &format!("Sec-WebSocket-Protocol: {names}\r\n") }
         // Çerezler yalnızca sayfanın kendi sunucusuna gider
-        if from.origin() == u.origin() { let c = self.jar.lock().unwrap().get(&u, false, false); if !c.is_empty() { m += &format!("Cookie: {c}\r\n") } }
+        if from.origin() == u.origin() { let c = self.pot(&r.within, &u, |j| j.get(&u, false, false)); if !c.is_empty() { m += &format!("Cookie: {c}\r\n") } }
         m += "\r\n";
         let public = !is_local(&from) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
         let (Line::One(mut s), _) = self.dial_as(&u, public, true).await? else { return Err(lost()) };
@@ -1087,7 +1153,7 @@ impl Net {
         if st != 101 || h.get("sec-websocket-accept").map(|a| a.trim()) != Some(&*crate::canvas::base64(sum.as_ref())) || chosen.is_some_and(|c| !names.split(',').any(|n| n.trim() == c)) {
             return Err(err(format!("Canlı bağlantı kabul edilmedi ({st}).")));
         }
-        if from.origin() == u.origin() { let mut j = self.jar.lock().unwrap(); cookies.iter().take(60).for_each(|c| j.set(&u, c)) }
+        if from.origin() == u.origin() { self.pot(&r.within, &u, |j| cookies.iter().take(60).for_each(|c| j.set(&u, c))) }
         tell(Flow::Head(101, r.url.to_string(), h.clone()));
         let (mut rd, mut wr) = tokio::io::split(s);
         let (ended, back) = (AtomicBool::new(false), pipe.to.clone());
@@ -1164,7 +1230,7 @@ impl Net {
             if !matches!(e.method.as_str(), "GET" | "HEAD" | "POST") || !names.is_empty() {
                 let mut heads = vec![("Access-Control-Request-Method".to_string(), e.method.clone())];
                 if !names.is_empty() { heads.push(("Access-Control-Request-Headers".into(), names.join(","))) }
-                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ..Extra::default() })) };
+                let ask = Req { url: r.url.clone(), kind: Kind::Fetch, body: None, from: r.from.clone(), extra: Some(Box::new(Extra { method: "OPTIONS".into(), heads, ..Extra::default() })), within: r.within.clone() };
                 let a = self.get(ask).await?;
                 let has = |h: &str, v: &str| a.head.get(h).is_some_and(|l| l.split(',').any(|x| x.trim() == "*" || x.trim().eq_ignore_ascii_case(v)));
                 let origin = r.from.as_ref().map(|f| f.origin().ascii_serialization()).unwrap_or_default();
@@ -1341,6 +1407,20 @@ fn as_file(h: &HashMap<String, String>) -> bool {
 }
 
 /// Güvenli dosya adı: klasör ayırıcı, denetim karakteri, Windows'un ayırdığı adlar ve sondaki nokta temizlenir
+/// Dosyanın adından türü; bilinmiyorsa boş
+pub fn type_of(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).as_deref().unwrap_or("") {
+        "jpg" | "jpeg" | "jfif" => "image/jpeg", "png" => "image/png", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "bmp" => "image/bmp", "avif" => "image/avif", "heic" => "image/heic", "ico" => "image/x-icon", "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac", "aac" => "audio/aac",
+        "txt" => "text/plain", "csv" => "text/csv", "html" | "htm" => "text/html", "css" => "text/css", "js" | "mjs" => "text/javascript", "json" => "application/json", "xml" => "text/xml", "md" => "text/markdown", "rtf" => "application/rtf",
+        "pdf" => "application/pdf", "zip" => "application/zip", "rar" => "application/vnd.rar", "7z" => "application/x-7z-compressed", "gz" => "application/gzip", "epub" => "application/epub+zip",
+        "doc" => "application/msword", "xls" => "application/vnd.ms-excel", "ppt" => "application/vnd.ms-powerpoint",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text", "ods" => "application/vnd.oasis.opendocument.spreadsheet", "odp" => "application/vnd.oasis.opendocument.presentation",
+        _ => "",
+    }
+}
 pub fn file_name(h: &HashMap<String, String>, u: &Url) -> String {
     let d = h.get("content-disposition").map(String::as_str).unwrap_or("");
     let pick = |k: &str| d.split(';').find_map(|p| p.trim().strip_prefix(k).map(|v| v.trim().trim_matches('"').to_string()));
@@ -1635,6 +1715,11 @@ mod tests {
         assert!(j.get(&s, false, false).contains("g=1"));
         j.set(&s, "a=; Domain=ornek.com.tr; Path=/; Max-Age=0");
         assert!(!j.get(&s, false, false).contains("a="));
+        let t = u("https://deneme.test/");
+        j.from_script(&t, "test");
+        j.from_script(&t, "=a=1");
+        j.from_script(&t, "; Path=/");
+        assert_eq!(j.script(&t), "test");
     }
 
     /// Uzun adı geri çeviren siteye bir kez de yalnızca kendi adımızla sorulur; ad o sitede öyle kalır
@@ -1761,7 +1846,7 @@ mod tests {
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let n = Net::new("system");
-        let get = |path: &str, kind, from: Option<&str>| rt.block_on(n.get(Req { url: u(&format!("http://127.0.0.1:{p}{path}")), kind, body: None, from: from.map(u), extra: None }));
+        let get = |path: &str, kind, from: Option<&str>| rt.block_on(n.get(Req { url: u(&format!("http://127.0.0.1:{p}{path}")), kind, body: None, from: from.map(u), extra: None, within: Within::default() }));
         assert_eq!(get("/c", Kind::Page, None).unwrap().body, b"abcde");
         assert_eq!(get("/r", Kind::Page, None).unwrap().body, b"Cookie: k=1");
         assert!(get("/loop", Kind::Page, None).is_err());
@@ -1769,7 +1854,7 @@ mod tests {
         assert_eq!(get("/zip", Kind::Page, None).unwrap().file, Some(("zip".into(), 2)));
         assert!(get("/bad", Kind::Page, None).is_err());
         assert!(get("/x", Kind::Image, Some("https://ornek.com/")).unwrap_err().contains("yerel"), "genel sayfa modeme ulaşamaz");
-        assert!(rt.block_on(n.get(Req { url: u("file:///etc/passwd"), kind: Kind::Page, body: None, from: None, extra: None })).is_err());
+        assert!(rt.block_on(n.get(Req { url: u("file:///etc/passwd"), kind: Kind::Page, body: None, from: None, extra: None, within: Within::default() })).is_err());
     }
 
     /// Okul ağı: şifreli DNS engelliyse gittikçe seyrek denenir; yerel adres yalnızca sertifikalı bağlantıda kabul edilir
@@ -1836,7 +1921,7 @@ mod tests {
         rt.block_on(async {
             let mut l = tokio::task::JoinSet::new();
             let from = u(&format!("https://localhost:{p}/"));
-            for k in 0..40 { let (n, from) = (n.clone(), from.clone()); l.spawn(async move { n.get(Req { url: from.join(&format!("{k}.css")).unwrap(), kind: Kind::Style, body: None, from: Some(from), extra: None }).await.map(|r| r.body) }); }
+            for k in 0..40 { let (n, from) = (n.clone(), from.clone()); l.spawn(async move { n.get(Req { url: from.join(&format!("{k}.css")).unwrap(), kind: Kind::Style, body: None, from: Some(from), extra: None, within: Within::default() }).await.map(|r| r.body) }); }
             while let Some(r) = l.join_next().await { assert_eq!(r.unwrap().unwrap(), b"ok") }
         });
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
@@ -1862,7 +1947,7 @@ mod tests {
         let n = Net::new("system");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let from = u(&format!("http://127.0.0.1:{p}/"));
-        let get = |path: String, kind: Kind| { let (n, from) = (n.clone(), from.clone()); async move { n.get(Req { url: from.join(&path).unwrap(), kind, body: None, from: Some(from), extra: None }).await.map(|r| r.body) } };
+        let get = |path: String, kind: Kind| { let (n, from) = (n.clone(), from.clone()); async move { n.get(Req { url: from.join(&path).unwrap(), kind, body: None, from: Some(from), extra: None, within: Within::default() }).await.map(|r| r.body) } };
         let t = Instant::now();
         rt.block_on(async {
             for k in 0..LANES { tokio::spawn(get(format!("akis{k}"), Kind::Fetch)); }
@@ -1894,7 +1979,7 @@ mod tests {
             let mut l = tokio::task::JoinSet::new();
             for k in 0..31 {
                 let (n, from, kind) = (n.clone(), from.clone(), if k == 30 { Kind::Script } else { Kind::Image });
-                l.spawn(async move { n.get(Req { url: from.join(&k.to_string()).unwrap(), kind, body: None, from: Some(from), extra: None }).await.unwrap(); kind == Kind::Script });
+                l.spawn(async move { n.get(Req { url: from.join(&k.to_string()).unwrap(), kind, body: None, from: Some(from), extra: None, within: Within::default() }).await.unwrap(); kind == Kind::Script });
             }
             let mut order = Vec::new();
             while let Some(r) = l.join_next().await { order.push(r.unwrap()) }
@@ -2023,7 +2108,7 @@ mod tests {
             }
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let req = |h: &str| Req { url: u(&format!("https://{h}:{p}/")), kind: Kind::Page, body: None, from: None, extra: None };
+        let req = |h: &str| Req { url: u(&format!("https://{h}:{p}/")), kind: Kind::Page, body: None, from: None, extra: None, within: Within::default() };
         let m = rt.block_on(Net::new("system").get(req("localhost"))).unwrap_err();
         assert!(m.contains("tanınan bir kurum") && foreign(&m) == cfg!(windows));
         let mut roots = rustls::RootCertStore::empty();

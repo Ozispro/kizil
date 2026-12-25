@@ -278,6 +278,9 @@ impl Sekme {
                 self.scene = Some(s);
                 v
             }
+            // Bunları motorun işçisi kendisi kullanır (motor/src/cerceve.rs)
+            Ev::Nest(..) | Ev::Up(_) => return None,
+            Ev::Pick { .. } => json!({ "t": "soyle", "s": "Dosya yükleme KızılFire'da henüz yok; menüden \"WebKit ile aç\" diyebilirsin" }),
             Ev::Film(_) => json!({ "t": "ciz" }),
             Ev::Scroll(y) => json!({ "t": "kaydir", "y": (y - 8.0).max(0.0) }),
             Ev::Hop(d) => { self.hop(d); return None }

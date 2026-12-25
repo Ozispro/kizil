@@ -35,7 +35,7 @@
   }
   class ReadableStreamDefaultReader { constructor(s) { Object.defineProperty(this, '$_s', { value: s, writable: true }); s.$kz.r = this; this.closed = new Promise((a, b) => { Object.defineProperties(this, { $ok: { value: a }, $no: { value: b } }); }); this.closed.catch(() => {}); if (s.$kz.st === 'closed') this.$ok(); else if (s.$kz.st === 'error') this.$no(s.$kz.err); } read() { return this.$_s ? this.$_s.$read() : Promise.reject(new TypeError('Okuyucu bırakıldı')); } releaseLock() { if (this.$_s) { this.$_s.$kz.r = null; this.$_s = null; } } cancel(r) { return this.$_s ? this.$_s.cancel(r) : Promise.reject(new TypeError('Okuyucu bırakıldı')); } }
   class WritableStream { constructor(k = {}) { Object.defineProperty(this, '$_k', { value: k }); this.$_q = Promise.resolve(k.start && k.start({ error: () => {} })); this.locked = false; } getWriter() { this.locked = true; const s = this, k = this.$_k, run = (f) => (s.$_q = s.$_q.then(f)); return { ready: Promise.resolve(), closed: new Promise(() => {}), desiredSize: 1, write: (v) => run(() => k.write && k.write(v, {})), close: () => run(() => k.close && k.close()), abort: (e) => run(() => k.abort && k.abort(e)), releaseLock() { s.locked = false; } }; } close() { return this.getWriter().close(); } abort(e) { return this.getWriter().abort(e); } }
-  class TransformStream { constructor(t = {}) { let c; this.readable = new ReadableStream({ start: (x) => { c = x; } }); const k = { enqueue: (v) => c.enqueue(v), terminate: () => c.close(), error: (e) => c.error(e) }; this.writable = new WritableStream({ start: () => t.start && t.start(k), write: (v) => (t.transform ? t.transform(v, k) : c.enqueue(v)), close: async () => { if (t.flush) await t.flush(k); try { c.close(); } catch {} }, abort: (e) => c.error(e) }); } }
+  class TransformStream { constructor(t = {}) { let c; this.readable = new ReadableStream({ start: (x) => { c = x; } }); const k = { enqueue: (v) => c.enqueue(v), terminate: () => c.close(), error: (e) => c.error(e) }; this.writable = new WritableStream({ start: () => t.start && t.start(k), write: async (v) => { try { await (t.transform ? t.transform(v, k) : c.enqueue(v)); } catch (e) { c.error(e); throw e; } }, close: async () => { try { if (t.flush) await t.flush(k); } catch (e) { c.error(e); throw e; } try { c.close(); } catch {} }, abort: (e) => c.error(e) }); } }
   class TextDecoderStream extends TransformStream { constructor(l, o) { const d = new TextDecoder2(l, o); super({ transform: (v, c) => { const s = d.decode(v, { stream: true }); if (s) c.enqueue(s); }, flush: (c) => { const s = d.decode(); if (s) c.enqueue(s); } }); } }
 
   // ---- ağ ----
@@ -87,13 +87,13 @@
   class XHR extends EventTarget {
     constructor() { super(); Object.defineProperty(this, '$kz', { value: { st: 0, h: new Headers(), r: null, l: [], n: 0, total: 0, id: 0, text: '', d: null, out: undefined, tick: 0, on: false } }); this.status = 0; this.statusText = this.responseURL = ''; this.responseType = ''; this.timeout = 0; this.withCredentials = false; this.upload = new EventTarget(); }
     get readyState() { return this.$kz.st; }
-    open(m, u, a = true) { if (!a && !(WHO && /^get$/i.test(m))) throw new DOMException('Eşzamanlı istek desteklenmiyor', 'InvalidAccessError'); this.abort(); const s = this.$kz; s.now = !a; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
+    open(m, u, a = true) { if (!a && !WHO && (this.responseType || this.timeout)) throw new DOMException("Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a response type.", 'InvalidAccessError'); this.abort(); const s = this.$kz; s.now = !a; s.m = String(m).toUpperCase(); s.u = new URL(str(u), document.baseURI).href; s.h = new Headers(); s.r = null; s.l = []; s.n = 0; s.text = ''; s.out = undefined; s.d = null; this.status = 0; this.statusText = this.responseURL = ''; this.$go(1); }
     $go(n) { this.$kz.st = n; dispatch(this, new Event('readystatechange')); } $ev(t) { const s = this.$kz; dispatch(this, new ProgressEvent(t, { loaded: s.n, total: s.total, lengthComputable: s.total > 0 })); }
     setRequestHeader(k, v) { if (this.$kz.st !== 1 || this.$kz.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); this.$kz.h.append(k, v); } getResponseHeader(k) { return this.$kz.r?.get(k) ?? null; } getAllResponseHeaders() { return this.$kz.r ? [...this.$kz.r].map(([k, v]) => `${k}: ${v}\r\n`).join('') : ''; } overrideMimeType() {}
     abort() { const s = this.$kz; if (s.id) { stopFlow(s.id); s.id = 0; } if (s.on) { s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; s.n = 0; this.$go(4); this.$ev('abort'); this.$ev('loadend'); s.st = 0; } }
     $fail(t) { const s = this.$kz; s.id = 0; s.on = false; clear(s.late); this.status = 0; s.l = []; s.text = ''; this.$go(4); this.$ev(t); this.$ev('loadend'); }
     send(b) {
-      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); if (s.now) return this.$wait(); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
+      const s = this.$kz; if (s.st !== 1 || s.on) throw new DOMException('İstek açık değil', 'InvalidStateError'); if (s.now) return this.$wait(/^(GET|HEAD)$/.test(s.m) ? null : b); s.on = true; this.$ev('loadstart'); if (!s.on) return; const texty = () => this.responseType === '' || this.responseType === 'text' || this.responseType === 'json';
       if (this.timeout > 0) s.late = setTimeout(() => { stopFlow(s.id); this.$fail('timeout'); }, this.timeout);
       s.id = flow(s.m, s.u, s.h, /^(GET|HEAD)$/.test(s.m) ? null : b, (k, a, url, h) => {
         if (k === 'head') { this.status = a; this.responseURL = url; s.r = new Headers(heads(h)); s.total = s.r.has('content-encoding') ? 0 : +s.r.get('content-length') || 0; s.d = new TextDecoder2(/charset=["']?([\w-]+)/i.exec(s.r.get('content-type') || '')?.[1] || 'utf-8'); this.$go(2); }
@@ -102,15 +102,17 @@
         else this.$fail('error');
       });
     }
-    // Beklemeli istek: yalnızca arka plan işçisinde
-    $wait() {
-      const s = this.$kz, r = N.crew('ask', s.u); if (!r) { s.st = 4; throw new DOMException('İstek yapılamadı', 'NetworkError'); }
-      const v = new Uint8Array(r[3]); this.status = r[0]; this.responseURL = r[1]; s.r = new Headers({ 'content-type': r[2] }); s.n = s.total = v.length; if (/^(|text|json)$/.test(this.responseType)) s.text = plain.decode(v); else s.l = [v];
+    // Beklemeli istek: yanıt gelene kadar betik durur (eski siteler, `async: false`)
+    $wait(b) {
+      const s = this.$kz, h = [], [x, t] = bodyOf(b); let ct = ''; s.h.forEach((v, k) => { if (k === 'content-type') ct = v; else h.push(k + ': ' + v); });
+      const near1 = /^(data|blob):/i.test(s.u) ? near(s.u) : null, r = near1 instanceof Blob ? [200, s.u, 'content-type: ' + near1.type + '\n', near1.$_b] : N.await(s.m, s.u, h.join('\n'), ct || t, x);
+      if (!r) { s.st = 4; throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" + s.u + "'.", 'NetworkError'); }
+      const v = new Uint8Array(r[3]); this.status = r[0]; this.responseURL = r[1]; s.r = new Headers(heads(r[2])); s.n = s.total = v.length; if (/^(|text|json)$/.test(this.responseType)) s.text = new TextDecoder2(/charset=["']?([\w-]+)/i.exec(s.r.get('content-type') || '')?.[1] || 'utf-8').decode(v); else s.l = [v];
       this.$go(4); this.$ev('load'); this.$ev('loadend');
     }
     get responseText() { if (!/^(|text)$/.test(this.responseType)) throw new DOMException('Yanıt metin değil', 'InvalidStateError'); return this.$kz.text; }
     get response() { const s = this.$kz, t = this.responseType; if (t === '' || t === 'text') return s.text; if (s.st !== 4 || !this.status) return null; if (s.out !== undefined) return s.out; if (t === 'json') { try { s.out = JSON.parse(s.text); } catch { s.out = null; } return s.out; } const b = join(s.l); s.l = []; return s.out = t === 'blob' ? new Blob([b], { type: s.r.get('content-type') || '' }) : t === 'document' ? new DOMParser().parseFromString(plain.decode(b), 'text/html') : b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer; }
-    get responseXML() { return null; }
+    get responseXML() { const s = this.$kz; if (s.st !== 4 || !s.text || !/xml/.test(s.r?.get('content-type') || '')) return null; return s.xml ??= new DOMParser().parseFromString(s.text, 'text/xml'); }
   }
   for (const o of [XHR, XHR.prototype]) Object.assign(o, { UNSENT: 0, OPENED: 1, HEADERS_RECEIVED: 2, LOADING: 3, DONE: 4 });
   for (const t of ['readystatechange', 'loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend']) if (!('on' + t in XHR.prototype)) XHR.prototype['on' + t] = null;
@@ -120,6 +122,7 @@
     N.offer(a.download || o.name || 'dosya' + ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'text/csv': '.csv', 'application/json': '.json', 'text/plain': '.txt' }[o.type.split(';')[0]] || ''), o.$_b.slice().buffer); return true;
   };
   tell(URL, { createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; stores.set(u, o); if (o instanceof Blob && o.size < 1 << 25) N.hold(u, o.type, o.$_b); return u; }, revokeObjectURL(u) { u = String(u); if (stores.delete(u)) N.revoke(u); } });
+  for (const [C, name] of [[TextEncoder2, 'TextEncoder'], [TextDecoder2, 'TextDecoder'], [Request2, 'Request'], [Response2, 'Response'], [XHR, 'XMLHttpRequest'], [fetch2, 'fetch']]) Object.defineProperty(C, 'name', { value: name, configurable: true });
   give({ TextEncoder: TextEncoder2, TextDecoder: TextDecoder2, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, Request: Request2, Response: Response2, fetch: fetch2, XMLHttpRequest: XHR });
   tell(Blob.prototype, { stream() { const b = this.$_b; return new ReadableStream({ start: (c) => { if (b.length) c.enqueue(b); c.close(); } }); }, get $_t() { return plain.decode(this.$_b); } });
 
