@@ -60,7 +60,7 @@ pub fn call(a: &mut dyn Args) -> Result<V, Halt> {
                 let done = p.board(i).is_some_and(|d| {
                     d.dirty = true;
                     let w = d.pix.width() as usize;
-                    with(i, |g| g.paint(true, d.pix.data_mut(), w)).unwrap_or(false)
+                    with(i, |g| g.paint(true, Arc::make_mut(&mut d.pix).data_mut(), w)).unwrap_or(false)
                 });
                 if done && p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) }
                 done

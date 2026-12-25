@@ -29,6 +29,8 @@ pub enum WebEv {
     Up(String),
     Full(bool),
     Sound(bool),
+    /// Akıcı video açık ve bir video oynuyor: ara kareleri üreten betik yüklensin. `false`: bilgisayar yetişemedi, betik durdu
+    Fluid(bool),
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -179,6 +181,18 @@ fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// Akıcı videonun ağı ve ekran kartında çalışan betiği (motor/ara ile aynı ağ)
+pub fn akis() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| format!("{}(\"{}\",window[Symbol.for('kizil.akis')]?.n??0,{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), crate::noisy()))
+}
+fn base64(d: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    d.chunks(3).flat_map(|c| {
+        let v = c.iter().fold(0u32, |a, b| a << 8 | *b as u32) << (8 * (3 - c.len()));
+        (0..4).map(move |i| if i > c.len() { '=' } else { A[(v >> (18 - 6 * i) & 63) as usize] as char })
+    }).collect()
+}
 impl Shared {
     /// `port`: şifreli DNS aktarıcısının kapısı (0: kullanma)
     pub fn new(port: u16, quiet: bool) -> Self {
@@ -188,7 +202,7 @@ impl Shared {
     }
 
     pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
-        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows))});
+        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "fps": crate::film::SMOOTH.load(std::sync::atomic::Ordering::Relaxed)});
         let script = include_str!("../assets/web.js").replace("__AYAR__", &cfg.to_string());
         let (r, q) = bounds(s.at);
         #[cfg(target_os = "linux")]
@@ -248,6 +262,8 @@ impl Shared {
                     Some("simge") => f7(WebEv::Icon(text("u"))),
                     Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
+                    Some("akis") => f7(WebEv::Fluid(true)),
+                    Some("akis-yavas") => f7(WebEv::Fluid(false)),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
                 }
@@ -328,6 +344,10 @@ impl View {
     pub fn run(&self, js: &str) {
         let _ = self.v.evaluate_script(js);
     }
+    /// Akıcı video ayarı değişti
+    pub fn fluid(&self, n: u32) {
+        self.run(&format!("window[Symbol.for('kizil.akis')]?.({n})"));
+    }
     pub fn hop(&self, d: i32) {
         self.run(&format!("history.go({d})"));
     }
@@ -407,6 +427,14 @@ pub fn heavy(u: &url::Url) -> bool {
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
+/// Google robot denetimine kendi motorumuzda düştüyse istenen asıl adres. Sistem motorunun kendi çerezleri var:
+/// denetim sayfası değil asıl sayfa ona sorulur, denetim gerekiyorsa Google orada yine gösterir
+pub fn asked(u: &url::Url) -> url::Url {
+    let own = |x: &url::Url| x.scheme() == "https" && x.host_str().is_some_and(|h| net::site(h).starts_with("google."));
+    if !own(u) || !u.path().starts_with("/sorry/") { return u.clone() }
+    u.query_pairs().find(|q| q.0 == "continue").and_then(|q| url::Url::parse(&q.1).ok()).filter(|x| own(x) && !x.path().starts_with("/sorry/")).unwrap_or_else(|| u.clone())
+}
+
 const PHET: &str = "phet.colorado.edu";
 fn phet(h: &str) -> bool {
     h == PHET || cfg!(feature = "cek") && std::env::var("PHET").is_ok_and(|x| x == h)
@@ -446,6 +474,12 @@ mod tests {
         for s in ["https://www.akbank.com/", "https://trello.com/", "https://www.canva.com/tr_tr/", "https://www.notion.com/", "https://telegram.org/", "https://store.steampowered.com/", "https://www.n11.com/", "https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
         assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
         assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");
+    }
+    #[test]
+    fn robot_check() {
+        let ask = |s: &str| asked(&url::Url::parse(s).unwrap()).to_string();
+        assert_eq!(ask("https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dkedi&q=EgS"), "https://www.google.com/search?q=kedi");
+        for s in ["https://www.google.com/sorry/index?continue=https://kotu.com/&q=E", "https://www.google.com/sorry/index?continue=javascript:1", "https://www.google.com/search?q=a&continue=https://www.google.com/x", "https://kotu.com/sorry/index?continue=https://www.google.com/"] { assert_eq!(ask(s), s) }
     }
     #[test]
     fn blocker_files() {

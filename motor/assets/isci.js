@@ -152,9 +152,11 @@
       });
       return f;
     };
-    def(HTMLIFrameElement.prototype, 'contentWindow', function () { return this.isConnected ? kid(this).win : null; });
-    def(HTMLIFrameElement.prototype, 'contentDocument', function () { return this.isConnected && near(this) ? docOf(kid(this)) : null; });
-    const all = () => [...document.querySelectorAll('iframe')], named = (k) => typeof k !== 'string' ? null : /^\d+$/.test(k) ? all()[+k] : k && all().find((e) => e.getAttribute('name') === k || e.id === k);
+    for (const C of [HTMLIFrameElement, kinds.HTMLFrameElement]) {
+      def(C.prototype, 'contentWindow', function () { return this.isConnected ? kid(this).win : null; });
+      def(C.prototype, 'contentDocument', function () { return this.isConnected && near(this) ? docOf(kid(this)) : null; });
+    }
+    const all = () => [...document.querySelectorAll('iframe,frame')], named = (k) => typeof k !== 'string' ? null : /^\d+$/.test(k) ? all()[+k] : k && all().find((e) => e.getAttribute('name') === k || e.id === k);
     Object.defineProperty(G, 'length', { get: () => all().length, configurable: true });
     Object.defineProperty(G, 'frames', { value: new Proxy(G, { get: (t, k) => { if (typeof k === 'string' && (/^\d+$/.test(k) || !(k in G))) { const e = named(k); return e ? e.contentWindow : undefined; } const v = G[k]; return typeof v === 'function' && /^[a-z]/.test(String(k)) ? v.bind(G) : v; }, set: (t, k, v) => { G[k] = v; return true; } }), writable: true, configurable: true });
     let above = null;
