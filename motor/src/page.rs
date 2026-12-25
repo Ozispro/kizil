@@ -4476,9 +4476,9 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         // V8 ile açılan sayfanın ek nesneleri
         let h = "<p id=o></p><script>const r=[];const f=new FontFace('D','url(x)');document.fonts.add(f);r.push(document.fonts.size,matchMedia('(min-width:1px)').matches,performance.getEntriesByType('navigation')[0].type,typeof navigator.serviceWorker.register,Notification.permission);\
             getSelection().selectAllChildren(document.body);r.push(getSelection().rangeCount,new Intl.DateTimeFormat('tr',{month:'long',timeZone:'UTC'}).format(new Date(0)),[...new Intl.Segmenter('tr',{granularity:'word'}).segment('bir iki')].length,Intl.DateTimeFormat().resolvedOptions().timeZone);\
-            document.fonts.load('16px D').then(l=>{r.push(l.length,f.status);o.textContent=r.join('|')+' bitti'})</script>";
+            document.fonts.load('16px D').catch(e=>[e.name]).then(l=>{r.push(l[0],f.status);o.textContent=r.join('|')+' bitti'})</script>";
         let (t, _) = play("https://www.youtube.com/", &[], h, &[], "bitti", 8);
-        assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|1|loaded bitti"), "{t}");
+        assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|NetworkError|error bitti"), "{t}");
     }
 
     #[test]

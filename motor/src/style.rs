@@ -494,7 +494,8 @@ fn path(v: &str) -> Option<Path> {
         }
         "polygon" => {
             let l: Vec<_> = commas(a).into_iter().take(500).filter_map(|p| { let w = words(p); Some((len(w.first()?)?, len(w.get(1)?)?)) }).collect();
-            if l.len() < 3 { return None }
+            // Alanı olmayan çokgen (`polygon(0 0, 0 0)`) öğeyi bütünüyle gizler
+            if l.is_empty() { return None }
             Path::Poly(l)
         }
         _ => return None,
@@ -1579,8 +1580,18 @@ impl Cascade {
     }
 }
 
+/// Bir satırın bölmeleri. Noktalar addan boşluksuz da ayrılır: ". .main. ." beş bölmedir, "..." tek boş bölme
+fn cells(w: &str) -> Vec<String> {
+    let mut l: Vec<String> = vec![];
+    let mut was = ' ';
+    for c in w.chars() {
+        if !c.is_ascii_whitespace() && !(c == '.' && was == '.') { if c == '.' || was == '.' || was.is_ascii_whitespace() { l.push(c.into()) } else if let Some(x) = l.last_mut() { x.push(c) } }
+        was = c;
+    }
+    l
+}
 fn areas(v: &str) -> Option<Arc<Vec<Vec<String>>>> {
-    let r: Vec<Vec<String>> = words(v).into_iter().filter(|w| w.starts_with(['"', '\''])).map(|w| w.trim_matches(['"', '\'']).split_ascii_whitespace().map(String::from).collect()).collect();
+    let r: Vec<Vec<String>> = words(v).into_iter().filter(|w| w.starts_with(['"', '\''])).map(|w| cells(w.trim_matches(['"', '\'']))).collect();
     (!r.is_empty()).then(|| Arc::new(r))
 }
 

@@ -1171,13 +1171,34 @@ pub fn supports(q: &str) -> bool {
 }
 
 pub fn strip_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut r = s;
-    while let Some(i) = r.find("/*") {
-        out.push_str(&r[..i]);
-        r = r[i + 2..].find("*/").map_or("", |e| &r[i + 2 + e + 2..]);
+    let b = s.as_bytes();
+    let (mut out, mut from, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            out.push_str(&s[from..i]);
+            i = s[i + 2..].find("*/").map_or(s.len(), |e| i + e + 4);
+            from = i;
+        } else { i = lump(b, i) }
     }
-    out + r
+    out + s.get(from..).unwrap_or("")
+}
+/// `i` konumundaki parçanın bittiği yer: tırnaklı yazı, tırnaksız `url(…)`, kaçışlı ya da tek harf. Yazının ve adresin içindeki
+/// `/*`, `{`, `;` ve tırnak anlamsızdır: `[accept="image/*"]`, `url(data:image/svg+xml,<svg xmlns='…'>)`
+fn lump(b: &[u8], i: usize) -> usize {
+    let end = |mut i: usize, q: u8, line: bool| {
+        while i < b.len() && b[i] != q && !(line && b[i] == b'\n') { i += 1 + (b[i] == b'\\') as usize }
+        (i + 1).min(b.len())
+    };
+    match b[i] {
+        b'\\' => (i + 2).min(b.len()),
+        q @ (b'"' | b'\'') => end(i + 1, q, true),
+        b'u' | b'U' if b.len() > i + 4 && b[i..i + 4].eq_ignore_ascii_case(b"url(") => {
+            let j = i + 4 + b[i + 4..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+            // Tırnaklı adres sıradan bir işlev gibi okunur
+            if matches!(b.get(j), Some(b'"' | b'\'')) { i + 3 } else { end(j, b')', false) }
+        }
+        _ => i + 1,
+    }
 }
 
 /// `{`, `;` ya da `}` konumunu bulur; tırnak ve parantezleri atlar.
@@ -1185,19 +1206,12 @@ fn scan(s: &str, stop: &[u8]) -> Option<usize> {
     let (b, mut i, mut d) = (s.as_bytes(), 0, 0);
     while i < b.len() {
         match b[i] {
-            b'\\' => i += 1,
-            q @ (b'"' | b'\'') => {
-                i += 1;
-                while i < b.len() && b[i] != q && b[i] != b'\n' {
-                    i += 1 + (b[i] == b'\\') as usize;
-                }
-            }
             b'(' => d += 1,
-            b')' => d -= 1,
-            c if d <= 0 && stop.contains(&c) => return Some(i),
+            b')' => d = (d - 1).max(0),
+            c if d == 0 && stop.contains(&c) => return Some(i),
             _ => {}
         }
-        i += 1;
+        i = lump(b, i);
     }
     None
 }
@@ -1616,6 +1630,12 @@ mod tests {
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
         assert_eq!(s.imports, [Import { url: "a.css".into(), layer: String::new(), before: vec![] }]);
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
+        // Yazının ve tırnaksız adresin içindeki yorum başı, ayraç ve tırnak kuralı bozmaz
+        for t in ["a[b=\"image/*\"]{x:y}", "a{b:url(data:x,<svg a='>)}", "a{b:url(//x/*.png)}", "a{b:c)}", "a{b:url( \"x)y\" )}/* ' */", "a{b:\"}\\\"\"}"] {
+            let mut o = Sheet::default();
+            sheet(&format!("{t}@media (max-width:1px){{p{{c:d}}}}q{{e:f}}/*son*/"), Media { w: 9.0, h: 9.0, dark: false }, &mut o);
+            assert_eq!(o.rules.len(), 2, "{t}");
+        }
         // Sayfaya gömülü uzun yazı tipi atılmaz, adı yazıldığı gibi de saklanır
         let mut t = Sheet::default();
         sheet(&format!("@font-face{{font-family:'Ab C';src:url(data:font/ttf;base64,{})}}", "A".repeat(90_000)), Media { w: 9.0, h: 9.0, dark: false }, &mut t);
