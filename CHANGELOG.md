@@ -2,6 +2,12 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+**Yeni**
+
+- **YDKOS (BETA):** Videoların arasına kare üreten yapay zekâmızın adı artık YDKOS, yani Yapay Destek ile Kare Oluşturma Sistemi. Üst çubukta kendi logolu düğmesi var: seçili kare hızını gösterir, basınca **Kapalı**, **45 FPS** ya da **60 FPS** seçilir.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.

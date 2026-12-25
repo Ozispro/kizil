@@ -1,6 +1,6 @@
-# Ara kare ağı
+# YDKOS: Yapay Destek ile Kare Oluşturma Sistemi
 
-Kızıl'ın "Akıcı video" özelliği iki video karesinin arasına yeni kare üretir. Ağ, bu klasördeki kodla sıfırdan eğitildi; hazır bir modelden türetilmedi.
+Kızıl'ın videoları akıcılaştıran yapay zekâsı YDKOS, iki video karesinin arasına yeni kare üretir. Ağ, bu klasördeki kodla sıfırdan eğitildi; hazır bir modelden türetilmedi.
 
 - `ag.py`: ağ. Kareyi 1/32'den 1/4'e dört düzeyde inceler; her düzeyde birkaç hareketi dener (`maliyet.cpp`), en iyi tutanı seçer ve düzeltir. 222 bin sayıdan oluşur, 446 KB yer tutar.
 - `getir.py`: eğitim videolarını indirir ve parçalar. Kaynak: YouTube UGC Dataset, CC BY 4.0. Kullanılan videolar ve sahipleri `KAYNAKLAR.txt` içinde.

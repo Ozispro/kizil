@@ -318,7 +318,7 @@ impl App {
     fn room_sites(&self, w: f32) -> (usize, bool) {
         let n = self.s.v["pins"].as_array().map_or(0, Vec::len);
         // Adres kutusuna en az 300 piksel kalır
-        fits(n, w - 150.0 - SIDE - named(w) - if w > 620.0 { PILL } else { 0.0 } - 300.0)
+        fits(n, w - 150.0 - SIDE - named(w) - if w > 620.0 { PILL } else { 0.0 } - Self::ydkos(w) - 300.0)
     }
     /// Araç çubuğunun sağındaki düğmelerin ve site simgelerinin payı
     pub(super) fn right(&self, w: f32) -> f32 {
@@ -327,6 +327,25 @@ impl App {
     }
     pub(super) fn pill_at(&self, w: f32) -> R {
         R::new(w - self.right(w) - PILL + 10.0, TABS + 9.0, PILL - 12.0, 28.0)
+    }
+    /// YDKOS düğmesinin payı: geniş pencerede kare hızı da yazar, darda yalnızca logosu; çok darda menüdeki satırı kalır
+    pub(super) fn ydkos(w: f32) -> f32 { if w > 980.0 { 144.0 } else if w > 760.0 { 88.0 } else { 0.0 } }
+    /// Seçili kare hızı ve seçenekleri açan düğme; motor düğmesinin solunda durur
+    pub(super) fn draw_ydkos(&mut self, w: f32, pill: f32) {
+        let room = Self::ydkos(w);
+        if room == 0.0 { return }
+        let q = R::new(w - self.right(w) - pill - room + 10.0, TABS + 9.0, room - 12.0, 28.0);
+        let fps = self.s.str("fps", "0");
+        let on = fps != "0";
+        let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
+        self.rect(q, if over { LINE } else { FIELD }, 14.0);
+        self.icon("ydkos", q.x + 19.0, q.y + 14.0, 20.0, if on { RED } else { DIM }, false);
+        let c = if on || over { INK } else { Rgba(200, 200, 214, 255) };
+        if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 42.0, q.h), &if on { format!("{fps} FPS") } else { "Kapalı".into() }, 12.5, 600, c, false); }
+        let b = R::new(q.x + q.w - 39.0, q.y + 6.5, 32.0, 15.0);
+        self.rect(b, Rgba(92, 28, 44, 255), 5.0);
+        self.label(b, "BETA", 9.0, 700, INK, true);
+        self.hot.push((q, Act::Ydkos));
     }
     pub(super) fn draw_sites(&mut self, w: f32) {
         let (n, more) = self.room_sites(w);

@@ -26,7 +26,7 @@ const START: i64 = 300_000;
 pub static SMOOTH: AtomicU32 = AtomicU32::new(0);
 
 /// Yetişemeyince kullanıcıya söylenen
-pub const TIRED: &str = "Bu bilgisayar bu videoya ara kare yetiştiremiyor; video olduğu gibi oynuyor.";
+pub const TIRED: &str = "YDKOS bu bilgisayarda bu videoya yetişemiyor; video olduğu gibi oynuyor.";
 
 pub enum Note { /** Bilgisayar ara kareleri yetiştiremedi, video olduğu gibi oynuyor */ Tired, /** Durum değişti, betik baksın */ State, /** Ekranda gösterilecek yeni kare var */ Frame }
 type Tell = Box<dyn Fn(Note) + Send + Sync>;
