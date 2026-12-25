@@ -3262,11 +3262,11 @@ impl Page {
             self.needs("Site tam JavaScript desteği istiyor");
         } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
             // İçeriği çizecek betik hâlâ iniyor olabilir
-            if self.scripting && (!self.loose.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if self.scripting && (!self.loose.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 25 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if scripts && self.bare() {
             // Görünür kılacak betik ya da resim hâlâ iniyor olabilir
-            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 12 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 25 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);

@@ -901,17 +901,30 @@ impl Layouter<'_> {
             *out += &format!(" font-family=\"{}\" font-size=\"{}\"", crate::page::html_escape(&s.family), s.size);
         }
         // Yalnızca bu öğeye yazılmış kurallar; üstten gelen zaten SVG içinde miras kalır
-        let css: Vec<(&str, &Arc<str>)> = ["fill", "stroke", "text-anchor"].into_iter().enumerate().filter(|(i, _)| up.is_none_or(|u| u.svg[*i] != s.svg[*i])).filter_map(|(i, k)| Some((k, s.svg[i].as_ref()?))).collect();
+        let css: Vec<(&str, &Arc<str>)> = ["fill", "stroke", "text-anchor"].into_iter().enumerate().filter(|(i, _)| up.is_none_or(|u| u.svg[*i] != s.svg[*i] || u.color != s.color && s.svg[*i].as_ref().is_some_and(|v| v.eq_ignore_ascii_case("currentcolor")))).filter_map(|(i, k)| Some((k, s.svg[i].as_ref()?))).collect();
+        // `currentColor` ve değişkenler öğenin kendi değerleriyle yazılır
+        let color = format!("#{:02x}{:02x}{:02x}", s.color.0, s.color.1, s.color.2);
+        let real = |v: &str| -> String {
+            let v = if v.contains("var(") { crate::css::vars(v, &s.vars, 0).unwrap_or_default() } else { v.to_string() };
+            if v.trim().eq_ignore_ascii_case("currentcolor") { color.clone() } else { v }
+        };
+        let mut more = if up.is_some() && self.css.paints() { self.css.raw(d, n) } else { vec![] };
+        more.retain(|r| crate::style::PAINTS.contains(&&*r.0));
         for (k, v) in attrs {
             // Çizim alanı belirtilmemişse boyu sayfadaki yeri belirler
             let free = depth == 0 && matches!(k.as_str(), "width" | "height") && !attrs.iter().any(|a| a.0.eq_ignore_ascii_case("viewbox"));
             let skip = free || k.starts_with("on") || k == "xmlns:xlink" || k == "class" || depth == 0 && matches!(k.as_str(), "font-family" | "font-size") || css.iter().any(|c| c.0 == k);
             if !skip && k.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'_')) {
-                *out += &format!(" {k}=\"{}\"", crate::page::html_escape(v));
+                if more.iter().any(|r| &*r.0 == k) { continue }
+                *out += &format!(" {k}=\"{}\"", crate::page::html_escape(&real(v)));
             }
         }
         for (k, v) in css {
-            *out += &format!(" {k}=\"{}\"", crate::page::html_escape(v));
+            *out += &format!(" {k}=\"{}\"", crate::page::html_escape(&real(v)));
+        }
+        for (i, (k, v)) in more.iter().enumerate() {
+            // Aynı özellikten sonuncusu geçerlidir
+            if !more[i + 1..].iter().any(|r| r.0 == *k) { *out += &format!(" {k}=\"{}\"", crate::page::html_escape(real(v).trim().trim_end_matches("px"))) }
         }
         out.push('>');
         for k in &d.nodes[n].kids {

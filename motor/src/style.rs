@@ -650,7 +650,11 @@ pub struct Set {
     has: bool,
     /// Kapsayıcının boyuna bağlı kural var
     asks: bool,
+    /// SVG parçalarını boyayan kural var (`fill` ve `stroke` dışında)
+    paints: bool,
 }
+/// Satır içi SVG'nin parçalarına sayfanın kurallarından geçen özellikler
+pub const PAINTS: [&str; 15] = ["stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "stop-color", "stop-opacity", "opacity", "display", "visibility"];
 type Hit<'a> = &'a (u8, u32, Rule);
 /// Kuralların katmanları (@layer): sonra adı geçen güçlüdür, içteki katman dıştakinin kendi kurallarından zayıftır
 struct Layers { at: HashMap<String, usize>, kids: Vec<Vec<usize>> }
@@ -712,6 +716,7 @@ impl Set {
             });
         }
         c.has = c.uses.values().any(|u| u.has);
+        c.paints = c.rules.iter().any(|r| r.0 > 0 && r.2.decls.iter().any(|d| PAINTS[..12].contains(&&*d.0)));
         c.asks = c.rules.iter().any(|r| r.2.asks.is_some() || r.2.decls.iter().any(|d| cq(&d.1)));
         c
     }
@@ -782,6 +787,7 @@ impl Style {
 
 impl Cascade {
     /// Kuralların bir bölümü kapsayıcının boyuna bağlı mı?
+    pub fn paints(&self) -> bool { self.sets.iter().any(|s| s.paints) }
     pub fn asks(&self) -> bool { self.sets.iter().any(|s| s.asks) }
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
         let mut sets = vec![base];
@@ -1494,6 +1500,7 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
             "frameborder" if t == "iframe" && matches!(v.trim(), "0" | "no") => put("border", "0".into()),
             "background" if t == "body" || t == "table" || cellish => put("background-image", format!("url(\"{}\")", v.replace('"', ""))),
             "text" if t == "body" => put("color", v.clone()),
+            "color" if matches!(t, "svg" | "g" | "path" | "circle" | "rect" | "polygon" | "polyline" | "line" | "ellipse" | "text" | "use") => put("color", v.clone()),
             "color" if t == "font" => put("color", if v.starts_with('#') || color(v).is_some() { v.clone() } else { format!("#{v}") }),
             "face" if t == "font" => put("font-family", v.clone()),
             "size" if t == "font" => put("font-size", match v.trim() { "1" => "10px", "2" => "13px", "3" => "16px", "4" => "18px", "5" => "24px", "6" => "32px", "7" => "48px", "+1" => "larger", "-1" => "smaller", _ => "medium" }.into()),
