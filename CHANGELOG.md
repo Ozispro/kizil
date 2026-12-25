@@ -45,7 +45,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 - **Google'ın robot kontrolü daha az çıkmalı:** Şifreli DNS açıkken Kızıl sitelere yalnızca IPv4 ile bağlanıyordu. Birçok internet sağlayıcısında bu adresi çok sayıda abone paylaşır, Google da kalabalık adreslere robot kontrolü gösterebilir. Artık bağlantında IPv6 varsa öteki tarayıcılardaki gibi önce o kullanılır ve bir sitenin gördüğü adres istekten isteğe değişmez.
 - KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
-- Bağlanamayan bir sunucu adresi beklenmeden geçilir, sıradaki denenir.
+- Bağlanılamayan sunucu adresi hata verir vermez sıradaki adres denenir.
 
 ## Kizil V.0.4.6
 
