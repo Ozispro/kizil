@@ -193,6 +193,8 @@ pub struct Style {
     pub column: bool,
     pub reverse: bool,
     pub wrap: bool,
+    /// `wrap-reverse`
+    pub turned: bool,
     pub grow: f32, pub shrink: f32, pub basis: Len,
     pub order: i32,
     pub justify: Align, pub items: Align, pub content: Align, pub selfa: Align, pub justify_items: Align, pub justify_self: Align,
@@ -235,7 +237,7 @@ impl Style {
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
-            shift: None, stretch: None, turn: None, flip: false, alone: 0, clamp: 0, boxy: false, sieve: None, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
+            shift: None, stretch: None, turn: None, flip: false, alone: 0, clamp: 0, boxy: false, sieve: None, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, turned: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
             cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: (0, None), link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
@@ -275,6 +277,8 @@ impl Style {
     fn backs(&mut self) -> &mut Back { Arc::make_mut(self.back.get_or_insert_default()) }
     /// Zemininde resim ya da renk geçişi var mı?
     pub fn pictured(&self) -> bool { self.back.as_ref().is_some_and(|b| b.pics.iter().any(|p| *p != Pic::None)) }
+    /// Boşluksuz, dolgusuz ve kenarlıksız kutu
+    pub fn bare_edges() -> ([Len; 4], [Len; 4], [bool; 4]) { ([ZERO; 4], [ZERO; 4], [false; 4]) }
     pub fn border(&self, i: usize) -> f32 {
         if self.bs[i] { self.bw[i] } else { 0.0 }
     }
@@ -1462,7 +1466,7 @@ impl Cascade {
                 if let (Some(a), Some(b)) = (side(a), side(b)) { s.pin = (a, b) }
             }
             "flex-direction" => (s.column, s.reverse) = (v.starts_with("column"), v.ends_with("reverse")),
-            "flex-wrap" => s.wrap = v.starts_with("wrap"),
+            "flex-wrap" => (s.wrap, s.turned) = (v.starts_with("wrap"), v == "wrap-reverse"),
             "flex-flow" => for w in words(v) { self.set(s, parent, if w.contains("wrap") { "flex-wrap" } else { "flex-direction" }, w) },
             "flex" => {
                 if v == "none" { (s.grow, s.shrink, s.basis) = (0.0, 0.0, Len::Auto); return }
@@ -1807,7 +1811,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         }
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
         "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
-        "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
+        "flex-wrap" => if s.turned { "wrap-reverse" } else if s.wrap { "wrap" } else { "nowrap" }.into(),
         "flex-grow" => s.grow.to_string(), "flex-shrink" => s.shrink.to_string(), "flex-basis" => part(&s.basis, "auto"), "order" => s.order.to_string(),
         "letter-spacing" => if s.spacing == 0.0 { "normal".into() } else { px(s.spacing) },
         "text-indent" => px(s.indent),
