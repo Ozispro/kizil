@@ -4,7 +4,6 @@
 import sys,glob,zlib,numpy as np,torch,time,random,os
 from ag import *
 torch.set_num_threads(4); torch.set_flush_denormal(True)
-OUT=sys.argv[1]; STEPS=int(sys.argv[2]); BS=int(sys.argv[3]); LR=float(sys.argv[4]); INIT=sys.argv[5] if len(sys.argv)>5 else ''
 C=256
 VERI=os.environ.get('VERI','veri')
 def split(n): return zlib.crc32(n.encode())%12==0   # denemeye ayrılan videolar, eğitimde görülmez
@@ -53,6 +52,7 @@ class DS(torch.utils.data.IterableDataset):
             if n%3000==0: d.scan()
             yield d.one(R)
 if __name__=='__main__':
+    OUT=sys.argv[1]; STEPS=int(sys.argv[2]); BS=int(sys.argv[3]); LR=float(sys.argv[4]); INIT=sys.argv[5] if len(sys.argv)>5 else ''
     torch.manual_seed(0)
     net=Ag()
     if INIT: net.load_state_dict(torch.load(INIT))

@@ -111,6 +111,8 @@
   }
 
   // ---- video ----
+  // Video tuvalin altında değil: tek başına tam ekranda ya da küçük pencerede
+  const away = (v) => document.fullscreenElement === v || document.webkitFullscreenElement === v || document.pictureInPictureElement === v;
   // Hedefe göre bir aralıkta gösterilecek anlar (src/film.rs `plan` ile aynı)
   const plan = (dur, odd) => { const fps = 1 / dur, most = goal * (goal < 60 ? 1.12 : 1.02), k = Math.floor(most / fps); if (!(fps >= 7) || dur > 0.2) return [[], true]; if (k < 2) return fps * 1.5 <= most ? (odd ? [[1 / 3], false] : [[2 / 3], true]) : [[], true]; return k === 2 ? [[0.5], true] : [[1 / 3, 2 / 3], true]; };
   // Yeniden denenmeyecek videolar (hangi ana kadar) ve kaç kez yetişilemediği
@@ -134,7 +136,7 @@
     reveal() { if (!this.shown) { this.shown = true; this.c.style.visibility = 'visible'; } }
     reset() { this.q = []; this.odd = false; this.last = null; this.hide(); }
     frame(now, m) {
-      const v = this.v; if (!v.videoWidth || document.fullscreenElement === v || document.hidden || v.paused || v.seeking) return this.reset();
+      const v = this.v; if (!v.videoWidth || away(v) || document.hidden || v.paused || v.seeking) return this.reset();
       const gap = this.last === null || this.last === undefined ? 0 : (m.mediaTime - this.last), rate = v.playbackRate || 1; this.last = m.mediaTime; this.count.real++;
       if (gap < 0 || gap > 0.5) { this.gaps = []; this.odd = false; } else if (gap > 0.001) { this.gaps.push(gap); if (this.gaps.length > 9) this.gaps.shift(); }
       if (gap && gap <= 0.001) return;
@@ -156,7 +158,7 @@
     }
     /** Ekran her yenilendiğinde: sırası gelen kare çizilir */
     beat() {
-      const v = this.v, c = this.card; if (!v.isConnected) return this.stop(); if (v.paused || v.seeking || v.ended || !goal || document.fullscreenElement === v) { if (this.shown) this.reset(); return; }
+      const v = this.v, c = this.card; if (!v.isConnected) return this.stop(); if (v.paused || v.seeking || v.ended || !goal || away(v)) { if (this.shown) this.reset(); return; }
       // Tarayıcının kendi düğmeleri videonun içindedir, tuval onları örtmesin
       const cover = v.controls && performance.now() - this.moved < 3500;
       if (this.sync) { const g = c.g, r = g.clientWaitSync(this.sync, 0, 0); if (r === g.TIMEOUT_EXPIRED) { if (performance.now() - this.sent > (this.runs > 3 ? 1000 : 6000)) return this.weary(); } else { g.deleteSync(this.sync); this.sync = null; const ms = performance.now() - this.sent; if (++this.runs > 3) this.cost = this.cost === undefined ? ms : this.cost * .9 + ms * .1; this.slow = (this.cost || 0) > this.room * .9 ? this.slow + 1 : Math.max(0, this.slow - 2); if (this.slow > 30) return this.weary(); this.cutNow = c.cut(); if (this.cutNow) this.count.cut++; } }
