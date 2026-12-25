@@ -9,6 +9,8 @@
     // Ad türleri: motor/gl'deki sırayla
     const KINDS = { Buffer: 0, Texture: 1, Program: 2, Shader: 3, Framebuffer: 4, Renderbuffer: 5, VertexArrayObject: 6, Sampler: 7, Query: 8, TransformFeedback: 9 }, LETTERS = 'BTPSFRVAQX';
     const secret = {}, C = {};
+    // Bir süredir çizilmeyen alanlar belleği geri verir (webgl.rs, 'rest')
+    let resting = false; const rest = () => { if ((resting = N.gl('rest'))) setTimeout(rest, 4000); };
     for (const k of [...Object.keys(KINDS), 'UniformLocation', 'Sync', 'ActiveInfo', 'ShaderPrecisionFormat']) { C[k] = class { constructor(s) { if (s !== secret) throw new TypeError('Illegal constructor'); } }; Object.defineProperty(C[k], 'name', { value: 'WebGL' + k }); Object.defineProperty(C[k].prototype, Symbol.toStringTag, { value: 'WebGL' + k, configurable: true }); give({ ['WebGL' + k]: C[k] }); }
     const thing = (k, o) => { const v = new C[k](secret); for (const n in o) if (n[0] === '$') Object.defineProperty(v, n, { value: o[n], writable: true }); else v[n] = o[n]; return v; };
 
@@ -52,7 +54,7 @@
       // Görüntü değişti: iş bitince çizim alanına alınır
       $mark() { if (this.$old) { this.$old = false; this.$op(225); } if (this.$fb[0] === null) this.$show(); }
       $show() { if (!this.$drawn) { this.$drawn = true; boards.add(this); if (!due) { due = true; queueMicrotask(paintAll); } } }
-      $_f() { if (!this.$drawn) return void this.$run(); this.$drawn = false; this.$run(); N.gl('show', this.canvas.$kz); if (!this.$o.preserveDrawingBuffer && !this.$wait) { this.$wait = true; setTimeout(() => { this.$wait = false; this.$old = true; }, 0); } }
+      $_f() { if (!this.$drawn) return void this.$run(); this.$drawn = false; this.$run(); N.gl('show', this.canvas.$kz); if (!resting) { resting = true; setTimeout(rest, 4000); } if (!this.$o.preserveDrawingBuffer && !this.$wait) { this.$wait = true; setTimeout(() => { this.$wait = false; this.$old = true; }, 0); } }
       $_r() { this.$run(); const v = N.gl('size', this.canvas.$kz, this.canvas.width, this.canvas.height); if (v) this.$size = v; this.$old = false; this.$show(); }
 
       getContextAttributes() { return { ...this.$o }; } isContextLost() { return false; }

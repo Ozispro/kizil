@@ -6,7 +6,7 @@
 mod egl;
 pub use egl::mark;
 use serde_json::{json, Value};
-use std::{collections::HashMap, ffi::{c_char, c_void, CString}, ptr::null};
+use std::{collections::HashMap, ffi::{c_char, c_void, CString}, ptr::null, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, MutexGuard}, time::{Duration, Instant}};
 
 type P = *const c_void;
 pub enum Reply { Json(Value), Bytes(Vec<u8>) }
@@ -133,7 +133,14 @@ struct Attr { on: bool, buf: u32, bytes: usize, stride: usize, off: usize, div: 
 struct Vao { index: u32, at: [Attr; 16] }
 /// Görünür alan: çizim çerçevesi, kenar yumuşatma varsa onun düzleştirildiği ikinci çerçeve
 #[derive(Default)]
-struct Face { w: i32, h: i32, draw: u32, flat: u32, color: u32, depth: u32, plain: u32, soft: bool }
+struct Face { w: i32, h: i32, draw: u32, flat: u32, /** Çizim yüzeyleri: ad, biçim, örnek sayısı */ parts: Vec<(u32, u32, i32)>, soft: bool, /** Uzun süredir çizilmiyor: yüzeyler küçültüldü */ rest: bool }
+/// Kenar yumuşatma bu bilgisayarın işlemcisine ağır geldi: açık kalan ve yeni çizimlerde kapalıdır
+static ROUGH: AtomicBool = AtomicBool::new(false);
+/// İşlemciyle çizerken bundan uzun süren kare yavaş sayılır; yavaşlar hızlıları bu kadar geçince yumuşatma bırakılır
+const SLOW: Duration = Duration::from_millis(16);
+const PATIENCE: u32 = 20;
+/// Bu kadar süre çizilmeyen alanın yüzeyleri bırakılır
+const IDLE: Duration = Duration::from_secs(3);
 
 /// getContext'in istekleri
 #[derive(Clone, Copy)]
@@ -157,6 +164,11 @@ pub struct Gl {
     uses: HashMap<u32, u32>,
     program: u32,
     error: u32,
+    /// Son kullanım ve yavaş kare sayacı
+    used: Instant,
+    slow: u32,
+    /// Sürücüden okunan son kare
+    pixels: Vec<u8>,
     context: egl::Context,
 }
 
@@ -226,7 +238,7 @@ impl Gl {
         let get = |n: &str| egl::Context::proc(n);
         let mut g = Self {
             p: Plain::load(&get)?, o: Other::load(&get)?, want, face: Face::default(), names: HashMap::new(), bufs: HashMap::new(), vaos: HashMap::from([(0, Vao::default())]), vao: 0, array: 0,
-            bound: HashMap::new(), frames: (0, 0), uses: HashMap::new(), program: 0, error: 0, context,
+            bound: HashMap::new(), frames: (0, 0), uses: HashMap::new(), program: 0, error: 0, used: Instant::now(), slow: 0, pixels: vec![], context,
         };
         // Sürücüye hep sıkışık satırlar verilir
         unsafe { (g.o.PixelStorei)(0xCF5, 1); (g.o.PixelStorei)(0xD05, 1); if want.two { (g.p.Enable)(0x8D69) } }
@@ -268,28 +280,27 @@ impl Gl {
         let o = &self.o;
         unsafe {
             let keep = self.int(0x8CA7) as u32;
-            let samples = if self.want.smooth { self.int(0x8D57).clamp(0, 4) } else { 0 };
+            let samples = if self.want.smooth && !ROUGH.load(Relaxed) { self.int(0x8D57).clamp(0, 4) } else { 0 };
             let mut f = Face { w, h, soft: samples > 1, ..Face::default() };
-            let part = |kind: u32, n: i32, at: u32| {
+            let part = |f: &mut Face, kind: u32, n: i32, at: u32| {
                 let r = Self::one(o.GenRenderbuffers);
-                (self.p.BindRenderbuffer)(0x8D41, r);
-                if n > 1 { (self.p.RenderbufferStorageMultisample)(0x8D41, n as u32, kind, w as u32, h as u32) } else { (self.p.RenderbufferStorage)(0x8D41, kind, w as u32, h as u32) }
+                f.parts.push((r, kind, n));
+                self.surface(r, kind, n, w, h);
                 (self.p.FramebufferRenderbuffer)(BOTH, at, 0x8D41, r);
-                r
             };
             f.draw = Self::one(o.GenFramebuffers);
             (o.BindFramebuffer)(BOTH, f.draw);
-            f.color = part(0x8058, samples, 0x8CE0);
-            f.depth = match (self.want.depth, self.want.stencil) {
-                (_, true) => part(0x88F0, samples, 0x821A),
-                (true, false) => part(0x81A6, samples, 0x8D00),
-                _ => 0,
-            };
+            part(&mut f, 0x8058, samples, 0x8CE0);
+            match (self.want.depth, self.want.stencil) {
+                (_, true) => part(&mut f, 0x88F0, samples, 0x821A),
+                (true, false) => part(&mut f, 0x81A6, samples, 0x8D00),
+                _ => {}
+            }
             let mut ok = (o.CheckFramebufferStatus)(BOTH) == 0x8CD5;
             if f.soft {
                 f.flat = Self::one(o.GenFramebuffers);
                 (o.BindFramebuffer)(BOTH, f.flat);
-                f.plain = part(0x8058, 0, 0x8CE0);
+                part(&mut f, 0x8058, 0, 0x8CE0);
                 ok &= (o.CheckFramebufferStatus)(BOTH) == 0x8CD5;
             }
             (self.p.BindRenderbuffer)(0x8D41, keep);
@@ -301,11 +312,51 @@ impl Gl {
             ok
         }
     }
+    /// Yüzeye yer ayırır; `RENDERBUFFER` bağını o yüzeyde bırakır
+    fn surface(&self, r: u32, kind: u32, n: i32, w: i32, h: i32) {
+        unsafe {
+            (self.p.BindRenderbuffer)(0x8D41, r);
+            if n > 1 { (self.p.RenderbufferStorageMultisample)(0x8D41, n as u32, kind, w as u32, h as u32) } else { (self.p.RenderbufferStorage)(0x8D41, kind, w as u32, h as u32) }
+        }
+    }
+    /// Yüzeyleri tek noktaya indirir ya da eski boyuna getirir
+    fn stretch(&mut self, rest: bool) {
+        let keep = self.int(0x8CA7) as u32;
+        let (w, h) = if rest { (1, 1) } else { (self.face.w, self.face.h) };
+        for &(r, kind, n) in &self.face.parts { self.surface(r, kind, n, w, h) }
+        unsafe { (self.p.BindRenderbuffer)(0x8D41, keep) };
+        self.face.rest = rest;
+        // Sürücü eski yüzeyi, bağlam yenisine çizip boşalana kadar elinde tutar
+        for f in [self.face.flat, self.face.draw].into_iter().filter(|f| *f != 0) {
+            unsafe { (self.o.BindFramebuffer)(DRAW, f) };
+            self.wipe();
+        }
+        unsafe {
+            (self.o.BindFramebuffer)(DRAW, self.frame(self.frames.0));
+            if rest { (self.o.Finish)() }
+        }
+    }
+    /// Bağlamı kullanıma hazırlar
+    fn enter(&mut self) -> bool {
+        if !self.context.enter() { return false }
+        self.used = Instant::now();
+        if self.face.rest { self.stretch(false) }
+        true
+    }
+    /// Bir süredir çizilmeyen alanın yüzeylerini bırakır; içi zaten ekrana verilmiştir ve ölçün gereği silinmiş sayılır.
+    /// Hâlâ bırakılacak yüzey varsa true
+    pub fn rest(&mut self) -> bool {
+        if self.want.keep || self.face.rest { return false }
+        if self.used.elapsed() < IDLE || !self.context.enter() { return true }
+        self.stretch(true);
+        self.pixels = vec![];
+        false
+    }
     fn drop_face(&mut self) {
         let f = std::mem::take(&mut self.face);
         unsafe {
             (self.o.DeleteFramebuffers)(2, [f.draw, f.flat].as_ptr());
-            (self.o.DeleteRenderbuffers)(3, [f.color, f.depth, f.plain].as_ptr());
+            for (r, ..) in &f.parts { (self.o.DeleteRenderbuffers)(1, r) }
         }
     }
     /// Bağlı çizim çerçevesini, betiğin ayarlarını bozmadan temizler
@@ -354,9 +405,16 @@ impl Gl {
 
     /// Bitmiş görüntü: önçarpımlı RGBA, üst satır başta. `keep` yoksa ve betik istemediyse alan sonra temizlenir
     pub fn show(&mut self, keep: bool) -> Option<(u32, u32, Vec<u8>)> {
-        if !self.context.enter() { return None }
+        let (w, h) = self.sides();
+        let mut b = vec![0; w as usize * h as usize * 4];
+        self.paint(keep, &mut b, w as usize).then_some((w, h, b))
+    }
+    /// Görünür alanı, satırları `wide` nokta olan önçarpımlı RGBA alanına yazar
+    pub fn paint(&mut self, keep: bool, out: &mut [u8], wide: usize) -> bool {
+        if !self.enter() || wide == 0 { return false }
         let (w, h) = (self.face.w as usize, self.face.h as usize);
-        let mut b = vec![0u8; w * h * 4];
+        let mut b = std::mem::take(&mut self.pixels);
+        b.resize(w * h * 4, 0);
         unsafe {
             let pack = self.int(0x88ED) as u32;
             (self.o.BindBuffer)(0x88EB, 0);
@@ -367,23 +425,33 @@ impl Gl {
             (self.o.BindFramebuffer)(DRAW, self.frame(self.frames.0));
             (self.o.BindBuffer)(0x88EB, pack);
         }
-        for y in 0..h / 2 {
-            let (a, z) = b.split_at_mut((h - 1 - y) * w * 4);
-            a[y * w * 4..][..w * 4].swap_with_slice(&mut z[..w * 4]);
+        if Self::soft() && self.face.soft && !self.want.keep {
+            self.slow = if self.used.elapsed() > SLOW { self.slow + 1 } else { self.slow.saturating_sub(1) };
+            // Yüzeyler yeniden kurulunca içleri silinir: betik sonraki kareye zaten boş alanla başlar
+            if self.slow > PATIENCE { ROUGH.store(true, Relaxed); }
+            if ROUGH.load(Relaxed) { self.size(w as u32, h as u32); }
         }
-        for c in b.as_chunks_mut::<4>().0 {
-            if !self.want.alpha { c[3] = 255; continue }
-            if c[3] == 255 { continue }
-            // Önçarpımlı sayılan ama rengi saydamlığını aşan noktalar kırpılır
-            for i in 0..3 { c[i] = if self.want.premultiplied { c[i].min(c[3]) } else { (c[i] as u32 * c[3] as u32 / 255) as u8 } }
+        // Sürücünün ilk satırı en alttakidir
+        let n = w.min(wide) * 4;
+        for (to, from) in out.chunks_exact_mut(wide * 4).zip(b.chunks_exact(w * 4).rev()) {
+            let to = &mut to[..n];
+            to.copy_from_slice(&from[..n]);
+            let to = to.as_chunks_mut::<4>().0;
+            if !self.want.alpha { for c in to { c[3] = 255 } continue }
+            if to.iter().fold(255, |a, c| a & c[3]) == 255 { continue }
+            for c in to {
+                // Önçarpımlı sayılan ama rengi saydamlığını aşan noktalar kırpılır
+                for i in 0..3 { c[i] = if self.want.premultiplied { c[i].min(c[3]) } else { (c[i] as u32 * c[3] as u32 / 255) as u8 } }
+            }
         }
+        self.pixels = b;
         egl::calm();
-        Some((w as u32, h as u32, b))
+        true
     }
 
     /// Komut listesi: [numara, sözcük sayısı, sözcükler…]…
     pub fn run(&mut self, list: &[u8]) {
-        if !self.context.enter() { return }
+        if !self.enter() { return }
         let mut l = Words(list);
         while l.0.len() >= 8 {
             let (op, n) = (l.u(), l.u() as usize);
@@ -739,7 +807,7 @@ impl Gl {
 
     /// Yanıt bekleyen tek çağrı: [numara, sözcükler…]
     pub fn ask(&mut self, q: &[u8]) -> Reply {
-        if !self.context.enter() { return Reply::Json(Value::Null) }
+        if !self.enter() { return Reply::Json(Value::Null) }
         let a = &mut Words(q);
         let op = a.u();
         self.answer(op, a).unwrap_or(Reply::Json(Value::Null))
@@ -899,6 +967,29 @@ pub(crate) fn trial(get: &dyn Fn(&str) -> P) -> bool {
     }
 }
 
+static GATE: Mutex<()> = Mutex::new(());
+/// Çizim yapacak her iş bunu elinde tutar: ANGLE'nin Direct3D aygıtı bütün sayfalar için tektir ve aynı anda tek iş
+/// parçacığından kullanılabilir. Program kapanırken verilmez, iş parçacığı burada kalır
+pub fn gate() -> MutexGuard<'static, ()> { GATE.lock().unwrap_or_else(|e| e.into_inner()) }
+/// Program kapanıyor: süren çizimin bitmesi beklenir, yenisi başlatılmaz. Yoksa sürücü kendini toplarken başka iş
+/// parçacığı çizmeyi sürdürür ve program çökerek kapanır. Takılan bir sürücü kapanışı uzun süre tutamaz
+pub fn close() {
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        if let Ok(g) = GATE.try_lock() { std::mem::forget(g); return }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Boşalan belleği sisteme geri verir: sürücünün derleyicisi ve büyük yüzeyler ardında boş yer bırakır
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" { fn malloc_trim(keep: usize) -> i32; }
+        unsafe { malloc_trim(0) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -920,6 +1011,7 @@ mod tests {
 
     #[test]
     fn draws_and_refuses() {
+        let _open = gate();
         let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false }, 8, 8).expect("EGL yok");
         eprintln!("### WebGL açıldı, işlemciyle mi: {}, sürücü {}", Gl::soft(), ask(&mut g, &[3, 0x1F01, 3, 1]));
         let mut l = List::default();
@@ -974,6 +1066,55 @@ mod tests {
         for op in 0..230 { let mut l = List::default(); l.op(op, &[]); l.op(op, &[7; 6]); g.run(&l.0) }
         assert!(g.size(20, 10));
         assert_eq!(g.show(true).unwrap().2.len(), 800);
+    }
+    /// Çizilmeyen alan küçülür, yeniden çizilince eski boyunda ve boş açılır; yumuşatma bırakılınca da çizim sürer
+    /// İki sayfa kendi iş parçacığında sırayla çizer; ikisi de öbürünün rengini ve ayarını görmemeli
+    #[test]
+    fn two_pages() {
+        let op = |n: &str| TABLE.split(';').position(|r| r.split(':').next() == Some(n)).unwrap() as u32;
+        let (clear, fill, one) = (op("ClearColor"), op("Clear"), 1f32.to_bits());
+        let page = move |blue: bool| {
+            let want = Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false };
+            let mut g = { let _open = gate(); Gl::new(want, 8, 8).expect("EGL yok") };
+            let (r, b, px) = if blue { (0, one, [0, 0, 255, 255]) } else { (one, 0, [255, 0, 0, 255]) };
+            // Renk bir kez verilir: sonraki karelerde bağlamın kendi ayarı geçerli kalmalı
+            let set: Vec<u8> = [clear, 4, r, 0, b, one].iter().flat_map(|v| v.to_le_bytes()).collect();
+            let draw: Vec<u8> = [fill, 1, 0x4100].iter().flat_map(|v| v.to_le_bytes()).collect();
+            { let _open = gate(); g.run(&set); }
+            for _ in 0..200 {
+                { let _open = gate(); g.run(&draw); }
+                std::thread::yield_now();
+                let _open = gate();
+                assert_eq!(g.show(true), Some((8, 8, px.repeat(64))));
+            }
+            let _open = gate();
+            drop(g);
+        };
+        let two = std::thread::spawn(move || page(true));
+        page(false);
+        two.join().unwrap();
+    }
+    #[test]
+    fn rests_and_wakes() {
+        let _open = gate();
+        let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false }, 8, 8).expect("EGL yok");
+        let op = |n: &str| TABLE.split(';').position(|r| r.split(':').next() == Some(n)).unwrap() as u32;
+        let one = 1f32.to_bits();
+        let list: Vec<u8> = [op("ClearColor"), 4, one, 0, 0, one, op("Clear"), 1, 0x4100].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let red = |g: &mut Gl| { g.run(&list); g.show(true).unwrap() };
+        let full = (8, 8, [255, 0, 0, 255].repeat(64));
+        assert_eq!(red(&mut g), full);
+        assert!(g.rest(), "az önce çizildi, daha bırakılmaz");
+        g.used -= IDLE;
+        assert!(!g.rest() && g.face.rest);
+        assert_eq!(g.sides(), (8, 8));
+        assert_eq!(g.show(true), Some((8, 8, vec![0; 256])));
+        assert_eq!(red(&mut g), full);
+        ROUGH.store(true, Relaxed);
+        assert!(g.size(8, 8) && !g.face.soft);
+        assert_eq!(red(&mut g), full);
+        ROUGH.store(false, Relaxed);
+        assert_eq!(unsafe { (g.o.GetError)() }, 0);
     }
     #[test]
     fn largest_index() {

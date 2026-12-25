@@ -37,6 +37,9 @@ jobs:
       # 3B çizim: ANGLE burada çiziyor mu, ekran kartsız makinede de?
       - run: cargo test --release --manifest-path gl/Cargo.toml -- --nocapture
         if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
+      # Çizim sürerken kapanınca çökmemeli, asılı kalmamalı
+      - run: cargo run --release --manifest-path gl/Cargo.toml --example kapanis 200
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
       # Sayfa kutusu gerçekten kapalı mı? Kaçış denemelerinin hiçbiri işlememeli
       - name: Kutuyu sına
         if: inputs.ne != 'windows-3b' && inputs.ne != 'cokme'
@@ -70,8 +73,12 @@ jobs:
       # Yayındaki gibi derlenir ve gerçekten açılır: pencere, bir PhET simülasyonu, YouTube
       - run: cargo build --release
         if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
+      - name: 3B simülasyonların hepsi
+        if: inputs.ne == 'windows-3b'
+        timeout-minutes: 8
+        run: ../.github/dene/windows3b.ps1 target/release/kizil-motor.exe
       - name: Pencereyi aç
-        if: inputs.ne != 'kutu' && inputs.ne != 'cokme'
+        if: inputs.ne != 'kutu' && inputs.ne != 'cokme' && inputs.ne != 'windows-3b'
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe

@@ -11,7 +11,11 @@ const MANY: usize = 16;
 
 /// Sayfa bitti: çizimleri de biter
 pub fn clear() {
-    let _ = ALL.try_with(|a| std::mem::take(&mut *a.borrow_mut()));
+    let _ = ALL.try_with(|a| {
+        if a.borrow().is_empty() { return }
+        let _open = ::gl::gate();
+        a.borrow_mut().clear();
+    });
 }
 fn with<R>(i: Id, f: impl FnOnce(&mut Gl) -> R) -> Option<R> {
     ALL.with(|a| a.borrow_mut().get_mut(&i).map(f))
@@ -19,6 +23,7 @@ fn with<R>(i: Id, f: impl FnOnce(&mut Gl) -> R) -> Option<R> {
 
 pub fn call(a: &mut dyn Args) -> Result<V, Halt> {
     let (op, i) = (text(a, 0)?, id(a, 1));
+    let _open = ::gl::gate();
     let side = |v: f64| v.clamp(1.0, 16384.0) as u32;
     match op.as_str() {
         "can" => Ok(V::Bool(page(|p| p.rich() && p.sim() || cfg!(feature = "cek") && std::env::var_os("ATES").is_some())?)),
@@ -44,13 +49,23 @@ pub fn call(a: &mut dyn Args) -> Result<V, Halt> {
             let b = a.bytes(2).unwrap_or_default();
             Ok(match with(i, |g| g.ask(&b)) { Some(Reply::Json(v)) => V::Str(v.to_string()), Some(Reply::Bytes(b)) => V::Bytes(b), None => V::Null })
         }
+        // Bir süredir çizilmeyen alanlar küçültülür. Sırada bekleyen varsa true
+        "rest" => {
+            let more = ALL.with(|a| a.borrow_mut().values_mut().fold(false, |m, g| g.rest() | m));
+            ::gl::trim();
+            Ok(V::Bool(more))
+        }
         "show" => {
-            let Some((w, _, b)) = with(i, |g| g.show(true)).flatten() else { return Ok(V::Bool(false)) };
-            page(|p| {
-                if let Some(d) = p.board(i) { d.fill(&b, w) }
-                if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) }
+            let done = page(|p| {
+                let done = p.board(i).is_some_and(|d| {
+                    d.dirty = true;
+                    let w = d.pix.width() as usize;
+                    with(i, |g| g.paint(true, d.pix.data_mut(), w)).unwrap_or(false)
+                });
+                if done && p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) }
+                done
             })?;
-            Ok(V::Bool(true))
+            Ok(V::Bool(done))
         }
         // Doku olacak resim: en, boy, RGBA. Hazır değilse null, başka sitedense false
         "pic" => Ok(match page(|p| p.source(i, usize::MAX))? {

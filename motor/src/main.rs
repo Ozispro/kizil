@@ -49,8 +49,14 @@ pub fn chatty() -> u8 {
 }
 pub fn noisy() -> bool { chatty() > 0 }
 
+/// Program nereden dönerse dönsün, sayfaların 3B çizimi kapanıştan önce durur
+struct End;
+impl Drop for End {
+    fn drop(&mut self) { gl::close() }
+}
 fn main() {
     kutu::thrift();
+    let _end = End;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
     #[cfg(feature = "cek")]
