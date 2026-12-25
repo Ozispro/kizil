@@ -24,6 +24,7 @@ mod paint;
 mod store;
 mod style;
 mod secici;
+mod shot;
 mod sound;
 mod surum;
 mod svg;

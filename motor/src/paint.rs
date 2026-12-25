@@ -5,6 +5,7 @@ use crate::{
     css::{Env, Len, Rgba},
     dom::{Dom, Id},
     layout::*,
+    shot::{self, Shot},
     style::*,
     svg::Art,
     text::Shaper,
@@ -120,7 +121,7 @@ pub struct List {
 }
 
 /// (anahtar, en, boy) → ekrana hazır pikseller
-pub type Shots = HashMap<(Arc<str>, u32, u32), Arc<Vec<[u8; 4]>>>;
+pub type Shots = HashMap<(Arc<str>, u32, u32), Arc<Shot>>;
 /// Sahnenin resimleri: hazır pikseller ve betiğin çizdiği canlı SVG'ler ("canli:düğüm")
 #[derive(Clone, Default)]
 pub struct Pics { pub shots: Shots, pub arts: HashMap<Arc<str>, Arc<Art>>, /** videolar: "film:düğüm" */ pub films: HashMap<Arc<str>, crate::film::Screen>, /** içteki sayfalar: "cerceve:düğüm" */ pub frames: crate::cerceve::Panes }
@@ -1360,6 +1361,7 @@ impl Canvas {
             }
         }
     }
+    #[inline(never)]
     fn border(&mut self, r: R, w: [f32; 4], c: [Rgba; 4], rad: Rad) {
         if rad == [0.0; 4] {
             let p = |v: f32| if v > 0.0 { v.max(1.0).round() } else { 0.0 };
@@ -1492,6 +1494,7 @@ impl Canvas {
             self.rect(r, c, [0.0; 4]);
         }
     }
+    #[inline(never)]
     fn shadow(&mut self, r: R, rad: Rad, s: &Shadow, k: f32) {
         let (b, sp) = (s.blur * k, s.spread * k);
         if s.inset {
@@ -1542,6 +1545,7 @@ impl Canvas {
             }
         }
     }
+    #[inline(never)]
     fn grad(&mut self, r: R, g: &Grad, rad: Rad, k: f32) {
         let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
         // Geçişin yayıldığı alan: bütün kutu ya da dizilen parça. Yinelenmeyen parça tam piksele oturur, ince çizgi bulanmaz
@@ -1643,6 +1647,7 @@ impl Canvas {
     }
     /// Canlı SVG: ekranın ilgili parçası alınır, üstüne çizilir ve geri konur
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn art(&mut self, a: &Art, r: R, vis: R, rad: Rad, op: f32, k: f32, sh: &mut Shaper) {
         let Some((x0, y0, x1, y1)) = self.bounds(&vis.and(&r)) else { return };
         let (w, h) = (x1 - x0, y1 - y0);
@@ -1671,29 +1676,33 @@ impl Canvas {
         }
         self.spare = pm.take();
     }
+    #[inline(never)]
     fn image(&mut self, r: R, key: &Arc<str>, vis: R, rad: Rad, op: f32, pics: &Pics) {
         let (w, h) = pixels(&r);
         let Some((x0, y0, x1, y1)) = self.bounds(&vis.and(&r)) else { return };
         if let Some(f) = pics.films.get(key).and_then(|f| f.shot(w, h)) { return self.film(r, &f.px, w as usize, vis, rad, op) }
         let Some(img) = pics.shots.get(&(key.clone(), w, h)) else { return };
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
+        let (x0, x1) = ((x0 as i64).max(ox), (x1 as i64).min(ox + w.min(img.width() as u32) as i64));
+        if x0 >= x1 { return }
+        let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
         for y in y0..y1 {
-            for x in x0..x1 {
-                let (sx, sy) = (x as i64 - ox, y as i64 - oy);
-                if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
-                    continue;
-                }
-                let Some(c) = img.get(sy as usize * w as usize + sx as usize) else { continue };
-                if c[3] == 0 {
-                    continue;
-                }
+            let Some(sy) = usize::try_from(y as i64 - oy).ok().filter(|s| *s < h as usize) else { continue };
+            let (s0, s1, at) = ((x0 - ox) as usize, (x1 - ox) as usize, y * self.w + x0 as usize);
+            if plain { img.lay(sy, s0, s1, &mut self.px[at..at + s1 - s0]); continue }
+            let Some(row) = img.px.get(sy * img.width() + s0..sy * img.width() + s1) else { continue };
+            for (i, c) in row.iter().enumerate().filter(|c| c.1[3] != 0) {
+                let x = x0 as usize + i;
                 let e = if rad == [0.0; 4] { 1.0 } else { (0.5 - sdf(&vis, &rad, x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) };
                 let k = (e * op * self.cover(x, y) as f32) as u32;
-                mix(&mut self.px[y * self.w + x], Rgba(c[0], c[1], c[2], c[3]), k);
+                let c = if k >= 255 { *c } else { c.map(|v| ((v as u32 * k + 127) / 255) as u8) };
+                let d = &mut self.px[at + i];
+                *d = shot::over(*d, c);
             }
         }
     }
     /// Videonun karesi: saydam noktası yoktur, düz yerlerde olduğu gibi kopyalanır
+    #[inline(never)]
     fn film(&mut self, r: R, px: &[u32], w: usize, vis: R, rad: Rad, op: f32) {
         let Some((x0, y0, x1, y1)) = self.bounds(&vis.and(&r)) else { return };
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
@@ -2093,7 +2102,14 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
     let ((a, p), (b, q)) = (old, new);
     // Resmi yenilenen anahtarlar
     let mut fresh: Vec<&Arc<str>> = vec![];
-    for (k, v) in &q.shots { if !p.shots.get(k).is_some_and(|o| Arc::ptr_eq(o, v)) { fresh.push(&k.0) } }
+    // Hangi parçası değiştiği bilinen çizim alanları; her birinin tek boyu vardır
+    let mut parts: HashMap<&Arc<str>, (&Shot, &Shot)> = HashMap::new();
+    for (k, v) in &q.shots {
+        let o = p.shots.get(k);
+        if o.is_some_and(|o| Arc::ptr_eq(o, v)) { continue }
+        fresh.push(&k.0);
+        if let Some(o) = o.filter(|o| k.0.starts_with("tuval:") && v.diff(o).is_some()) { parts.insert(&k.0, (o, v)); }
+    }
     for k in p.shots.keys() { if !q.shots.contains_key(k) { fresh.push(&k.0) } }
     for (k, v) in &q.films { if p.films.get(k) != Some(v) { fresh.push(k) } }
     for (k, v) in &q.frames { if !p.frames.get(k).is_some_and(|o| Arc::ptr_eq(o, v)) { fresh.push(k) } }
@@ -2137,6 +2153,12 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
                             let cut = open.last().map_or(all, |o| o.0).and(vis);
                             let (sx, sy) = (r.w / now.w.max(0.01), r.h / now.h.max(0.01));
                             now.diff(was, &mut |d| out.push((R::new(r.x + d.x * sx, r.y + d.y * sy, d.w * sx, d.h * sy).and(&cut), fixed)));
+                        }
+                        (It::Img(r, k, vis, ..), It::Img(..)) if x == y && parts.contains_key(k) && !open.last().is_some_and(|o| o.1 || o.2) => {
+                            let (was, now) = parts[k];
+                            let cut = open.last().map_or(all, |o| o.0).and(vis);
+                            let (sx, sy) = (r.w / now.width().max(1) as f32, r.h / (now.px.len() / now.width().max(1)).max(1) as f32);
+                            out.extend(now.diff(was).into_iter().flatten().map(|d| (R::new(r.x + d.x * sx, r.y + d.y * sy, d.w * sx, d.h * sy).and(&cut), fixed)));
                         }
                         _ => { if x != y { hurt(&mut out, open.last(), x)? } hurt(&mut out, open.last(), y)? }
                     }
@@ -2205,7 +2227,7 @@ mod tests {
         assert_eq!(go(vec![stick.clone(), r(1.0), It::Unstick], vec![stick, r(2.0), It::Unstick]), None);
         // Aynı listede yalnızca bir resmin içeriği değişti
         let a = l(vec![It::Img(R::new(5.0, 5.0, 40.0, 30.0), "a".into(), R::new(0.0, 0.0, 30.0, 90.0), [0.0; 4], 1.0), It::Img(R::new(50.0, 5.0, 40.0, 30.0), "b".into(), R::new(0.0, 0.0, 99.0, 90.0), [0.0; 4], 1.0)]);
-        let shot = |v: u8| Pics { shots: [(("a".into(), 40, 30), Arc::new(vec![[v; 4]; 1200]))].into(), ..Default::default() };
+        let shot = |v: u8| Pics { shots: [(("a".into(), 40, 30), Arc::new(Shot::new(vec![[v; 4]; 1200], 40)))].into(), ..Default::default() };
         assert_eq!(changed((&a, &shot(1)), (&a, &shot(1))), Some(vec![(R::new(5.0, 5.0, 25.0, 30.0), false)]));
         assert_eq!(merged([R::new(0.0, 0.0, 10.0, 10.0), R::new(12.0, 0.0, 10.0, 10.0), R::new(500.0, 500.0, 50.0, 50.0)], 6).len(), 2);
         assert_eq!(merged((0..9).map(|i| R::new(i as f32 * 300.0, 0.0, 9.0, 90.0)), 4).len(), 4);
