@@ -455,6 +455,8 @@ impl Layouter<'_> {
 
     /// Kutu ağacı. `old`: önceki yerleşimin ağacı; değişmeyen bölümleri olduğu gibi yeni ağaca geçer
     pub fn tree(&mut self, old: Option<Bx>) -> Bx {
+        // Kutu ağacı kurulurken belge değişmez
+        let _steady = crate::css::Steady::new();
         let html = self.dom.nodes[0].kids.iter().copied().find(|k| self.dom.is_elem(*k)).unwrap_or(0);
         let base = self.looks.root(false);
         let mut look = self.looks.get(self.css, self.dom, html, &base);
