@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ozispro
+# Yayındaki bir sürümden ötekine gerçek güncelleme denemesi. Hiçbir şey yayınlamaz
+name: Gecis
+on:
+  push:
+    branches: [claude/project-thread-01mwdr]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        eski: ['0.4.5', '0.4.4']
+    env:
+      UST: ''
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/dene/gecis.ps1 -From ${{ matrix.eski }} -To 0.4.6
