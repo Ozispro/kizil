@@ -805,7 +805,9 @@ impl Page {
         let slow = if self.shown { Duration::ZERO } else { Duration::from_secs(1) };
         let t = self.timers.iter().map(|t| t.0 + slow).min().filter(|_| self.scripting && self.phase > 0);
         let css = (self.scripting && self.phase == 0 && self.sheets_left > 0).then_some(self.css_until);
-        let load = (self.scripting && self.phase == 1).then(|| self.load_by());
+        // Uzun süren betikten sonra döngüye ara verilmişse beklenen bir şey kalmamış olabilir: yüklenme olayı gecikmez
+        let idle = self.busy + self.sheets_left == 0 && self.loose.is_empty() && self.chain.is_empty() && self.frames.values().all(|f| !f.open || f.done);
+        let load = (self.scripting && self.phase == 1).then(|| if idle { Instant::now() } else { self.load_by() });
         [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next(), self.moving(), self.rest].into_iter().flatten().min()
     }
     /// Geçişlerin ve canlandırmaların sıradaki karesi
@@ -4092,6 +4094,15 @@ pub(crate) mod tests {
 
     /// Kutusunun enine bakan kurallar, üst ızgaranın sütunlarını kullanan ızgara, 0fr satır, yazılmamış yeri korunan konumlu öğe,
     /// yalnızca oranı belli SVG ve esnek kutuda uzayan yazı kutusu: beklenen sayılar Chrome'un verdikleridir
+    /// Son betiği uzun süren sayfada da `load` hemen gelir
+    #[test]
+    fn load_after_long_work() {
+        let html = r#"<!doctype html><p id=o>-</p><script>let t0;document.addEventListener('DOMContentLoaded',()=>{const t=Date.now();while(Date.now()-t<120);t0=Date.now()});addEventListener('load',()=>{const d=Date.now()-t0;o.textContent=d<1500?'Hemen':'Geç '+d})</script>"#;
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Hemen", 8);
+            assert!(t.contains("Hemen"), "{u}: {t} {l:?}");
+        }
+    }
     #[test]
     fn newer_layouts() {
         let html = r#"<!DOCTYPE html><style>body{margin:0;font:16px/20px serif;width:600px}i,b,u{display:block}.k{container-type:inline-size;width:400px}.y{height:20px}@container (min-width:300px){.y{height:90px;width:50cqw}}@container (min-width:500px){.y{height:1px}}#n{container:ad/inline-size;width:200px}@container ad (width < 250px){#n i{height:33px}}@container baska (width < 250px){#n i{height:5px}}#s{display:grid;grid-template-columns:100px 1fr 60px;gap:10px;width:300px}#s>div{display:grid;grid-column:1/-1;grid-template-columns:subgrid}#r{display:grid;grid-template-columns:1fr 1fr}#r>div{display:grid;grid-row:span 2;grid-template-rows:subgrid}#a{display:grid;grid-template-rows:0fr}#a>div{overflow:hidden;min-height:0}#m{position:relative;height:20px}#m u{position:absolute;width:9px;height:9px}.f{display:flex;width:300px}.f>*{flex:1}</style><div class=k><i class=y id=y></i></div><div id=n><i></i></div><div id=s><div><b></b><b id=s2>x</b><b></b></div></div><div id=r><div><b style="height:30px"></b><b></b></div><div><b style="height:10px"></b><b id=r2>x</b></div></div><div id=a><div><b style="height:50px"></b></div></div><div id=m><i style="height:7px"></i><u id=mu></u></div><div class=f><div><svg id=v1 viewBox="0 0 10 10" style="width:100%;max-width:16px"></svg></div><div><svg id=v2 viewBox="0 0 20 10" style="display:block"></svg></div></div><div class=f style="height:50px"><button id=d style="margin:auto 0;height:20px;padding:0;border:0"></button><input id=g style="padding:0;border:0"></div><p id=o></p><script>

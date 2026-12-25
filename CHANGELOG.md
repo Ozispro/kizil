@@ -32,6 +32,7 @@ KızılFire v2.3.4 +Fire.
 - KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
 - Bağlanılamayan sunucu adresi hata verir vermez sıradaki adres denenir.
 - Windows'ta güncellemeden sonra yeniden başlayan pencere öteki programların arkasında kalabiliyordu; artık öne gelir.
+- Yavaş bilgisayarlarda bazı sayfalar yüklendiğini 4 saniye, YouTube 20 saniye geç anlayabiliyordu; artık beklemez.
 - Yapışkan başlıkların altındaki hareketli öğeler görünmüyordu.
 - Tablo başlığı tablonun çerçevesinin içinde kalıyordu; artık dışında durur, istenirse altta yer alır.
 
