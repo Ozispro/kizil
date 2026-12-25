@@ -31,8 +31,10 @@ pub enum WebEv {
     Sound(bool),
     /// Kullanıcı sayfaya tıkladı
     Focus,
-    Down(PathBuf),
-    Saved(PathBuf, bool),
+    /// Başlayan indirme: adresi, yeri, gizli mi
+    Down(String, PathBuf, bool),
+    /// macOS dosyanın yerini bildirmez
+    Saved(String, Option<PathBuf>, bool),
 }
 
 pub struct Shared {
@@ -192,7 +194,7 @@ impl Shared {
         #[cfg(target_os = "linux")]
         let f8 = f.clone();
         let (f1, f2, f3, f4, f5, f6, f7) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f);
-        let (https, dir) = (s.https, s.downloads);
+        let (https, dir, quiet) = (s.https, s.downloads, self.quiet);
         // Sayfa hızlı hızlı ileti göndererek pencereyi meşgul edemez
         let quota = Rc::new(Cell::new((std::time::Instant::now(), 0u32)));
         let b = WebViewBuilder::new_with_web_context(&mut self.ctx)
@@ -223,14 +225,14 @@ impl Shared {
                 f4(WebEv::New(u));
                 NewWindowResponse::Deny
             })
-            .with_download_started_handler(move |_, p| {
+            .with_download_started_handler(move |u, p| {
                 let n = net::clean_name(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                 let _ = std::fs::create_dir_all(&dir);
                 *p = store::unused(&dir, &n);
-                f5(WebEv::Down(p.clone()));
+                f5(WebEv::Down(u, p.clone(), quiet));
                 true
             })
-            .with_download_completed_handler(move |_, p, ok| if let Some(p) = p { f6(WebEv::Saved(p, ok)) })
+            .with_download_completed_handler(move |u, p, ok| f6(WebEv::Saved(u, p, ok)))
             .with_ipc_handler(move |m| {
                 let (t, n) = quota.get();
                 let fresh = t.elapsed().as_secs() >= 1;
@@ -291,6 +293,14 @@ impl Shared {
                 if e.matches(webkit2gtk::NetworkError::Cancelled) || !(e.is::<webkit2gtk::NetworkError>() || e.is::<IOErrorEnum>() || e.is::<TlsError>() || e.is::<gtk::gio::ResolverError>()) { return false }
                 let m = if e.matches(IOErrorEnum::ProxyNotAllowed) { "Reklam engelleyici bu adresi engelledi." } else if e.is::<TlsError>() { "Sitenin güvenlik sertifikası geçersiz; bağlantı güvenli değil." } else { "Siteye ulaşılamadı. Adresi ve internet bağlantını denetle." };
                 v.load_alternate_html(&crate::own::failed(u, m), u, None);
+                true
+            });
+            // WebKit, gösteremediği dosyayı (Word, ZIP) kendiliğinden yok sayar; indirilsin
+            w.connect_decide_policy(|_, d, t| {
+                use webkit2gtk::{glib::prelude::Cast, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt};
+                let Some(r) = d.dynamic_cast_ref::<ResponsePolicyDecision>().filter(|_| t == PolicyDecisionType::Response) else { return false };
+                if r.is_mime_type_supported() { return false }
+                d.download();
                 true
             });
             x11::with(win, |x, main| x.newest(main)).flatten()
@@ -384,14 +394,19 @@ pub fn heavy(u: &url::Url) -> bool {
     let s = net::site(h);
     // Betiksiz de çalışan özel sürümler bizim motorda kalır
     if matches!(h, "old.reddit.com" | "lite.duckduckgo.com" | "html.duckduckgo.com") { return false }
-    // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları ve 3B simülasyonlar sistem motorunda
-    if phet(h) { return sim(u).is_none_or(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics")) }
+    // PhET'in simülasyonları +Fire ile bizim motorda açılır; sitenin tanıtım sayfaları sistem motorunda.
+    // 3B çizim (motor/gl) macOS'ta yok: oradaki 3B simülasyonlar da sistem motorunda
+    if phet(h) { return sim(u).is_none() || cfg!(target_os = "macos") && solid(u) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
 const PHET: &str = "phet.colorado.edu";
 fn phet(h: &str) -> bool {
     h == PHET || cfg!(feature = "cek") && std::env::var("PHET").is_ok_and(|x| x == h)
+}
+/// Bilinen 3B simülasyonlar
+pub fn solid(u: &url::Url) -> bool {
+    sim(u).is_some_and(|s| matches!(s, "molecule-shapes" | "molecule-shapes-basics" | "build-a-molecule" | "density" | "buoyancy" | "buoyancy-basics"))
 }
 /// Adres bir PhET simülasyonuysa adı
 pub fn sim(u: &url::Url) -> Option<&str> {
@@ -419,7 +434,8 @@ mod tests {
     #[test]
     fn choice() {
         let u = |s: &str| url::Url::parse(s).unwrap();
-        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/", "https://phet.colorado.edu/tr/", "https://phet.colorado.edu/sims/html/density/latest/density_tr.html"] { assert!(heavy(&u(s)), "{s}") }
+        for s in ["https://www.youtube.com/watch?v=1", "https://mail.google.com/", "https://www.booking.com/x", "https://web.whatsapp.com", "https://giris.turkiye.gov.tr/", "https://phet.colorado.edu/tr/"] { assert!(heavy(&u(s)), "{s}") }
+        assert_eq!(heavy(&u("https://phet.colorado.edu/sims/html/density/latest/density_tr.html")), cfg!(target_os = "macos"));
         for s in ["https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
         assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
         assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");

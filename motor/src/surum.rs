@@ -97,13 +97,12 @@ pub fn small(id: &str) -> String {
 pub fn lesson(id: &str) -> String {
     note(id).map_or(String::new(), |(v, n)| corners(v, n))
 }
-/// Başlangıç sayfasında her gün başka bir köşe
-pub fn today() -> String {
+/// Başlangıç sayfasındaki köşe; `n` her açılışta bir artar, köşeler sırayla döner
+pub fn turn(n: u64) -> String {
     let Some(v) = skin() else { return String::new() };
-    let day = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() / 86400) as usize;
     // Bu sürümde olmayan bir özelliğin köşesi çıkmaz
     let l: Vec<&Value> = notes(v).filter(|n| crate::guide::TOPICS.iter().any(|t| n["id"] == t.id)).collect();
-    if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[day % l.len()])) }
+    if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[(n % l.len() as u64) as usize])) }
 }
 /// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
 pub fn make(a: &[String]) -> io::Result<()> {
@@ -160,7 +159,7 @@ mod tests {
         // Bozuk uzunluk
         fs::write(&new, [b"x".as_slice(), &u64::MAX.to_le_bytes(), &MARK].concat()).unwrap();
         assert!(tail(&new).unwrap().is_none());
-        assert!(!special() && today().is_empty());
+        assert!(!special() && turn(0).is_empty());
         let _ = fs::remove_dir_all(d);
     }
 }

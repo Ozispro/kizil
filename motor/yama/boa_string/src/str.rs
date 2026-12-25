@@ -238,10 +238,41 @@ impl<'a> JsStr<'a> {
         // a. Let candidate be the substring of string from i to i + searchLen.
         // b. If candidate is the same sequence of code units as searchValue, return i.
         // 8. Return -1.
-        self.windows(search_value.len())
-            .skip(from_index)
-            .position(|s| s == search_value)
-            .map(|i| i + from_index)
+        //
+        // Kızıl için değiştirildi: `from_index` öncesi de her aramada tek tek geçiliyordu. Uzun bir metni
+        // parça parça arayan sayfa (`split`, `replaceAll`, döngüde `indexOf`) dakikalarca sürebiliyordu
+        fn seek<T: Copy, U: Copy>(
+            text: &[T],
+            wanted: &[U],
+            same: impl Fn(T, U) -> bool,
+        ) -> Option<usize> {
+            let (first, rest) = wanted.split_first()?;
+            let last = text.len().checked_sub(wanted.len())?;
+            let mut i = 0;
+            while i <= last {
+                i += text[i..=last].iter().position(|x| same(*x, *first))?;
+                if text[i + 1..].iter().zip(rest).all(|(a, b)| same(*a, *b)) {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            None
+        }
+        let at = match (self.variant(), search_value.variant()) {
+            (JsStrVariant::Latin1(s), JsStrVariant::Latin1(v)) => {
+                memchr::memmem::find(s.get(from_index..)?, v)
+            }
+            (JsStrVariant::Latin1(s), JsStrVariant::Utf16(v)) => {
+                seek(s.get(from_index..)?, v, |a, b| u16::from(a) == b)
+            }
+            (JsStrVariant::Utf16(s), JsStrVariant::Latin1(v)) => {
+                seek(s.get(from_index..)?, v, |a, b| a == u16::from(b))
+            }
+            (JsStrVariant::Utf16(s), JsStrVariant::Utf16(v)) => {
+                seek(s.get(from_index..)?, v, |a, b| a == b)
+            }
+        };
+        at.map(|i| i + from_index)
     }
 
     /// Abstract operation `CodePointAt( string, position )`.

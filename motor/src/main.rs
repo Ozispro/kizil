@@ -6,10 +6,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod ads;
 mod canvas;
+mod cerceve;
 mod css;
 mod dom;
 mod film;
 mod guide;
+mod hatir;
 mod html;
 mod import;
 mod intro;
@@ -24,8 +26,10 @@ mod style;
 mod sound;
 mod surum;
 mod svg;
+mod tel;
 mod text;
 mod ui;
+mod uzak;
 mod vault;
 mod update;
 mod web;
@@ -47,6 +51,7 @@ pub fn noisy() -> bool { chatty() > 0 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
     #[cfg(feature = "cek")]
     if args.first().is_some_and(|a| a == "--cek") {
         return shot(&args[1..]);
@@ -74,14 +79,14 @@ fn shot(a: &[String]) {
     use std::{sync::{mpsc, Arc}, time::{Duration, Instant}};
     let (w, h): (f32, f32) = (a[2].parse().unwrap(), a[3].parse().unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default() });
+    let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default(), kutu: uzak::able() });
     let (tx, rx) = mpsc::channel();
     let p = page::start(ctx.clone(), false, move |e| drop(tx.send(e)));
     let t = Instant::now();
     p.send(page::Cmd::Size(w, h, 1.0)).unwrap();
-    p.send(page::Cmd::Go(net::Req { url: url::Url::parse(&a[0]).unwrap(), kind: net::Kind::Page, body: None, from: None, extra: None })).unwrap();
+    p.send(page::Cmd::Go(net::Req::new(url::Url::parse(&a[0]).unwrap(), net::Kind::Page, None))).unwrap();
     let (mut last, mut done) = (None, None);
-    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar
+    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "^" Esc'e basar
     let mut todo: std::collections::VecDeque<String> = std::env::var("TIKLA").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(String::from).collect();
     let calm_ms: u64 = std::env::var("BEKLE").ok().and_then(|b| b.parse().ok()).unwrap_or(1600);
     let mut end = Instant::now() + Duration::from_secs(25);
@@ -107,7 +112,18 @@ fn shot(a: &[String]) {
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
                         eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
                         if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
-                    } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else {
+                    } else if let Some((a, b)) = c.split_once('>') {
+                        // x,y>x,y: fareyle sürükler (Scene::raw sayfalarda)
+                        let at = |v: &str| v.split_once(',').map(|(x, y)| (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())).unwrap();
+                        let (a, b) = (at(a), at(b));
+                        eprintln!("sürükle {a:?} → {b:?}");
+                        for i in 0..=11u8 {
+                            let f = (i.clamp(1, 10) - 1) as f32 / 9.0;
+                            let (kind, held) = match i { 0 => (page::Act::Down, 1), 11 => (page::Act::Up, 0), _ => (page::Act::Move, 1) };
+                            p.send(page::Cmd::Mouse(page::Mouse { kind, x: a.0 + (b.0 - a.0) * f, y: a.1 + (b.1 - a.1) * f, button: 0, held, mods: 0, by: (0.0, 0.0), finger: 0 })).unwrap();
+                            std::thread::sleep(Duration::from_millis(40));
+                        }
+                    } else if c == "!" { p.send(page::Cmd::Key(page::Key::Enter)).unwrap() } else if c == "^" { p.send(page::Cmd::Key(page::Key::Esc)).unwrap() } else {
                         let (x, y) = c.split_once(',').map(|(a, b)| (a.parse::<f32>().unwrap(), b.parse::<f32>().unwrap())).unwrap();
                         let node = s.list.hits.iter().rev().find(|h| h.0.has(x, y)).map(|h| h.1);
                         eprintln!("tık {x},{y} → {node:?}");

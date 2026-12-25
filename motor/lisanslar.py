@@ -23,7 +23,7 @@ for hedef in HEDEFLER:
         yigin += [d['pkg'] for d in dugum[i]['deps'] if any(k['kind'] is None for k in d['dep_kinds'])]
     for i in gorulen:
         p = paket[i]
-        if p['name'] not in ('kizil-motor', 'ates'): parcalar[(p['name'], p['version'])] = p
+        if p['name'] not in ('kizil-motor', 'ates', 'kutu'): parcalar[(p['name'], p['version'])] = p
 
 metinler, eksik = collections.OrderedDict(), []
 for ad, p in sorted(parcalar.items()):

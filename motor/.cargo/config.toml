@@ -1,3 +1,10 @@
 # Windows: exe, Visual C++ kurulu olmayan bilgisayarda da tek basina calissin
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# ANGLE'ın bağları clang ile okunur; Microsoft'un yeni başlıkları o clang'ı eski bulup durur. Yalnızca bu denetim kapanır,
+# derlemeyi yine Visual C++ yapar
+[env]
+BINDGEN_EXTRA_CLANG_ARGS_x86_64-pc-windows-msvc = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+# ANGLE iş parçacıkları için Microsoft'un <future>'ını kullanınca V8'in içindeki C++ kitaplığıyla çakışıp bağlanmıyor. Bize gerekmez
+CXXFLAGS_x86_64-pc-windows-msvc = "-DANGLE_STD_ASYNC_WORKERS=0"

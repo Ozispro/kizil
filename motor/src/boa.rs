@@ -22,6 +22,15 @@ use std::future::Future;
 /// Bir sayfanın ömrü boyunca çalıştırabileceği komut sayısı
 const FUEL: usize = 4_000_000_000;
 
+/// İç içe en çok çağrı. Paketlenmiş büyük sitelerde modüller birbirini yüzlerce kat içeriden ister. İşçinin yığını
+/// (`STACK`) bunun birkaç katını kaldırır: yerleşik bir işlevden geçen her kat birkaç KB tutar ve iki sayılır
+const DEEPEST: usize = 10_000;
+
+/// Betikleri bütünüyle kapatan hata mı? Fazla derin çağrı ve Boa'nın kendi hatası yalnızca o betiği bitirir, sayfanın
+/// öbür betikleri sürer. Süre, döngü ve komut sınırı ise hepsini durdurur
+fn fatal(e: &JsError) -> bool {
+    matches!(e.as_engine(), Some(EngineError::NoInstructionsRemain | EngineError::RuntimeLimit(RuntimeLimitError::LoopIteration)))
+}
 /// Sayfa kodunun yakalayamayacağı durdurma hatası
 fn stop() -> JsError {
     JsError::from(EngineError::RuntimeLimit(RuntimeLimitError::LoopIteration))
@@ -44,6 +53,7 @@ fn put(v: V, c: &mut Context) -> JsResult<JsValue> {
         V::Num(n) => (n + 0.0).into(),
         V::Str(t) => s(&t),
         V::List(l) => { let l = l.into_iter().map(|v| put(v, c)).collect::<JsResult<Vec<_>>>()?; JsArray::from_iter(l, c).into() }
+        V::Packed(_) => JsValue::undefined(),
         V::Bytes(b) => JsArrayBuffer::from_byte_block(AlignedVec::from_iter(64, b), c)?.into(),
     })
 }
@@ -82,7 +92,7 @@ impl Args for Call<'_> {
         let mut r = Script::parse(source(&new), None, self.c);
         if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, self.c) }
         if let Err(e) = r.and_then(|x| x.evaluate(self.c)) {
-            if e.as_engine().is_some() { return Err(Halt::Stop) }
+            if fatal(&e) { return Err(Halt::Stop) }
             super::page(|p| p.complain(&e.to_string()))?;
         }
         Ok(())
@@ -131,7 +141,7 @@ impl JobExecutor for Queue {
                 _ => Ok(()),
             };
             if let Err(e) = r {
-                if e.as_engine().is_some() { return Err(e) }
+                if fatal(&e) { return Err(e) }
             }
         }
         Ok(())
@@ -207,6 +217,15 @@ fn bridge(src: &str, base: usize) -> std::borrow::Cow<'_, str> {
     o.push_str(&src[from..]);
     o.into()
 }
+/// Geliştirici günlüğü: okunamayan betiğin takılınan yeri
+fn spot(src: &str, e: &JsError) {
+    if !crate::noisy() { return }
+    let e = e.to_string();
+    let n = |k: &str| e.rsplit_once(k).and_then(|x| x.1.split(|c: char| !c.is_ascii_digit()).next()?.parse::<usize>().ok()).unwrap_or(1).max(1) - 1;
+    let c: Vec<char> = src.lines().nth(n("line ")).unwrap_or("").chars().collect();
+    let at = n("col ").min(c.len());
+    eprintln!("okunamadı: {}⟪burada⟫{}", c[at.saturating_sub(300)..at].iter().collect::<String>(), c[at..(at + 120).min(c.len())].iter().collect::<String>());
+}
 fn source(src: &str) -> Source<'static, boa_engine::parser::source::UTF8Input<&[u8]>> {
     Source::from_bytes(src)
 }
@@ -238,13 +257,17 @@ impl Boa {
         let mut c = Context::builder().module_loader(mods.clone()).job_executor(Rc::new(Queue::default())).host_hooks(Rc::new(Hooks)).instructions_remaining(FUEL).build().map_err(|e| e.to_string())?;
         let l = c.runtime_limits_mut();
         l.set_loop_iteration_limit(40_000_000);
-        l.set_recursion_limit(1200);
-        l.set_stack_size_limit(200_000);
+        l.set_recursion_limit(DEEPEST);
+        l.set_stack_size_limit(1_000_000);
         let o = JsObject::with_object_proto(c.intrinsics());
+        let busy = crate::noisy();
         for (name, f) in NATIVE {
             let f = NativeFunction::from_copy_closure(move |_, a, c| {
                 let mut k = Call { a, c, e: None };
-                match f(&mut k) {
+                let t = busy.then(std::time::Instant::now);
+                let r = f(&mut k);
+                if let Some(t) = t { super::SPENT.with(|m| { let mut m = m.borrow_mut(); let e = m.entry(name).or_insert((0, 0.0)); *e = (e.0 + 1, e.1 + t.elapsed().as_secs_f32()) }) }
+                match r {
                     Ok(v) => put(v, k.c),
                     Err(Halt::Range(m)) => Err(JsNativeError::range().with_message(m).into()),
                     Err(Halt::Thrown) => Err(k.e.unwrap_or_else(stop)),
@@ -262,7 +285,7 @@ impl Boa {
     fn end<T>(&mut self, r: JsResult<T>) -> Done<Option<T>> {
         let r = match r {
             Ok(v) => Some(v),
-            Err(e) if e.as_engine().is_some() => return Err(Dead),
+            Err(e) if fatal(&e) => return Err(Dead),
             Err(e) => { let _ = page(|p| p.complain(&e.to_string())); None }
         };
         self.c.run_jobs().map_err(|_| Dead)?;
@@ -288,11 +311,13 @@ impl Dil for Boa {
             return Ok(());
         }
         let own = page(|p| p.base_no(at)).map_err(|_| Dead)?;
+        let t = std::time::Instant::now();
         let new = bridge(src, own);
         let mut r = Script::parse(source(&new), None, &mut self.c);
+        let read = t.elapsed().as_secs_f32();
         if r.is_err() && matches!(new, std::borrow::Cow::Owned(_)) { r = Script::parse(source(src), None, &mut self.c) }
         let r = match r {
-            Err(e) => Err(e),
+            Err(e) => { spot(src, &e); Err(e) }
             Ok(x) => {
                 // Belirli aralıklarla durup süreyi ve belleği denetler
                 let mut f = std::pin::pin!(x.evaluate_async_with_budget(&mut self.c, 400_000));
@@ -305,6 +330,7 @@ impl Dil for Boa {
                 }
             }
         };
+        if crate::noisy() && t.elapsed().as_millis() > 500 { eprintln!("ağır betik: {} KB, okuma {read:.1} sn, çalışma {:.1} sn", src.len() >> 10, t.elapsed().as_secs_f32() - read) }
         self.end(r).map(drop)
     }
     fn admit(&mut self, key: &str, at: &str, src: &str, json: bool) -> Option<usize> {
@@ -320,7 +346,7 @@ impl Dil for Boa {
         };
         let m = match r {
             Some(Ok(m)) => Some(m),
-            Some(Err(e)) => { let _ = page(|p| p.complain(&format!("{at}: {e}"))); None }
+            Some(Err(e)) => { spot(src, &e); let _ = page(|p| p.complain(&format!("{at}: {e}"))); None }
             None => { let _ = page(|p| p.complain("modül aşırı iç içe")); None }
         };
         if !key.is_empty() { self.mods.map.borrow_mut().insert(key.into(), m.clone()); }
@@ -351,7 +377,7 @@ impl Dil for Boa {
             if let Some(p) = self.end(r)? { self.call(&[s("await"), p.into()])?; }
             return Ok(());
         };
-        let [a, b] = match r { Ok(p) => [JsValue::from(p), m.namespace(&mut self.c).into()], Err(e) if e.as_engine().is_some() => return Err(Dead), Err(e) => [JsValue::undefined(), e.into_opaque(&mut self.c).map_err(|_| Dead)?] };
+        let [a, b] = match r { Ok(p) => [JsValue::from(p), m.namespace(&mut self.c).into()], Err(e) if fatal(&e) => return Err(Dead), Err(e) => [JsValue::undefined(), e.into_opaque(&mut self.c).map_err(|_| Dead)?] };
         self.call(&[s("brought"), JsValue::from(i), a, b]).map(drop)
     }
 }

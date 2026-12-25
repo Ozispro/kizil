@@ -9,6 +9,10 @@ on:
         description: Bu sürüm yayındaysa dosyalarının üstüne yaz
         type: boolean
         default: false
+      apple:
+        description: Mac ve iOS dosyalarını da hazırla (0.5'e kadar kapalı)
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -48,6 +52,7 @@ jobs:
           retention-days: 1
 
   mac:
+    if: inputs.apple
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -120,6 +125,7 @@ jobs:
           retention-days: 1
 
   ios:
+    if: inputs.apple
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -167,7 +173,7 @@ jobs:
 
   apple:
     # Mac makinesi bazen uzun süre bulunmuyor: bu dosyalar sonradan eklenir
-    if: ${{ !cancelled() && needs.yayinla.result == 'success' }}
+    if: ${{ !cancelled() && inputs.apple && needs.yayinla.result == 'success' }}
     needs: [mac, ios, yayinla]
     runs-on: ubuntu-latest
     permissions:

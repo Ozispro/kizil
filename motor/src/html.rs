@@ -300,7 +300,7 @@ pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
                 return;
             }
             let x = to.make(from.nodes[*k].data.clone());
-            to.append(p, x);
+            if depth == 0 { to.append(p, x) } else { to.graft(p, x) }
             copy(from, *k, to, x, depth + 1);
         }
     }

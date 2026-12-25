@@ -3,9 +3,9 @@
 //! Hangi öğe nasıl görünecek: kuralların öncelik sırası, miras ve hesaplanmış değerler.
 use crate::{
     css::*,
-    dom::{Data, Dom, Id},
+    dom::{Data, Dom, Id, Log, SHADE},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display { None, Block, Inline, InlineBlock, Flex, InlineFlex, Grid, InlineGrid, ListItem, Table, RowGroup, Row, Cell, Caption, Contents, FlowRoot }
@@ -19,8 +19,27 @@ pub enum White { Normal, Nowrap, Pre, PreWrap, PreLine }
 pub enum VAlign { Base, Top, Middle, Bottom, Sub, Super, Shift(Len) }
 #[derive(Debug, Clone, PartialEq)]
 pub enum LineH { Normal, Num(f32), Px(f32) }
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Grad {
+    pub angle: f32, pub stops: Vec<(Rgba, Option<Len>)>, pub radial: bool, pub conic: bool, pub repeat: bool,
+    /// Dairesel ve açısal geçişin ortası; biçimi: çember mi, nereye kadar (0 uzak köşe, 1 yakın kenar, 2 yakın köşe, 3 uzak kenar) ya da yazılı yarıçapları
+    pub at: Option<(Len, Len)>, pub circle: bool, pub reach: u8, pub wide: Option<(Len, Len)>,
+    /// Zeminde küçük parçalar hâlinde: kutuya göre yeri ve boyu, hangi yönlerde yinelendiği
+    pub tile: Option<([f32; 4], (bool, bool))>,
+}
+/// Bir zemin katmanının resmi
 #[derive(Debug, Clone, PartialEq)]
-pub struct Grad { pub angle: f32, pub stops: Vec<(Rgba, Option<Len>)>, pub radial: bool, pub conic: bool, pub repeat: bool }
+pub enum Pic { None, Url(Arc<str>), Grad(Arc<Grad>) }
+/// Zemin katmanları, en üstteki başta. Her özellik kendi listesini tutar; kısa kalan liste başa döner
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Back { pub pics: Vec<Pic>, pub sizes: Vec<BgSize>, pub at: Vec<(Len, Len)>, pub reps: Vec<(bool, bool)> }
+impl Back {
+    pub fn size(&self, i: usize) -> &BgSize { if self.sizes.is_empty() { &BgSize::Auto } else { &self.sizes[i % self.sizes.len()] } }
+    pub fn place(&self, i: usize) -> &(Len, Len) { if self.at.is_empty() { &(ZERO, ZERO) } else { &self.at[i % self.at.len()] } }
+    pub fn rep(&self, i: usize) -> (bool, bool) { if self.reps.is_empty() { (true, true) } else { self.reps[i % self.reps.len()] } }
+    pub fn url(&self) -> Option<&Arc<str>> { self.pics.iter().find_map(|p| match p { Pic::Url(u) => Some(u), _ => None }) }
+    pub fn grad(&self) -> Option<&Arc<Grad>> { self.pics.iter().find_map(|p| match p { Pic::Grad(g) => Some(g), _ => None }) }
+}
 #[derive(Debug, Clone, PartialEq)]
 pub enum BgSize { Auto, Cover, Contain, Fixed(Len, Len) }
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +52,7 @@ pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …)
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line { pub at: Option<i32>, pub span: i32, pub name: Option<String> }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     // miras alınanlar
     pub color: Rgba,
@@ -43,6 +62,8 @@ pub struct Style {
     pub italic: bool,
     pub lh: LineH,
     pub align: Align,
+    /// `<center>` ve `align=center`: yazıyla birlikte içindeki kutular da ortalanır (1), sağa yaslanır (2)
+    pub mid: u8,
     pub white: White,
     pub spacing: f32,
     pub upper: u8,
@@ -51,6 +72,8 @@ pub struct Style {
     pub visible: bool,
     /// `pointer-events: none`: fare ve parmak altındakine geçer
     pub ghost: bool,
+    /// `inert` öğenin içinde: tıklanmaz, içeriden `pointer-events` ile geri açılamaz
+    pub inert: bool,
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
@@ -75,15 +98,11 @@ pub struct Style {
     pub inset: [Len; 4],
     pub border_box: bool,
     pub bg: Rgba,
-    pub bg_img: Option<Arc<str>>,
-    pub grad: Option<Arc<Grad>>,
-    pub bg_size: BgSize,
-    pub bg_pos: (Len, Len),
-    pub bg_rep: (bool, bool),
+    pub back: Option<Arc<Back>>,
     /// mask-image: (adres, boy, yer). Simge yazı tipleri yerine kullanılan tek renkli simgeler
     pub mask: Option<Arc<(Arc<str>, BgSize, (Len, Len))>>,
-    pub shadow: Option<Arc<Shadow>>,
-    pub inner: Option<Arc<Shadow>>,
+    /// İlk yazılan en üsttedir
+    pub shadow: Option<Arc<[Shadow]>>,
     pub opacity: f32,
     pub clip: bool,
     /// overflow görünür değil
@@ -130,6 +149,8 @@ pub struct Style {
     pub scheme: u8,
     /// SVG: dolgu, çizgi, yazı hizası
     pub svg: [Option<Arc<str>>; 3],
+    /// Miras alınmayan bir özelliği üstünden açıkça istedi (`width:inherit`)
+    pub tied: bool,
 }
 
 impl Style {
@@ -137,23 +158,36 @@ impl Style {
     pub fn gone(&self) -> bool { self.stretch.is_some_and(|z| z.0 == 0.0 || z.1 == 0.0) }
     pub fn root() -> Self {
         Style {
-            color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
+            color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
-            bg: CLEAR, bg_img: None, grad: None, bg_size: BgSize::Auto, bg_pos: (ZERO, ZERO), bg_rep: (true, true), mask: None, shadow: None, inner: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
+            bg: CLEAR, back: None, mask: None, shadow: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
             shift: None, stretch: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
-            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None],
+            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
     }
     pub fn child(&self) -> Self {
         let r = Style::root();
         Style {
-            color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, white: self.white, spacing: self.spacing, upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            color: self.color, size: self.size, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, upper: self.upper,
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
+    }
+    /// İçindekilere `o` ile aynı şeyi mi aktarır?
+    pub fn passes(&self, o: &Style) -> bool {
+        macro_rules! same { ($($f:ident)*) => { $(self.$f == o.$f)&&* } }
+        same!(color size weight italic lh align mid white spacing upper list_inside visible ghost inert indent collapse bspace breaks link soft fill deco deco_color opacity family list glow svg ink vars)
+    }
+    /// Üstün yazısına çekilen çizgi satır içindekilere de çizilir, saydamlığı içindekilerle çarpılır. `free`: üst katmandaki öğe
+    fn drawn(&mut self, up: &Style, free: bool) {
+        if up.deco != 0 && self.float == 0 && !matches!(self.pos, Pos::Absolute | Pos::Fixed) && !matches!(self.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid) {
+            self.deco |= up.deco;
+            self.deco_color = self.deco_color.or(up.deco_color).or(Some(up.color));
+        }
+        if up.opacity < 1.0 && !free { self.opacity *= up.opacity }
     }
     pub fn line_height(&self) -> f32 {
         match self.lh {
@@ -162,6 +196,9 @@ impl Style {
             LineH::Px(p) => p,
         }
     }
+    fn backs(&mut self) -> &mut Back { Arc::make_mut(self.back.get_or_insert_default()) }
+    /// Zemininde resim ya da renk geçişi var mı?
+    pub fn pictured(&self) -> bool { self.back.as_ref().is_some_and(|b| b.pics.iter().any(|p| *p != Pic::None)) }
     pub fn border(&self, i: usize) -> f32 {
         if self.bs[i] { self.bw[i] } else { 0.0 }
     }
@@ -169,19 +206,26 @@ impl Style {
 
 pub struct Cascade {
     pub dark: bool,
-    /// Betikler çalışıyor: <noscript> gizlenir
+    /// Belge betikler açıkken ayrıştırıldı: <noscript> gizlenir
     pub scripts: bool,
-    base: Arc<Set>,
-    /// Gölge kökü → kuralları
-    shades: HashMap<Id, Arc<Set>>,
+    /// Kural takımları; ilki belgenin kendisinindir
+    sets: Vec<Arc<Set>>,
+    /// Gölge kökü → takımının sırası
+    shades: HashMap<Id, u32>,
     pub env: Env,
+    /// Seçicilerin düğümlere bıraktığı izler
+    pub marks: Marks,
+    /// Son bakılan öğenin üstündekiler ve adları; belge değişince düşer
+    chain: RefCell<(u64, Vec<(Id, Sieve)>)>,
 }
+/// Kuralın yeri: takımı ve sırası
+type At = (u32, u32);
 
 fn align(v: &str) -> Option<Align> {
     let v = v.trim_start_matches("safe ").trim_start_matches("unsafe ").trim_start_matches("first ");
     Some(match v {
         "center" | "-webkit-center" => Align::Center,
-        "flex-start" | "start" | "left" | "self-start" => Align::Start,
+        "flex-start" | "start" | "left" | "self-start" | "-webkit-left" => Align::Start,
         "flex-end" | "end" | "right" | "self-end" | "-webkit-right" => Align::End,
         "stretch" => Align::Stretch,
         "space-between" => Align::Between,
@@ -264,6 +308,49 @@ fn line(s: &str) -> Line {
 fn angle(s: &str) -> Option<f32> {
     [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].into_iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k))
 }
+/// Zemin katmanının sözcükleri: `/` ayrı sözcüktür, kapanan parantezin ardı da yeni sözcüktür (`url(a.png)no-repeat`)
+fn parts(s: &str) -> Vec<&str> {
+    let (mut l, mut depth, mut quote, mut from) = (vec![], 0, None, 0);
+    for (i, c) in s.char_indices() {
+        let cut = match (quote, c) {
+            (Some(q), c) => { if c == q { quote = None } false }
+            (_, '"' | '\'') => { quote = Some(c); false }
+            (_, '(') => { depth += 1; false }
+            (_, ')') => { depth -= 1; if depth <= 0 { depth = 0; l.push(&s[from..=i]); from = i + 1 } false }
+            (_, c) => depth == 0 && (c == '/' || c.is_whitespace()),
+        };
+        if cut { l.push(&s[from..i]); if c == '/' { l.push("/") } from = i + c.len_utf8() }
+    }
+    l.push(&s[from..]);
+    l.retain(|x| !x.trim().is_empty());
+    l
+}
+/// background-position'ın bir katmanı: "right 12px center" gibi kenardan uzaklıklar da olur
+fn place(w: &[&str]) -> Option<(Len, Len)> {
+    let far = |l: Len| Len::Sum(vec![Len::Pct(100.0), Len::Mul(-1.0, Box::new(l))]);
+    let half = Len::Pct(50.0);
+    let (mut x, mut y, mut i) = (None, None, 0);
+    while i < w.len() {
+        let off = w.get(i + 1).filter(|_| w.len() > 2).and_then(|l| len(l));
+        let took = off.is_some() && matches!(w[i], "left" | "right" | "top" | "bottom");
+        match w[i] {
+            "left" => x = Some(off.unwrap_or(ZERO)),
+            "right" => x = Some(off.map_or(Len::Pct(100.0), far)),
+            "top" => y = Some(off.unwrap_or(ZERO)),
+            "bottom" => y = Some(off.map_or(Len::Pct(100.0), far)),
+            "center" => if x.is_none() && !w[i + 1..].iter().any(|n| matches!(*n, "left" | "right")) { x = Some(half.clone()) } else if y.is_none() { y = Some(half.clone()) },
+            n => { let l = len(n)?; if x.is_none() { x = Some(l) } else if y.is_none() { y = Some(l) } }
+        }
+        i += 1 + took as usize;
+    }
+    (x.is_some() || y.is_some()).then(|| (x.unwrap_or(half.clone()), y.unwrap_or(half)))
+}
+fn bg_size(w: &[&str]) -> Option<BgSize> {
+    Some(match *w.first()? { "cover" => BgSize::Cover, "contain" => BgSize::Contain, "auto" if w.len() == 1 => BgSize::Auto, a => BgSize::Fixed(len(a)?, w.get(1).and_then(|b| len(b)).unwrap_or(Len::Auto)) })
+}
+fn repeat(w: &[&str]) -> (bool, bool) {
+    match (w.first().copied().unwrap_or("repeat"), w.get(1)) { ("repeat-x", _) => (true, false), ("repeat-y", _) => (false, true), (a, b) => (a != "no-repeat", *b.unwrap_or(&a) != "no-repeat") }
+}
 fn gradient(s: &str) -> Option<Grad> {
     let (f, a) = func(s)?;
     let radial = f.contains("radial");
@@ -272,14 +359,24 @@ fn gradient(s: &str) -> Option<Grad> {
         return None;
     }
     let p = commas(a);
-    let mut g = Grad { angle: if conic { 0.0 } else { 180.0 }, stops: vec![], radial, conic, repeat: f.contains("repeating") };
+    let mut g = Grad { angle: if conic { 0.0 } else { 180.0 }, radial, conic, repeat: f.contains("repeating"), ..Default::default() };
     for (i, x) in p.iter().enumerate() {
         let w = words(x);
         if i == 0 && conic && matches!(w.first(), Some(&("from" | "at"))) {
             g.angle = w.iter().position(|x| *x == "from").and_then(|i| angle(w.get(i + 1)?)).unwrap_or(0.0);
+            g.at = w.iter().position(|x| *x == "at").and_then(|i| place(&w[i + 1..]));
             continue;
         }
-        if i == 0 {
+        if i == 0 && radial && w.first().is_some_and(|c| color(c).is_none()) {
+            let k = w.iter().position(|x| *x == "at").unwrap_or(w.len());
+            g.at = w.get(k + 1..).and_then(place);
+            let l: Vec<Len> = w[..k].iter().filter_map(|x| len(x)).collect();
+            for x in &w[..k] { match *x { "circle" => g.circle = true, "closest-side" | "contain" => g.reach = 1, "closest-corner" => g.reach = 2, "farthest-side" => g.reach = 3, _ => {} } }
+            g.circle |= l.len() == 1;
+            g.wide = l.first().map(|a| (a.clone(), l.get(1).unwrap_or(a).clone()));
+            continue;
+        }
+        if i == 0 && !radial {
             if let Some(d) = w.first().and_then(|x| angle(x)) {
                 g.angle = d;
                 continue;
@@ -369,141 +466,283 @@ fn unquote(s: &str) -> String {
     out
 }
 
+/// Anahtarı zaten özet olan tablo
+#[derive(Default, Clone, Copy)]
+pub struct Plain(u64);
+impl std::hash::Hasher for Plain {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, b: &[u8]) { for x in b { self.0 = (self.0 ^ *x as u64).wrapping_mul(0x100_0000_01b3) } }
+    fn write_u32(&mut self, v: u32) { self.0 = (v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    fn write_u64(&mut self, v: u64) { self.0 = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) }
+    fn write_usize(&mut self, v: usize) { self.write_u64(v as u64) }
+}
+type By<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Plain>>;
+
+/// Bir adın geçtiği kurallar, ad değişince kime dokunduklarına göre. Listeler dokunulan kuralların anahtarlarıdır;
+/// içinde 0 varsa anahtar aranmaz, oradaki her öğeye bakılır
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Uses { pub own: bool, pub has: bool, pub all: bool, pub down: Vec<u32>, pub beside: Vec<u32> }
+impl Uses {
+    fn join(&mut self, o: &Uses) {
+        (self.own, self.has, self.all) = (self.own | o.own, self.has | o.has, self.all | o.all);
+        self.down.extend(&o.down);
+        self.beside.extend(&o.beside);
+    }
+}
+
 /// Bir belgenin ya da gölge ağacının kuralları, hızlı aranacak biçimde
 #[derive(Default)]
 pub struct Set {
-    /// (köken: 0 tarayıcı, 1 site; sıra; kural)
+    /// (köken: 0 tarayıcı, 1 site; sıra; kural). Geçerlilik sırasıyla dizilidir: sonraki öncekini yener
     rules: Vec<(u8, u32, Rule)>,
-    by_id: HashMap<String, Vec<u32>>,
-    by_class: HashMap<String, Vec<u32>>,
-    by_tag: HashMap<String, Vec<u32>>,
+    /// Her kuralın üst öğelerde aradığı adlar
+    needs: Vec<[u32; 4]>,
+    /// Kuralın anahtarı (kimlik, sınıf, etiket ya da öznitelik) → kurallar
+    by: By<u32, Vec<u32>>,
     any: Vec<u32>,
     slotted: Vec<u32>,
     part: Vec<u32>,
+    uses: By<u32, Uses>,
+    /// `:has()` kullanılıyor
+    has: bool,
 }
 type Hit<'a> = &'a (u8, u32, Rule);
-impl Set {
-    pub fn new(sheets: &[(u8, &Sheet)]) -> Self {
-        let mut c = Self::default();
-        for (origin, s) in sheets {
-            for r in &s.rules {
-                let i = c.rules.len() as u32;
-                let k = &r.sel.parts[0].0;
-                if !k.slotted.is_empty() {
-                    c.slotted.push(i);
-                } else if !k.part.is_empty() {
-                    c.part.push(i);
-                } else if let Some(id) = &k.id {
-                    c.by_id.entry(id.clone()).or_default().push(i);
-                } else if let Some(cl) = k.classes.first() {
-                    c.by_class.entry(cl.clone()).or_default().push(i);
-                } else if let Some(t) = &k.tag {
-                    c.by_tag.entry(t.clone()).or_default().push(i);
-                } else {
-                    c.any.push(i);
-                }
-                c.rules.push((*origin, i, r.clone()));
+/// Kuralların katmanları (@layer): sonra adı geçen güçlüdür, içteki katman dıştakinin kendi kurallarından zayıftır
+struct Layers { at: HashMap<String, usize>, kids: Vec<Vec<usize>> }
+impl Layers {
+    fn add(&mut self, name: &str) -> usize {
+        if name.is_empty() { return 0 }
+        if let Some(i) = self.at.get(name) { return *i }
+        let up = self.add(name.rsplit_once('.').map_or("", |n| n.0));
+        let i = self.kids.len();
+        self.kids.push(vec![]);
+        self.kids[up].push(i);
+        self.at.insert(name.into(), i);
+        i
+    }
+    /// Her katmanın gücü; en dış katman (0) hepsinden güçlüdür
+    fn force(&self) -> Vec<u32> {
+        let (mut f, mut next, mut todo) = (vec![FREE; self.kids.len()], 0, vec![(0, 0)]);
+        while let Some((i, k)) = todo.pop() {
+            match self.kids[i].get(k) {
+                Some(x) => todo.extend([(i, k + 1), (*x, 0)]),
+                None if i > 0 => { f[i] = next; next += 1 }
+                None => {}
             }
         }
+        f
+    }
+}
+/// Sayfa: kökeni (0 tarayıcı, 1 site), kuralları, içine aktarıldığı katman, kendisinden önce adı geçmiş katmanlar
+pub type Part<'a> = (u8, &'a Sheet, &'a str, &'a [String]);
+impl Set {
+    pub fn new(sheets: &[Part]) -> Self {
+        let mut c = Self::default();
+        let mut l = Layers { at: HashMap::new(), kids: vec![vec![]] };
+        let own: Vec<(usize, Vec<usize>)> = sheets.iter().map(|(_, s, lay, before)| {
+            for b in *before { l.add(b); }
+            (l.add(lay), s.layers.iter().map(|n| l.add(&crate::css::sublayer(lay, n))).collect())
+        }).collect();
+        let force = l.force();
+        for ((origin, s, ..), (top, own)) in sheets.iter().zip(own) {
+            for r in s.rules.iter().filter(|r| !r.sel.never()) {
+                c.rules.push((*origin, c.rules.len() as u32, Rule { layer: force[own.get(r.layer as usize).copied().unwrap_or(top)], ..r.clone() }));
+            }
+        }
+        c.rules.sort_by_key(|r| (r.0, r.2.layer, r.2.sel.spec, r.1));
+        for (i, (.., r)) in c.rules.iter().enumerate() {
+            let (i, k) = (i as u32, &r.sel.parts[0].0);
+            let key = r.sel.key();
+            c.needs.push(r.sel.needs());
+            if !k.slotted.is_empty() { c.slotted.push(i) } else if !k.part.is_empty() { c.part.push(i) } else if key == 0 { c.any.push(i) } else { c.by.entry(key).or_default().push(i) }
+            r.sel.uses(&mut |h, r| {
+                let u = c.uses.entry(h).or_default();
+                match r {
+                    Reach::Own => u.own = true,
+                    Reach::Has => u.has = true,
+                    Reach::All => u.all = true,
+                    Reach::Down => if !u.down.contains(&key) { u.down.push(key) },
+                    Reach::Beside => if !u.beside.contains(&key) { u.beside.push(key) },
+                }
+            });
+        }
+        c.has = c.uses.values().any(|u| u.has);
         c
     }
-    fn sorted(mut m: Vec<Hit>) -> Vec<Hit> {
-        m.sort_by_key(|r| (r.0, r.2.sel.spec, r.1));
-        m
+    /// `!important` bildirimlerde katmanların sırası terstir; katman yoksa None
+    fn urgent<'a>(m: &[Hit<'a>]) -> Option<Vec<Hit<'a>>> {
+        m.iter().any(|r| r.2.layer != FREE && r.2.decls.iter().any(|d| d.2)).then(|| { let mut m = m.to_vec(); m.sort_by_key(|r| (r.0, std::cmp::Reverse(r.2.layer))); m })
     }
-    fn matched(&self, d: &Dom, n: Id, ua: bool) -> Vec<Hit<'_>> {
-        let mut v: Vec<u32> = self.any.clone();
-        if let Some(l) = d.attr(n, "id").and_then(|i| self.by_id.get(i)) {
-            v.extend(l);
-        }
-        for c in d.attr(n, "class").unwrap_or("").split_ascii_whitespace() {
-            if let Some(l) = self.by_class.get(c) {
-                v.extend(l);
-            }
-        }
-        if let Some(l) = self.by_tag.get(d.tag(n)) {
-            v.extend(l);
-        }
+    /// Öğeye uyan kuralların sıraları. `ua`: yalnızca tarayıcının kuralları; `up`: üstteki adlar
+    fn matched(&self, d: &Dom, n: Id, ua: bool, up: &Sieve, marks: &Marks) -> Vec<u32> {
+        let mut v: Vec<u32> = vec![];
+        let c = Ctx { marks: Some(marks), ..Ctx::default() };
+        let mut look = |l: &[u32]| for i in l {
+            let r = &self.rules[*i as usize];
+            if (!ua || r.0 == 0) && self.needs[*i as usize].iter().all(|h| *h == 0 || up.has(*h)) && r.2.sel.fits(d, n, c) { v.push(*i) }
+        };
+        look(&self.any);
+        names(d, n, true, &mut |h| if let Some(l) = self.by.get(&h) { look(l) });
         v.sort_unstable();
         v.dedup();
-        Self::sorted(v.into_iter().map(|i| &self.rules[i as usize]).filter(|r| (!ua || r.0 == 0) && r.2.sel.matches(d, n)).collect())
+        v
     }
-    fn some(&self, l: &[u32], f: impl Fn(&Rule) -> bool) -> Vec<Hit<'_>> {
-        Self::sorted(l.iter().map(|i| &self.rules[*i as usize]).filter(|r| f(&r.2)).collect())
-    }
+}
+/// Akıştan çıkan öğe blok gibi davranır
+fn blockify(s: &mut Style) {
+    s.display = match s.display {
+        Display::Inline | Display::InlineBlock | Display::Row | Display::RowGroup | Display::Cell | Display::Caption => Display::Block,
+        Display::InlineFlex => Display::Flex,
+        Display::InlineGrid => Display::Grid,
+        x => x,
+    };
+    if matches!(s.pos, Pos::Absolute | Pos::Fixed) { s.float = 0 }
 }
 
 impl Cascade {
     pub fn new(base: Arc<Set>, shades: HashMap<Id, Arc<Set>>, env: Env) -> Self {
-        Self { base, shades, env, dark: false, scripts: false }
+        let mut sets = vec![base];
+        let shades = shades.into_iter().map(|(n, s)| { let i = sets.iter().position(|x| Arc::ptr_eq(x, &s)).unwrap_or_else(|| { sets.push(s); sets.len() - 1 }); (n, i as u32) }).collect();
+        Self { sets, shades, env, dark: false, scripts: false, marks: Marks::default(), chain: Default::default() }
+    }
+    /// Biçim sayfaları yeniden dizildi. None: belgenin kuralları değişti, hiçbir biçim saklanamaz; yoksa kuralları değişen gölge kökleri.
+    /// Saklanan biçimler kurallarını takımın sırasıyla andığı için eski takımlar yerinde kalır
+    pub fn reset(&mut self, base: Arc<Set>, shades: HashMap<Id, Arc<Set>>) -> Option<Vec<Id>> {
+        let mut l = vec![];
+        if Arc::ptr_eq(&self.sets[0], &base) {
+            let mut next = HashMap::new();
+            for (n, s) in &shades {
+                let i = self.sets.iter().position(|x| Arc::ptr_eq(x, s)).unwrap_or_else(|| { self.sets.push(s.clone()); self.sets.len() - 1 }) as u32;
+                if self.shades.get(n) != Some(&i) { l.push(*n) }
+                next.insert(*n, i);
+            }
+            l.extend(self.shades.keys().filter(|n| !next.contains_key(n)));
+            self.shades = next;
+            if self.sets.len() < 64 + shades.len() * 2 { return Some(l) }
+        }
+        *self = Self { dark: self.dark, scripts: self.scripts, ..Self::new(base, shades, self.env) };
+        None
+    }
+    /// `n` öğesinin üstündeki adlar. Art arda sorulan öğeler çoğunlukla aynı yerdedir: zincirin ortak bölümü saklanır
+    fn above(&self, d: &Dom, n: Id) -> Sieve {
+        let mut c = self.chain.borrow_mut();
+        if c.0 != d.ver { *c = (d.ver, vec![]) }
+        let (mut l, mut x, mut at) = (vec![], d.nodes[n].parent, 0);
+        while let Some(p) = x {
+            if let Some(i) = c.1.iter().rposition(|q| q.0 == p) { at = i + 1; break }
+            l.push(p);
+            x = d.nodes[p].parent;
+        }
+        c.1.truncate(at);
+        for p in l.into_iter().rev() {
+            let mut s = c.1.last().map_or(Sieve::default(), |q| q.1.clone());
+            names(d, p, false, &mut |h| s.add(h));
+            c.1.push((p, s));
+        }
+        c.1.last().map_or(Sieve::default(), |q| q.1.clone())
     }
 
     /// Öğeye uyan kurallar, zayıftan güçlüye. Gölge ağacına yalnızca kendi kuralları işler; dışarıdaki kural,
     /// ev sahibinde ve `::part` öğelerinde içeridekini yener.
-    fn matched(&self, d: &Dom, n: Id) -> Vec<Hit<'_>> {
-        if d.shades.is_empty() { return self.base.matched(d, n, false) }
+    fn matched(&self, d: &Dom, n: Id) -> Vec<At> {
+        let up = self.above(d, n);
+        let of = |s: u32, n: Id, ua: bool| self.sets[s as usize].matched(d, n, ua, &up, &self.marks).into_iter().map(move |i| (s, i));
+        if d.shades.is_empty() { return of(0, n, false).collect() }
         let scope = d.scope(n);
-        let mut m = self.base.matched(d, n, scope.is_some());
-        let at = m.iter().position(|r| r.0 > 0).unwrap_or(m.len());
+        let mut m: Vec<At> = of(0, n, scope.is_some()).collect();
+        let at = m.iter().position(|r| self.hit(*r).0 > 0).unwrap_or(m.len());
         let mut own = m.split_off(at);
         if let Some(s) = d.shades.get(&n) {
-            if let Some(c) = self.shades.get(s) { m.extend(c.matched(d, *s, false)) }
+            if let Some(c) = self.shades.get(s) { m.extend(of(*c, *s, false)) }
         }
+        let some = |m: &mut Vec<At>, s: u32, l: &[u32], f: &dyn Fn(&Rule) -> bool| m.extend(l.iter().filter(|i| f(&self.sets[s as usize].rules[**i as usize].2)).map(|i| (s, *i)));
         if let Some(sl) = d.slot_of(n) {
-            if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)).filter(|c| !c.slotted.is_empty()) { m.extend(c.some(&c.slotted, |r| r.sel.slots(d, sl, n))) }
+            if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)) { some(&mut m, *c, &self.sets[*c as usize].slotted, &|r| r.sel.slots(d, sl, n)) }
         }
         m.append(&mut own);
         if let Some(s) = scope {
-            if let Some(c) = self.shades.get(&s) { m.extend(c.matched(d, n, false)) }
+            if let Some(c) = self.shades.get(&s) { m.extend(of(*c, n, false)) }
             if let Some(h) = d.nodes[s].parent.filter(|_| d.attr(n, "part").is_some()) {
-                let c = match d.scope(h) { None => Some(&self.base), Some(o) => self.shades.get(&o) };
-                if let Some(c) = c { m.extend(c.some(&c.part, |r| r.sel.parts_of(d, h, n))) }
+                let c = match d.scope(h) { None => Some(&0), Some(o) => self.shades.get(&o) };
+                if let Some(c) = c { some(&mut m, *c, &self.sets[*c as usize].part, &|r| r.sel.parts_of(d, h, n)) }
             }
         }
         m
     }
+    fn hit(&self, at: At) -> Hit<'_> { &self.sets[at.0 as usize].rules[at.1 as usize] }
+    fn hits(&self, l: &[At]) -> Vec<Hit<'_>> { l.iter().map(|a| self.hit(*a)).collect() }
+    /// Bu ad değişince kimlere bakılacak
+    fn uses(&self, h: u32, to: &mut Uses) { self.sets.iter().filter_map(|s| s.uses.get(&h)).for_each(|u| to.join(u)) }
 
     /// (öğenin stili, ::before, ::after)
     /// Sitenin bu öğeye verdiği bildirimler, geçerlilik sırasıyla (SVG parçaları ve imleç için)
     pub fn raw(&self, d: &Dom, n: Id) -> Vec<(Arc<str>, Arc<str>)> {
-        let m = self.matched(d, n);
-        let all = || m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter());
-        all().filter(|x| !x.2).chain(all().filter(|x| x.2)).map(|x| (x.0.clone(), x.1.clone())).collect()
+        let m = self.hits(&self.matched(d, n));
+        let urgent = Set::urgent(&m);
+        let all = |m: &[Hit], imp: bool| -> Vec<_> { m.iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).flat_map(|r| r.2.decls.iter()).filter(|x| x.2 == imp).map(|x| (x.0.clone(), x.1.clone())).collect() };
+        let mut l = all(&m, false);
+        l.extend(all(urgent.as_ref().unwrap_or(&m), true));
+        l
     }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
-        let m = self.matched(d, n);
+        self.work(d, n, parent, &self.hits(&self.matched(d, n)), &hints(d, n), &d.attr(n, "style").map(declarations).unwrap_or_default())
+    }
+    /// Uyan kurallardan öğenin ve `::before`, `::after` parçalarının biçimi
+    fn work(&self, d: &Dom, n: Id, parent: &Style, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> (Style, Option<Style>, Option<Style>) {
         let mut s = parent.child();
         s.link |= d.tag(n) == "a" && d.attr(n, "href").is_some();
-        let inline = d.attr(n, "style").map(declarations).unwrap_or_default();
-        let hints = hints(d, n);
-        self.apply(&mut s, parent, &m, El::None, &hints, &inline);
+        self.apply(&mut s, parent, m, El::None, hints, inline);
         if self.scripts && d.tag(n) == "noscript" { s.display = Display::None }
+        // Üst katmandaki öğe akışta yer tutmaz
+        if let Some((_, modal)) = d.tops.iter().find(|t| t.0 == n) {
+            if !matches!(s.pos, Pos::Absolute | Pos::Fixed) { s.pos = Pos::Absolute; blockify(&mut s) }
+            if *modal { (s.inert, s.ghost) = (false, false) }
+        }
+        if s.inert || d.attr(n, "inert").is_some() { (s.inert, s.ghost) = (true, true) }
         let pseudo = |el: El| {
             m.iter().any(|r| r.2.sel.el == el).then(|| {
                 let mut p = s.child();
-                self.apply(&mut p, &s, &m, el, &[], &[]);
+                self.apply(&mut p, &s, m, el, &[], &[]);
                 p
             }).filter(|p| p.content_str.is_some() && p.display != Display::None)
         };
         let (b, a) = (pseudo(El::Before), pseudo(El::After));
         (s, b, a)
     }
+    /// Öğenin bütün biçimleri; çizilecek olanlara üstün çizgisi ve saydamlığı işlenmiştir
+    fn look(&self, d: &Dom, n: Id, up: &Arc<Style>, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> Look {
+        let (own, b, a) = self.work(d, n, up, m, hints, inline);
+        let own = Arc::new(own);
+        let free = d.tops.iter().any(|t| t.0 == n);
+        let s = if up.deco != 0 || up.opacity < 1.0 && !free { let mut t = (*own).clone(); t.drawn(up, free); if t == *own { own.clone() } else { t.into() } } else { own.clone() };
+        let part = |p: Option<Style>| p.map(|mut p| { p.drawn(&s, false); Arc::new(p) });
+        Look { before: part(b), after: part(a), up: up.clone(), own, s }
+    }
+
+    /// Üst katmandaki öğenin arkasındaki örtü (`::backdrop`)
+    pub fn backdrop(&self, d: &Dom, n: Id, s: &Style) -> Option<Style> {
+        let m = self.hits(&self.matched(d, n));
+        let mut p = s.child();
+        self.apply(&mut p, s, &m, El::Backdrop, &[], &[]);
+        (p.display != Display::None).then_some(p)
+    }
 
     /// `::placeholder` rengi
     pub fn hint(&self, d: &Dom, n: Id, s: &Style) -> Option<Rgba> {
-        let m = self.matched(d, n);
+        let m = self.hits(&self.matched(d, n));
         m.iter().any(|r| r.2.sel.el == El::Placeholder).then(|| { let mut p = s.child(); self.apply(&mut p, s, &m, El::Placeholder, &[], &[]); let c = p.color; Rgba(c.0, c.1, c.2, (c.3 as f32 * p.opacity) as u8) })
     }
-    fn apply(&self, s: &mut Style, parent: &Style, m: &[&(u8, u32, Rule)], el: El, hints: &[Decl], inline: &[Decl]) {
-        let ua = m.iter().filter(|r| r.0 == 0 && r.2.sel.el == el).flat_map(|r| r.2.decls.iter());
-        let author = m.iter().filter(|r| r.0 > 0 && r.2.sel.el == el).flat_map(|r| r.2.decls.iter());
-        let all: Vec<&Decl> = ua.chain(hints).chain(author).chain(inline).collect();
+    fn apply<'a>(&self, s: &mut Style, parent: &Style, m: &[Hit<'a>], el: El, hints: &'a [Decl], inline: &'a [Decl]) {
+        let from = |m: &[Hit<'a>], ua: bool| m.iter().filter(|r| (r.0 == 0) == ua && r.2.sel.el == el).flat_map(|r| r.2.decls.iter()).collect::<Vec<&'a Decl>>();
+        let list = |m: &[Hit<'a>]| -> Vec<&'a Decl> { from(m, true).into_iter().chain(hints).chain(from(m, false)).chain(inline).collect() };
+        let all = list(m);
+        let urgent = Set::urgent(m).map(|m| list(&m));
+        let all = |imp: bool| if imp { urgent.as_ref().unwrap_or(&all) } else { &all };
         // Önce değişkenler: sırası ne olursa olsun bütün bildirimler onları görür
-        let mine: Vec<&&Decl> = all.iter().filter(|x| x.0.starts_with("--")).collect();
-        if !mine.is_empty() {
+        if all(false).iter().any(|x| x.0.starts_with("--")) {
             let mut v = (*s.vars).clone();
             for imp in [false, true] {
-                for (k, val, _) in mine.iter().filter(|x| x.2 == imp) {
+                for (k, val, _) in all(imp).iter().filter(|x| x.2 == imp && x.0.starts_with("--")) {
                     if v.len() < 5000 {
                         // Kendini içeren tanım üstteki değeri kullanır
                         v.insert(k.clone(), val.clone());
@@ -513,7 +752,7 @@ impl Cascade {
             s.vars = Arc::new(v);
         }
         let run = |s: &mut Style, only: Option<&str>, imp: bool, fixed: Option<f32>| {
-            for (k, v, i) in &all {
+            for (k, v, i) in all(imp) {
                 if *i != imp || k.starts_with("--") || only.is_none() && &**k == "font-size" || only.is_some_and(|o| o != &**k && !(o == "font-size" && &**k == "font")) {
                     continue;
                 }
@@ -539,18 +778,10 @@ impl Cascade {
             run(s, None, imp, Some(size));
         }
         s.size = size;
-        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) {
-            s.display = match s.display {
-                Display::Inline | Display::InlineBlock | Display::Row | Display::RowGroup | Display::Cell | Display::Caption => Display::Block,
-                Display::InlineFlex => Display::Flex,
-                Display::InlineGrid => Display::Grid,
-                x => x,
-            };
-            if s.pos != Pos::Static && s.pos != Pos::Relative && s.pos != Pos::Sticky {
-                s.float = 0;
-            }
-        }
-        if s.cut { s.ink = s.grad.take(); s.bg = CLEAR }
+        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) { blockify(s) }
+        if s.cut { s.ink = s.back.take().and_then(|b| b.grad().cloned()); s.bg = CLEAR }
+        // Ortalanmış bölümdeki tablo ortalanır ama yazıları soldan başlar
+        if s.display == Display::Table && s.mid != 0 { (s.mid, s.align) = (0, Align::Start) }
     }
 
     fn set(&self, s: &mut Style, parent: &Style, k: &str, v0: &str) {
@@ -588,15 +819,16 @@ impl Cascade {
                 return;
             }
             let from = if v == "inherit" || (v == "unset" && inh) { parent } else { &r };
+            s.tied |= v == "inherit" && !inh;
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
-                "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align; "white-space" => white;
+                "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
                 "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
-                "background" => bg, bg_img, grad; "background-color" => bg; "background-image" => bg_img, grad; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
+                "background" => bg, back; "background-color" => bg; "background-image" => back; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
-                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow, inner; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch; "transform-origin" => pin;
+                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch; "transform-origin" => pin;
                 "flex-wrap" => wrap; "flex-direction" => column, reverse; "justify-content" => justify; "align-items" => items; "align-content" => content; "align-self" => selfa; "gap" => gap; "flex-grow" => grow; "flex-shrink" => shrink; "flex-basis" => basis; "order" => order;
-                "background-size" => bg_size; "background-position" => bg_pos; "background-repeat" => bg_rep; "object-fit" => fit; "aspect-ratio" => aspect; "grid-template-columns" => cols; "grid-template-rows" => rows; "text-overflow" => ellipsis; "border-width" => bw; "border-style" => bs, bk;
+                "background-size" => back; "background-position" => back; "background-repeat" => back; "object-fit" => fit; "aspect-ratio" => aspect; "grid-template-columns" => cols; "grid-template-rows" => rows; "text-overflow" => ellipsis; "border-width" => bw; "border-style" => bs, bk;
             }
             let at = |p: &str, t: &str| k.strip_prefix(p).and_then(|x| x.strip_suffix(t)).and_then(|x| ["top", "right", "bottom", "left"].iter().position(|y| *y == x));
             if let Some(i) = at("margin-", "") { s.m[i] = from.m[i].clone() }
@@ -606,7 +838,7 @@ impl Cascade {
             if let Some(i) = at("border-", "-color") { s.bc[i] = from.bc[i] }
             if k == "all" {
                 let (d, vars) = (s.display, s.vars.clone());
-                *s = if v == "inherit" { parent.clone() } else { parent.child() };
+                *s = if v == "inherit" { Style { tied: true, ..parent.clone() } } else { parent.child() };
                 if v.starts_with("revert") { s.display = d }
                 s.vars = vars;
             }
@@ -651,7 +883,7 @@ impl Cascade {
                 }
             }
             "line-height" => s.lh = match number(v) { Some(n) => LineH::Num(n.max(0.0)), _ if v == "normal" => LineH::Normal, _ => match len(v).and_then(|l| l.px(em, Some(em), e)) { Some(p) => LineH::Px(p.max(0.0)), None => return } },
-            "text-align" => if let Some(a) = align(v) { s.align = a },
+            "text-align" => if let Some(a) = align(v) { (s.align, s.mid) = (a, match v { "-webkit-center" => 1, "-webkit-right" => 2, _ => 0 }) },
             "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" => s.white = match v { "nowrap" => White::Nowrap, "pre" => White::Pre, "pre-wrap" | "break-spaces" | "preserve" => White::PreWrap, "pre-line" => White::PreLine, "normal" | "wrap" | "balance" | "pretty" | "collapse" => White::Normal, _ => return },
             "overflow-wrap" | "word-wrap" | "word-break" => s.breaks = matches!(v, "break-word" | "anywhere" | "break-all"),
             "letter-spacing" => s.spacing = if v == "normal" { 0.0 } else { px(v).unwrap_or(0.0) },
@@ -734,89 +966,67 @@ impl Cascade {
             "box-sizing" | "-moz-box-sizing" | "-webkit-box-sizing" => s.border_box = v == "border-box",
             "background-color" => if v == "currentcolor" { s.bg = s.color } else if let Some(c) = color(v) { s.bg = c },
             "background" | "background-image" => {
-                let full = k == "background";
-                if full {
-                    (s.bg, s.bg_size, s.bg_pos, s.bg_rep) = (CLEAR, BgSize::Auto, (ZERO, ZERO), (true, true));
-                }
-                (s.bg_img, s.grad) = (None, None);
-                for lay in commas(v0).into_iter().rev() {
-                    let (mut pos, mut size, mut dim) = (vec![], false, vec![]);
-                    for w in split(&lay.replace('/', " / ").replace(" /  / ", "//").replace(": /  / ", "://"), char::is_whitespace) {
+                let (full, lays) = (k == "background", commas(v0));
+                let mut b = Back::default();
+                if full { (s.bg, s.cut) = (CLEAR, false) }
+                for lay in lays.iter().take(24) {
+                    let (mut pic, mut pos, mut size, mut dim, mut reps) = (Pic::None, vec![], false, vec![], vec![]);
+                    for w in parts(lay) {
                         let lw = w.to_ascii_lowercase();
-                        if lw.starts_with("url(") {
-                            let u = url_of(&lay[lay.to_ascii_lowercase().find("url(").unwrap_or(0)..].split_inclusive(')').next().map(|x| x.to_string()).unwrap_or_default());
-                            (s.bg_img, s.grad) = (Some(u.into()), None);
+                        if lw.starts_with("url(") || lw.contains("image-set(") {
+                            let at = lw.find("url(").unwrap_or(0);
+                            let u = if at > 0 { w[at..].split_inclusive(')').next().unwrap_or("") } else { w };
+                            pic = Pic::Url(url_of(u).into());
                         } else if lw.contains("gradient(") {
-                            if s.bg_img.is_none() {
-                                s.grad = gradient(&lw).map(Arc::new);
-                            }
-                        } else if lw == "/" {
-                            size = true;
-                        } else if size && dim.len() < 2 && (len(&lw).is_some() || matches!(lw.as_str(), "auto" | "cover" | "contain")) {
-                            dim.push(lw);
-                        } else if matches!(lw.as_str(), "no-repeat" | "repeat" | "repeat-x" | "repeat-y") {
-                            self.set(s, parent, "background-repeat", &lw);
-                        } else if let Some(c) = color(&lw) {
-                            s.bg = c;
-                        } else if len(&lw).is_some() && lw != "none" || matches!(lw.as_str(), "center" | "top" | "left" | "right" | "bottom") {
-                            pos.push(lw);
-                        }
+                            let lw = if lw.contains("currentcolor") { let c = s.color; lw.replace("currentcolor", &format!("rgba({},{},{},{})", c.0, c.1, c.2, c.3 as f32 / 255.0)) } else { lw };
+                            if let Some(g) = gradient(&lw) { pic = Pic::Grad(g.into()) }
+                        } else if !full { continue }
+                        else if lw == "/" { size = true }
+                        else if matches!(lw.as_str(), "no-repeat" | "repeat" | "repeat-x" | "repeat-y" | "space" | "round") { reps.push(lw) }
+                        else if size && dim.len() < 2 && (len(&lw).is_some() || matches!(lw.as_str(), "auto" | "cover" | "contain")) { dim.push(lw) }
+                        else if lw == "text" { s.cut = true }
+                        else if let Some(c) = color(&lw).or_else(|| (lw == "currentcolor").then_some(s.color)) { s.bg = c }
+                        else if len(&lw).is_some() && lw != "none" && lw != "auto" || matches!(lw.as_str(), "center" | "top" | "left" | "right" | "bottom") { pos.push(lw) }
                     }
-                    if !pos.is_empty() {
-                        self.set(s, parent, "background-position", &pos.join(" "));
-                    }
-                    if !dim.is_empty() {
-                        self.set(s, parent, "background-size", &dim.join(" "));
+                    b.pics.push(pic);
+                    if full {
+                        b.at.push(place(&pos.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or((ZERO, ZERO)));
+                        b.sizes.push(bg_size(&dim.iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or(BgSize::Auto));
+                        b.reps.push(repeat(&reps.iter().map(String::as_str).collect::<Vec<_>>()));
                     }
                 }
+                if !full { if let Some(o) = &s.back { (b.sizes, b.at, b.reps) = (o.sizes.clone(), o.at.clone(), o.reps.clone()) } }
+                else if b.pics.iter().all(|p| *p == Pic::None) { s.back = None; return }
+                s.back = Some(b.into());
             }
             "mask" | "mask-image" | "mask-size" | "mask-position" | "-webkit-mask" | "-webkit-mask-image" | "-webkit-mask-size" | "-webkit-mask-position" => {
                 // Zeminle aynı söz dizimi: geçici bir stile yazdırılıp oradan alınır
                 let mut x = Style::root();
                 x.size = s.size;
-                if let Some(m) = &s.mask { (x.bg_img, x.bg_size, x.bg_pos) = ((!m.0.is_empty()).then(|| m.0.clone()), m.1.clone(), m.2.clone()) }
+                if let Some(m) = &s.mask { x.back = Some(Back { pics: vec![if m.0.is_empty() { Pic::None } else { Pic::Url(m.0.clone()) }], sizes: vec![m.1.clone()], at: vec![m.2.clone()], reps: vec![] }.into()) }
                 let k = k.trim_start_matches("-webkit-").replace("mask", "background");
                 self.set(&mut x, parent, &k, v0);
-                s.mask = Some(Arc::new((x.bg_img.unwrap_or_default(), x.bg_size, x.bg_pos)));
+                let b = x.back.unwrap_or_default();
+                s.mask = Some(Arc::new((b.url().cloned().unwrap_or_default(), b.size(0).clone(), b.place(0).clone())));
             }
-            "background-repeat" => s.bg_rep = match words(v).first().copied().unwrap_or("") { "no-repeat" => (false, false), "repeat-x" => (true, false), "repeat-y" => (false, true), _ => (true, true) },
-            "background-size" => s.bg_size = match commas(v).first().copied().unwrap_or("") { "cover" => BgSize::Cover, "contain" => BgSize::Contain, x => { let w = words(x); match w.first().and_then(|a| len(a)) { Some(a) => BgSize::Fixed(a, w.get(1).and_then(|b| len(b)).unwrap_or(Len::Auto)), None => return } } },
-            "background-position" if { let w = words(commas(v).first().copied().unwrap_or("")); w.len() >= 3 } => {
-                // "right 12px center": kenardan uzaklık
-                let w = words(commas(v)[0]);
-                let mut it = w.iter().peekable();
-                while let Some(k) = it.next() {
-                    let off = it.peek().and_then(|x| len(x));
-                    let far = Len::Sum(vec![Len::Pct(100.0), Len::Mul(-1.0, Box::new(off.clone().unwrap_or(ZERO)))]);
-                    match *k {
-                        "left" => s.bg_pos.0 = off.clone().unwrap_or(ZERO),
-                        "right" => s.bg_pos.0 = far,
-                        "top" => s.bg_pos.1 = off.clone().unwrap_or(ZERO),
-                        "bottom" => s.bg_pos.1 = far,
-                        "center" => { if w[0] == "left" || w[0] == "right" { s.bg_pos.1 = Len::Pct(50.0) } else { s.bg_pos.0 = Len::Pct(50.0) } continue }
-                        _ => continue,
-                    }
-                    if off.is_some() { it.next(); }
-                }
-            }
-            "background-position" => {
-                let (mut x, mut y) = (None, None);
-                for w in words(commas(v).first().unwrap_or(&"")) {
-                    match w {
-                        "left" => x = Some(ZERO), "right" => x = Some(Len::Pct(100.0)), "top" => y = Some(ZERO), "bottom" => y = Some(Len::Pct(100.0)),
-                        w => { let l = if w == "center" { Some(Len::Pct(50.0)) } else { len(w) }; if x.is_none() { x = l } else if y.is_none() { y = l } }
-                    }
-                }
-                s.bg_pos = (x.unwrap_or(Len::Pct(50.0)), y.unwrap_or(Len::Pct(50.0)));
+            "background-repeat" => { let l = commas(v).into_iter().map(|x| repeat(&words(x))).collect(); s.backs().reps = l }
+            "background-size" => { let l: Vec<_> = commas(v).into_iter().filter_map(|x| bg_size(&words(x))).collect(); if !l.is_empty() { s.backs().sizes = l } }
+            "background-position" => { let l: Vec<_> = commas(v).into_iter().filter_map(|x| place(&words(x))).collect(); if !l.is_empty() { s.backs().at = l } }
+            "background-position-x" | "background-position-y" => {
+                let l: Vec<_> = commas(v).into_iter().filter_map(|x| place(&if k.ends_with('x') { vec![x, "0"] } else { vec!["0", x] })).collect();
+                let b = s.backs();
+                let was = std::mem::take(&mut b.at);
+                b.at = (0..l.len().max(was.len())).filter_map(|i| { let mut o = if was.is_empty() { (ZERO, ZERO) } else { was[i % was.len()].clone() }; let n = l.get(i % l.len().max(1))?; if k.ends_with('x') { o.0 = n.0.clone() } else { o.1 = n.1.clone() } Some(o) }).collect();
             }
             "box-shadow" => {
-                let one = |inset: bool| commas(v).into_iter().filter(|x| x.contains("inset") == inset).find_map(|x| {
+                let l: Vec<Shadow> = commas(v).into_iter().take(16).filter_map(|x| {
                     let w = words(x);
                     let n: Vec<f32> = w.iter().filter_map(|x| px(x)).collect();
                     let c = w.iter().find_map(|x| color(x)).unwrap_or(s.color);
-                    (n.len() >= 2 && c.3 > 0).then(|| Arc::new(Shadow { x: n[0], y: n[1], blur: n.get(2).copied().unwrap_or(0.0).clamp(0.0, 80.0), spread: n.get(3).copied().unwrap_or(0.0), color: c, inset, under: false }))
-                });
-                (s.shadow, s.inner) = (one(false), one(true));
+                    let l = |i: usize| n.get(i).copied().unwrap_or(0.0);
+                    (n.len() >= 2 && c.3 > 0 && n.iter().any(|v| *v != 0.0)).then(|| Shadow { x: l(0), y: l(1), blur: l(2).clamp(0.0, 80.0), spread: l(3), color: c, inset: w.contains(&"inset"), under: false })
+                }).collect();
+                s.shadow = (!l.is_empty()).then(|| l.into());
             }
             "opacity" => s.opacity = v.strip_suffix('%').map_or_else(|| v.parse().ok(), |p| p.parse::<f32>().ok().map(|p| p / 100.0)).unwrap_or(1.0f32).clamp(0.0, 1.0),
             "overflow" | "overflow-x" | "overflow-y" if { s.scroll = !matches!(v, "visible" | "unset"); let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
@@ -961,7 +1171,7 @@ impl Cascade {
                 s.counts = (!l.is_empty()).then(|| l.into());
             }
             "-webkit-text-fill-color" => s.fill = if v == "currentcolor" { None } else { color(v).or(s.fill) },
-            "background-clip" | "-webkit-background-clip" => s.cut = v == "text",
+            "background-clip" | "-webkit-background-clip" => s.cut = commas(v).contains(&"text"),
             "filter" => s.blur = words(v).iter().find_map(|w| match func(w) { Some(("blur", a)) => len(a)?.px(em, None, e), _ => None }).unwrap_or(0.0).clamp(0.0, 200.0),
             "fill" => s.svg[0] = Some(v0.into()), "stroke" => s.svg[1] = Some(v0.into()), "text-anchor" => s.svg[2] = Some(v0.into()),
             "color-scheme" => s.scheme = v.contains("light") as u8 | (v.contains("dark") as u8) << 1,
@@ -1000,6 +1210,7 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
             "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "iframe" | "hr" | "svg" | "embed" | "object" | "col") => put("width", size(v)),
             "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "iframe" | "svg" | "embed" | "object") => put("height", size(v)),
             "bgcolor" => put("background-color", if v.starts_with('#') || color(v).is_some() { v.clone() } else { format!("#{v}") }),
+            "frameborder" if t == "iframe" && matches!(v.trim(), "0" | "no") => put("border", "0".into()),
             "background" if t == "body" || t == "table" || cellish => put("background-image", format!("url(\"{}\")", v.replace('"', ""))),
             "text" if t == "body" => put("color", v.clone()),
             "color" if t == "font" => put("color", if v.starts_with('#') || color(v).is_some() { v.clone() } else { format!("#{v}") }),
@@ -1010,6 +1221,9 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
                 ("table" | "hr", "center") => { put("margin-left", "auto".into()); put("margin-right", "auto".into()) }
                 ("img", x) => put("vertical-align", x.into()),
                 ("table" | "hr", _) => {}
+                ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", x) => put("text-align", x.into()),
+                (_, "center" | "middle") => put("text-align", "-webkit-center".into()),
+                (_, "right") => put("text-align", "-webkit-right".into()),
                 (_, x) => put("text-align", x.into()),
             },
             "valign" => put("vertical-align", v.to_ascii_lowercase()),
@@ -1052,7 +1266,13 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "opacity" => format!("{}", (s.opacity * 1000.0).round() / 1000.0),
         "color" => col(s.color),
         "background-color" => col(s.bg),
-        "background-image" => s.bg_img.as_ref().map_or("none".into(), |u| format!("url(\"{u}\")")),
+"background-image" => s.back.as_ref().filter(|b| b.pics.iter().any(|p| *p != Pic::None)).map_or("none".into(), |b| b.pics.iter().map(|p| match p {
+            Pic::None => "none".into(), Pic::Url(u) => format!("url(\"{u}\")"),
+            Pic::Grad(g) => {
+                let c: Vec<_> = g.stops.iter().map(|c| { let Rgba(r, g, b, a) = c.0; let k = if a == 255 { format!("rgb({r}, {g}, {b})") } else { format!("rgba({r}, {g}, {b}, {})", (a as f32 / 255.0 * 1000.0).round() / 1000.0) }; match &c.1 { Some(Len::Pct(p)) => format!("{k} {p}%"), Some(l) => format!("{k} {}", len(l, "0px")), None => k } }).collect();
+                format!("{}{}-gradient({}{})", if g.repeat { "repeating-" } else { "" }, if g.radial { "radial" } else if g.conic { "conic" } else { "linear" }, if g.radial || g.conic || g.angle == 180.0 { String::new() } else { format!("{}deg, ", g.angle) }, c.join(", "))
+            }
+        }).collect::<Vec<_>>().join(", ")),
         "font-size" => px(s.size),
         "font-family" => s.family.to_string(),
         "font-weight" => s.weight.to_string(),
@@ -1087,11 +1307,11 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "list-style-type" => s.list.to_string(), "list-style-position" => if s.list_inside { "inside" } else { "outside" }.into(),
         "clear" => ["none", "left", "right", "both"][s.clear.min(3) as usize].into(),
         "object-fit" => ["fill", "contain", "cover", "none"][s.fit.min(3) as usize].into(),
-        "background-repeat" => match s.bg_rep { (true, true) => "repeat", (true, false) => "repeat-x", (false, true) => "repeat-y", _ => "no-repeat" }.into(),
-        "background-size" => match &s.bg_size { BgSize::Auto => "auto".into(), BgSize::Cover => "cover".into(), BgSize::Contain => "contain".into(), BgSize::Fixed(a, b) => match (len(a, "auto"), len(b, "auto")) { (a, b) if b == "auto" => a, (a, b) => format!("{a} {b}") } },
-        "background-position" => { let o = |l: &Len| match l { Len::Pct(p) => format!("{p}%"), Len::Px(0.0) => "0%".into(), l => len(l, "0%") }; format!("{} {}", o(&s.bg_pos.0), o(&s.bg_pos.1)) }
+        "background-repeat" => match s.back.as_ref().map_or((true, true), |b| b.rep(0)) { (true, true) => "repeat", (true, false) => "repeat-x", (false, true) => "repeat-y", _ => "no-repeat" }.into(),
+        "background-size" => match s.back.as_ref().map_or(&BgSize::Auto, |b| b.size(0)) { BgSize::Auto => "auto".into(), BgSize::Cover => "cover".into(), BgSize::Contain => "contain".into(), BgSize::Fixed(a, b) => match (len(a, "auto"), len(b, "auto")) { (a, b) if b == "auto" => a, (a, b) => format!("{a} {b}") } },
+        "background-position" => { let o = |l: &Len| match l { Len::Pct(p) => format!("{p}%"), Len::Px(0.0) => "0%".into(), l => len(l, "0%") }; let (x, y) = s.back.as_ref().map_or((ZERO, ZERO), |b| b.place(0).clone()); format!("{} {}", o(&x), o(&y)) }
         "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
-        "box-shadow" if s.shadow.is_none() && s.inner.is_none() => "none".into(),
+        "box-shadow" if s.shadow.is_none() => "none".into(),
         "text-shadow" if s.glow.is_none() => "none".into(),
         "user-select" => "auto".into(),
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
@@ -1106,6 +1326,251 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "direction" => "ltr".into(),
         _ => return None,
     })
+}
+
+/// Bu özelliğin hesaplanmış değeri öğenin sayfadaki boyuna bağlı olabilir mi? Değilse yerleşim beklenmez
+pub fn sized(k: &str) -> bool {
+    !(["--", "font", "transition", "animation", "overflow", "text-", "list-style", "flex-d", "flex-w", "flex-g", "flex-s", "align-", "justify-"].iter().any(|p| k.starts_with(p) && k != "text-indent")
+        || matches!(k, "display" | "position" | "visibility" | "opacity" | "color" | "background-color" | "line-height" | "z-index" | "float" | "css-float" | "box-sizing" | "order" | "letter-spacing" | "white-space" | "border-collapse" | "clear" | "object-fit" | "content" | "cursor" | "pointer-events" | "direction" | "user-select" | "will-change" | "filter"))
+}
+
+/// Öğenin hesaplanmış biçimleri
+#[derive(Debug, Clone)]
+pub struct Look {
+    /// Miras alınan biçim
+    up: Arc<Style>,
+    /// Öğenin kendi biçimi (`getComputedStyle`) ve çizilecek hâli
+    pub own: Arc<Style>,
+    pub s: Arc<Style>,
+    pub before: Option<Arc<Style>>,
+    pub after: Option<Arc<Style>>,
+}
+impl Look {
+    /// Çizimi aynı biçimlerle mi yapılır?
+    pub fn same(&self, o: &Look) -> bool {
+        let eq = |a: &Option<Arc<Style>>, b: &Option<Arc<Style>>| match (a, b) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
+        Arc::ptr_eq(&self.s, &o.s) && eq(&self.before, &o.before) && eq(&self.after, &o.after)
+    }
+}
+
+/// Bütün öğelerin biçimleri ve belgenin son yerleşimden bu yana kirlenen yerleri. Değişiklik, dokunduğu öğelerin
+/// biçimini düşürür; öğenin üstündekiler işaretlenir ki yerleşim yalnızca o yola insin
+#[derive(Default)]
+pub struct Looks {
+    by: Vec<Option<Box<Seen>>>,
+    /// Aynı üst biçim ve aynı kurallar aynı sonucu verir: listelerin satırları tek biçim paylaşır
+    memo: By<u64, (Box<[At]>, u8, Arc<Look>)>,
+    dirt: Vec<u8>,
+    soiled: Vec<Id>,
+    /// Belgenin en üstündeki biçim, açık ve koyu görünümde
+    roots: [Option<Arc<Style>>; 2],
+}
+struct Seen { look: Arc<Look>, hits: Box<[At]>, stale: u8 }
+/// Biçimi eskiten: satır içi biçim ya da öznitelik; kuralları da eskiten değişiklik
+const SELF: u8 = 1;
+const RULES: u8 = 2;
+/// Düğümün kutusu yeniden kurulacak; içindekilerden birine bakılacak
+const BODY: u8 = 1;
+const BELOW: u8 = 2;
+
+impl Looks {
+    pub fn root(&mut self, dark: bool) -> Arc<Style> {
+        self.roots[dark as usize].get_or_insert_with(|| { let mut s = Style::root(); if dark { s.color = Rgba(232, 232, 236, 255) } s.into() }).clone()
+    }
+    /// Belgenin tamamına yeniden bakılacak; aynı kuralların sonuçları geçerliliğini korur
+    pub fn clear(&mut self) { self.by.clear(); self.dirt.clear(); self.soiled.clear() }
+    /// Öğenin biçimleri; geçerliyse saklanandan
+    pub fn get(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>) -> Arc<Look> {
+        if self.by.len() <= n { self.by.resize_with(d.nodes.len().max(n + 1), || None) }
+        let old = self.by[n].take();
+        if let Some(mut o) = old {
+            if o.stale == 0 {
+                if !Arc::ptr_eq(&o.look.up, up) {
+                    if o.look.own.tied || !o.look.up.passes(up) { return self.make(c, d, n, up, Some(o)) }
+                    o.look = Look { up: up.clone(), ..(*o.look).clone() }.into();
+                }
+                let l = o.look.clone();
+                self.by[n] = Some(o);
+                return l;
+            }
+            return self.make(c, d, n, up, Some(o));
+        }
+        self.make(c, d, n, up, None)
+    }
+    fn make(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>, old: Option<Box<Seen>>) -> Arc<Look> {
+        let hits = match &old { Some(o) if o.stale & RULES == 0 => o.hits.clone(), _ => c.matched(d, n).into_boxed_slice() };
+        let (hints, inline) = (hints(d, n), d.attr(n, "style").map(declarations).unwrap_or_default());
+        let kind = (d.tag(n) == "a" && d.attr(n, "href").is_some()) as u8 | (d.attr(n, "inert").is_some() as u8) << 1 | ((c.scripts && d.tag(n) == "noscript") as u8) << 2;
+        let plain = hints.is_empty() && inline.is_empty() && !d.tops.iter().any(|t| t.0 == n);
+        let key = hits.iter().fold(Arc::as_ptr(up) as usize as u64 ^ kind as u64, |h, a| (h.rotate_left(5) ^ ((a.0 as u64) << 32 | a.1 as u64)).wrapping_mul(0x517c_c1b7_2722_0a95));
+        if plain {
+            if let Some((h, k, l)) = self.memo.get(&key) {
+                if *k == kind && Arc::ptr_eq(&l.up, up) && *h == hits {
+                    let l = l.clone();
+                    self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
+                    return l;
+                }
+            }
+        }
+        let mut l = c.look(d, n, up, &c.hits(&hits), &hints, &inline);
+        // Sonuç değişmediyse eski biçim kalır: ona bağlı kutular ve içindekiler de geçerlidir
+        if let Some(o) = old.map(|o| o.look) {
+            let keep = |a: &mut Arc<Style>, b: &Arc<Style>| if **a == **b { *a = b.clone() };
+            keep(&mut l.own, &o.own);
+            keep(&mut l.s, &o.s);
+            for (a, b) in [(&mut l.before, &o.before), (&mut l.after, &o.after)] { if let (Some(a), Some(b)) = (a, b) { keep(a, b) } }
+        }
+        let l = Arc::new(l);
+        if plain {
+            if self.memo.len() > 8000 { self.memo.clear() }
+            self.memo.insert(key, (hits.clone(), kind, l.clone()));
+        }
+        self.by[n] = Some(Seen { look: l.clone(), hits, stale: 0 }.into());
+        l
+    }
+    /// Öğenin kutusu, içindekilerle birlikte olduğu gibi kullanılabilir mi?
+    pub fn clean(&self, n: Id) -> bool { self.dirt.get(n).is_none_or(|d| *d == 0) }
+    /// Yerleşim bitti
+    pub fn settle(&mut self) { for n in self.soiled.drain(..) { self.dirt[n] = 0 } }
+    pub fn forget(&mut self, n: Id) { if let Some(l) = self.by.get_mut(n) { *l = None } }
+    /// Öğenin saklanan biçimi geçerli mi?
+    pub fn valid(&self, n: Id) -> bool { self.by.get(n).is_some_and(|s| s.as_ref().is_some_and(|s| s.stale == 0)) }
+    /// Gölge ağacının kuralları değişti: içindekilere, ev sahibine ve yuvalara düşenlere yeniden bakılır
+    pub fn rescope(&mut self, d: &Dom, s: Id) {
+        if d.nodes.len() <= s || d.tag(s) != SHADE { return }
+        self.sweep(d, s, &[0], true);
+        let Some(h) = d.nodes[s].parent else { return };
+        self.stale(d, h, RULES);
+        for k in d.elem_kids(h).collect::<Vec<_>>() { self.stale(d, k, RULES) }
+    }
+    fn put(&mut self, n: Id, m: u8) {
+        if self.dirt.len() <= n { self.dirt.resize(n + n / 4 + 64, 0) }
+        if self.dirt[n] == 0 { self.soiled.push(n) }
+        self.dirt[n] |= m;
+    }
+    /// Düğüme ve üstündekilere bakılacak; `body`: kutusu da yeniden kurulacak
+    pub fn soil(&mut self, d: &Dom, n: Id, body: bool) {
+        if body { self.put(n, BODY) }
+        let mut x = d.over(n);
+        while let Some(p) = x {
+            if self.dirt.get(p).is_some_and(|m| m & BELOW != 0) { break }
+            self.put(p, BELOW);
+            x = d.over(p);
+        }
+    }
+    fn stale(&mut self, d: &Dom, n: Id, m: u8) {
+        if let Some(Some(s)) = self.by.get_mut(n) { if s.stale & m != m { s.stale |= m; self.soil(d, n, false) } }
+    }
+    /// Alt ağaçta (kendisi dışında) anahtarı uyan öğelerin kuralları yeniden aranır
+    fn sweep(&mut self, d: &Dom, n: Id, keys: &[u32], me: bool) {
+        let all = keys.contains(&0);
+        let mut l = vec![];
+        d.deep(n, &mut |d, x| {
+            if (me || x != n) && d.is_elem(x) {
+                let mut hit = all;
+                if !hit { names(d, x, true, &mut |h| hit |= keys.contains(&h)) }
+                if hit { l.push(x) }
+            }
+            true
+        });
+        for x in l { self.stale(d, x, RULES) }
+    }
+    /// Boşalan ya da dolan düğüme bağlı `:empty` kuralları
+    fn voids(&mut self, d: &Dom, p: Id, m: u8) {
+        if let Some(u) = d.nodes[p].parent.filter(|_| m & Marks::WIDE != 0) { self.sweep(d, u, &[0], false) }
+        if m & Marks::VOIDS != 0 { self.sweep(d, p, &[0], true) } else if m & Marks::VOID != 0 { self.stale(d, p, RULES) }
+    }
+    /// İçinde bir şey değişen düğümün üstündeki `:has()` kuralları
+    fn above(&mut self, c: &Cascade, d: &Dom, n: Id) {
+        let mut x = Some(n);
+        while let Some(p) = x {
+            let m = c.marks.get(p);
+            if m & Marks::HASS != 0 { self.sweep(d, p, &[0], true) } else if m & Marks::HAS != 0 { self.stale(d, p, RULES) }
+            x = d.nodes[p].parent;
+        }
+    }
+    /// Değişiklikleri işler. false: ayıklanamadı, belge baştan hesaplanmalı
+    pub fn absorb(&mut self, c: &Cascade, d: &Dom, log: Log) -> bool {
+        if log.all { return false }
+        let has = c.sets.iter().any(|s| s.has);
+        for &x in &log.fresh {
+            if d.nodes[x].parent.is_some_and(|p| log.fresh.contains(&p)) { continue }
+            let mut l = vec![];
+            d.deep(x, &mut |_, y| { l.push(y); true });
+            for y in l { self.forget(y); self.put(y, BODY) }
+            self.soil(d, x, true);
+        }
+        let mut hosts = vec![];
+        for &p in &log.kids {
+            self.soil(d, p, true);
+            let m = c.marks.get(p);
+            if m & Marks::ROWS != 0 { self.sweep(d, p, &[0], false) } else if m & Marks::ROW != 0 { for k in d.elem_kids(p) { self.stale(d, k, RULES) } }
+            self.voids(d, p, m);
+            if has { self.above(c, d, p) }
+            if !d.shades.is_empty() { hosts.extend(if d.shades.contains_key(&p) { Some(p) } else { d.scope(p).and_then(|s| d.nodes[s].parent) }) }
+        }
+        for &t in &log.texts {
+            let Some(p) = d.nodes[t].parent.filter(|_| !d.is_elem(t)) else { continue };
+            // Gölgeli öğenin yazısı kendisinde değil, düştüğü yuvada görünür
+            self.soil(d, t, false);
+            self.soil(d, p, true);
+            let m = c.marks.get(p);
+            self.voids(d, p, m);
+        }
+        // Aynı öğenin bütün değişiklikleri birlikte: içindekiler bir kez gezilir
+        let mut by: HashMap<Id, Uses> = HashMap::new();
+        for ((n, k), old) in &log.attrs {
+            let (n, new) = (*n, d.attr(*n, k));
+            if new == old.as_deref() || !d.is_elem(n) { continue }
+            let u = by.entry(n).or_default();
+            c.uses(hash(b'[', k), u);
+            match k.as_str() {
+                "class" => {
+                    let (a, b) = (old.as_deref().unwrap_or(""), new.unwrap_or(""));
+                    let only = |a: &str, b: &str, u: &mut Uses| a.split_ascii_whitespace().filter(|x| !b.split_ascii_whitespace().any(|y| y == *x)).for_each(|x| c.uses(hash(b'.', x), u));
+                    only(a, b, u);
+                    only(b, a, u);
+                }
+                "id" => for i in [old.as_deref(), new].into_iter().flatten() { c.uses(hash(b'#', i), u) },
+                "style" => self.stale(d, n, SELF),
+                "slot" | "name" if !d.shades.is_empty() => hosts.extend(if k == "slot" { d.nodes[n].parent } else { d.scope(n).and_then(|s| d.nodes[s].parent) }),
+                k if quiet(k) => {}
+                _ => {
+                    self.stale(d, n, SELF);
+                    self.soil(d, n, true);
+                    match (d.tag(n), k.as_str()) {
+                        // Hücreler tablonun, resim kardeşi <source> öğelerinin, satır numaraları listenin özniteliğine bakar
+                        ("table", "cellpadding" | "border") => { let mut l = vec![]; d.walk(n, &mut |d, x| { if matches!(d.tag(x), "td" | "th") { l.push(x) } true }); for x in l { self.stale(d, x, SELF) } }
+                        ("source", _) => if let Some(p) = d.nodes[n].parent { for k in d.elem_kids(p) { self.soil(d, k, true) } },
+                        ("li", _) => if let Some(p) = d.over(n) { self.soil(d, p, true) },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (n, u) in by {
+            if u.all { return false }
+            if u.own { self.stale(d, n, RULES) }
+            if !u.down.is_empty() { self.sweep(d, n, &u.down, false) }
+            if !u.beside.is_empty() { if let Some(p) = d.nodes[n].parent { for k in d.elem_kids(p).skip_while(|k| *k != n).skip(1).collect::<Vec<_>>() { self.sweep(d, k, &u.beside, true) } } }
+            if u.has { self.above(c, d, n) }
+        }
+        // Yuvalara kimin düştüğü değişmiş olabilir
+        hosts.sort_unstable();
+        hosts.dedup();
+        for h in hosts {
+            let Some(&s) = d.shades.get(&h) else { continue };
+            let mut l = vec![];
+            d.walk(s, &mut |d, x| { if d.tag(x) == "slot" { l.push(x) } true });
+            for x in l { self.soil(d, x, true) }
+            for k in d.elem_kids(h).collect::<Vec<_>>() { self.stale(d, k, RULES) }
+        }
+        true
+    }
+}
+/// Çizimi doğrudan etkilemeyen öznitelik; bir seçicide geçiyorsa ona ayrıca bakılır
+fn quiet(k: &str) -> bool {
+    k == "role" || k == "tabindex" || k == "title" || k == "kizil-kapsam" || k.starts_with("aria-") || k.starts_with("on") || k.starts_with("data-") && !matches!(k, "data-src" | "data-srcset" | "data-original" | "data-lazy-src")
 }
 
 /// Tarayıcının kendi biçimleri. `fire`: +Fire sayfasında video gerçek boyunda durur
@@ -1125,7 +1590,7 @@ mod tests {
         let env = Env { rem: 16.0, vw: 1000.0, vh: 700.0 };
         let mut a = Sheet::default();
         sheet(css, Media { w: 1000.0, h: 700.0, dark: false }, &mut a);
-        let c = Cascade::new(Set::new(&[(0, &ua(false)), (1, &a)]).into(), HashMap::new(), env);
+        let c = Cascade::new(Set::new(&[(0, &ua(false), "", &[]), (1, &a, "", &[])]).into(), HashMap::new(), env);
         fn go(c: &Cascade, d: &Dom, n: Id, p: &Style, id: &str) -> Option<Style> {
             let s = if d.is_elem(n) { c.style(d, n, p).0 } else { p.clone() };
             if d.attr(n, "id") == Some(id) { return Some(s) }
@@ -1147,11 +1612,34 @@ mod tests {
         let g = gradient("conic-gradient(from 90deg at 50% 50%, red 0 90deg, blue 50%)").unwrap();
         assert_eq!((g.conic, g.angle, g.stops.len(), g.stops[1].1.clone()), (true, 90.0, 3, Some(Len::Pct(25.0))));
         assert_eq!(gradient("linear-gradient(red, blue)").unwrap().stops[0].1, None);
+        let g = gradient("radial-gradient(circle 30px at 10px 25%, red, blue)").unwrap();
+        assert_eq!((g.circle, g.wide, g.at, g.stops.len()), (true, Some((Len::Px(30.0), Len::Px(30.0))), Some((Len::Px(10.0), Len::Pct(25.0))), 2));
+        let g = gradient("radial-gradient(at right, red, blue)").unwrap();
+        assert_eq!((g.circle, g.wide, g.at), (false, None, Some((Len::Pct(100.0), Len::Pct(50.0)))));
+    }
+    /// Üst üste zeminler: her özellik kendi listesinden, sırayla
+    #[test]
+    fn backgrounds() {
+        let b = |css: &str| of("<div id=x>", &format!("div{{color:red;{css}}}"), "x");
+        let s = b("background:linear-gradient(#0008,#0008),url(\"a(1).png\")no-repeat right 10px top/cover,#eee");
+        let k = s.back.clone().unwrap();
+        assert_eq!((k.pics.len(), k.url().map(|u| &**u), k.size(1), k.rep(0), k.rep(1), s.bg), (3, Some("a(1).png"), &BgSize::Cover, (true, true), (false, false), Rgba(238, 238, 238, 255)));
+        assert!(matches!(k.pics[0], Pic::Grad(_)) && k.place(1).0.px(16.0, Some(100.0), Env { rem: 16.0, vw: 0.0, vh: 0.0 }) == Some(90.0) && k.place(1).1 == ZERO);
+        let k = b("background-image:url(a.png),url(b.png),url(c.png);background-size:10px,contain;background-position-x:5px;background-position-y:bottom").back.unwrap();
+        assert_eq!((k.size(0), k.size(1), k.size(2), k.place(2).clone()), (&BgSize::Fixed(Len::Px(10.0), Len::Auto), &BgSize::Contain, &BgSize::Fixed(Len::Px(10.0), Len::Auto), (Len::Px(5.0), Len::Pct(100.0))));
+        // Yazının içine boyanan zemin ve yazı rengindeki alt çizgi
+        let s = b("background:linear-gradient(90deg,currentColor,blue) text");
+        assert!(s.cut && s.back.is_none() && s.ink.unwrap().stops[0].0 == Rgba(255, 0, 0, 255));
+        assert!(!b("background:#fff").pictured() && b("background:red;background:none").bg == CLEAR);
+        let l = b("box-shadow:0 0 #0000,0 0 0 0 red,0 2px 4px -1px blue,inset 0 1px red").shadow.unwrap();
+        assert_eq!((l.len(), l[0].spread, l[1].inset), (2, -1.0, true));
+        // <center> içindeki tablo ortalanır, yazısı soldan başlar
+        assert_eq!((of("<center><table><tr><td id=x>", "", "x").align, of("<center><div id=x>", "", "x").mid, of("<div align=center><p style='text-align:left' id=x>", "", "x").mid), (Align::Start, 1, 0));
     }
     #[test]
     fn quotes() {
         let d = crate::html::parse("<q>a</q>", false);
-        let c = Cascade::new(Set::new(&[(0, &ua(false))]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
+        let c = Cascade::new(Set::new(&[(0, &ua(false), "", &[])]).into(), HashMap::new(), Env { rem: 16.0, vw: 1000.0, vh: 700.0 });
         let (_, b, a) = c.style(&d, d.find("q").unwrap(), &Style::root());
         assert_eq!((b.unwrap().content_str.as_deref(), a.unwrap().content_str.as_deref()), (Some("“"), Some("”")));
     }
@@ -1167,15 +1655,15 @@ mod tests {
         let s = of("<div class=a style='color:blue'><p id=x class=b>", ".b{color:red!important;margin:1px 2px} p.b{color:green;margin-left:3em;font-size:2em} #x{color:black} div p{padding:var(--k,4px)}", "x");
         assert_eq!((s.color, s.size, s.m[3].clone(), s.m[1].clone(), s.p[0].clone()), (Rgba(255, 0, 0, 255), 32.0, Len::U(3.0, Unit::Em), Len::Px(2.0), Len::Px(4.0)));
         let s = of("<h1 id=x>", "html{font-size:10px} h1{border:solid red;font:italic bold 2em/1.5 'Segoe UI',sans-serif;background:#eee url( a.png ) no-repeat center/cover}", "x");
-        assert_eq!((s.size, s.weight, s.italic, s.lh, s.bs[0], s.bw[0], s.bg, s.bg_size.clone(), s.bg_rep), (20.0, 700, true, LineH::Num(1.5), true, 3.0, Rgba(238, 238, 238, 255), BgSize::Cover, (false, false)));
-        assert_eq!(s.bg_img.as_deref(), Some("a.png"));
+        assert_eq!((s.size, s.weight, s.italic, s.lh, s.bs[0], s.bw[0], s.bg, s.back.as_ref().unwrap().size(0).clone(), s.back.as_ref().unwrap().rep(0)), (20.0, 700, true, LineH::Num(1.5), true, 3.0, Rgba(238, 238, 238, 255), BgSize::Cover, (false, false)));
+        assert_eq!(s.back.unwrap().url().map(|u| &**u), Some("a.png"));
         let s = of("<div id=x>", ":root{--c:#123456;--p:calc(var(--q)*2);--q:5px} div{color:var(--c);width:var(--p);display:grid;grid-template-columns:repeat(2,1fr) minmax(0,3fr);flex:1;grid-area:2/1/3/span 2}", "x");
         assert_eq!((s.color, s.cols.list.len(), s.grow, s.basis.clone()), (Rgba(0x12, 0x34, 0x56, 255), 3, 1.0, ZERO));
         assert_eq!(s.w.px(16.0, None, Env { rem: 16.0, vw: 0.0, vh: 0.0 }), Some(10.0));
         assert_eq!((s.gr.0.at, s.gc.1.span), (Some(2), 2));
         assert_eq!(of("<div style='background:url(https://a.com/b.png?x=1) 10px 0'><b id=x>", "", "x").weight, 700);
-        assert_eq!(of("<div id=x style='background:url(https://a.com/b.png?x=1) 10px 0'>", "", "x").bg_img.as_deref(), Some("https://a.com/b.png?x=1"));
+        assert_eq!(of("<div id=x style='background:url(https://a.com/b.png?x=1) 10px 0'>", "", "x").back.unwrap().url().map(|u| &**u), Some("https://a.com/b.png?x=1"));
         assert_eq!(marker("lower-roman", 14).as_deref(), Some("xiv."));
-        assert_eq!(of("<a href=x><span id=x>", "a{color:red} span{color:inherit;background:linear-gradient(to right,red,blue 80%)}", "x").grad.as_ref().unwrap().stops.len(), 2);
+        assert_eq!(of("<a href=x><span id=x>", "a{color:red} span{color:inherit;background:linear-gradient(to right,red,blue 80%)}", "x").back.unwrap().grad().unwrap().stops.len(), 2);
     }
 }

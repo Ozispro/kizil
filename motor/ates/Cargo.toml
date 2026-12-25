@@ -9,3 +9,5 @@ description = "+Fire: KızılFire'ın sayfa nesneleri ile V8 arasındaki köprü
 
 [dependencies]
 v8 = "158.1"
+# Intl için dil ve saat dilimi verileri (ICU 78, V8'inkiyle aynı sürüm)
+deno_core_icudata = "0.78"

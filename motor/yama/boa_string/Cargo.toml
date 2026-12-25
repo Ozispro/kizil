@@ -49,6 +49,9 @@ version = "0.2.4"
 [dependencies.itoa]
 version = "1.0.18"
 
+[dependencies.memchr]
+version = "2"
+
 [dependencies.pastey]
 version = "0.2.3"
 

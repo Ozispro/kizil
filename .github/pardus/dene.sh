@@ -11,9 +11,10 @@ say() { echo "### $*" | tee -a "$O/sonuc.txt"; }
 say "$PRETTY_NAME, paket $(dpkg-deb -f "$DEB" Version)"
 apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=1 update -q >"$O/apt.txt" 2>&1 || { say "Pardus deposu okunamadı"; grep -E "^(Err|E:|W:)" "$O/apt.txt" | head -8; }
 # Pardus deposu her ağa açık değil. Kapalıysa aynı sürümün Debian deposu kullanılır (Pardus'un "-deb" deposu onun kopyasıdır)
-if ! apt-cache show libgtk-3-0t64 libgtk-3-0 >/dev/null 2>&1; then
+# Depo yarım da okunabiliyor (bir bölümü gelir, gerisi gelmez): paketin bütün bağımlılıkları bulunabiliyor mu diye bakılır
+if ! apt-get install -s "$DEB" >"$O/pardus-deposu.txt" 2>&1; then
   C=$([ "${VERSION_ID%%.*}" = 23 ] && echo bookworm || echo trixie)
-  say "Pardus deposuna ulaşılamadı, Debian $C deposu kullanılıyor"
+  say "Pardus deposuna ulaşılamadı ya da eksik ($(grep -c "Depends:" "$O/pardus-deposu.txt") bağımlılık yok), Debian $C deposu kullanılıyor"
   K="[signed-by=$S/debian.pgp]"
   printf 'deb %s http://deb.debian.org/debian %s main\ndeb %s http://deb.debian.org/debian %s-updates main\ndeb %s http://deb.debian.org/debian-security %s-security main\n' "$K" $C "$K" $C "$K" $C >/etc/apt/sources.list
   apt-get update -q >>"$O/apt.txt" 2>&1 || grep -E "^(Err|E:|W:)" "$O/apt.txt" | tail -8
@@ -92,7 +93,7 @@ t() { echo "$*" >&9; }
 place() { xdotool windowsize "$ID" 1920 1080 windowmove "$ID" 0 0; sleep 2; }
 run() { as /usr/bin/kizil "$@" >>"$O/kizil.txt" 2>&1 & sleep 3; ID=$(xdotool search --onlyvisible --class kizil | head -1); [ -n "$ID" ] && place; sleep "${W:-6}"; }
 stop() { pkill -x kizil; sleep 2; pkill -9 -x kizil; sleep 1; }
-mem() { ps -eo rss,comm | awk '/kizil|WebKit/{s+=$1}END{printf "%d MB",s/1024}'; }
+mem() { for p in $(pgrep 'kizil|WebKit'); do sed -n 's/^Pss: *//p' /proc/$p/smaps_rollup; done | awk '{s+=$1}END{printf "%d MB",s/1024}'; }
 name() { xdotool getwindowname "$ID"; }
 loud() { timeout 8 sudo -u okul env XDG_RUNTIME_DIR=/run/user/$U parec -d k.monitor --file-format=wav >/tmp/ses.wav 2>/dev/null; ffmpeg -hide_banner -i /tmp/ses.wav -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: //p'; }
 

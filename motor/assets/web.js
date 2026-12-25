@@ -33,7 +33,7 @@
     };
     const look = setInterval(() => {
       if (document.hidden) return;
-      const box = document.querySelector('.html5-video-player'), v = box?.querySelector('video'), t = v ? v.currentTime : -1, id = location.pathname + location.search;
+      const path = location.pathname, box = /^\/(watch|shorts\/|live\/|embed\/)/.test(path) ? document.getElementById(path.startsWith('/shorts/') ? 'shorts-player' : 'movie_player') : null, v = box?.querySelector('video'), t = v ? v.currentTime : -1, id = path + location.search;
       if (id !== video) { video = id; began = false; still = 0; } else if (v && !v.paused && t > was && was >= 0) began = true;
       still = v && !began && !v.paused && !v.ended && v.readyState < 3 && t === was ? still + 1 : 0; was = t;
       if (still < 4) { note?.remove(); note = null; } else note ||= tell(box);
