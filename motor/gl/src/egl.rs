@@ -169,16 +169,20 @@ fn screen() -> Option<&'static Screen> {
             if weak && !soft { continue }
             if !soft { if let Some(p) = &mark { let _ = std::fs::write(p, env!("CARGO_PKG_VERSION")); } }
             match Screen::open(e, d, soft) {
-                Ok(s) => {
+                Ok(mut s) => {
+                    let mut cpu = false;
                     let ok = s.context().is_some_and(|c| {
                         // `Drop` bu işlevin sonucunu bekler: burada elle bırakılır
                         let c = std::mem::ManuallyDrop::new(c);
                         let ok = s.enter(&c) && crate::trial(&|n| s.e.proc(n));
+                        // Ekran kartı olmayan Windows kendi işlemciyle çizen aygıtını kart diye verir
+                        let name: Option<unsafe extern "system" fn(u32) -> *const c_char> = unsafe { std::mem::transmute(s.e.proc("glGetString")) };
+                        cpu = ok && name.is_some_and(|f| text(unsafe { f(0x1F01) }).contains("Microsoft Basic Render"));
                         s.leave();
                         unsafe { (s.e.eglDestroyContext)(s.d, c.c) };
                         ok
                     });
-                    if ok { if soft && !weak { calm() } return Some(s) }
+                    if ok { if soft && !weak { calm() } s.soft |= cpu; return Some(s) }
                     unsafe { (s.e.eglTerminate)(s.d) };
                     e = s.e;
                 }
