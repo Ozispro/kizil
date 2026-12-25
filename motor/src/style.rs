@@ -82,7 +82,8 @@ pub struct Style {
     pub lh: LineH,
     pub align: Align,
     /// `<center>` ve `align=center`: yazıyla birlikte içindeki kutular da ortalanır (1), sağa yaslanır (2)
-    pub mid: u8,
+    pub mid: u8, /// `text-align: left|right` diye mi yazıldı (`start|end` değil)
+    pub side: bool,
     pub white: White,
     pub spacing: f32,
     /// word-spacing
@@ -229,7 +230,7 @@ impl Style {
     pub fn holds(&self) -> bool { self.alone & (2 | 4 | 32 | 64 | 128) != 0 }
     pub fn root() -> Self {
         Style {
-            color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
+            color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, side: false, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
             visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, balance: false, vars: Arc::default(), axes: None, loose: false,
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
@@ -244,7 +245,7 @@ impl Style {
         static BASE: std::sync::OnceLock<Style> = std::sync::OnceLock::new();
         let r = BASE.get_or_init(Style::root).clone();
         Style {
-            color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
+            color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, side: self.side, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
             list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, balance: self.balance, vars: self.vars.clone(), loose: self.loose, axes: self.axes.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
@@ -1116,7 +1117,7 @@ impl Cascade {
             s.tied |= v == "inherit" && !inh;
             macro_rules! cp { ($($n:literal => $($f:ident),+;)*) => { match k { $($n => { $(s.$f = from.$f.clone();)+ })* _ => {} } } }
             cp! {
-                "color" => color; "font-size" => size, fixed; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
+                "color" => color; "font-size" => size, fixed; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid, side; "white-space" => white;
                 "letter-spacing" => spacing; "word-spacing" => gapw; "accent-color" => accent; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, fixed, family, weight, italic, lh; "font-variation-settings" => axes;
                 "background" => bg, back; "background-color" => bg; "background-image" => back; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
                 "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip, over;
@@ -1182,7 +1183,7 @@ impl Cascade {
                 }
             }
             "line-height" => s.lh = match number(v) { Some(n) => LineH::Num(n.max(0.0)), _ if v == "normal" => LineH::Normal, _ => match len(v).and_then(|l| l.px(em, Some(em), e)) { Some(p) => LineH::Px(p.max(0.0)), None => return } },
-            "text-align" => if v == "justify" { (s.align, s.mid) = (Align::Between, 0) } else if let Some(a) = align(v) { (s.align, s.mid) = (a, match v { "-webkit-center" => 1, "-webkit-right" => 2, _ => 0 }) },
+            "text-align" => if v == "justify" { (s.align, s.mid) = (Align::Between, 0) } else if let Some(a) = align(v) { s.side = matches!(v, "left" | "right" | "-webkit-left" | "-webkit-right"); (s.align, s.mid) = (a, match v { "-webkit-center" => 1, "-webkit-right" => 2, _ => 0 }) },
             "text-wrap-style" => s.balance = v == "balance",
             "text-wrap" if matches!(v, "balance" | "pretty" | "stable" | "wrap" | "auto") => { s.balance = v == "balance"; if s.white == White::Nowrap { s.white = White::Normal } }
             "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" => s.white = match v { "nowrap" => White::Nowrap, "pre" => White::Pre, "pre-wrap" | "break-spaces" | "preserve" => White::PreWrap, "pre-line" => White::PreLine, "normal" | "wrap" | "balance" | "pretty" | "collapse" => White::Normal, _ => return },
@@ -1392,7 +1393,7 @@ impl Cascade {
                     None => {}
                 }
             }
-            "z-index" => s.z = number(v).map(|n| n as i32),
+            "z-index" => s.z = v.parse().ok().or_else(|| number(v).map(|n| n as i32)),
             "vertical-align" => s.valign = match v { "baseline" => VAlign::Base, "top" => VAlign::Top, "text-top" => VAlign::TextTop, "middle" => VAlign::Middle, "bottom" => VAlign::Bottom, "text-bottom" => VAlign::TextBottom, "sub" => VAlign::Sub, "super" => VAlign::Super, _ => match len(v) { Some(l) => VAlign::Shift(l), None => return } },
             "text-decoration" | "text-decoration-line" => {
                 (s.deco, s.deco_color) = (0, None);
@@ -1756,7 +1757,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-radius")).and_then(|k| ["top-left", "top-right", "bottom-right", "bottom-left"].iter().position(|x| k == *x)) { return Some(len(&s.radius[i], "0px")) }
     if let Some(i) = side(k) { return Some(len(&s.inset[i], "auto")) }
     Some(match k {
-        "display" => match s.display { Display::None => "none", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
+        "display" => match s.display { Display::None => "none", _ if s.boxy => "-webkit-box", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
         "position" => match s.pos { Pos::Static => "static", Pos::Relative => "relative", Pos::Absolute => "absolute", Pos::Fixed => "fixed", Pos::Sticky => "sticky" }.into(),
         "visibility" => if s.visible { "visible" } else { "hidden" }.into(),
         "opacity" => format!("{}", (s.opacity * 1000.0).round() / 1000.0),
@@ -1777,7 +1778,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "font-weight" => s.weight.to_string(),
         "font-style" => if s.italic { "italic" } else { "normal" }.into(),
         "line-height" => if matches!(s.lh, LineH::Normal) { "normal".into() } else { px(s.line_height()) },
-        "text-align" => match s.align { Align::Center => "center", Align::End => "right", Align::Between => "justify", _ => "start" }.into(),
+        "text-align" => match s.align { Align::Center => "center", Align::End if s.side => "right", Align::End => "end", Align::Start if s.side => "left", Align::Between => "justify", _ => "start" }.into(),
         "width" | "height" | "inline-size" | "block-size" => {
             let i = matches!(k, "height" | "block-size") as usize;
             match size {

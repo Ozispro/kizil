@@ -28,7 +28,7 @@ function uygula(css, krom) {
   if (!krom) return o;
   const kotu = l.map((x, i) => [x, i]).filter(([, i]) => o[i] !== krom[i]);
   console.log(`kurallar uygulanan ${l.length} sınıfta ayrı ${kotu.length}`);
-  for (const [x, i] of kotu.filter((_, i) => i < 6 || i % 40 === 0).slice(0, 16)) { const a = o[i].split('|'), b = krom[i].split('|'); console.log(`kurallar sınıf ${x[0]} yeri ${x[1]}: ${P.map((p, j) => a[j] === b[j] ? '' : `${p} ${a[j]} | ${b[j]}`).filter(Boolean).join('; ')}`); }
+  for (const [x, i] of kotu.filter((_, i) => i < 6 || i % 40 === 0).slice(0, 16)) { const a = o[i].split('|'), b = krom[i].split('|'); console.log(`kurallar sınıf ${x[0]} yeri ${x[1]}: ${P.map((p, j) => a[j] === b[j] ? '' : `${p} ${a[j]} | ${b[j]}`).filter(Boolean).join('; ')} {${css.slice(x[1] + x[0].length + 3).split('}')[0].slice(0, 260)}}`); }
 }
 (async () => {
   const b = await chromium.launch({ channel: process.env.KROM ? undefined : 'chrome', executablePath: process.env.KROM }), c = await b.newContext({ viewport: { width: 1240, height: 786 }, locale: 'tr-TR' }), p = await c.newPage(), l = [];

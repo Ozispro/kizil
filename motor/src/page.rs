@@ -3462,24 +3462,39 @@ fn side(d: &Dom, n: Id, a: &str, or: u32) -> u32 {
     d.attr(n, a).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|v| *v >= 0.0).map_or(or, |v| v.min(1e6) as u32)
 }
 fn absolute(t: &str, base: &Url) -> String {
-    // @import "x.css" biçimi de aynı yoldan geçer
-    let t = &t.replace("@import \"", "@import url(\"").replace("@import '", "@import url('");
-    let t = &if t.contains("@import url(") { t.split_inclusive(';').map(|x| match x.find("@import url(").filter(|i| !x[*i..].contains(')')) { Some(_) => x.replacen(['"', '\''], "", 1).replacen(['"', '\''], ")", 1), None => x.to_string() }).collect::<String>() } else { t.to_string() };
-    let mut o = String::with_capacity(t.len());
-    let mut r = t.as_str();
-    while let Some(i) = r.find("url(") {
-        o += &r[..i + 4];
-        r = &r[i + 4..];
-        let Some(e) = r.find(')') else { break };
-        let u = r[..e].trim().trim_matches(['"', '\'']);
-        // Tırnak içinde ) geçen data: adresleri olduğu gibi kalır
-        if u.is_empty() || u.starts_with("data:") || u.starts_with('#') { continue }
-        match base.join(u) {
-            Ok(a) => { o += &format!("\"{}\"", a.as_str().replace('"', "%22")); r = &r[e..] }
-            Err(_) => {}
+    let b = t.as_bytes();
+    let mut o = String::with_capacity(t.len() + t.len() / 16);
+    // `kept`: buraya kadarı yazıldı
+    let (mut i, mut kept) = (0, 0);
+    let quoted = |i: usize| { let mut e = i + 1; while e < b.len() && b[e] != b[i] { e += 1 + (b[e] == b'\\') as usize } e.min(b.len()) };
+    let full = |u: &str| if u.is_empty() || u.starts_with('#') || u.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("data:")) { None } else { base.join(u).ok().map(|a| a.as_str().replace('"', "%22")) };
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => i = t[i + 2..].find("*/").map_or(b.len(), |e| i + e + 4),
+            // Tırnağın içi yazıdır: gömülü resmin içinde geçen `url(` adres değildir. `@import "x.css"` ise adrestir
+            b'"' | b'\'' => {
+                let e = quoted(i);
+                if t[kept..i].trim_end().ends_with("@import") {
+                    if let Some(a) = t.get(i + 1..e).and_then(full) { o += &t[kept..i]; o += &format!("url(\"{a}\")"); kept = (e + 1).min(b.len()) }
+                }
+                i = e + 1;
+            }
+            b'\\' => i += 2,
+            b'u' | b'U' if b.get(i..i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"url(")) && (i == 0 || !matches!(b[i - 1], b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9')) => {
+                let mut a = i + 4;
+                while b.get(a).is_some_and(u8::is_ascii_whitespace) { a += 1 }
+                let (from, e, end) = match b.get(a) {
+                    Some(b'"' | b'\'') => { let e = quoted(a); (a + 1, e, e + 1) }
+                    _ => { let e = t[a.min(t.len())..].find(')').map_or(b.len(), |e| a + e); (a, e, e) }
+                };
+                // Tırnaksız adreste ayraç olmaz: `url(var(--x))` geçersizdir, olduğu gibi kalır
+                if let Some(u) = t.get(from..e).filter(|u| from != a || !u.contains('(')).and_then(|u| full(u.trim())) { o += &t[kept..a]; o += &format!("\"{u}\""); kept = end.min(b.len()) }
+                i = end;
+            }
+            _ => i += 1,
         }
     }
-    o + r
+    o + &t[kept.min(t.len())..]
 }
 
 pub fn data_url(s: &str) -> Option<Vec<u8>> {
@@ -4700,6 +4715,10 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert_eq!(data_url("data:image/svg+xml,%3Csvg%3E").unwrap(), b"<svg>");
         let b = Url::parse("https://a.com/css/x.css").unwrap();
         assert_eq!(absolute("a{b:url( '../i.png' )} c{d:url(data:x)}", &b), "a{b:url(\"https://a.com/i.png\")} c{d:url(data:x)}");
+        // Gömülü resmin içindeki `url(%23a)` adres değildir; tırnağı kapatırsa arkasındaki kurallar kaybolur
+        let kept = "a{b:url(\"data:image/svg+xml,<svg mask='url(%23m)'/>\")} i{b:url('data:x,\\'url(q)')} c{content:'url(x.png)'} /* url(y) */ d{e:url(var(--z))} f{g:url()}";
+        assert_eq!(absolute(kept, &b), kept);
+        assert_eq!(absolute("a{b:URL(x.png),url( \"ü (1).png\" )}@import/**/url(k.css);", &b), "a{b:URL(\"https://a.com/css/x.png\"),url( \"https://a.com/css/%C3%BC%20(1).png\" )}@import/**/url(\"https://a.com/css/k.css\");");
         assert_eq!(absolute("@import \"y.css\";@import 'z.css' print;a{}", &b), "@import url(\"https://a.com/css/y.css\");@import url(\"https://a.com/css/z.css\") print;a{}");
         assert_eq!(decode_text(&[0xFE, 0xF0], "text/html; charset=windows-1254"), "şğ");
         assert_eq!(decode_text(b"<meta charset=\"iso-8859-9\">\xfe", ""), "<meta charset=\"iso-8859-9\">ş");

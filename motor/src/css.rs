@@ -279,7 +279,21 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Ok(v) = s.parse::<f32>() {
         return Some((Len::Px(v), true));
     }
+    // Renklerdeki açı, derece olarak sayıya döner
+    if let Some(v) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k)) { return Some((Len::Px(v), true)) }
     len(s).map(|l| (l, false))
+}
+/// Yalnız yüzdelerden oluşan hesabın sonucu
+fn share(l: &Len) -> Option<f32> {
+    Some(match l {
+        Len::Pct(v) => *v,
+        Len::Px(v) => *v,
+        Len::Sum(l) => l.iter().map(share).sum::<Option<f32>>()?,
+        Len::Mul(k, l) => k * share(l)?,
+        Len::Min(l) => l.iter().map(share).try_fold(f32::INFINITY, |a, b| Some(a.min(b?)))?,
+        Len::Max(l) => l.iter().map(share).try_fold(f32::NEG_INFINITY, |a, b| Some(a.max(b?)))?,
+        _ => return None,
+    })
 }
 
 fn to_lab(c: Rgba) -> [f32; 3] {
@@ -351,41 +365,58 @@ pub fn color(s: &str) -> Option<Rgba> {
         if f == "light-dark" {
             return color(commas(a).first()?);
         }
-        // Göreli renk: "from <renk> l c h / .5"
-        let rel;
-        let a = match a.strip_prefix("from ") {
-            Some(r) if f.starts_with("ok") || f.starts_with("rgb") => {
-                let w = words(r);
-                let c = color(w.first()?)?;
-                let l = to_lab(c);
-                let v = |t: &str| match (t, f) {
-                    ("l", _) => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", _) => l[1].hypot(l[2]), ("h", _) => l[2].atan2(l[1]).to_degrees(),
-                    ("r", _) => c.0 as f32, ("g", _) => c.1 as f32, ("b", _) => c.2 as f32, ("alpha", _) => c.3 as f32 / 255.0, _ => f32::NAN,
-                };
-                rel = w[1..].iter().map(|t| { let x = v(t); if x.is_nan() { t.to_string() } else { x.to_string() } }).collect::<Vec<_>>().join(" ");
-                rel.as_str()
+        // Göreli renk: "from <renk> l c h / .5"; bileşen adları `calc()` içinde de geçebilir
+        let (mut rel, mut veil) = (String::new(), 255);
+        let a = if let Some(r) = a.strip_prefix("from ") {
+            let r = r.trim_start();
+            let c = color(words(r).first()?)?;
+            veil = c.3;
+            let u = [c.0, c.1, c.2].map(|v| v as f32 / 255.0);
+            let (top, low) = (u[0].max(u[1]).max(u[2]), u[0].min(u[1]).min(u[2]));
+            let d = top - low;
+            let hue = 60.0 * if d <= 0.0 { 0.0 } else if top == u[0] { ((u[1] - u[2]) / d).rem_euclid(6.0) } else if top == u[1] { (u[2] - u[0]) / d + 2.0 } else { (u[0] - u[1]) / d + 4.0 };
+            let l = to_lab(c);
+            let v = |t: &str| Some(match (t, f) {
+                ("alpha", _) => c.3 as f32 / 255.0,
+                ("l", "oklch" | "oklab") => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", "oklch") => l[1].hypot(l[2]), ("h", "oklch") => l[2].atan2(l[1]).to_degrees().rem_euclid(360.0),
+                ("r", "rgb" | "rgba") => c.0 as f32, ("g", "rgb" | "rgba") => c.1 as f32, ("b", "rgb" | "rgba") => c.2 as f32,
+                ("r", "color") => u[0], ("g", "color") => u[1], ("b", "color") => u[2],
+                ("h", "hsl" | "hsla" | "hwb") => hue, ("w", "hwb") => low * 100.0, ("b", "hwb") => 100.0 - top * 100.0,
+                ("l", "hsl" | "hsla") => (top + low) * 50.0,
+                ("s", "hsl" | "hsla") => if d <= 0.0 { 0.0 } else { d / (1.0 - (top + low - 1.0).abs()) * 100.0 },
+                _ => return None,
+            });
+            let r = &r[words(r)[0].len()..];
+            let mut at = 0;
+            while at < r.len() {
+                let n = r[at..].find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '%' | '-' | '_'))).unwrap_or(r.len() - at);
+                match v(&r[at..at + n]) { Some(x) => rel.push_str(&x.to_string()), None => rel.push_str(&r[at..at + n]) }
+                at += n;
+                if let Some(c) = r[at..].chars().next() { rel.push(c); at += c.len_utf8() }
             }
-            _ => a,
-        };
-        let a = a.replace(['/', ','], " ");
-        let mut p = words(&a);
+            rel.as_str()
+        } else { a };
+        // `calc()` içindeki bölme işareti ayraç değildir
+        let mut p = split(a, |c| c.is_whitespace() || matches!(c, '/' | ','));
         let space = if f == "color" && !p.is_empty() { p.remove(0) } else { "" };
         let num = |i: usize, full: f32| -> Option<f32> {
-            let x = p.get(i)?;
+            let x = *p.get(i)?;
             match x.strip_suffix('%') {
                 Some(v) => v.parse::<f32>().ok().map(|v| v / 100.0 * full),
-                None if *x == "none" => Some(0.0),
-                None => x.trim_end_matches("deg").parse().ok(),
+                None if x == "none" => Some(0.0),
+                None => match calc(x.strip_prefix("calc").unwrap_or(x), 0)? { (Len::Px(v), true) => Some(v), (l, _) => Some(share(&l)? / 100.0 * full) },
             }
         };
-        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { 255 };
+        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { veil };
         return match f {
             "rgb" | "rgba" => Some(Rgba(num(0, 255.0)?.round() as u8, num(1, 255.0)?.round() as u8, num(2, 255.0)?.round() as u8, al)),
             "hsl" | "hsla" => {
-                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) / 30.0, num(1, 1.0)?, num(2, 1.0)?);
+                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) as f64 / 30.0, num(1, 1.0)?, num(2, 1.0)?);
                 let (s, l) = (if s > 1.0 { s / 100.0 } else { s }, if l > 1.0 { l / 100.0 } else { l });
+                // 25,5 gibi yarımlar küçük sayı türünde aşağı kayar
+                let [s, l] = [s, l].map(|v| (v as f64 * 1e6).round() / 1e6);
                 let a = s * l.min(1.0 - l);
-                let c = |n: f32| {
+                let c = |n: f64| {
                     let k = (n + h) % 12.0;
                     ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
                 };
@@ -1592,6 +1623,11 @@ mod tests {
         assert_eq!(color("color-mix(in oklab, red 40%, transparent)"), Some(Rgba(255, 0, 0, 102)));
         assert_eq!(color("oklch(from #ff0000 l c h / 0.5)"), Some(Rgba(255, 0, 0, 128)));
         assert_eq!(color("oklch(62.8% 0.2577 29.23)"), Some(Rgba(255, 0, 0, 255)));
+        // Hesaplı ve göreli bileşenler (Bulma, shadcn)
+        for (c, w) in [("hsl(221,14%,calc(90% + 0%))", Rgba(226, 228, 233, 255)), ("hsla(200,100%,65%,calc(1 - .5))", Rgba(77, 196, 255, 128)), ("rgb(calc(1 + 2),4,5)", Rgba(3, 4, 5, 255)),
+            ("rgb(0 0 0 / calc(1 / 4))", Rgba(0, 0, 0, 64)), ("hsl(0.5turn 50% 50%)", Rgba(64, 191, 191, 255)), ("hsl(from red h s calc(l - 20))", Rgba(153, 0, 0, 255)), ("rgb(from #11223344 r g b)", Rgba(17, 34, 51, 68)), ("hwb(from #336699 h w b)", Rgba(51, 102, 153, 255))] {
+            assert_eq!(color(c), Some(w), "{c}");
+        }
         assert_eq!(color("color-mix(in srgb, red)"), None);
     }
     #[test]
