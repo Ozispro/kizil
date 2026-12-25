@@ -28,6 +28,8 @@ KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır
 - İç içe hesaplanan boylar okunmuyordu; TradingView gibi sitelerde düğmeler küçücük kalıyordu.
 - Sayfanın parça parça yazdığı tablolar ve yazılar ters sırada ya da boş çıkabiliyordu. Bu daha çok eski sitelerde oluyordu.
 - Bir bölümü büyütülmüş ya da küçültülmüş sayfalar (`zoom`) doğru ölçüde çizilir.
+- Trello gibi, verisini sayfanın içine gömen siteler yanlışlıkla betiksiz ve dağınık açılıyordu.
+- Satırları ızgara gibi dizilen tablolarda hücreler sütunlarını dolduruyor.
 - Notion ve GitHub gibi sitelerde başlıkların altındaki fazla boşluk gitti (`text-box`).
 - Hesapla yazılmış renkler yok sayılıyordu, bazı sitelerde düğmelerin arka planı görünmüyordu.
 - Üç boyutlu simülasyon açıkken Kızıl kapanınca çökmüyor. Windows'ta aynı anda iki üç boyutlu sayfa açmak da çökertmiyor.

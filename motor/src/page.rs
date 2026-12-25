@@ -3444,7 +3444,8 @@ impl Page {
         };
         let (n, low) = words_in(&s.list);
         let scripts = self.scripting || self.faults > 0 || self.d().find("script").is_some();
-        let gone = self.scripting && self.first > 400 && n * 5 < self.first * 2;
+        // Çok yazısı kalan sayfa boşalmış sayılmaz: Trello önce sayfaya gömülü verisini de yazı diye gösterir
+        let gone = self.scripting && self.first > 400 && n < 1500 && n * 5 < self.first * 2;
         if gone && crate::noisy() { eprintln!("betik sayfayı boşalttı: {} harften {n} kaldı", self.first) }
         // Ayrıntılı günlükte (KIZIL_GUNLUK=2) sayfa olduğu gibi bırakılır ki neden boşaldığına bakılabilsin
         if gone && crate::chatty() != 2 {
