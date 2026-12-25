@@ -4559,9 +4559,9 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         let h = format!("<p id=o>dur</p><button id=d>bas</button><script>const u=URL.createObjectURL(new Blob([new Uint8Array([{}])],{{type:'audio/mpeg'}}));\
             const l=Array.from({{length:28}},()=>{{const a=document.createElement('audio');a.preload='none';a.src=u;document.body.append(a);return a}});\
             const cal=(a)=>new Promise((ok,no)=>{{a.onended=()=>ok(a.duration);a.onerror=()=>no(Error('hata '+a.error.message));a.playbackRate=8;a.play().catch(no)}});\
-            d.onclick=async()=>{{try{{let n=0;for(const a of [...l,l[0]])if(Math.abs(await cal(a)-1.5)<.05)n++;l[1].src='/yok.ogg';const e=await cal(l[1]).catch(()=>'ogg yok');o.textContent=[n,e,l[2].canPlayType('audio/mpeg'),MediaSource.isTypeSupported('audio/mpeg')].join('|')+' '+once+' bitti'}}catch(e){{o.textContent=e+' bitti'}}}};let once;l[3].play().catch(e=>{{once=e.name}})</script>", b.join(","));
+            d.onclick=async()=>{{try{{let n=0;for(const a of [...l,l[0]])if(Math.abs(await cal(a)-1.5)<.05)n++;l[1].src='/yok.ogg';const e=await cal(l[1]).catch(()=>'ogg yok');o.textContent=[n,e,l[2].canPlayType('audio/mpeg'),MediaSource.isTypeSupported('audio/mpeg')].join('|')+' '+once+' bitti'}}catch(e){{o.textContent=e+' bitti'}}}};let once;l[3].play().catch(e=>{{once=e.name+' '+/interact with the document first/.test(e)}})</script>", b.join(","));
         let (t, _) = play("https://www.youtube.com/", &[], &h, &["bas"], "bitti", 60);
-        assert!(t.contains("29|ogg yok|probably|false NotAllowedError bitti"), "{t}");
+        assert!(t.contains("29|ogg yok|probably|false NotAllowedError true bitti"), "{t}");
     }
 
     /// Belgeye boş eklenip adresi ya da yazısı sonradan verilen betik de çalışır, ama bir kez
