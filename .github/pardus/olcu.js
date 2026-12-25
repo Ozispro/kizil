@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Sayfadaki öğelerin yerini ve biçimini basar: olcu.cjs iki tarayıcının çıktısını karşılaştırır. Yazı ve içerik basmaz.
 (() => {
+  // Bazı siteler console.log'u susturur (Trello)
+  const say = /K[iı]z[iı]l/i.test(navigator.userAgent) ? console.timeLog : console.log;
   const P = ['display', 'position', 'visibility', 'opacity', 'float', 'boxSizing', 'fontSize', 'lineHeight', 'fontWeight', 'fontFamily', 'whiteSpace', 'color', 'backgroundColor', 'overflowX', 'overflowY', 'flexGrow', 'flexShrink', 'flexBasis', 'flexDirection', 'flexWrap', 'alignItems', 'alignSelf', 'justifyContent', 'gridTemplateColumns', 'gridTemplateRows', 'columnGap', 'rowGap', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'top', 'left', 'right', 'bottom', 'zIndex', 'transform', 'objectFit', 'aspectRatio', 'textAlign', 'verticalAlign', 'textTransform', 'letterSpacing', 'textIndent', 'backgroundSize', 'filter', 'borderTopLeftRadius', 'webkitTextFillColor'];
   const out = [], name = (e) => e.localName + (e.id ? '#' + String(e.id).slice(0, 24) : '') + '.' + String(e.getAttribute('class') || '').trim().split(/\s+/).slice(0, 3).join('.').slice(0, 60);
   const walk = (e, k) => {
@@ -17,5 +19,5 @@
   walk(document.body, '');
   // Satırlar bin harfte kesilir: parça parça
   const t = JSON.stringify([P, innerWidth, innerHeight, document.documentElement.scrollHeight, document.documentElement.scrollWidth, out]);
-  for (let i = 0; i < t.length; i += 900) console.log('@' + t.slice(i, i + 900) + '@');
+  for (let i = 0; i < t.length; i += 900) say('@' + t.slice(i, i + 900) + '@');
 })();

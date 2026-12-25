@@ -59,7 +59,7 @@ if (process.argv[2] === '--kural') {
       return l.filter((x) => x && !x.endsWith('{}')).join(' ');
     };
     for (const [k, t] of [...ask].slice(0, 26)) for (const q of [up(k), k]) if (q && !told.has(q)) { told.add(q); const l = await rules(q); if (l) console.log(`kural ${q === k ? '' : 'üst '}${q === k ? t : (H.get(q) || [])[1]}: ${l.slice(-900)}`); }
-    if (process.env.ISTEK) { fs.writeFileSync(process.env.ISTEK + '.json', JSON.stringify(told2)); fs.writeFileSync(process.env.ISTEK + '.js', told2.map((x) => `console.log(${JSON.stringify('?kural ' + x.k)});`).join('\n')); }
+    if (process.env.ISTEK) { fs.writeFileSync(process.env.ISTEK + '.json', JSON.stringify(told2)); fs.writeFileSync(process.env.ISTEK + '.js', told2.map((x) => `console.timeLog(${JSON.stringify('?kural ' + x.k)});`).join('\n')); }
   } catch (e) { console.log('kural okunamadı', String(e).slice(0, 160)); }
   process.exit(0);
 })();

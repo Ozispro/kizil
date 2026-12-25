@@ -608,8 +608,6 @@ impl Layouter<'_> {
                             } else { b.inl.insert(0, t) }
                         } else if let Some(m) = mark {
                             b.mark = Some((m, st.list.clone()));
-                            // Boş maddenin de imi kadar satırı vardır
-                            if b.kids.is_empty() && b.inl.is_empty() { b.inl.push(Inl::Text("\u{200b}".into(), st.clone(), k)) }
                         }
                         b.inner = inner;
                     }
@@ -1302,7 +1300,7 @@ impl Layouter<'_> {
     fn hollow(&self, l: &[Bx], i: usize, cw: f32) -> bool {
         let b = &l[i];
         let none = |h: &Len| matches!(h, Len::Auto) || self.px(&b.s, h, None) == Some(0.0);
-        if b.k != Kind::Block || b.root() || !b.inl.is_empty() || !none(&b.s.h) || !none(&b.s.minh) || b.s.aspect.is_some() { return false }
+        if b.k != Kind::Block || b.root() || b.mark.is_some() || !b.inl.is_empty() || !none(&b.s.h) || !none(&b.s.minh) || b.s.aspect.is_some() { return false }
         if Self::parted(l, i) { return false }
         let e = self.edges(&b.s, cw);
         e[0] == 0.0 && e[2] == 0.0 && (0..b.kids.len()).all(|i| !b.kids[i].flow() || self.hollow(&b.kids, i, cw))
@@ -1403,6 +1401,8 @@ impl Layouter<'_> {
             _ => self.flow(b, iw, ih, fl, ox + e[3], oy + e[0], &e, cw),
         };
         let inner = if s.clamp > 0 && s.boxy && matches!(b.k, Kind::Block) { self.clamp(b, inner, iw, &e) } else { inner };
+        // Boş maddenin de imi kadar satırı vardır
+        let inner = if b.mark.is_some() && b.kids.is_empty() && b.inl.is_empty() { let f = self.sh.suit(&s); let (a, d) = self.strut(&s, f); inner.max(a + d) } else { inner };
         // max-height'a dayanan esnek kutu, içindekileri o boya göre yeniden paylaştırır
         let inner = if fixed.is_none() && inner + py > maxh.max(minh) + 0.5 && matches!(b.k, Kind::Flex | Kind::Grid) {
             let ih = Some((maxh.max(minh) - py).max(0.0));
