@@ -10,11 +10,13 @@ const OPEN: &str = "acik.txt";
 pub struct Store {
     dir: PathBuf,
     pub v: Value,
-    /// Varsayılan arama motoru bu açılışta değişti; kullanıcıya bir kez söylenir
-    pub moved: bool,
+    /// Bu açılışta değişen varsayılanlar; kullanıcıya bir kez söylenir
+    pub moved: Option<&'static str>,
 }
 /// Varsayılan arama motoru. DuckDuckGo okul ağlarında engellendiği için Google
 pub const SEARCH: &str = "google";
+/// Şifreli DNS kapalı gelir; siteler bilgisayarın kendi DNS'iyle açılır
+pub const DNS: &str = "system";
 pub fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
 }
@@ -114,7 +116,7 @@ impl Store {
         let dir = data();
         let _ = fs::create_dir_all(&dir);
         let v = fs::read(dir.join("kizil.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        let mut s = Self { dir, v, moved: false };
+        let mut s = Self { dir, v, moved: None };
         // İlk açılışta öteki Kızıl'ın hızlı erişimi ve yer imleri alınır
         let fresh = s.v.get("marks").is_none();
         if fresh {
@@ -138,7 +140,13 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             s.v["marks"] = json!(out);
         }
         s.renew();
-        s.moved = s.settle() && !fresh;
+        s.moved = match (s.settle("arama_kaydi", "search", "ddg"), s.settle("dns_kaydi", "dns", "cloudflare")) {
+            _ if fresh => None,
+            (true, true) => Some("Arama motoru artık Google, şifreli DNS kapalı. Ayarlar'dan değiştirebilirsin"),
+            (true, false) => Some("Arama motoru artık Google. Ayarlar'dan değiştirebilirsin"),
+            (false, true) => Some("Şifreli DNS artık kapalı geliyor. Ayarlar'dan açabilirsin"),
+            _ => None,
+        };
         s
     }
     pub fn save(&self) {
@@ -164,17 +172,6 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             match e { Some(e) if m.len() < 1000 => { m.insert(site.into(), json!(e)); } _ => { m.remove(site); } }
         }
     }
-    /// KızılFire bu sürümde açamadığı siteyi sistem motoruna bırakır; yeni sürümde yeniden denenir
-    pub fn learn(&mut self, site: &str) {
-        if !self.v["ogrenilen"].is_object() { self.v["ogrenilen"] = json!({}) }
-        if let Some(m) = self.v["ogrenilen"].as_object_mut() {
-            m.retain(|_, v| v == crate::VERSION);
-            if m.len() < 1000 { m.insert(site.into(), json!(crate::VERSION)); }
-        }
-    }
-    pub fn learned(&self, site: &str) -> bool {
-        self.v["ogrenilen"][site] == crate::VERSION
-    }
     /// 0.4.0, kendiliğinden geçtiği siteleri kullanıcının seçimi gibi kalıcı yazıyordu; motor artık daha çok siteyi
     /// açtığı için o kayıtlar bir kez silinir
     fn renew(&mut self) {
@@ -183,13 +180,14 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         self.v["motor_kaydi"] = json!(2);
     }
     pub fn search(&self) -> String { self.str("search", SEARCH) }
-    /// 0.4.6'ya kadar varsayılan DuckDuckGo'ydu ve Ayarlar'da ne değiştirilirse değiştirilsin o da seçilmiş gibi yazılıyordu.
-    /// O kayıt bir kez silinir; başka bir arama motoru seçilmişse dokunulmaz. Varsayılan değiştiyse true
-    fn settle(&mut self) -> bool {
-        if self.v["arama_kaydi"] == 1 { return false }
-        self.v["arama_kaydi"] = json!(1);
-        if !matches!(self.v["search"].as_str(), None | Some("ddg")) { return false }
-        if let Some(m) = self.v.as_object_mut() { m.remove("search"); }
+    pub fn dns(&self) -> String { self.str("dns", DNS) }
+    /// Varsayılanı değişen ayar (0.4.7'de arama motoru, sonra DNS). Eski sürümler, Ayarlar'da ne değiştirilirse değiştirilsin
+    /// eski varsayılanı (`old`) da seçilmiş gibi yazıyordu. O kayıt bir kez silinir; başka bir seçime dokunulmaz. Değiştiyse true
+    fn settle(&mut self, mark: &str, k: &str, old: &str) -> bool {
+        if self.v[mark] == 1 { return false }
+        self.v[mark] = json!(1);
+        if self.v[k].as_str().is_some_and(|x| x != old) { return false }
+        if let Some(m) = self.v.as_object_mut() { m.remove(k); }
         true
     }
     /// (adres, ad)
@@ -239,12 +237,21 @@ mod tests {
     /// Eski varsayılan bir kez değişir; seçilmiş motor ve sonradan yeniden seçilen DuckDuckGo korunur
     #[test]
     fn search_default() {
-        let at = |v: Value| Store { dir: PathBuf::new(), v, moved: false };
+        let at = |v: Value| Store { dir: PathBuf::new(), v, moved: None };
         for (v, w, told) in [(json!({}), "google", true), (json!({"search": "ddg"}), "google", true), (json!({"search": "mojeek"}), "mojeek", false), (json!({"search": "google"}), "google", false)] {
             let mut s = at(v);
-            assert_eq!((s.settle(), s.search().as_str()), (told, w));
+            assert_eq!((s.settle("arama_kaydi", "search", "ddg"), s.search().as_str()), (told, w));
             s.v["search"] = json!("ddg");
-            assert_eq!((s.settle(), s.search().as_str()), (false, "ddg"));
+            assert_eq!((s.settle("arama_kaydi", "search", "ddg"), s.search().as_str()), (false, "ddg"));
+        }
+    }
+    #[test]
+    fn dns_default() {
+        for (v, w, told) in [(json!({}), "system", true), (json!({"dns": "cloudflare"}), "system", true), (json!({"dns": "adguard"}), "adguard", false), (json!({"dns": "system"}), "system", false)] {
+            let mut s = Store { dir: PathBuf::new(), v, moved: None };
+            assert_eq!((s.settle("dns_kaydi", "dns", "cloudflare"), s.dns().as_str()), (told, w));
+            s.v["dns"] = json!("cloudflare");
+            assert_eq!((s.settle("dns_kaydi", "dns", "cloudflare"), s.dns().as_str()), (false, "cloudflare"), "sonradan açılan DNS açık kalır");
         }
     }
 }

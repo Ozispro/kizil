@@ -2,6 +2,13 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+**Değişen**
+
+- **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. YouTube, Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.
+- **Şifreli DNS kapalı gelir:** Siteler bilgisayarın kendi DNS'iyle açılır. Quad9, AdGuard ya da Google DNS'i seçtiysen seçimin değişmez; şifreli DNS'i Ayarlar'dan yeniden açabilirsin.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.

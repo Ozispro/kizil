@@ -6,9 +6,9 @@ Kendi yazmadığımız parçalar: JavaScript dili (`boa_engine`; YouTube ve PhET
 
 ## Hangi site hangi motorla açılır?
 
-- **KızılFire +Fire:** PhET simülasyonları (phet.colorado.edu/sims/html/...). Betiklerini V8 çalıştırır. 3B olanların çizimini (WebGL) `gl` klasöründeki kitaplık ekran kartına, o çalışmazsa işlemciye yaptırır; macOS'ta 3B olanlar sistem motorundadır. Sitenin tanıtım sayfaları da sistem motorundadır; açılamayan simülasyon kendiliğinden ona geçer ve yalnızca o simülasyon hatırlanır.
+- **KızılFire +Fire:** PhET simülasyonları (phet.colorado.edu/sims/html/...). Betiklerini V8 çalıştırır. 3B olanların çizimini (WebGL) `gl` klasöründeki kitaplık ekran kartına, o çalışmazsa işlemciye yaptırır; macOS'ta 3B olanlar sistem motorundadır. Sitenin tanıtım sayfaları da sistem motorundadır; açılamayan simülasyonda öteki motor önerilir.
 - **KızılFire:** haber, blog, vikipedi, belge sayfaları, forumlar, arama, paket ve kod siteleri, modern JavaScript kullanan siteler. Listede olmayan her site önce burada denenir.
-- **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) ve son çare olarak KızılFire'da açılamayan sayfa: WebGL, robot denetimi, boş kalan sayfa. Giriş sayfasında öteki motor yalnızca önerilir.
+- **Chromium / WebKit:** YouTube, WhatsApp Web, Instagram, Google, alışveriş, banka, e-Devlet gibi uygulama siteleri (`web.rs` içindeki liste) KızılFire'ın yetmediği sayfada (robot denetimi, boş kalan sayfa, oynamayan video) öteki motor yalnızca önerilir, kendiliğinden geçilmez.
 
 Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalıştığını gösterir; basınca site öteki motorla açılır ve bu seçim hatırlanır. Ayarlar'dan her zaman tek motor da seçilebilir. YouTube bu düğmeyle KızılFire'da denenebilir: gerçek sitede ana sayfa, arama ve video sayfası açılıyor, oynatıcısı deneme videosuyla çalıştı. Gerçek sitede video oynatma denenemedi (YouTube deneme makinelerinden oturum açmalarını istiyor).
 
@@ -22,7 +22,7 @@ Seçim kendiliğindendir. Araç çubuğundaki düğme o an hangi motorun çalı�
 | Yalnızca +Fire sayfalarında (YouTube, PhET): MP4 içinde H.264 ve AAC, Media Source, Web Audio, tam ekran, canlı SVG, fare ve parmak olayları | Öteki sitelerde video ve ses; VP9, AV1, Opus |
 | Sekmeler, yan yana iki sayfa, gizli sekme, yer imleri, geçmiş, sayfada bulma, indirme | Uzantılar |
 
-Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi tek bir parça eksikse sayfa kalır, o parça istenince öteki motor önerilir ya da açılır.
+Sayfa KızılFire'da kullanılamıyorsa ya da video gibi bir parçası eksikse altta öteki motor önerilir; kullanıcı basmadan geçilmez.
 
 ## Güvenlik
 
@@ -34,7 +34,7 @@ Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi 
 - KızılFire'da geçersiz sertifika hiçbir koşulda kabul edilmez. Önce HTTPS denenir; güvenli sayfa içinden şifresiz istek ya da form gönderilmez.
 - Üçüncü taraf çerezi gönderilmez. KızılFire'ın çerezleri diske yazılmaz.
 - İnternetteki bir sayfa bilgisayarındaki dosyalara, modeme ya da ev ağındaki cihazlara istek gönderemez.
-- Site adları şifreli DNS ile sorulur; Windows ve Linux'ta sistem motoru da aynı DNS'i kullanır. 103 bin reklam ve izleme sunucusu engellenir. Windows'ta sistem motoruna ayrıca 21 bin reklam kuralı yüklenir.
+- Şifreli DNS Ayarlar'dan açılır, kapalı gelir; açıkken Windows ve Linux'ta sistem motoru da aynı DNS'i kullanır. 103 bin reklam ve izleme sunucusu engellenir. Windows'ta sistem motoruna ayrıca 21 bin reklam kuralı yüklenir.
 - Linux'ta WebKit'in site süreçleri `bubblewrap` ile yalıtılır (sistem kullanıcı ad alanlarına izin veriyorsa).
 - Program açıkken gelen bağlantılar yalnızca bu bilgisayardan ve `acik.txt` dosyasındaki, her açılışta değişen anahtarla kabul edilir.
 - Sistem motorundaki sayfa programa yalnızca sınırlı birkaç ileti gönderebilir (adres, simge, kısayol, tam ekran, ses).

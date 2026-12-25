@@ -485,7 +485,7 @@ pub fn run(first: Option<String>) {
     let s = Store::open();
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(4).enable_all().build() else { return };
     crate::film::SMOOTH.store(s.str("fps", "0").parse().unwrap_or(0), Relaxed);
-    let net = Net::new(&s.str("dns", "cloudflare"));
+    let net = Net::new(&s.dns());
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
     // Dosya listesi pencereyi bekletmeden okunur
@@ -494,7 +494,7 @@ pub fn run(first: Option<String>) {
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let logins = hatir::Keep::start(store::data().join("oturumlar"), ctx.clone(), s.on("logins", true));
-    let qnet = net.quiet(&s.str("dns", "cloudflare"));
+    let qnet = net.quiet(&s.dns());
     qnet.adblock.store(s.on("adblock", true), Relaxed);
     qnet.https_only.store(s.on("https", false), Relaxed);
     let qctx = Arc::new(page::Ctx { net: qnet, fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
@@ -826,7 +826,7 @@ impl App {
         match self.s.str("engine", "auto").as_str() {
             "own" => site == Some(true),
             "web" => site != Some(false),
-            _ => site.unwrap_or_else(|| web::heavy(u) || self.s.learned(&web::key(u))),
+            _ => site.unwrap_or_else(|| web::heavy(u)),
         }
     }
     /// Aynı sekmede sistem motoruyla açar
@@ -863,7 +863,7 @@ impl App {
         }
         if !quiet && self.web.is_none() {
             // Bağlantılar şifreli DNS aktarıcısından geçer
-            let port = if self.s.str("dns", "cloudflare") == "system" && !cfg!(target_os = "linux") || cfg!(target_os = "macos") { 0 } else { self.ctx.net.relay(&self.ctx.rt, self.s.v["port"].as_u64().unwrap_or(0) as u16).unwrap_or(0) };
+            let port = if self.s.dns() == "system" && !cfg!(target_os = "linux") || cfg!(target_os = "macos") { 0 } else { self.ctx.net.relay(&self.ctx.rt, self.s.v["port"].as_u64().unwrap_or(0) as u16).unwrap_or(0) };
             if port != 0 && self.s.v["port"] != json!(port) { self.s.v["port"] = json!(port); self.s.save() }
             let mut sh = Shared::new(port, false);
             sh.wipe = self.s.on("wipe", false);
@@ -1207,14 +1207,15 @@ impl App {
                     self.tell("Çerezler ve site verileri silindi; açık oturumlar kapandı.")
                 }
                 if u.path() == "kaydet" {
-                    // Değişmeyen arama motoru seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
+                    // Değişmeyen arama motoru ve DNS seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
                     if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
-                    for k in ["dns", "engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
+                    if let Some(v) = q.get("dns").filter(|v| **v != self.s.dns()) { self.s.v["dns"] = json!(v) }
+                    for k in ["engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
                         let n = &c.net;
-                        n.set_dns(&self.s.str("dns", "cloudflare"));
+                        n.set_dns(&self.s.dns());
                         n.adblock.store(self.s.on("adblock", true), Relaxed);
                         n.https_only.store(self.s.on("https", false), Relaxed);
                         c.js.store(self.s.on("js", true), Relaxed);
@@ -1365,24 +1366,8 @@ impl App {
             Ev::Spare(k, m) => { self.step(i, &k, m & 2 != 0); return }
             Ev::Copy(x) => if here { self.copy(x); self.tell("Kopyalandı") },
             Ev::Need(..) if self.tabs[i].eng => {}
-            Ev::Need(why, must) => {
-                let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
-                let u = web::asked(&u);
-                let site = web::key(&u);
-                let quiet = self.tabs[i].quiet;
-                // YouTube gibi sitelerde KızılFire düğmeyle denenir; yürümezse seçim de geri alınır
-                let back = web::heavy(&u);
-                let auto = must && self.s.str("engine", "auto") != "own" && (back || self.chosen(&site, quiet) != Some(false)) && !self.tabs[i].posted && web::available();
-                if auto {
-                    // Site bu sürüm için öğrenilir: bir dahaki sefere doğrudan doğru motorda açılır. Gizli sekmede diske yazılmaz
-                    if back { self.learn(i, &site, true) } else if quiet { self.qsites.insert(site.clone(), true); } else { self.s.learn(&site); self.later() }
-                    self.tabs[i].nav = Nav::Same;
-                    self.to_web(i, &u);
-                    if here { self.tell(format!("{why}; {} ile açıldı", web::NAME)) }
-                } else {
-                    self.tabs[i].offer = Some(why);
-                }
-            }
+            // Öteki motora hiçbir yerde kendiliğinden geçilmez; altta önerilir, kullanıcı basarsa açılır
+            Ev::Need(why, _) => self.tabs[i].offer = Some(why),
             Ev::Title(n) => {
                 let u = self.tabs[i].url.clone();
                 if !self.tabs[i].own && !self.tabs[i].quiet { self.s.visit(&u, &n) }
@@ -1445,13 +1430,17 @@ impl App {
             }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),
             Ev::Error(u, m) => {
-                let t = &self.tabs[i];
-                if net::foreign(&m) && !t.posted && self.s.str("engine", "auto") != "own" && self.chosen(&web::key(&u), t.quiet) != Some(false) && web::available() { return self.to_web(i, &u) }
+                // Sistemin tanıyıp KızılFire'ın tanımadığı sertifika
+                let m = if net::foreign(&m) { format!("{m} Okul ya da iş yeri ağındaysan {} ile açılabilir.", web::NAME) } else { m };
                 self.tabs[i].load = 1.0;
                 self.send(i, Cmd::Own(u.clone(), own::error(u.as_str(), &m)));
             }
-            Ev::File { view: true, ref req, ref name, .. } if !self.tabs[i].posted && self.s.str("engine", "auto") != "own" && web::available() => { let u = req.url.clone(); self.to_web(i, &u); self.tabs[i].title = name.clone(); self.name() }
-            Ev::File { name, size, req, .. } => { self.tabs[i].load = 1.0; if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet, data: None }) } }
+            Ev::File { name, size, req, view } => {
+                self.tabs[i].load = 1.0;
+                // PDF, video ve ses dosyası: indirilebilir ya da düğmeyle öteki motorda açılır
+                if view && !self.tabs[i].posted { self.send(i, Cmd::Own(req.url.clone(), own::error(req.url.as_str(), "KızılFire bu dosyayı gösteremiyor. İndirebilir ya da öteki motorla açabilirsin."))) }
+                if self.asks.len() < 5 { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size, req, quiet, data: None }) }
+            }
             Ev::Keep { name, data } => if self.asks.len() < 5 { if let Ok(u) = Url::parse(&self.tabs[i].url) { let quiet = self.tabs[i].quiet; self.asks.push(Ask { name, size: data.len() as u64, req: Req::new(u, Kind::Page, None), quiet, data: Some(data) }) } },
             Ev::Menu { node, at, opts } => {
                 if !here { return }
@@ -2349,9 +2338,8 @@ impl App {
             }
         }
         // Açılış animasyonu bitince söylenir
-        if self.s.moved && self.intro.is_none() {
-            self.s.moved = false;
-            self.say = Some(("Arama motoru artık Google. Ayarlar'dan değiştirebilirsin".into(), Instant::now()));
+        if let Some(m) = self.s.moved.take_if(|_| self.intro.is_none()) {
+            self.say = Some((m.into(), Instant::now()));
             self.live = true;
         }
         if let Some((t, at)) = self.say.clone() {
@@ -2950,7 +2938,7 @@ impl App {
                 let c = self.cur;
                 if y {
                     self.tabs[c].nav = Nav::Same;
-                    if let Ok(u) = Url::parse(&self.tabs[c].url) { self.to_web(c, &u) }
+                    if let Ok(u) = Url::parse(&self.tabs[c].url) { self.to_web(c, &web::asked(&u)) }
                 } else { self.send(c, Cmd::Settle) }
             }
             Act::Menu => {
