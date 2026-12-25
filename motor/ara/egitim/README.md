@@ -17,4 +17,20 @@ python olc.py ag.pt
 python yaz.py ag.pt ../ag.bin
 ```
 
-Ağı çalıştıran iki eş kod vardır: `../src` (KızılFire, işlemcide) ve `../../assets/akis.js` (sistem motoru, ekran kartında). Ağın yapısı değişirse ikisi de değişmelidir.
+`olc.py`'ye ikinci sayı olarak 4 ya da 8 verilirse 15 ve 7,5 FPS'lik videolar ölçülür.
+
+# Kalite yükseltme
+
+Ekranda kendi boyundan büyük duran videonun parlaklığını iki katına çıkarırken kaybolan ayrıntıyı tahmin eder (720p videodan 1440p, oradan ekrandaki boya). Ağ küçüktür (828 sayı): video oynarken her kareye yetişmesi gerekir.
+
+- `getir_net.py`: 1080p ve daha büyük özgün videoları indirir; yarısına küçültülüp H.264 ile sıkıştırılmış halini girdi, özgün halini hedef yapar.
+- `net.py`: ağ, eğitim (`egit`), ölçüm (`olc`) ve `../net.bin` biçimine çevirme (`yaz`).
+
+```
+python getir_net.py
+VERI=veri python net.py egit net.pt 9000
+VERI=veri python net.py olc net.pt
+python net.py yaz net.pt ../net.bin
+```
+
+Ağları çalıştıran iki eş kod vardır: `../src` (KızılFire, işlemcide) ve `../../assets/akis.js` (sistem motoru, ekran kartında). Bir ağın yapısı değişirse ikisi de değişmelidir.

@@ -111,7 +111,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
-<h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 30 kareli videoların arasına yeni kareler üretir. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>
+<h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 60 kareden az olan videoların arasına yeni kareler üretir; 8 kareli video da olur. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>{}{}
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
@@ -123,7 +123,9 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.search(), &[("google", "Google"), ("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
-        opt(&s.str("fps", "0"), &[("0", "Kapalı"), ("45", "45 FPS"), ("60", "60 FPS")]),
+        opt(&s.str("fps", "0"), &[("0", "Kapalı"), ("30", "30 FPS"), ("45", "45 FPS"), ("60", "60 FPS")]),
+        chk("net", false, "Yapay zekâyla görüntü kalitesini yükselt (Open BETA)", "Ekranda kendi boyundan büyük duran videoları netleştirir: 720p videodan 1080p, 1080p videodan 2K. Bilgisayar yetişemezse kendiliğinden durur"),
+        chk("stats", false, "Video istatistiklerini göster", "Videonun sol üst köşesinde FPS, gecikme, atlanan ve üretilen kareler yazar; YouTube'da da çalışır"),
         chk("update", true, "Kendiliğinden güncelle", if !cfg!(target_os = "macos") { "Her açılışta bakar; yeni sürüm kendiliğinden iner, doğrulanır ve yeniden başlatınca açılır" } else { "Yeni sürüm çıkınca üstte haber verir" }),
         surum::version(),
         e(dns),

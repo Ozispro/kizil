@@ -19,20 +19,33 @@ const MOST: [usize; 2] = [64 << 20, 8 << 20];
 /// Önden çözülen kare sayısı ve ses süresi (saniye)
 const QUEUE: usize = 4;
 const AHEAD: f64 = 0.35;
+/// Ara kare üretilen en düşük hız ve iki kare arasında en çok kaç adım (8 FPS'ten 56'ya)
+const SLOW: f64 = 4.5;
+const MANY: u32 = 8;
 /// Donan görüntünün yeniden başlaması için gereken veri
 const START: i64 = 300_000;
 
-/// Kullanıcının seçtiği akıcılık: 0 kapalı, 45 ya da 60 kare. Az kareli videoların arasına yapay zekânın ürettiği kareler girer
-pub static SMOOTH: AtomicU32 = AtomicU32::new(0);
+/// Kullanıcının video seçimleri
+pub struct Wish {
+    /// Akıcılık: 0 kapalı, 30, 45 ya da 60 kare. Az kareli videoların arasına yapay zekânın ürettiği kareler girer
+    pub fps: AtomicU32,
+    /// Ekranda kendi boyundan büyük duran videoyu yapay zekâ iki katına çıkarır
+    pub net: AtomicBool,
+    /// Videonun köşesinde istatistikler
+    pub stats: AtomicBool,
+}
+impl Wish { pub const fn new(fps: u32, net: bool) -> Wish { Wish { fps: AtomicU32::new(fps), net: AtomicBool::new(net), stats: AtomicBool::new(false) } } }
+pub static WISH: Wish = Wish::new(0, false);
 
-/// Yetişemeyince kullanıcıya söylenen
+/// Yetişemeyince kullanıcıya söylenenler
 pub const TIRED: &str = "YDKOS bu bilgisayarda bu videoya yetişemiyor; video olduğu gibi oynuyor.";
+pub const DIM: &str = "Görüntü kalitesini yükseltme bu bilgisayarda bu videoya yetişemiyor; video kendi kalitesinde oynuyor.";
 
-pub enum Note { /** Bilgisayar ara kareleri yetiştiremedi, video olduğu gibi oynuyor */ Tired, /** Durum değişti, betik baksın */ State, /** Ekranda gösterilecek yeni kare var */ Frame }
+pub enum Note { /** Bilgisayar yapay zekâya yetişemedi; kullanıcıya söylenecek */ Tired(&'static str), /** Durum değişti, betik baksın */ State, /** Ekranda gösterilecek yeni kare var */ Frame }
 type Tell = Box<dyn Fn(Note) + Send + Sync>;
 
 /// Ekrana hazır kare: 0x00RRGGBB
-pub struct Frame { pub w: u32, pub h: u32, pub px: Vec<u32> }
+pub struct Frame { pub w: u32, pub h: u32, pub px: Vec<u32>, /** kalitesi yapay zekâyla yükseltildi */ pub fine: bool }
 
 /// Çözücüden çıkan kare
 #[derive(Default)]
@@ -82,16 +95,29 @@ impl<'a> Lane<'a> {
 }
 impl Yuv {
     fn pic(&self) -> ara::Pic<'_> { ara::Pic { w: self.w, h: self.h, y: &self.y, u: &self.u, v: &self.v, sy: self.sy, suv: self.suv } }
-    /// BT.601 ya da BT.709 renkleri, istenen boyda
-    fn paint(&self, w: u32, h: u32) -> Frame {
+    /// BT.601 ya da BT.709 renkleri, istenen boyda. `big`: parlaklığın yapay zekâyla iki katına çıkarılmış hali ve
+    /// işin bölüneceği iş parçacığı sayısı
+    fn paint(&self, w: u32, h: u32, big: Option<(&[u8], usize)>) -> Frame {
         let (ow, oh) = (w as usize, h as usize);
         let mut px = vec![0u32; ow * oh];
-        if self.w == 0 || self.h == 0 || ow == 0 || oh == 0 { return Frame { w, h, px } }
+        if self.w == 0 || self.h == 0 || ow == 0 || oh == 0 { return Frame { w, h, px, fine: false } }
+        let part = oh.div_ceil(big.map_or(1, |b| b.1.max(1)));
+        std::thread::scope(|t| {
+            let mut l = px.chunks_mut(part * ow).enumerate();
+            let first = l.next();
+            for (i, d) in l { t.spawn(move || self.rows(d, ow, oh, i * part, big.map(|b| b.0))); }
+            if let Some((_, d)) = first { self.rows(d, ow, oh, 0, big.map(|b| b.0)) }
+        });
+        Frame { w, h, px, fine: big.is_some() }
+    }
+    /// `paint`in `at`tan başlayan satırları
+    fn rows(&self, px: &mut [u32], ow: usize, oh: usize, at: usize, big: Option<&[u8]>) {
         let (cw, ch) = (self.w.div_ceil(2), self.h.div_ceil(2));
-        let mut l = [Lane::new(&self.y, self.w, self.h, self.sy, ow, oh), Lane::new(&self.u, cw, ch, self.suv, ow, oh), Lane::new(&self.v, cw, ch, self.suv, ow, oh)];
+        let y = match big { Some(d) => Lane::new(d, self.w * 2, self.h * 2, self.w * 2, ow, oh), None => Lane::new(&self.y, self.w, self.h, self.sy, ow, oh) };
+        let mut l = [y, Lane::new(&self.u, cw, ch, self.suv, ow, oh), Lane::new(&self.v, cw, ch, self.suv, ow, oh)];
         let (rv, gu, gv, bu) = if self.hd { (115i16, 14i16, 34i16, 135i16) } else { (102, 25, 52, 129) };
         for (j, o) in px.chunks_exact_mut(ow).enumerate() {
-            let [a, b, c] = &mut l;
+            let (j, [a, b, c]) = (j + at, &mut l);
             let (y, u, v) = (a.row(j, oh), b.row(j, oh), c.row(j, oh));
             for (((o, y), u), v) in o.iter_mut().zip(y).zip(u).zip(v) {
                 let (y, u, v) = ((*y as i16 - 16) * 75 + 32, *u as i16 - 128, *v as i16 - 128);
@@ -99,7 +125,6 @@ impl Yuv {
                 *o = f(y.saturating_add(rv * v)) << 16 | f(y.saturating_sub(gu * u).saturating_sub(gv * v)) << 8 | f(y.saturating_add((bu * u).clamp(-17000, 17000)));
             }
         }
-        Frame { w, h, px }
     }
 }
 
@@ -365,11 +390,20 @@ struct State {
     frames: VecDeque<Arc<Yuv>>,
     /// Son çözülen karenin sırası; ara kare üretimi: açık mı, kaç kez yetişemedi, ne zaman yeniden denenir
     count: u64,
+    /// Videonun kendi kare hızı
+    pace: u32,
     smooth: bool,
     tired: u32,
     rest: Option<Instant>,
+    /// Kalite yükseltme: kaç kez yetişemedi, ne zaman yeniden denenir
+    dull: u32,
+    nap: Option<Instant>,
     /// Üretilip gösterilen kare
     made: u32,
+    /// Son bir saniyede gösterilenler: (ne zaman, üretildi mi, kaç µs geç)
+    log: VecDeque<(Instant, bool, i64)>,
+    /// Kare başına süre (µs): kare üretme, kalite yükseltme
+    toil: [f64; 2],
     spare: Vec<Yuv>,
     /// Başlangıçtan sonra henüz kare gösterilmedi
     blank: bool,
@@ -383,7 +417,7 @@ struct State {
     loud: bool,
     wait: Option<Instant>,
 }
-struct Shared { goal: &'static AtomicU32, m: Mutex<State>, cv: Condvar, ring: Arc<Mutex<Ring>>, tell: Tell }
+struct Shared { wish: &'static Wish, m: Mutex<State>, cv: Condvar, ring: Arc<Mutex<Ring>>, tell: Tell }
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> { self.m.lock().unwrap_or_else(|e| e.into_inner()) }
     fn ring(&self) -> MutexGuard<'_, Ring> { self.ring.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -391,7 +425,7 @@ impl Shared {
 
 impl State {
     fn new() -> Self {
-        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, smooth: false, tired: 0, rest: None, made: 0, spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, loud: false, wait: None }
+        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, pace: 0, smooth: false, tired: 0, rest: None, dull: 0, nap: None, made: 0, log: VecDeque::new(), toil: [0.0; 2], spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, loud: false, wait: None }
     }
     fn row(&self, k: usize) -> Option<&Row> { self.bufs.iter().map(|b| &b.rows[k]).find(|r| r.on) }
     fn rows(&self) -> impl Iterator<Item = &Row> { (0..2).filter_map(|k| self.row(k)) }
@@ -439,6 +473,12 @@ impl State {
         if k == 0 { (self.skip, self.drained) = (t, false); while let Some(f) = self.frames.pop_front() { self.keep(f) } } else { let mut r = sh.ring(); r.q.clear(); (r.mark, r.cut) = (None, true) }
     }
     fn keep(&mut self, y: Arc<Yuv>) { if self.spare.len() < 6 { if let Some(y) = Arc::into_inner(y) { self.spare.push(y) } } }
+    /// Bu kare yapay zekâyla büyütülecek mi: ekrandaki yeri kendi boyundan belirgin büyükse
+    fn fine(&self, sh: &Shared, y: &Yuv) -> bool {
+        sh.wish.net.load(Relaxed) && self.show && self.dull < 3 && self.nap.is_none() && y.w.min(y.h) >= 64 && y.w <= 2560 && self.want.0 as usize * 20 >= y.w * 23
+    }
+    /// Kalite yükseltmeye yetişilemedi: bir süre videonun kendisi gösterilir. `true`: artık denenmeyecek, kullanıcıya söylenir
+    fn dim(&mut self) -> bool { self.dull += 1; self.nap = Some(Instant::now() + Duration::from_secs(20)); self.dull == 3 }
     /// Bekleyen gerçek kareler
     fn real(&self) -> usize { self.frames.iter().filter(|f| f.id > 0).count() }
     /// Buradan sonra kesintisiz ne kadar veri var; `true`: sonuna kadar
@@ -652,6 +692,7 @@ fn queue(s: &mut State, l: Vec<Yuv>) {
         s.count += 1;
         (y.id, y.seen, y.skip) = (s.count, false, false);
         s.size = (y.w as u32, y.h as u32);
+        if y.dur > 0 { s.pace = (1e6 / y.dur as f64).round() as u32 }
         s.skip = y.pts + 1;
         s.frames.push_back(Arc::new(y));
     }
@@ -667,14 +708,41 @@ fn copy(y: &impl YUVSource, mut o: Yuv, hd: bool, t: (i64, i64)) -> Yuv {
     Yuv { w, h, sy: s.0, suv: s.1, hd, pts: t.0, dur: t.1, ..o }
 }
 
+/// Kareyi ekrandaki boyuna getirir, istenirse önce yapay zekâyla iki katına çıkarır; süresini tutar
+#[derive(Default)]
+struct Lens { net: Option<ara::Net>, big: Vec<u8>, /** kare başına süre (µs, yürüyen ortalama) */ cost: f64, n: u32, /** kaç kez geç kalındı, eskidikçe unutulur */ late: f64 }
+impl Lens {
+    /// `share`: işlemci kare üretmeyle paylaşılıyor
+    fn paint(&mut self, y: &Yuv, want: (u32, u32), fine: bool, share: bool) -> Frame {
+        if !fine { return y.paint(want.0, want.1, None) }
+        let t = Instant::now();
+        let net = self.net.get_or_insert_with(ara::Net::new);
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        net.threads = if share { cores / 2 } else { cores.saturating_sub(1) }.clamp(1, 4);
+        net.make(&y.y, y.w, y.h, y.sy, &mut self.big);
+        let f = y.paint(want.0, want.1, Some((&self.big, net.threads)));
+        self.n += 1;
+        self.cost += (t.elapsed().as_secs_f64() * 1e6 - self.cost) / self.n.min(12) as f64;
+        f
+    }
+    fn clear(&mut self) { (self.cost, self.n, self.late) = (0.0, 0, 0.0) }
+    /// Yetişilemiyor mu? `room`: bir sonraki kareye kadar olan süre, `late`: bu kare geç kaldı
+    fn behind(&mut self, room: f64, late: bool) -> bool {
+        self.late = self.late * 0.95 + late as u8 as f64;
+        self.n >= 6 && self.cost > room * 0.92 || self.late > 4.0
+    }
+}
 /// Kareleri zamanında gösteren iş parçacığı
 fn show(sh: &Shared) {
     let mut next: Option<(u32, Arc<Yuv>, Option<Arc<Frame>>)> = None;
     let mut tick = Instant::now();
+    let mut lens = Lens::default();
     let mut s = sh.lock();
     loop {
         if s.quit { return }
         if next.as_ref().is_some_and(|n| n.0 != s.turns[0]) { if let Some(n) = next.take() { s.keep(n.1) } }
+        if !sh.wish.net.load(Relaxed) { (s.dull, s.nap) = (0, None); if lens.net.is_some() { lens = Lens::default() } }
+        if s.nap.is_some_and(|t| t <= Instant::now()) { s.nap = None }
         let now = s.now(sh);
         // Yerine ara kare gösterilecek kareler atlanır
         while next.is_none() && s.frames.len() > 1 && s.frames[0].skip { if let Some(f) = s.frames.pop_front() { s.shown += 1; s.keep(f) } }
@@ -686,19 +754,55 @@ fn show(sh: &Shared) {
             let Some(y) = s.frames.pop_front() else { continue };
             sh.cv.notify_all();
             let (turn, want) = (s.turns[0], s.want);
-            let f = if s.show && want.0 > 0 { drop(s); let f = Arc::new(y.paint(want.0, want.1)); s = sh.lock(); Some(f) } else { None };
+            // Bir sonraki kareye kadar olan süre; ilk karede ve dururken acele yoktur
+            let room = if s.at.is_some() && !s.blank { s.frames.front().map_or(y.dur, |n| n.pts - y.pts) as f64 / s.rate } else { 0.0 };
+            let (fine, lost, share) = (s.fine(sh, &y), s.lost, s.smooth);
+            let f = if s.show && want.0 > 0 {
+                drop(s);
+                let f = Arc::new(lens.paint(&y, want, fine, share));
+                s = sh.lock();
+                if fine && room > 0.0 && s.turns[0] == turn {
+                    let now = s.now(sh);
+                    if lens.behind(room, y.pts + 4000 < now || s.lost > lost) && s.nap.is_none() {
+                        if crate::noisy() { eprintln!("kalite: yetişmedi, {:.1} ms / {:.1} ms", lens.cost / 1e3, room / 1e3) }
+                        lens.clear();
+                        if s.dim() { drop(s); (sh.tell)(Note::Tired(DIM)); s = sh.lock() }
+                    }
+                    s.toil[1] = lens.cost;
+                }
+                Some(f)
+            } else { None };
             next = Some((turn, y, f));
             continue;
         }
         if let Some(n) = next.take_if(|n| s.blank || s.at.is_some() && n.1.pts <= now + 1500) {
             if n.1.id > 0 { s.shown += 1 } else { s.made += 1 }
+            let (t, late) = (Instant::now(), if s.blank { 0 } else { (now - n.1.pts).max(0) });
+            s.log.push_back((t, n.1.id == 0, late));
+            while s.log.front().is_some_and(|l| t - l.0 > Duration::from_secs(1)) { s.log.pop_front(); }
             if let Some(o) = s.cur.replace(n.1) { s.keep(o) }
             s.frame = n.2;
-            s.blank = false;
+            // İlk kareyle video oynamaya hazır olur: betik bunu bilmezse kendiliğinden başlayan video başlamaz
+            let first = std::mem::take(&mut s.blank);
             drop(s);
             (sh.tell)(Note::Frame);
+            if first { (sh.tell)(Note::State) }
             s = sh.lock();
             continue;
+        }
+        // Dururken ayar ya da boy değişti: ekrandaki kare yeniden boyanır
+        if s.at.is_none() && s.show {
+            if let (Some(y), Some(f)) = (s.cur.clone(), s.frame.clone()) {
+                let (fine, want) = (s.fine(sh, &y), s.want);
+                if f.fine != fine && (f.w, f.h) == want {
+                    drop(s);
+                    let f = Arc::new(lens.paint(&y, want, fine, false));
+                    s = sh.lock();
+                    let same = s.cur.as_ref().is_some_and(|c| Arc::ptr_eq(c, &y));
+                    if same { s.frame = Some(f); drop(s); (sh.tell)(Note::Frame); s = sh.lock() }
+                    continue;
+                }
+            }
         }
         let mut news = s.steer(now, sh);
         if s.at.is_some() && tick.elapsed() > Duration::from_millis(250) { news = true }
@@ -714,18 +818,16 @@ fn show(sh: &Shared) {
 }
 /// Bir aralıkta gösterilecek anlar (0-1) ve aralığın başındaki karenin kalıp kalmayacağı.
 /// `odd`: bir buçuk kata çıkarırken ikinci aralık
-fn plan(dur: f64, goal: u32, odd: bool) -> (&'static [f32], bool) {
-    if dur <= 0.0 { return (&[], true) }
+fn plan(dur: f64, goal: u32, odd: bool) -> (Vec<f32>, bool) {
+    if dur <= 0.0 { return (vec![], true) }
     let fps = 1e6 / dur;
     // Film hızındaki video (24, 25) iki katına çıkınca hedefi biraz aşar
     let most = goal as f64 * if goal < 60 { 1.12 } else { 1.02 };
     match (most / fps) as u32 {
-        _ if fps < 7.0 => (&[], true),
-        0 | 1 if fps * 1.5 <= most => if odd { (&[1.0 / 3.0], false) } else { (&[2.0 / 3.0], true) },
-        0 | 1 => (&[], true),
-        2 => (&[0.5], true),
-        3 => (&[1.0 / 3.0, 2.0 / 3.0], true),
-        _ => (&[0.25, 0.5, 0.75], true),
+        _ if fps < SLOW => (vec![], true),
+        0 | 1 if fps * 1.5 <= most => if odd { (vec![1.0 / 3.0], false) } else { (vec![2.0 / 3.0], true) },
+        0 | 1 => (vec![], true),
+        k => { let k = k.min(MANY); ((1..k).map(|i| i as f32 / k as f32).collect(), true) }
     }
 }
 /// Ara kareleri üreten iş parçacığı. Kareler gösterilmeden birkaç kare önce çözüldüğü için ses gecikmez.
@@ -740,7 +842,7 @@ fn fill(sh: &Shared) {
     let mut s = sh.lock();
     loop {
         if s.quit { return }
-        let goal = sh.goal.load(Relaxed);
+        let goal = sh.wish.fps.load(Relaxed);
         if goal == 0 && (s.tired, s.rest) != (0, None) { (s.tired, s.rest) = (0, None) }
         if s.rest.is_some_and(|t| t <= Instant::now()) { s.rest = None; (cost, n, late) = (0.0, 0, 0.0) }
         s.smooth = goal > 0 && s.play && s.show && s.rest.is_none() && s.tired < 3;
@@ -758,7 +860,7 @@ fn fill(sh: &Shared) {
         (tail, odd) = (b.id, !stay || at.len() == 1 && at[0] != 0.5);
         if !stay { odd = false }
         let mut got = vec![];
-        if !at.is_empty() && (a.w, a.h) == (b.w, b.h) && gap < 200_000 {
+        if !at.is_empty() && (a.w, a.h) == (b.w, b.h) && (gap as f64) < 1e6 / SLOW {
             let room = gap as f64 / s.rate;
             let mut l: Vec<Yuv> = at.iter().map(|_| s.spare.pop().unwrap_or_default()).collect();
             drop(s);
@@ -777,17 +879,24 @@ fn fill(sh: &Shared) {
             if got.len() == at.len() { n += 1; cost += (used - cost) / n.min(12) as f64 }
             s = sh.lock();
             if s.turns[0] != turn { continue }
+            s.toil[0] = cost / at.len() as f64;
             // Zamanı geçtikten sonra biten ya da videonun kendisini atlatan üretim işe yaramaz
             let now = s.now(sh);
             late = late * 0.95 + (s.lost > lost || got.last().is_some_and(|o| o.pts <= now)) as u8 as f64;
             lost = s.lost;
             // Yetişilemiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
             if !g.light && (n >= 6 && cost > room * 0.75 || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && cost > room || late > 5.0 {
+                // Kalite yükseltme de açıksa önce o bırakılır: kare hızı görüntünün inceliğinden önemlidir
+                if s.frame.as_ref().is_some_and(|f| f.fine) && s.nap.is_none() {
+                    (cost, n, late) = (0.0, 0, 0.0);
+                    if s.dim() { drop(s); (sh.tell)(Note::Tired(DIM)); s = sh.lock() }
+                    continue;
+                }
                 s.tired += 1;
                 s.rest = Some(Instant::now() + Duration::from_secs(20));
                 (s.smooth, got) = (false, vec![]);
                 if crate::noisy() { eprintln!("ara kare: yetişmedi, {:.1} ms / {:.1} ms", cost / 1e3, room / 1e3) }
-                if s.tired == 3 { drop(s); (sh.tell)(Note::Tired); s = sh.lock() }
+                if s.tired == 3 { drop(s); (sh.tell)(Note::Tired(TIRED)); s = sh.lock() }
             }
         }
         // Bu sırada `a` gösterilmiş olabilir
@@ -850,10 +959,38 @@ impl Screen {
         if let Some(f) = s.frame.as_ref().filter(|f| (f.w, f.h) == (w, h)) { return Some(f.clone()) }
         let y = s.cur.clone()?;
         drop(s);
-        let f = Arc::new(y.paint(w, h));
+        let f = Arc::new(y.paint(w, h, None));
         let mut s = self.0.lock();
         if s.cur.as_ref().is_some_and(|c| Arc::ptr_eq(c, &y)) { s.frame = Some(f.clone()) }
         Some(f)
+    }
+}
+/// Videonun köşesindeki panonun satırları
+pub fn board(l: &Meter) -> Vec<String> {
+    let ms = |v: f64| format!("{} ms", format!("{:.1}", v / 1e3).replace('.', ","));
+    let mut o = vec![
+        format!("Ekranda: {} FPS (videonun kendisi {})", l.real + l.made, l.fps),
+        format!("Atlanan kare: {} / {}", l.lost, l.all),
+        format!("Gecikme: {}", ms(l.late)),
+        format!("Hazır bekleyen: {} sn", format!("{:.1}", l.ahead).replace('.', ",")),
+        format!("Boy: {}x{}, ekranda {}x{}", l.size.0, l.size.1, l.want.0, l.want.1),
+    ];
+    if l.lag > 0 { o.insert(3, format!("İnternet gecikmesi: {} ms", l.lag)) }
+    if l.goal > 0 { o.push(if l.made > 0 { format!("YDKOS {} FPS: saniyede {} kare üretiyor, kare başına {}", l.goal, l.made, ms(l.toil[0])) } else { format!("YDKOS {} FPS: üretmiyor", l.goal) }) }
+    if l.net { o.push(if l.fine { format!("Kalite yükseltme: açık, kare başına {}", ms(l.toil[1])) } else { if l.weary { "Kalite yükseltme: bilgisayar yetişemedi, durdu" } else { "Kalite yükseltme: gerek yok, video küçük duruyor" }.into() }) }
+    o
+}
+/// Panodaki sayılar. Süreler mikrosaniye
+pub struct Meter { /** son saniyede gösterilen asıl ve üretilen kare */ real: usize, made: usize, /** videonun kendi hızı */ fps: u32, lost: u32, all: u32, late: f64, /** son sunucu yanıtı (ms) */ lag: u32, ahead: f64, size: (u32, u32), want: (u32, u32), goal: u32, net: bool, fine: bool, /** kalite yükseltmeye yetişilemedi */ weary: bool, toil: [f64; 2] }
+impl Screen {
+    pub fn meter(&self) -> Meter {
+        let mut s = self.0.lock();
+        let (t, now) = (Instant::now(), s.now(&self.0));
+        while s.log.front().is_some_and(|l| t - l.0 > Duration::from_secs(1)) { s.log.pop_front(); }
+        let made = s.log.iter().filter(|l| l.1).count();
+        let late = s.log.iter().map(|l| l.2).sum::<i64>() as f64 / s.log.len().max(1) as f64;
+        let ahead = s.ahead(now).0.max(0) as f64 / 1e6;
+        Meter { real: s.log.len() - made, made, fps: s.pace, lost: s.lost, all: s.shown, late, lag: crate::net::LAG.load(Relaxed), ahead, size: s.size, want: s.want, goal: self.0.wish.fps.load(Relaxed), net: self.0.wish.net.load(Relaxed), fine: s.frame.as_ref().is_some_and(|f| f.fine), weary: s.nap.is_some() || s.dull > 2, toil: s.toil }
     }
 }
 impl Drop for Film {
@@ -861,9 +998,9 @@ impl Drop for Film {
 }
 fn us(t: f64) -> i64 { (t * 1e6).clamp(-9e15, 9e15).round() as i64 }
 impl Film {
-    pub fn new(tell: impl Fn(Note) + Send + Sync + 'static) -> Film { Film::with(&SMOOTH, tell) }
-    fn with(goal: &'static AtomicU32, tell: impl Fn(Note) + Send + Sync + 'static) -> Film {
-        let sh = Arc::new(Shared { goal, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(tell) });
+    pub fn new(tell: impl Fn(Note) + Send + Sync + 'static) -> Film { Film::with(&WISH, tell) }
+    fn with(wish: &'static Wish, tell: impl Fn(Note) + Send + Sync + 'static) -> Film {
+        let sh = Arc::new(Shared { wish, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(tell) });
         for (name, f) in [("film", work as fn(&Shared)), ("perde", show), ("ara", fill)] {
             let sh = sh.clone();
             let _ = std::thread::Builder::new().name(name.into()).spawn(move || if catch_unwind(AssertUnwindSafe(|| f(&sh))).is_err() { sh.lock().fail = Some("oynatıcı durdu".into()); (sh.tell)(Note::State) });
@@ -1067,16 +1204,17 @@ pub mod tests {
     #[test]
     fn plans() {
         let n = |fps: f64, goal| plan(1e6 / fps, goal, false).0.len();
-        assert_eq!([15.0, 24.0, 25.0, 30.0, 50.0, 60.0, 5.0].map(|f| n(f, 60)), [3, 1, 1, 1, 0, 0, 0]);
-        assert_eq!([15.0, 24.0, 25.0, 30.0, 50.0, 60.0].map(|f| n(f, 45)), [2, 1, 1, 1, 0, 0]);
+        assert_eq!([4.0, 5.0, 8.0, 15.0, 24.0, 25.0, 30.0, 50.0, 60.0].map(|f| n(f, 60)), [0, 7, 6, 3, 1, 1, 1, 0, 0]);
+        assert_eq!([8.0, 15.0, 24.0, 25.0, 30.0, 50.0, 60.0].map(|f| n(f, 45)), [5, 2, 1, 1, 1, 0, 0]);
+        assert_eq!([8.0, 10.0, 15.0, 20.0, 24.0, 30.0].map(|f| n(f, 30)), [3, 2, 1, 1, 0, 0]);
         // Bir buçuk kat: iki aralıkta üç eşit adım, ortadaki asıl kare gösterilmez
-        assert_eq!((plan(33_333.0, 45, false), plan(33_333.0, 45, true)), ((&[2.0 / 3.0][..], true), (&[1.0 / 3.0][..], false)));
-        assert_eq!(plan(33_333.0, 60, true), (&[0.5][..], true));
+        assert_eq!((plan(33_333.0, 45, false), plan(33_333.0, 45, true)), ((vec![2.0 / 3.0], true), (vec![1.0 / 3.0], false)));
+        assert_eq!(plan(33_333.0, 60, true), (vec![0.5], true));
     }
     /// Ara kareler sırasında gelir: asıl kareler eksilmez, görüntü geri gitmez, video aynı karede biter
     #[test]
     fn fills_between() {
-        static GOAL: AtomicU32 = AtomicU32::new(60);
+        static GOAL: Wish = Wish::new(60, false);
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
         let f = Film::with(&GOAL, move |n| if matches!(n, Note::Frame) { let _ = tx.lock().unwrap().send(()); });
@@ -1091,7 +1229,7 @@ pub mod tests {
         let l = f.look();
         assert!(l.shown > 36 && l.made > 60 && l.made <= 3 * l.shown, "{l:?}");
         // Kapatınca üretim durur
-        GOAL.store(0, Relaxed);
+        GOAL.fps.store(0, Relaxed);
         std::thread::sleep(Duration::from_millis(300));
         let made = f.look().made;
         f.set("rate", 1.0);
@@ -1099,17 +1237,43 @@ pub mod tests {
         assert!(l.made == made, "{l:?}");
         assert_eq!(number(&f), 49);
     }
-    /// Gerçek bir videonun ne kadar akıcı oynadığını ölçer: KLIP=video.mp4 HEDEF=60 BOY=1280x720
+    /// Kalite yükseltme: video büyük gösterilince çalışır, küçükken ve ayar kapalıyken çalışmaz; dururken de uygulanır
+    #[test]
+    fn enlarges() {
+        static WANT: Wish = Wish::new(0, true);
+        let f = Film::with(&WANT, |_| {});
+        f.append(f.buf(), CLIP, 0.0, 0.0, f64::INFINITY).unwrap();
+        f.set("end", 1.0);
+        until(&f, |l| l.ready >= 3);
+        let wait = |w, h, fine: bool| { let t = Instant::now(); loop { let p = f.screen().shot(w, h).expect("kare yok"); if p.fine == fine { return p } assert!(t.elapsed() < Duration::from_secs(4), "{w} {fine}"); std::thread::sleep(Duration::from_millis(5)) } };
+        let a = wait(320, 240, true);
+        WANT.net.store(false, Relaxed);
+        let b = wait(320, 240, false);
+        // Aynı kare, yalnızca ayrıntısı değişik
+        let d = a.px.iter().zip(&b.px).map(|(a, b)| (0..3).map(|k| ((a >> (8 * k) & 255) as i32 - (b >> (8 * k) & 255) as i32).unsigned_abs()).sum::<u32>()).sum::<u32>() as f32 / a.px.len() as f32 / 3.0;
+        assert!(a.px != b.px && d < 3.0, "{d}");
+        WANT.net.store(true, Relaxed);
+        wait(170, 128, false);
+        let _ = f.screen().shot(320, 240);
+        f.set("play", 1.0);
+        until(&f, |l| l.time > 1.0);
+        let m = f.screen().meter();
+        assert!(m.fine && m.real > 15 && m.made == 0 && m.fps == 25 && m.toil[1] > 0.0, "{:?}", board(&m));
+        let l = until(&f, |l| l.ended);
+        assert!(l.shown > 40, "{l:?}");
+    }
+    /// Gerçek bir videonun ne kadar akıcı oynadığını ölçer: KLIP=video.mp4 HEDEF=60 BOY=1280x720 KALITE=1
     #[test]
     #[ignore]
     fn measures() {
-        static GOAL: AtomicU32 = AtomicU32::new(0);
+        static GOAL: Wish = Wish::new(0, false);
         let var = |k: &str| std::env::var(k).ok();
-        GOAL.store(var("HEDEF").and_then(|v| v.parse().ok()).unwrap_or(0), Relaxed);
+        GOAL.net.store(var("KALITE").is_some(), Relaxed);
+        GOAL.fps.store(var("HEDEF").and_then(|v| v.parse().ok()).unwrap_or(0), Relaxed);
         let (w, h) = var("BOY").and_then(|v| v.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((1280, 720));
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let f = Film::with(&GOAL, move |n| { let _ = tx.lock().unwrap().send(match n { Note::Frame => Some(Instant::now()), Note::Tired => { println!("yetişemedi"); None } _ => None }); });
+        let f = Film::with(&GOAL, move |n| { let _ = tx.lock().unwrap().send(match n { Note::Frame => Some(Instant::now()), Note::Tired(t) => { println!("{t}"); None } _ => None }); });
         f.append(f.file(), &std::fs::read(var("KLIP").expect("KLIP")).unwrap(), 0.0, 0.0, f64::INFINITY).unwrap();
         f.set("end", 1.0);
         until(&f, |l| l.ready >= 3);
@@ -1242,7 +1406,7 @@ pub mod tests {
         let (w, h) = (64, 32);
         let y = Yuv { w, h, sy: w, suv: w / 2, y: (0..w * h).map(|i| if i < w * h / 2 { 81 } else { 41 }).collect(), u: (0..w * h / 4).map(|i| if i < w * h / 8 { 90 } else { 240 }).collect(), v: (0..w * h / 4).map(|i| if i < w * h / 8 { 240 } else { 110 }).collect(), ..Default::default() };
         for (w, h) in [(64u32, 32u32), (13, 9), (200, 77), (1, 1), (640, 8)] {
-            let f = y.paint(w, h);
+            let f = y.paint(w, h, None);
             assert_eq!(f.px.len(), (w * h) as usize);
             if h < 4 { continue }
             let near = |p: u32, r: i32, g: i32, b: i32| ((p >> 16) as i32 - r).abs() < 4 && ((p >> 8 & 255) as i32 - g).abs() < 4 && ((p & 255) as i32 - b).abs() < 4;

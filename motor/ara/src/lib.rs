@@ -7,6 +7,8 @@
 //! CC BY lisanslı videolarla sıfırdan eğitildi (`motor/ara/egitim`). Ekran kartı gerektirmez.
 mod ag;
 mod kaydir;
+mod net;
+pub use net::{Net, SHARP};
 use ag::{Conv, Map};
 
 /// Bir karenin renk düzlemleri: parlaklık tam, renkler yarı boyda

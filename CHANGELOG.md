@@ -2,11 +2,18 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
-## Kizil V.0.4.8
+## Kizil V.0.5.0
 
 **Yeni**
 
-- **YDKOS (Open BETA):** Videoların arasına kare üreten yapay zekâmızın adı artık YDKOS, yani Yapay Destek ile Kare Oluşturma Sistemi. Üst çubukta kendi logolu düğmesi var: seçili kare hızını gösterir, basınca **Kapalı**, **45 FPS** ya da **60 FPS** seçilir.
+- **YDKOS (Open BETA):** Videoların arasına kare üreten yapay zekâmızın adı artık YDKOS, yani Yapay Destek ile Kare Oluşturma Sistemi. Üst çubukta kendi logolu düğmesi var: seçili kare hızını gösterir, basınca **Kapalı**, **30 FPS**, **45 FPS** ya da **60 FPS** seçilir.
+- **Az kareli videolar da akıcı:** YDKOS artık yalnızca 30 karelik videolarda değil, 5 kareye kadar her videoda çalışır; 8 kareli video 56'ya, 15 kareli video 30, 45 ya da 60'a çıkar. Kare azaldıkça hızlı hareketlerde bozulma artar.
+- **Yapay zekâyla görüntü kalitesi (Open BETA):** Ekranda kendi boyundan büyük duran videolar netleşir: 720p videodan 1080p, 1080p videodan 2K. Bu ağı da sıfırdan biz eğittik; bilgisayarında çalışır, internete bir şey göndermez. YDKOS menüsünden açılır, başta kapalıdır; bilgisayar yetişemezse kendiliğinden durur.
+- **Video istatistikleri:** YouTube'da ve öteki sitelerde videonun köşesinde kare hızı, gecikme, atlanan ve üretilen kareler görünür. YDKOS menüsünden ya da Ayarlar'dan açılır.
+
+**Düzeltmeler**
+
+- KızılFire'da video oynarken ilerleme çubuğunun ucunda ve noktasının çevresinde beyaz köşeler belirip titremesi.
 
 ## Kizil V.0.4.7
 
