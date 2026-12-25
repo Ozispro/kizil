@@ -491,6 +491,13 @@ impl Req {
         Self { url, kind, body: None, from, extra: None, within: Within::default() }
     }
 }
+/// Sayfanın geldiği adres: aynı siteye sorgusuyla, başkasına yalnız kökü söylenir; https'ten http'ye hiçbir şey söylenmez
+pub fn referrer(from: &Url, to: &Url) -> Option<String> {
+    if !from.scheme().starts_with("http") || from.scheme() == "https" && to.scheme() != "https" { return None }
+    Some(if from.origin() == to.origin() { from[..url::Position::AfterQuery].to_string() } else { format!("{}/", from.origin().ascii_serialization()) })
+}
+/// Yanıta bizim yazdığımız: `document.referrer`
+pub const CAME: &str = "kizil-gelinen";
 #[derive(Debug)]
 pub struct Resp {
     pub url: Url,
@@ -884,9 +891,7 @@ impl Net {
             if !sub && !r.within.frame { h += "Sec-Fetch-User: ?1\r\n" }
         }
         // Başka siteye yalnızca kök adres gider; https'ten http'ye hiçbir şey gitmez
-        if let Some(f) = r.from.as_ref().filter(|f| f.scheme().starts_with("http") && (tls || f.scheme() == "http")) {
-            h += &format!("Referer: {}\r\n", if same { f[..url::Position::AfterPath].to_string() } else { format!("{}/", f.origin().ascii_serialization()) });
-        }
+        if let Some(f) = r.from.as_ref().and_then(|f| referrer(f, u)) { h += &format!("Referer: {f}\r\n") }
         // Üçüncü taraf istekler çerez gönderemez
         // Başka kaynağa giden betik istekleri de kimlik bilgisi taşımaz
         if !(sub && cross || fetch && !same) {

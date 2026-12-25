@@ -4,7 +4,7 @@
 # Siteleri pencere açmadan yükler, sonra yokla.js ile neyin boş kaldığını sorar:
 #   yokla.sh "a.com b.com"
 # Çıktıda yalnız öğe adları, ölçüler, hatalar ve bellek vardır, sitenin yazıları yoktur
-set -u
+set -uf
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get update -q >/dev/null
 sudo apt-get install -y -q --no-install-recommends libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev fonts-dejavu-core fonts-liberation imagemagick >/dev/null

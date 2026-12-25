@@ -307,7 +307,15 @@ pub const CURSORS: [&str; 25] = ["pointer", "text", "move", "grab", "grabbing", 
 /// Sayfada çalışacak betik var mı
 fn active(s: &[u8]) -> bool {
     let has = |w: &[u8]| s.windows(w.len()).any(|x| x == w);
-    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || has(b" onclick=")
+    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || handled(s)
+}
+/// Olay özniteliği (`<body onload="…">`, `onclick=…`) taşıyan sayfanın `<script>` öğesi olmayabilir: banka onayı böyle gönderilir
+fn handled(s: &[u8]) -> bool {
+    s.windows(3).enumerate().any(|(i, w)| w[0].is_ascii_whitespace() && w[1..].eq_ignore_ascii_case(b"on") && {
+        let r = &s[i + 3..];
+        let n = r.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+        n > 2 && r[n..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'=')
+    })
 }
 
 /// Derin iç içe betiklerin yığını taşırmaması için ayrılan yer. Yalnızca adres alanıdır, kullanılmayan kısmı bellek tüketmez.
@@ -540,6 +548,8 @@ struct Page {
     /// Yeni bir simge dosyası indi
     iconic: bool,
     /// Yazı tipleri her değiştiğinde artar
+    /// Bu sayfaya hangi sayfadan gelindi (`document.referrer`)
+    pub came: String,
     types_gen: u32,
     basis: Option<Basis>,
     /// Belgedeki değişiklikler biçimlere daha işlenmedi; biçim sayfaları yeniden dizilecek
@@ -772,7 +782,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1011,6 +1021,7 @@ impl Page {
             Cmd::Own(u, h) => {
                 self.trip += 1;
                 (self.far, self.next, self.wait) = (None, None, None);
+                self.came.clear();
                 self.open(u, &h, true);
             }
             Cmd::Size(w, h, k) => {
@@ -1312,10 +1323,15 @@ impl Page {
         if self.boxable(&r.url) && self.next.is_none() && !self.far.as_ref().is_some_and(|k| k.holds(&r.url)) { self.next = self.kutu() }
         if let Some(w) = &self.role { r.within = cerceve::within(w) }
         let n = self.ctx.net.clone();
-        let from = r.url.clone();
+        let (from, came) = (r.url.clone(), r.from.clone());
         self.trip += 1;
         let (tx, g) = (self.tx.clone(), self.trip);
-        self.ctx.rt.spawn(async move { let _ = tx.send(Cmd::Net(g, What::Page(n.get(r).await, from))); });
+        self.ctx.rt.spawn(async move {
+            let mut got = n.get(r).await;
+            // Sunucu bu adı kendisi yazamaz
+            if let Ok(r) = &mut got { r.head.remove(net::CAME); if let Some(c) = came.and_then(|c| net::referrer(&c, &r.url)) { r.head.insert(net::CAME.into(), c); } }
+            let _ = tx.send(Cmd::Net(g, What::Page(got, from)));
+        });
     }
     fn progress(&self) {
         let left = self.busy + self.sheets_left;
@@ -1455,6 +1471,7 @@ impl Page {
         // Robot denetimi yapan ara sayfalar yalnızca tam bir tarayıcıyı geçirir
         let guard = r.head.contains_key("cf-mitigated") || matches!(r.status, 403 | 429 | 503) && (r.head.get("server").is_some_and(|s| s.to_ascii_lowercase().contains("cloudflare")) || src.contains("captcha") || src.contains("challenge"));
         self.fetched = 0;
+        self.came = r.head.get(net::CAME).cloned().unwrap_or_default();
         self.csp = Csp::new(r.head.get("content-security-policy").map_or("", String::as_str));
         self.judged = false;
         self.open(r.url, &src, false);
@@ -4348,6 +4365,15 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
     fn dom_behaves() {
         let (_, o) = play("https://deneme.test/", &[], include_str!("dom_deneme.html"), &[], "HEPSİ", 3);
         assert!(o.iter().any(|x| x.starts_with("başlık HEPSİ TAMAM")), "{o:?}");
+    }
+
+    /// `<script>` öğesi olmayan sayfa da `<body onload>` ile formunu gönderir; adlı form belgenin alanıdır
+    #[test]
+    fn body_handlers() {
+        let h = "<body onload=\"document.f2.kod.value='7';document.title='SONUÇ '+[typeof onload,document.body.onload===window.onload,'f2' in document,document.f2===document.forms[0],document.yok]\"><form name=f2><input name=kod></form>";
+        let (_, o) = play("https://deneme.test/", &[], h, &[], "SONUÇ", 3);
+        assert!(o.iter().any(|x| x == "başlık SONUÇ function,true,true,true,"), "{o:?}");
+        assert!(active(b"<body\nONLOAD = 'x()'>") && !active(b"<p>a on b = 3, one=1</p>"));
     }
 
     /// Sayfa içi kaydırma, yapışkan başlık, görünürlük/boyut gözcüleri, sayaç ve tablosuz hücre

@@ -143,7 +143,7 @@ jobs:
           restore-keys: yokla-
       - env:
           SITELER: ${{ inputs.yokla || needs.karar.outputs.yokla }}
-        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_-')"
+        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_@#,^:*[]-')"
         timeout-minutes: 50
   uzun:
     needs: karar
