@@ -1536,7 +1536,7 @@ impl Page {
         self.judged = false;
         self.open(r.url, &src, false);
         if guard {
-            self.needs(ROBOT)
+            self.needs("Site robot denetimi yapıyor")
         } else if src.contains("elementor-invisible") {
             // Bu site yapıcının bölümleri ancak kendi canlandırmasıyla görünür
             self.needs(VEIL)
@@ -3239,12 +3239,11 @@ impl Page {
         if self.scripting { self.jobs.push_back(Job::Hash(old, u.to_string())) }
         (self.out)(Ev::Moved(u, !replace));
     }
-    /// Sayfa öteki motoru istiyor. Robot denetimi yalnızca öneridir: geçişe kullanıcı karar verir
     fn needs(&mut self, why: &str) {
         if self.own || self.leaving || self.judged && !self.touched() { return }
         self.judged = true;
-        if crate::noisy() { eprintln!("motor yetmiyor: {why}") }
-        (self.out)(Ev::Need(why.into(), why != ROBOT));
+        if crate::noisy() { eprintln!("motor değişiyor: {why}") }
+        (self.out)(Ev::Need(why.into(), true));
     }
     fn complain(&mut self, e: &str) {
         self.faults += 1;
@@ -3552,7 +3551,7 @@ impl Page {
         let title = self.d().find("title").map(|t| self.d().text(t).to_lowercase()).unwrap_or_default();
         let any = |t: &str, l: &[&str]| l.iter().any(|x| t.contains(x));
         if any(&title, &["just a moment", "attention required", "bir dakika", "are you a robot", "robot check", "human verification", "security check"]) || n < 1500 && any(&low, &["verify you are human", "verify you're not a robot", "not a robot", "robot değil", "robot olmad", "insan olduğunuzu"]) {
-            self.needs(ROBOT);
+            self.needs("Site robot denetimi yapıyor");
         } else if self.sim() {
             // Kalanına nöbetçi bakar
         } else if n < 1800 && low.contains("javascript") && any(&low, &["enable", "disabled", "requires", "required", "need", "turn on", "etkin", "gerek", "açık", "açın", "devre"]) {
@@ -3580,7 +3579,6 @@ impl Page {
     }
 }
 
-const ROBOT: &str = "Site robot denetimi yapıyor";
 const VEIL: &str = "Sayfanın bir bölümü KızılFire'da görünmüyor";
 /// Görünen metnin uzunluğu ve küçük harfli ilk bölümü
 fn words_in(l: &List) -> (usize, String) {
@@ -4597,7 +4595,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         // Betik sayfayı boşaltırsa sayfa betiksiz hâliyle geri gelir
         let (t, _) = play("https://deneme.test/", &[], &format!("<p>{long}</p><script>setTimeout(()=>{{document.body.innerHTML=''}},100)</script>"), &[], "", 5);
         assert!(t.contains("okunacak"), "{t}");
-        for (n, h) in [("iskelet", "<div id=app></div><script type=module src=/a.js></script>"), ("gizli", "<style>.g{opacity:0;animation:gel 1s forwards}</style><p>Üst bölüm</p><h1 class=g>Bu başlık canlandırmayla açılacaktı ama açılmadı</h1><section style=visibility:hidden>Bu bölüm de kaydırınca görünecekti, o da görünmedi</section><p>Alttaki kısa yazı burada"), ("kayıp modül", "<div id=app></div><script type=module>import {x} from '/yok.js';document.body.append('x')</script>")] {
+        for (n, h) in [("iskelet", "<div id=app></div><script type=module src=/a.js></script>"), ("uyarı", "<h1>JavaScript is disabled</h1><p>In order to continue, we need to verify that you're not a robot. This requires JavaScript.</p>"), ("denetim", "<title>Just a moment...</title><p>x"), ("gizli", "<style>.g{opacity:0;animation:gel 1s forwards}</style><p>Üst bölüm</p><h1 class=g>Bu başlık canlandırmayla açılacaktı ama açılmadı</h1><section style=visibility:hidden>Bu bölüm de kaydırınca görünecekti, o da görünmedi</section><p>Alttaki kısa yazı burada"), ("kayıp modül", "<div id=app></div><script type=module>import {x} from '/yok.js';document.body.append('x')</script>")] {
             assert!(play("https://deneme.test/", &[], h, &[], "gerek", 8).1.iter().any(|x| x.starts_with("gerek")), "{n}");
         }
         assert!(!play("https://deneme.test/", &[], &format!("<p>{long}</p><script>let a=1</script>"), &[], "", 4).1.iter().any(|x| x.starts_with("gerek")));
@@ -4614,7 +4612,6 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             "<input placeholder=Ara><script>1</script>".into(),
         ] { assert_eq!(must(&h, 4), (false, false), "{h}") }
         assert_eq!(must("<form><input name=u><input type=password name=p></form><p>Hoş geldin, lütfen giriş yap", 4), (false, false), "oturumlar saklandığından giriş sayfası da burada kalır");
-        for h in ["<title>Just a moment...</title><p>x", "<h1>JavaScript is disabled</h1><p>In order to continue, we need to verify that you're not a robot. This requires JavaScript.</p>"] { assert_eq!(must(h, 4), (false, true), "robot denetiminde geçiş kullanıcıya sorulur: {h}") }
     }
 
     /// Belge, seçici, gölge ağacı ve biçim sayfası davranışları; sayfa kendi kendini denetler (Chrome'da da geçer)

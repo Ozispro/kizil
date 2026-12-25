@@ -109,7 +109,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     let enc = |u: &str| url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>();
     let sites: String = s.v["sites"].as_object().into_iter().flatten().take(400).map(|(h, k)| format!("<div class=\"row\"><a class=\"t\">{}</a><small>{}</small><a class=\"x\" href=\"kizil:motor-sil?u={}\">Unut</a></div>", e(h), if k == "web" { web::NAME } else { web::OWN }, enc(h))).collect();
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
-<h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
+<h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; YouTube, Google, banka ve alışveriş gibi siteler {} ile. Öteki sitelerde motor kendiliğinden değişmez, yalnızca önerilir</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Video</h2><div class=\"set\"><div>Akıcı video<p>Yapay zekâ, 30 kareli videoların arasına yeni kareler üretir. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
