@@ -25,13 +25,13 @@ for S in "$@"; do rm -rf "$YER"; cp -a /tmp/yer$D "$YER"; MX=1300 MY=700; xdotoo
  molekul) ac "$P/molecule-shapes/latest/molecule-shapes_all.html?locale=tr"; sleep 13; kayit; bas 560 480; sleep 2; for _ in 1 2 3; do bas 1293 158; sleep .5; done; surukle 700 420 1000 560; surukle 1000 560 640 400; surukle 640 400 900 600; import -window root "$O/$S.png"; dur 1;;
  kaykay) ac "$P/energy-skate-park-basics/latest/energy-skate-park-basics_all.html?locale=tr"; sleep 11; kayit; bas 500 480; sleep 2.5; surukle 1060 663 535 330 45; import -window root "$O/$S.png"; dur 6;;
  sozluk) ac https://sozluk.gov.tr/; sleep 8; bas 1550 612; bas 285 640; sleep .6; kayit; bas 750 600; xdotool type --delay 90 "kızıl"; sleep .4; xdotool key Return; sleep 3; kaydir 5; dur 2;;
- github) ac https://github.com/Ozispro/kizil; sleep 9; kayit; git_ 900 560; kaydir 30; sleep .8; kaydir 25; dur 1;;
- arapca) ac https://ar.wikipedia.org/wiki/إسطنبول; sleep 9; kayit; git_ 900 560; kaydir 24; dur 1;;
- pardus) ac https://pardus.org.tr/; sleep 11; kayit; git_ 900 560; kaydir 30; dur 1;;
+ github) ac https://github.com/Ozispro/kizil/releases/tag/v0.4.7; sleep 9; kayit; git_ 900 560; sleep .6; kaydir 45 140; dur 1;;
+ arapca) ac https://ar.wikipedia.org/wiki/إسطنبول; sleep 9; kayit; git_ 900 560; sleep .6; kaydir 45 140; dur 1;;
+ pardus) ac https://pardus.org.tr/; sleep 22; kayit; git_ 1540 560; sleep 1; kaydir 45 170; dur 1;;
  evrim) ac https://evrimagaci.org/; sleep 11; kayit; git_ 900 560; kaydir 30; dur 1;;
- satranc) ac https://lichess.org/tv; sleep 12; kayit; git_ 1300 800; dur 8;;
- harita) ac "https://www.openstreetmap.org/#map=13/41.0256/28.9850"; sleep 14; kayit; surukle 1000 600 700 420; sleep 1.5; kaydir 2 500 4; dur 4;;
- bilim) ac https://bilimgenc.tubitak.gov.tr/; sleep 11; kayit; git_ 900 560; kaydir 30; dur 1;;
- akici) ac kizil:kilavuz; sleep 5; kapa; ac ""; sleep 5; kayit; bas 1577 63; sleep 1.2; import -window root "$O/$S.png"; dur 2;;
+ satranc) ac https://lichess.org/training; sleep 12; kayit; git_ 1000 500; dur 6;;
+ harita) ac "https://www.openstreetmap.org/#map=13/41.0256/28.9850"; sleep 14; bas 324 212; sleep 1; kayit; surukle 1000 600 640 400 60; sleep 1; surukle 700 380 1000 560 60; sleep 1; bas 1580 168; sleep 2.5; git_ 1300 500; dur 1.5;;
+ bilim) ac https://bilimgenc.tubitak.gov.tr/; sleep 14; kayit; git_ 1500 560; sleep .6; kaydir 45 140; dur 1;;
+ akici) ac kizil:kilavuz; sleep 5; kapa; ac ""; sleep 5; kayit; bas 1577 63; sleep 1.2; bas 1390 424; sleep 1; import -window root "$O/$S.png"; git_ 1390 470; dur 2;;
 esac; import -window root "$O/$S-son.png"; kapa; pgrep -f WebKitWebProcess >/dev/null && echo "$S: WebKit" ; done
 kill $X
