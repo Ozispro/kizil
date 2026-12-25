@@ -42,7 +42,8 @@ impl Back {
 }
 /// `clip-path` biçimi: içe çekilmiş dikdörtgen (kenarlar, köşeler), elips (yarıçaplar, orta) ya da çokgen
 #[derive(Debug, Clone, PartialEq)]
-pub enum Path { Inset([Len; 4], [Len; 4]), Oval(Option<(Len, Len)>, bool, (Len, Len)), Poly(Vec<(Len, Len)>) }
+pub enum Path { Inset([Len; 4], [Len; 4]), Oval(Option<(Len, Len)>, bool, (Len, Len)), Poly(Vec<(Len, Len)>), /// Eski `clip: rect(üst, sağ, alt, sol)`: yalnız akıştan çıkan öğeyi kırpar
+    Rect([Len; 4]) }
 #[derive(Debug, Clone, PartialEq)]
 pub enum BgSize { Auto, Cover, Contain, Fixed(Len, Len) }
 #[derive(Debug, Clone, PartialEq)]
@@ -1383,7 +1384,14 @@ impl Cascade {
             "overflow" | "overflow-x" | "overflow-y" if { s.scroll = s.over != [0, 0]; let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
             "overflow" | "overflow-x" | "overflow-y" => s.clip = s.over.iter().any(|o| matches!(o, 1 | 2)),
             "scrollbar-width" => s.bare = v == "none",
-            "clip" => if v0.contains("rect(0") || v0.contains("rect(1px") { s.clip = true },
+            "clip" => {
+                let r = func(v).filter(|f| f.0 == "rect").and_then(|f| { let w: Vec<_> = f.1.split([',', ' ']).filter(|x| !x.is_empty()).map(len).collect::<Option<_>>()?; <[Len; 4]>::try_from(w).ok() });
+                match r {
+                    Some(r) => (s.path, s.alone) = (Some(Arc::new(Path::Rect(r))), s.alone | 8),
+                    None if matches!(s.path.as_deref(), Some(Path::Rect(_))) => (s.path, s.alone) = (None, s.alone & !8),
+                    None => {}
+                }
+            }
             "z-index" => s.z = number(v).map(|n| n as i32),
             "vertical-align" => s.valign = match v { "baseline" => VAlign::Base, "top" => VAlign::Top, "text-top" => VAlign::TextTop, "middle" => VAlign::Middle, "bottom" => VAlign::Bottom, "text-bottom" => VAlign::TextBottom, "sub" => VAlign::Sub, "super" => VAlign::Super, _ => match len(v) { Some(l) => VAlign::Shift(l), None => return } },
             "text-decoration" | "text-decoration-line" => {

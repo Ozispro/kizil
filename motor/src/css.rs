@@ -605,6 +605,8 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     *spec += v.iter().map(|s| s.spec).max().unwrap_or(0);
                     (depth < 6).then_some(v)
                 };
+                // `:not()` ile `:has()` öyle değildir: tek tanınmayan parça kuralı düşürür
+                let all = |spec: &mut u32| sub(spec).filter(|v| v.len() == commas(arg).len());
                 let p = match name.as_str() {
                     "before" => { el = El::Before; continue }
                     "after" => { el = El::After; continue }
@@ -623,7 +625,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "last-of-type" => Pseudo::LastT,
                     "only-of-type" => Pseudo::OnlyT,
                     "root" | "scope" => Pseudo::Root,
-                    "link" | "any-link" => Pseudo::Link,
+                    "link" | "any-link" | "-webkit-any-link" => Pseudo::Link,
                     "empty" => Pseudo::Empty,
                     "checked" => Pseudo::Checked,
                     "fullscreen" | "-webkit-full-screen" => Pseudo::Full,
@@ -643,10 +645,10 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "nth-last-child" => { let (a, b) = nth(arg)?; Pseudo::NthLast(a, b) }
                     "nth-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthT(a, b) }
                     "nth-last-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthLastT(a, b) }
-                    "not" => Pseudo::Not(sub(&mut spec)?),
+                    "not" => Pseudo::Not(all(&mut spec)?),
                     "is" | "matches" | "-webkit-any" => Pseudo::Is(sub(&mut spec)?),
                     "where" => Pseudo::Is(sub(&mut 0)?),
-                    "has" => Pseudo::Has(sub(&mut spec)?),
+                    "has" => Pseudo::Has(all(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
                     "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
