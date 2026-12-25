@@ -1374,10 +1374,11 @@ impl Page {
         if let Some(w) = &self.role { r.within = cerceve::within(w) }
         let n = self.ctx.net.clone();
         let (from, came) = (r.url.clone(), r.from.clone());
+        let scripts = !self.plain && self.ctx.js.load(Relaxed);
         self.trip += 1;
         let (tx, g) = (self.tx.clone(), self.trip);
         self.ctx.rt.spawn(async move {
-            let mut got = n.get(r).await;
+            let mut got = n.open(r, scripts).await;
             // Sunucu bu adı kendisi yazamaz
             if let Ok(r) = &mut got { r.head.remove(net::CAME); if let Some(c) = came.and_then(|c| net::referrer(&c, &r.url)) { r.head.insert(net::CAME.into(), c); } }
             let _ = tx.send(Cmd::Net(g, What::Page(got, from)));

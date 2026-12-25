@@ -19,6 +19,8 @@ mod intro;
 mod layout;
 mod mp4;
 mod net;
+mod onbellek;
+mod oncu;
 mod own;
 mod page;
 mod paint;
@@ -90,6 +92,7 @@ fn shot(a: &[String]) {
     let (w, h): (f32, f32) = (a[2].parse().unwrap(), a[3].parse().unwrap());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default(), kutu: uzak::able() });
+    if let Some(d) = std::env::var_os("ONBELLEK") { ctx.net.kept.open(d.into()) }
     let (tx, rx) = mpsc::channel();
     let p = page::start(ctx.clone(), false, move |e| drop(tx.send(e)));
     let t = Instant::now();
@@ -105,6 +108,7 @@ fn shot(a: &[String]) {
         match if calm { Err(mpsc::RecvTimeoutError::Timeout) } else { rx.recv_timeout(Duration::from_millis(if done.is_some() { calm_ms } else { 20_000 })) } {
             Ok(page::Ev::Scene(s)) => { eprintln!("sahne {:?} öğe {} resim {} boy {} odak {:?} canlı {}", t.elapsed(), s.list.items.len(), s.pics.shots.len(), s.h, s.focus, s.live); last = Some(s); let _ = p.send(page::Cmd::Drawn); }
             Ok(page::Ev::Progress(p)) if p >= 1.0 => { done = Some(()); end = Instant::now() + Duration::from_millis(calm_ms.max(4000)) }
+            Ok(page::Ev::Commit { .. }) => eprintln!("belge {:?}", t.elapsed()),
             Ok(page::Ev::Title(t)) => eprintln!("başlık {t}"),
             Ok(page::Ev::Error(_, e)) => { eprintln!("hata {e}"); return }
             Ok(page::Ev::Need(e, must)) => eprintln!("{}: {e}", if must { "TAM MOTOR" } else { "öneri" }),

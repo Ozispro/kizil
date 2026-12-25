@@ -486,6 +486,9 @@ pub fn run(first: Option<String>) {
     let net = Net::new(&s.str("dns", "cloudflare"));
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
+    // Dosya listesi pencereyi bekletmeden okunur
+    let kept = net.kept.clone();
+    std::thread::spawn(move || kept.open(store::data().join("onbellek")));
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let logins = hatir::Keep::start(store::data().join("oturumlar"), ctx.clone(), s.on("logins", true));
@@ -1177,7 +1180,7 @@ impl App {
             "guncelle" => { self.up.check(); return self.tell("Yeni sürüm var mı diye bakılıyor…") }
             "yerimi-sil" => { if self.s.marked(&arg) { self.s.mark(&arg, ""); } self.tabs[i].nav = Nav::Same; ("yerimleri", list(self, "marks")) }
             "gecmisten-sil" => { if let Some(l) = self.s.v["visits"].as_array_mut() { l.retain(|x| x[0] != arg.as_str()) } self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
-            "gecmisi-sil" => { self.s.v["visits"] = json!([]); self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
+            "gecmisi-sil" => { self.ctx.net.kept.clear(); self.s.v["visits"] = json!([]); self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
             "motor-sil" => { self.s.set_engine(&arg, None); self.s.save(); self.tabs[i].nav = Nav::Same; let n = &self.ctx.net; ("ayarlar", own::settings(&self.s, &n.dns_name(), n.jar.lock().unwrap().count(), n.blocked.load(Relaxed))) }
             "chromium" => {
                 if let Ok(x) = Url::parse(&arg) { if x.scheme().starts_with("http") { self.tabs[i].nav = Nav::Same; self.to_web(i, &x) } }
@@ -1185,7 +1188,7 @@ impl App {
             }
             "cerez-sil" | "kaydet" | "ayarlar" => {
                 if u.path() == "cerez-sil" {
-                    for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
+                    for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); c.net.kept.clear(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
                     self.logins.save();
                     if let Some(v) = self.tabs.iter().filter(|t| t.quiet).find_map(|t| t.web.as_ref()) { v.wipe() }
                     // Sistem motorunun profili ortaktır: açık bir görünüm yoksa ilk açılışta silinir
