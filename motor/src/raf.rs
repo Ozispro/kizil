@@ -329,7 +329,7 @@ impl App {
         R::new(w - self.right(w) - PILL + 10.0, TABS + 9.0, PILL - 12.0, 28.0)
     }
     /// YDKOS düğmesinin payı: geniş pencerede kare hızı da yazar, darda yalnızca logosu; çok darda menüdeki satırı kalır
-    pub(super) fn ydkos(w: f32) -> f32 { if w > 980.0 { 144.0 } else if w > 760.0 { 88.0 } else { 0.0 } }
+    pub(super) fn ydkos(w: f32) -> f32 { if w > 980.0 { 172.0 } else if w > 760.0 { 116.0 } else { 0.0 } }
     /// Seçili kare hızı ve seçenekleri açan düğme; motor düğmesinin solunda durur
     pub(super) fn draw_ydkos(&mut self, w: f32, pill: f32) {
         let room = Self::ydkos(w);
@@ -341,10 +341,10 @@ impl App {
         self.rect(q, if over { LINE } else { FIELD }, 14.0);
         self.icon("ydkos", q.x + 19.0, q.y + 14.0, 20.0, if on { RED } else { DIM }, false);
         let c = if on || over { INK } else { Rgba(200, 200, 214, 255) };
-        if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 42.0, q.h), &if on { format!("{fps} FPS") } else { "Kapalı".into() }, 12.5, 600, c, false); }
-        let b = R::new(q.x + q.w - 39.0, q.y + 6.5, 32.0, 15.0);
+        if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 70.0, q.h), &if on { format!("{fps} FPS") } else { "Kapalı".into() }, 12.5, 600, c, false); }
+        let b = R::new(q.x + q.w - 67.0, q.y + 6.5, 60.0, 15.0);
         self.rect(b, Rgba(92, 28, 44, 255), 5.0);
-        self.label(b, "BETA", 9.0, 700, INK, true);
+        self.label(b, "Open BETA", 9.0, 700, INK, true);
         self.hot.push((q, Act::Ydkos));
     }
     pub(super) fn draw_sites(&mut self, w: f32) {

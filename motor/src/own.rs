@@ -111,7 +111,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
-<h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 30 kareli videoların arasına yeni kareler üretir. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>
+<h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 30 kareli videoların arasına yeni kareler üretir. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>

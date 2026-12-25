@@ -3009,7 +3009,7 @@ impl App {
             // Önce seçenekler açılır
             Do::Fluid(None) => {
                 let now = self.s.str("fps", "0");
-                let mut items = vec![("YDKOS (BETA)".to_string(), Do::None)];
+                let mut items = vec![("YDKOS (Open BETA)".to_string(), Do::None)];
                 items.extend([("0", "Kapalı"), ("45", "45 FPS (bilgisayarı az yorar)"), ("60", "60 FPS (en akıcı)")].map(|(v, n)| (format!("{} {n}", if v == now { "●" } else { "○" }), Do::Fluid(Some(v)))));
                 items.push(("YDKOS nedir?".into(), Do::Own("kizil:kilavuz?k=akici")));
                 // Düğmenin altında açılır; düğme görünmüyorsa menünün yerinde
