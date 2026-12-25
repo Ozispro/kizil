@@ -3168,7 +3168,7 @@ impl Page {
             let key: Arc<str> = format!("{FILM}{n}").into();
             let (tx, g, out, k) = (self.tx.clone(), self.gen, (self.twin)(), key.clone());
             let way = Mutex::new((tx, out));
-            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())) } });
+            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())), Note::Tired => (w.1)(Ev::Say(crate::film::TIRED.into())) } });
             f.set("show", self.shown as u8 as f64);
             self.reels.insert(key, f.screen());
             self.films.insert(n, f);

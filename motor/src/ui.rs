@@ -228,7 +228,7 @@ enum Act {
     Pin, Site(usize), More,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), Find, Reopen, Fill(String), Beside(u64), Restart,
+enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), Find, Reopen, Fill(String), Beside(u64), Restart,
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
     File(u64), Site(String, bool), Unpin(String), Shift(String, isize), None }
@@ -388,6 +388,7 @@ pub fn svg_icon(n: &str) -> &'static str {
         "dur" | "kapat" => "M6.5 6.5l11 11M17.5 6.5l-11 11",
         "arti" => "M12 5.5v13M5.5 12h13",
         "ara" | "bul" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500",
+        "film" => "M4 6h16v12H4zM8 6v12M16 6v12M4 10h4M4 14h4M16 10h4M16 14h4",
         "buyut" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500M10.500 8v5M8 10.500h5",
         "saat" => "M12 4.500a7.500 7.500 0 1 0 .01 0M12 8v4.500l3 2",
         "indir" => "M12 4.500v10M8 11l4 4 4-4M5.500 19h13",
@@ -483,6 +484,7 @@ pub fn run(first: Option<String>) {
     let ev = match ev.build() { Ok(e) => e, Err(e) => return store::log(&format!("olay döngüsü: {e}")) };
     let s = Store::open();
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(4).enable_all().build() else { return };
+    crate::film::SMOOTH.store(s.str("fps", "0").parse().unwrap_or(0), Relaxed);
     let net = Net::new(&s.str("dns", "cloudflare"));
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
@@ -722,6 +724,12 @@ impl App {
     fn tell(&mut self, t: impl Into<String>) {
         self.say = Some((t.into(), Instant::now()));
         self.paint();
+    }
+    /// Akıcı video ayarını oynayan videolara iletir
+    fn fluid(&self) {
+        let n = self.s.str("fps", "0").parse().unwrap_or(0);
+        crate::film::SMOOTH.store(n, Relaxed);
+        for v in self.tabs.iter().filter_map(|t| t.web.as_ref()) { v.fluid(n) }
     }
     fn later(&mut self) {
         self.dirty.get_or_insert(Instant::now() + Duration::from_secs(20));
@@ -985,6 +993,8 @@ impl App {
             WebEv::Focus => {}
             #[cfg(target_os = "linux")]
             WebEv::Focus => if here { if let Some(v) = &self.tabs[i].web { v.focus() } (self.addr, self.menu, self.lost) = (None, None, None) },
+            WebEv::Fluid(true) => if let Some(v) = &self.tabs[i].web { v.run(web::akis()) },
+            WebEv::Fluid(false) => self.tell(crate::film::TIRED),
             WebEv::Sound(on) => if let Some(v) = &mut self.tabs[i].web { v.sound = on },
             WebEv::Down(..) | WebEv::Saved(..) => {}
         }
@@ -1199,7 +1209,7 @@ impl App {
                 if u.path() == "kaydet" {
                     // Değişmeyen arama motoru seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
                     if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
-                    for k in ["dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
+                    for k in ["dns", "engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
@@ -1210,6 +1220,7 @@ impl App {
                         c.js.store(self.s.on("js", true), Relaxed);
                     }
                     self.logins.turn(self.s.on("logins", true));
+                    self.fluid();
                     self.up.on.store(self.s.on("update", true), Relaxed);
                     for t in 0..self.tabs.len() { self.send(t, Cmd::Dark(self.s.on("dark", true))) }
                     self.tell("Ayarlar kaydedildi.");
@@ -2946,7 +2957,7 @@ impl App {
                 let (w, _) = self.size();
                 let z = self.tabs[self.cur].zoom;
                 let mut items = vec![
-                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Yeni gizli sekme".into(), Do::Act(Act::Quiet)), (if self.mate().is_some() { "Yan yana görünümü kapat" } else { "Yan yana iki sayfa" }.into(), Do::Act(Act::Split)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Kayıtlı şifreler".into(), Do::Own("kizil:sifreler")), ("Başka tarayıcıdan aktar".into(), Do::Own("kizil:aktar")), ("Sayfada bul".into(), Do::Find), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
+                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Yeni gizli sekme".into(), Do::Act(Act::Quiet)), (if self.mate().is_some() { "Yan yana görünümü kapat" } else { "Yan yana iki sayfa" }.into(), Do::Act(Act::Split)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Kayıtlı şifreler".into(), Do::Own("kizil:sifreler")), ("Başka tarayıcıdan aktar".into(), Do::Own("kizil:aktar")), ("Sayfada bul".into(), Do::Find), ("Akıcı video".into(), Do::Fluid(None)), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
                     ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), ("Kılavuz".into(), Do::Own("kizil:kilavuz")), (format!("{} hakkında", crate::surum::version()), Do::Own("kizil:hakkinda")),
                 ];
                 match &self.news {
@@ -2989,6 +3000,18 @@ impl App {
             Do::Act(a) => self.act(a),
             Do::Own(u) => if self.tabs[self.cur].own { self.go(u) } else { self.open(u, true, None) },
             Do::Zoom(z) => self.zoom(z),
+            // Önce seçenekler açılır
+            Do::Fluid(None) => {
+                let now = self.s.str("fps", "0");
+                let items = [("0", "Kapalı"), ("45", "45 FPS"), ("60", "60 FPS")].map(|(v, n)| (format!("{} {n}", if v == now { "●" } else { "○" }), Do::Fluid(Some(v))));
+                self.menu = Some(Menu { at: (self.size().0 - 250.0, TOP - 4.0), w: 240.0, top: 0, tall: false, items: items.into() });
+            }
+            Do::Fluid(Some(v)) => {
+                self.s.v["fps"] = json!(v);
+                self.s.save();
+                self.fluid();
+                self.tell(if v == "0" { "Akıcı video kapalı.".to_string() } else { format!("Akıcı video açık: 30 kareli videolar {v} FPS oynar.") });
+            }
             Do::Find => { self.keys(); self.find = Some((Edit::default(), 0)); self.addr = None }
             Do::Reopen => if let Some(u) = self.closed.pop() { self.open(&u, true, None) },
             Do::Fill(u) => self.fill(&u),

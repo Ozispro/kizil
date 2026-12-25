@@ -46,6 +46,7 @@ jobs:
       - run: |
           cargo test --release
           cargo test --release -p ates
+          cargo test --release -p ara
           KUTULU=1 cargo test --release page::  # Sayfa sınamaları bir de kapalı kutunun içinde, V8 ile
         working-directory: motor
   dene:

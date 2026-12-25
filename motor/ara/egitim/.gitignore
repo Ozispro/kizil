@@ -1,0 +1,5 @@
+veri/
+*.so
+*.pt
+*.bin
+__pycache__/

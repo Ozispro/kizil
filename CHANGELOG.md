@@ -8,6 +8,7 @@ KızılFire v2.3.4 +Fire.
 
 **Yeni**
 
+- **Akıcı video:** Menüdeki **Akıcı video**'dan 45 ya da 60 FPS seçince yapay zekâ, 30 karelik videoların arasına yeni kareler üretir. Ağı ve onu çalıştıran kodu sıfırdan biz yazdık; bilgisayarında çalışır, internete bir şey göndermez. İki motorda da vardır: KızılFire'da işlemci, öteki motorda ekran kartı kullanılır. Bilgisayar yetişemezse kendiliğinden durur ve video olduğu gibi oynar. Başta kapalıdır.
 - **Varsayılan arama motoru Google:** DuckDuckGo okul ağlarında açılmadığı için. Ayarlar'da Google, Mojeek ya da Vikipedi seçtiysen seçimin değişmez; DuckDuckGo'yu Ayarlar'dan yeniden seçebilirsin.
 - **Daha geniş HTML desteği:** HTML okuyucumuz tarayıcı standardına göre baştan yazıldı. Hatalı yazılmış sayfalar da Chrome'daki gibi açılır; rastgele bozulmuş 3.000 HTML parçasının hepsinde aynı sonucu verdi.
 - **Listeler ve formlar:** Çok seçenekli listeler, gruplu ve kapalı seçenekler, tablonun içine sıkışmış formlar çalışır. Tarih, saat, sayı ve renk kutuları yanlış değeri kabul etmez.
@@ -18,6 +19,10 @@ KızılFire v2.3.4 +Fire.
 
 **Hız ve bellek**
 
+- **Akıcı kaydırma ve çizim:** Ekranda yalnızca değişen yerler çizilir. Bulut bilgisayarında kaydırma saniyede 31 kareden 186 kareye çıktı, tıklamaya tepki 49 milisaniyeden 23 milisaniyeye indi.
+- **Canlandırmalar:** Sayfalardaki geçişler ve hareketler artık KızılFire'da da oynar.
+- **PhET simülasyonları:** Maddenin halleri simülasyonu aynı bilgisayarda saniyede 14 kareden 60 kareye çıktı.
+- **Daha çabuk açılan sayfalar:** Biçim, betik, resim ve yazı tipi dosyaları diskte saklanır; ikinci kez açılan haber siteleri belirgin biçimde hızlandı. Gizli sekmeler diske yazmaz, geçmişi ya da çerezleri silmek bu dosyaları da siler.
 - Betiklerin sayfaya HTML eklemesi deneme sayfasında yaklaşık 1,7 kat hızlandı.
 - Engin'in (z00mggwp) hızlandırmaları eklendi: betiklerin öğe biçimlerini yazıp okuması, eksik harfler, gölgeler ve uzun listeler daha hızlı.
 
@@ -27,6 +32,7 @@ KızılFire v2.3.4 +Fire.
 - KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
 - Bağlanılamayan sunucu adresi hata verir vermez sıradaki adres denenir.
 - Windows'ta güncellemeden sonra yeniden başlayan pencere öteki programların arkasında kalabiliyordu; artık öne gelir.
+- Yapışkan başlıkların altındaki hareketli öğeler görünmüyordu.
 - Tablo başlığı tablonun çerçevesinin içinde kalıyordu; artık dışında durur, istenirse altta yer alır.
 
 ## Kizil V.0.4.6
