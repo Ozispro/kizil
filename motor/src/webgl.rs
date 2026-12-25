@@ -58,6 +58,7 @@ pub fn call(a: &mut dyn Args) -> Result<V, Halt> {
         "show" => {
             let done = page(|p| {
                 let done = p.board(i).is_some_and(|d| {
+                    d.fit(with(i, |g| g.thin()).unwrap_or(false));
                     d.dirty = true;
                     let w = d.pix.width() as usize;
                     with(i, |g| g.paint(true, Arc::make_mut(&mut d.pix).data_mut(), w)).unwrap_or(false)

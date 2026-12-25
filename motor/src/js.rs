@@ -499,6 +499,15 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("kind_of_page", |_| { let (q, d) = page(|p| (p.d().quirks, p.d().doctype.clone()))?; let mut l = vec![V::from(q)]; l.extend(d.into_iter().flatten().map(|x| s(&x))); list(l) }),
     ("up", |a| { let i = id(a, 0); Ok(n(page(|p| p.d().nodes.get(i).and_then(|x| x.parent).filter(|x| p.d().tag(*x) != FRAG || p.kept.contains(x)))?)) }),
     ("kids", |a| { let i = id(a, 0); let l = page(|p| p.d().nodes.get(i).map(|x| x.kids.clone()).unwrap_or_default())?; list(l.into_iter().map(|k| n(Some(k)))) }),
+    ("end", |a| { let (i, last) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| p.d().nodes.get(i).and_then(|x| if last { x.kids.last() } else { x.kids.first() }.copied()))?)) }),
+    ("elems", |a| { let i = id(a, 0); let l: Vec<_> = page(|p| if p.has(i) { p.d().elem_kids(i).filter(|k| !matches!(p.d().tag(*k), FRAG | SHADE)).collect() } else { vec![] })?; list(l.into_iter().map(|k| n(Some(k)))) }),
+    // İkincisi birincinin içinde mi (kendisi de sayılır); gölge ağacı ve parça ayrı ağaçlardır
+    ("holds", |a| { let (u, i) = (id(a, 0), id(a, 1)); ok!(page(|p| p.has(i) && { let mut x = i; loop { if x == u { break true } if matches!(p.d().tag(x), FRAG | SHADE) { break false } match p.d().nodes[x].parent { Some(q) => x = q, None => break false } } })?) }),
+    ("root", |a| { let i = id(a, 0); Ok(n(page(|p| p.has(i).then(|| { let mut x = i; while let Some(q) = p.d().nodes[x].parent.filter(|q| p.d().tag(x) != SHADE && (p.d().tag(*q) != FRAG || p.kept.contains(q))) { x = q } x }))?)) }),
+    // Belgenin ana öğeleri: 0 <html>, 1 <head>, 2 <body> ya da <frameset>
+    ("main", |a| { let (i, k) = (id(a, 0), id(a, 1)); Ok(n(page(|p| { if !p.has(i) { return None } let d = p.d(); let h = d.elem_kids(i).find(|x| d.tag(*x) == "html").or_else(|| (i != 0).then(|| d.elem_kids(i).next())?)?; match k { 0 => Some(h), 1 => d.elem_kids(h).find(|x| d.tag(*x) == "head"), _ => d.elem_kids(h).find(|x| matches!(d.tag(*x), "body" | "frameset")) } })?)) }),
+    // Bu ad ya da kimlik belgede hiç geçti mi? Geçmediyse belge taranmaz
+    ("named", |a| { let k = text(a, 0)?; ok!(page(|p| p.d().names.contains(&k) || p.byid(&k).is_some())?) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
     // <template> içeriği betiğin aldığı parçada durur; oradaki özel öğeler kurulmaz
@@ -583,17 +592,17 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("pixels", |a| {
         let (i, x, y, w, h) = (id(a, 0), num(a, 1) as i32, num(a, 2) as i32, num(a, 3).clamp(1.0, 16384.0) as u32, num(a, 4).clamp(1.0, 16384.0) as u32);
         if w as usize * h as usize > crate::canvas::MOST { return Ok(V::Null) }
-        let Some(v) = page(|p| p.board(i).filter(|b| !b.taint).map(|b| b.read(x, y, w, h)))? else { return Ok(V::Null) };
+        let Some(v) = page(|p| p.board(i).filter(|b| !b.taint).map(|b| b.full().read(x, y, w, h)))? else { return Ok(V::Null) };
         Ok(V::Bytes(v))
     }),
     ("paste", |a| {
         let (i, w, x, y) = (id(a, 0), num(a, 2) as u32, num(a, 3) as i32, num(a, 4) as i32);
         let Some(d) = a.bytes(1) else { return ok!(false) };
-        page(|p| { if let Some(b) = p.board(i) { b.write(&d, w, x, y) } if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) } })?;
+        page(|p| { if let Some(b) = p.board(i) { b.full().write(&d, w, x, y) } if p.frame.is_none() { p.frame = Some(Instant::now() + Duration::from_millis(15)) } })?;
         ok!(true)
     }),
     ("gl", webgl::call),
-    ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.png()))?)) }),
+    ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.full().png()))?)) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
     // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir
     // Üst katman, açılış sırasıyla: düğüm × 2, kipli pencereyse + 1

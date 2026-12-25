@@ -1472,7 +1472,7 @@ impl App {
             Ev::Own(u, new) => if new { let u = u.to_string(); self.open(&u, false, None) } else { self.tabs[i].nav = Nav::New; self.own(i, &u) },
             Ev::Say(t) => self.tell(t),
             // Kutudaki işçinin kendi arasındaki haberler buraya ulaşmaz
-            Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return,
+            Ev::Load(..) | Ev::Pic(..) | Ev::Patch { .. } | Ev::Bare => return,
             Ev::Crash => {
                 self.tabs[i].load = 1.0;
                 if let Ok(u) = Url::parse(&self.tabs[i].url) {

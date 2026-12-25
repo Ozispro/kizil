@@ -1743,14 +1743,15 @@ impl Canvas {
         if let Some(f) = pics.films.get(key).and_then(|f| f.shot(w, h)) { return self.film(r, &f.px, w as usize, vis, rad, op) }
         let Some(img) = pics.shots.get(&(key.clone(), w, h)) else { return };
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
-        let (x0, x1) = ((x0 as i64).max(ox), (x1 as i64).min(ox + w.min(img.width() as u32) as i64));
+        let (x0, x1) = ((x0 as i64).max(ox), (x1 as i64).min(ox + w.min(img.wide() as u32) as i64));
         if x0 >= x1 { return }
         let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let mut b = vec![];
         for y in y0..y1 {
             let Some(sy) = usize::try_from(y as i64 - oy).ok().filter(|s| *s < h as usize) else { continue };
             let (s0, s1, at) = ((x0 - ox) as usize, (x1 - ox) as usize, y * self.w + x0 as usize);
             if plain { img.lay(sy, s0, s1, &mut self.px[at..at + s1 - s0]); continue }
-            let Some(row) = img.px.get(sy * img.width() + s0..sy * img.width() + s1) else { continue };
+            let Some(row) = img.line(sy, s0, s1, &mut b) else { continue };
             for (i, c) in row.iter().enumerate().filter(|c| c.1[3] != 0) {
                 let x = x0 as usize + i;
                 let e = if rad == [0.0; 4] { 1.0 } else { (0.5 - sdf(&vis, &rad, x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) };

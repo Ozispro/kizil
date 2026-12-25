@@ -58,6 +58,8 @@ pub struct Dom {
     /// Belge türü yok ya da çok eski: eski tarayıcıların kuralları geçer
     pub quirks: bool,
     pub log: Log,
+    /// Öğelere verilmiş bütün `name` değerleri; silinenler de kalır
+    pub names: HashSet<String>,
     /// Ağaç, sınıf ya da kimlik her değiştiğinde artar
     pub ver: u64,
 }
@@ -89,9 +91,10 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, ver: 0 }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, names: HashSet::new(), ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
+        if let Data::Elem { attrs, .. } = &data { if let Some(a) = attrs.iter().find(|a| a.0 == "name") { self.name(&a.1) } }
         if let Some(i) = self.free.pop() {
             self.nodes[i] = Node { parent: None, kids: vec![], data, ns: Ns::Html };
             return i;
@@ -99,6 +102,7 @@ impl Dom {
         self.nodes.push(Node { parent: None, kids: vec![], data, ns: Ns::Html });
         self.nodes.len() - 1
     }
+    fn name(&mut self, v: &str) { if !self.names.contains(v) { self.names.insert(v.into()); } }
     /// Düğümün çocuksuz eşi
     pub fn twin(&mut self, n: Id) -> Id {
         let r = self.make(self.nodes[n].data.clone());
@@ -223,6 +227,7 @@ impl Dom {
     }
     pub fn set_attr(&mut self, n: Id, name: &str, v: Option<&str>) {
         if matches!(name, "class" | "id") { self.ver += 1 }
+        if let ("name", Some(v)) = (name, v) { self.name(v) }
         if !self.log.full() {
             let old = self.attr(n, name).map(String::from);
             self.log.attrs.entry((n, name.into())).or_insert(old);

@@ -206,7 +206,7 @@ tel!(enum Ev {
     0 Commit { url, own, swap }, 1 Title(a), 2 Icon(a), 3 Progress(a), 4 Scroll(a), 5 Error(a, b), 6 File { name, size, req, view }, 7 Keep { name, data },
     8 Menu { node, at, opts }, 9 Open(a, b), 10 Own(a, b), 11 Say(a), 12 Copy(a), 13 Moved(a, b), 14 Hop(a), 15 Need(a, b), 16 Film(a), 17 Full(a), 18 Cursor(a),
     19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }
-} else Self::Scene(_));
+} else Self::Scene(_) | Self::Patch { .. });
 
 #[cfg(test)]
 mod tests {
