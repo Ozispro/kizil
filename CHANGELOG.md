@@ -2,6 +2,18 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.7
+
+**Değişen**
+
+- **Varsayılan arama motoru Google:** DuckDuckGo okul ağlarında açılmadığı için. Ayarlar'da Google, Mojeek ya da Vikipedi seçtiysen seçimin değişmez; DuckDuckGo'yu Ayarlar'dan yeniden seçebilirsin.
+
+**Düzeltilen**
+
+- **Google'ın robot kontrolü daha az çıkmalı:** Şifreli DNS açıkken Kızıl sitelere yalnızca IPv4 ile bağlanıyordu. Birçok internet sağlayıcısında bu adresi çok sayıda abone paylaşır, Google da kalabalık adreslere robot kontrolü gösterebilir. Artık bağlantında IPv6 varsa öteki tarayıcılardaki gibi önce o kullanılır ve bir sitenin gördüğü adres istekten isteğe değişmez.
+- KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
+- Bağlanamayan bir sunucu adresi beklenmeden geçilir, sıradaki denenir.
+
 ## Kizil V.0.4.6
 
 KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır, sayfalar daha hızlı çizilir.

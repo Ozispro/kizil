@@ -118,7 +118,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         web::NAME,
         opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
         chk("js", true, "JavaScript (KızılFire'da)", "Kapatırsan sayfalar daha hızlı ve güvenli açılır, ama düğmelerin bir bölümü çalışmaz"),
-        opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("google", "Google"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
+        opt(&s.search(), &[("google", "Google"), ("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
         chk("update", true, "Kendiliğinden güncelle", if !cfg!(target_os = "macos") { "Her açılışta bakar; yeni sürüm kendiliğinden iner, doğrulanır ve yeniden başlatınca açılır" } else { "Yeni sürüm çıkınca üstte haber verir" }),

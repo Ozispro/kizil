@@ -27,7 +27,7 @@ const MENU: &str = "Sağ üstteki <b>üç çizgiye</b> bas.";
 pub const TOPICS: &[Topic] = &[
     Topic { id: "ara", icon: "ara", title: "Arama yap, siteye git", words: "adres çubuğu google bul link yaz arama motoru duckduckgo", place: Some(Place::Addr), say: "Aradığını buraya yaz",
         steps: &["Üstteki <b>uzun kutuya</b> tıkla.", "Aradığın şeyi ya da site adresini yaz.", "<kbd>Enter</kbd>'a bas."],
-        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: DuckDuckGo, Google, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
+        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: Google, DuckDuckGo, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
     Topic { id: "yanyana", icon: "yan", title: "İki sayfayı yan yana aç", words: "2 sayfa ikili tab ekranı böl ikiye bölme bölünmüş split çift ekran aynı anda modu", place: Some(Place::Split), say: "Ekranı ikiye bölen düğme bu",
         steps: &["Sağ üstteki <b>Yan yana</b> düğmesine bas. Ekran ikiye bölünür.", "Yeni açılan tarafa ikinci siteyi yaz.", "Tek sayfaya dönmek için <b>aynı düğmeye</b> yeniden bas."],
         tips: &["Açık bir sekmeyi yanına almak için ona sağ tıkla, <b>Açık sekmeyle yan yana göster</b>'i seç.", "Üstünde renkli çizgi olan sayfa seçilidir. Ötekine geçmek için içine tıkla.", "Genişliği ayarlamak için aradaki çizgiyi sürükle.", "Pencere darsa düğmenin yazısı gizlenir, yalnızca iki sütunlu simgesi kalır."] },
