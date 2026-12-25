@@ -45,7 +45,7 @@ takilan() {
   { echo "### !$1"; for i in 1 2; do
       for p in $(pgrep -f kizil-motor | head -12); do echo "süreç $p $(cat /proc/"$p"/comm 2>/dev/null)"; ps -L -o tid=,pcpu=,comm= -p "$p" | sort -rnk2 | head -3
         sudo timeout 40 gdb -p "$p" -batch -ex 'set print frame-arguments none' -ex 'thread apply all bt 40' 2>/dev/null | awk '/^Thread/{n=0;b=$0} {l[n++]=$0} /^$/{t="";for(i=0;i<n;i++)t=t"\n"l[i]; if(t ~ /"sekme"/ || t !~ /epoll_wait|futex_wait|syscall|cond_wait|poll \(/)print substr(t,1,6000); n=0}'; done; sleep 3; done
-    wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ)' "$d/p.txt" | tail -40 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
+    wait; grep -aE '^(konsol: )?(iz: |uzun iş|yüklendi|bütün işler|dinlenme|kaçak|hata|ÇÖKTÜ|betik|panicked|yakalanan|motor)' "$d/p.txt" | tail -60 | cut -c1-400; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
   case $1 in !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac

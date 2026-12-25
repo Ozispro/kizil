@@ -97,10 +97,13 @@ thread_local! {
     static TOTAL: RefCell<HashMap<String, (u32, f32)>> = RefCell::default();
 }
 
+/// Betik motorunun neden durdurulduğu günlüğe yazılır
+fn note(why: &str) { if crate::noisy() { eprintln!("betik durdu: {why}") } }
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
     let r = HERE.with(|h| h.borrow().upgrade()).ok_or(Halt::Stop)?;
-    let mut p = r.try_borrow_mut().map_err(|_| Halt::Stop)?;
+    let Ok(mut p) = r.try_borrow_mut() else { note("sayfa kilitli"); return Err(Halt::Stop) };
     if Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY {
+        note(if Instant::now() > p.until { "süre bitti" } else { "bellek bitti" });
         return Err(Halt::Stop);
     }
     Ok(f(&mut p))
@@ -471,6 +474,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         // Yarım kalmış motor bırakılırken yeniden çökebilir; belleği feda edilir
         Err(_) => std::mem::forget(js.take()),
     }
+    note("sayfa göründüğü hâliyle kalır");
     me.borrow_mut().give_up();
 }
 
