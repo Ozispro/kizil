@@ -71,6 +71,10 @@ pub struct Bx {
     size: Option<(f32, f32)>,
     /// `size` içinde yüzdeyle yazılmış resim boyu varsa hangi alan boyuna göre bulunduğu
     tied: Option<f32>,
+    /// Resmin dosyasındaki piksellerin sayfadakine oranı (`srcset` içindeki `2x`)
+    pub dense: f32,
+    /// Izgaranın bulunan sütun genişlikleri ve satır boyları (`getComputedStyle` sorar)
+    pub lines: Option<Box<(Vec<f32>, Vec<f32>)>>,
     /// Ölçülerin geçerli olduğu yazı tipleri
     gen: u32,
     /// En son istenen ölçüler; içindekilerin şu an hangi ölçülere göre durduğu; daha önce sorulanların sonuçları
@@ -99,8 +103,14 @@ type Key = [f32; 4];
 struct Done { key: Key, w: f32, h: f32, base: Option<(f32, f32)>, left: Vec<(i8, f32, f32, f32, f32)> }
 
 impl Bx {
+    /// Öğenin kutusu; yalnızca `on` içindeki öğelere inilir
+    pub fn of(&self, n: Id, on: &std::collections::HashSet<Id>) -> Option<&Bx> {
+        if self.node == Some(n) { return Some(self) }
+        if self.node.is_some_and(|x| !on.contains(&x)) { return None }
+        self.kids.iter().find_map(|k| k.of(n, on))
+    }
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -172,6 +182,8 @@ pub struct Layouter<'a> {
     pub tally: u32,
     pub sh: &'a mut Shaper,
     pub env: Env,
+    /// Bir CSS pikseli ekranda kaç piksel
+    pub dpr: f32,
     /// Yüklenmiş resimlerin gerçek boyutu
     pub images: &'a HashMap<Arc<str>, Natural>,
     /// `<img src>` → tam adres anahtarı
@@ -217,13 +229,75 @@ impl Floats {
     }
 }
 
-/// Resmin yükleneceği adres
-fn img_src(d: &Dom, n: Id) -> Option<String> {
+/// Resim seçerken bakılanlar: sayfanın ölçüleri, görünümü ve bir CSS pikselinin ekrandaki boyu
+#[derive(Clone, Copy)]
+pub struct View { pub env: Env, pub dark: bool, pub k: f32 }
+
+/// Resmin yükleneceği adres ve yoğunluğu: iki kat yoğun dosya yarı boyunda görünür. `<picture>`, `srcset` ve `sizes`
+/// arasından ekrana yeten en küçük dosya seçilir; hem görüntü doğru olur hem bellek boşa gitmez
+pub fn img_pick(d: &Dom, n: Id, v: View) -> Option<(String, f32)> {
+    let mask = |s: &str| s.starts_with("data:") && s.len() < 200;
+    let src = d.attr(n, "src").map(str::trim).filter(|s| !s.is_empty());
+    let known = |t: &str| { let t = t.split(';').next().unwrap_or("").trim().to_ascii_lowercase(); t.is_empty() || ["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/apng", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"].contains(&&*t) };
+    let m = crate::css::Media { w: v.env.vw, h: v.env.vh, dark: v.dark };
+    if let Some(p) = d.nodes[n].parent.filter(|p| d.tag(*p) == "picture") {
+        for s in d.elem_kids(p).take_while(|k| *k != n).filter(|k| d.tag(*k) == "source") {
+            let Some(set) = d.attr(s, "srcset") else { continue };
+            if !known(d.attr(s, "type").unwrap_or("")) || !d.attr(s, "media").is_none_or(|q| crate::css::media(q, m)) { continue }
+            if let Some(r) = from_set(set, d.attr(s, "sizes"), None, v).filter(|r| !mask(&r.0)) { return Some(r) }
+        }
+    }
+    if let Some(r) = d.attr(n, "srcset").and_then(|set| from_set(set, d.attr(n, "sizes"), src.filter(|s| !mask(s)), v)).filter(|r| !mask(&r.0)) { return Some(r) }
     // Tembel yüklenen resimler gerçek adresi başka öznitelikte taşır
-    d.attr(n, "src").filter(|s| !s.trim().is_empty() && !(s.starts_with("data:") && s.len() < 200)).or_else(|| ["data-src", "data-original", "data-lazy-src"].iter().find_map(|a| d.attr(n, a))).map(String::from).or_else(|| {
-        let set = d.attr(n, "srcset").or_else(|| d.attr(n, "data-srcset")).map(String::from).or_else(|| d.elem_kids(d.nodes[n].parent?).filter(|k| d.tag(*k) == "source").find_map(|k| d.attr(k, "srcset").map(String::from)))?;
-        crate::css::commas(&set).first().and_then(|x| x.split_whitespace().next()).map(String::from)
-    }).or_else(|| d.attr(n, "src").map(String::from))
+    src.filter(|s| !mask(s)).or_else(|| ["data-src", "data-original", "data-lazy-src"].iter().find_map(|a| d.attr(n, a))).map(|s| (s.to_string(), 1.0))
+        .or_else(|| d.attr(n, "data-srcset").and_then(|s| from_set(s, d.attr(n, "data-sizes").or(d.attr(n, "sizes")), None, v)))
+        .or_else(|| src.map(|s| (s.to_string(), 1.0)))
+}
+fn from_set(set: &str, sizes: Option<&str>, src: Option<&str>, v: View) -> Option<(String, f32)> {
+    let mut l: Vec<(&str, f32)> = vec![];
+    let (mut r, mut wide, mut size) = (set, false, None);
+    loop {
+        r = r.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if r.is_empty() || l.len() > 200 { break }
+        let e = r.find(|c: char| c.is_ascii_whitespace()).unwrap_or(r.len());
+        let (url, rest) = r.split_at(e);
+        let own = url.trim_end_matches(',');
+        // Adres virgülle bittiyse yoğunluğu yazılmamıştır
+        let (desc, next) = if own.len() < url.len() { ("", rest) } else { let e = rest.find(',').unwrap_or(rest.len()); (rest[..e].trim(), &rest[e..]) };
+        r = next;
+        let (mut k, mut ok) = (1.0, !own.is_empty());
+        for w in desc.split_ascii_whitespace() {
+            let num = |s: &str| s.parse::<f32>().ok().filter(|v| *v > 0.0 && v.is_finite());
+            if let Some(x) = w.strip_suffix('x') { match num(x) { Some(x) => k = x, None => ok = false } }
+            else if let Some(x) = w.strip_suffix('w') { match num(x) { Some(x) => { wide = true; k = x / *size.get_or_insert_with(|| slot(sizes, v)) }, None => ok = false } }
+            else if !w.ends_with('h') { ok = false }
+        }
+        if ok && !l.iter().any(|x| x.1 == k) { l.push((own, k)) }
+    }
+    if let Some(s) = src.filter(|_| !wide && !l.iter().any(|x| x.1 == 1.0)) { l.push((s, 1.0)) }
+    l.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut i = 0;
+    while i + 1 < l.len() {
+        let (a, b) = (l[i].1, l[i + 1].1);
+        if b >= v.k {
+            if v.k <= 1.0 && v.k > a || v.k >= (a * b).sqrt() { i += 1 }
+            break;
+        }
+        i += 1;
+    }
+    l.get(i).map(|x| (x.0.to_string(), x.1))
+}
+/// `sizes`: resmin sayfada kaplayacağı en
+fn slot(sizes: Option<&str>, v: View) -> f32 {
+    let m = crate::css::Media { w: v.env.vw, h: v.env.vh, dark: v.dark };
+    for x in crate::css::commas(sizes.unwrap_or("")) {
+        let w = crate::css::words(x);
+        let Some((last, q)) = w.split_last() else { continue };
+        if !q.is_empty() && !crate::css::media(&q.join(" "), m) { continue }
+        if last.eq_ignore_ascii_case("auto") { break }
+        if let Some(p) = crate::css::len(last).and_then(|l| l.px(16.0, None, Env { rem: 16.0, ..v.env })).filter(|p| *p >= 0.0) { return p.max(1.0) }
+    }
+    v.env.vw.max(1.0)
 }
 
 fn join(a: f32, b: f32) -> f32 {
@@ -248,6 +322,7 @@ enum P {
 }
 
 impl Layouter<'_> {
+    fn view(&self) -> View { View { env: self.env, dark: self.dark, k: self.dpr } }
     fn px(&self, s: &Style, l: &Len, base: Option<f32>) -> Option<f32> {
         l.px(s.size, base, self.env).filter(|v| v.is_finite()).map(|v| v.clamp(-1e6, 1e6))
     }
@@ -384,7 +459,7 @@ impl Layouter<'_> {
                         out.push(Node::Box(b));
                         continue;
                     }
-                    if self.ads.as_ref().is_some_and(|a| a.gone(self.dom, k, &|i| img_src(self.dom, i).map(|s| (self.key)(&s)))) {
+                    if self.ads.as_ref().is_some_and(|a| a.gone(self.dom, k, &|i| img_pick(self.dom, i, self.view()).map(|s| (self.key)(&s.0)))) {
                         continue;
                     }
                     let tally = self.tally;
@@ -612,8 +687,9 @@ impl Layouter<'_> {
         };
         Some(match tag {
             "img" => {
-                let src = img_src(d, n)?;
+                let (src, k) = img_pick(d, n, self.view())?;
                 let mut b = image(self, &src);
+                b.dense = k;
                 b.label = d.attr(n, "alt").map(|a| (a.to_string(), true));
                 b
             }
@@ -949,7 +1025,7 @@ impl Layouter<'_> {
         let mut h = self.px(&s, &s.h, ch).map(|v| fix(v, py));
         let (nw, nh) = match &b.k {
             Kind::Image(k) => match self.images.get(k) {
-                Some(n) => (n.w, n.h),
+                Some(n) => (n.w / b.dense, n.h / b.dense),
                 None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
                 None => {
                     // Henüz gelmemiş resim: öznitelikteki oran korunur, sayfa sonradan zıplamaz
@@ -1680,7 +1756,7 @@ impl Layouter<'_> {
             let cap = self.px(&ks, hi, main).map_or(f32::INFINITY, side);
             let min = self.px(&ks, lo, main).map_or(auto_min.min(cap), side).max(pm);
             let max = cap.max(min);
-            items.push(It { i, base, min, max, size: base.clamp(min, max), m, done: false, tall, firm: col && set.is_some() && !ks.scroll && matches!(lo, Len::Auto) });
+            items.push(It { i, base, min, max, size: base.clamp(min, max), m, done: false, tall, firm: set.is_some() && (col || !matches!(k.k, Kind::Image(_) | Kind::Control)) && !ks.scroll && matches!(lo, Len::Auto) });
         }
         let mm = |m: &[f32; 4]| if col { m[0] + m[2] } else { m[1] + m[3] };
         // Satırlara böl
@@ -1713,6 +1789,14 @@ impl Layouter<'_> {
                     let k = &mut kids[it.i];
                     if k.s.shrink == 0.0 { continue }
                     let own = k.s.clone();
+                    if !col {
+                        Arc::make_mut(&mut k.s).w = Len::Auto;
+                        let kept = (k.size.take(), k.tied.take());
+                        let least = self.intrinsic(k).0 - it.m[1] - it.m[3];
+                        it.min = it.min.min(least).max(0.0);
+                        (k.size, k.tied, k.s) = (kept.0, kept.1, own);
+                        continue;
+                    }
                     Arc::make_mut(&mut k.s).h = Len::Auto;
                     let fw = self.across(k, iw, stretch(k), &it.m);
                     self.item(k, iw, None, fw, None);
@@ -2110,6 +2194,7 @@ impl Layouter<'_> {
             k.y = e[0] + gy + ys[p.1.min(ys.len() - 1)] + m[0] + if auto(0) && auto(2) { fy / 2.0 } else if auto(0) { fy } else { off(al, fy) };
         }
         b.base = kids.iter().filter(|k| !k.out()).find_map(|k| k.base.map(|x| (x.0 + k.y, x.1 + k.y)));
+        b.lines = Some(Box::new((cw, rh)));
         self.tidy(light, &mut kids);
         b.kids = kids;
         tall
@@ -2413,10 +2498,10 @@ impl Layouter<'_> {
     fn place(&mut self, b: &mut Bx, cb: (f32, f32, f32, f32)) {
         if b.placed && (!b.hangs || b.held == cb) { return }
         let s = b.s.clone();
-        let own = s.pos != Pos::Static || s.shift.is_some();
+        let own = s.pos != Pos::Static || s.shift.is_some() || s.holds();
         let (mut hangs, mut deep, mut far) = (false, 0f32, (0f32, 0f32));
         for (i, x0, y0) in std::mem::take(&mut b.nudged) { match &mut b.frags[i] { Frag::Text { x, base, .. } => (*x, *base) = (x0, y0), Frag::Box { x, y, .. } => (*x, *y) = (x0, y0) } }
-        let mine = if s.pos != Pos::Static || s.shift.is_some() || b.node.is_some_and(|n| self.dom.tag(n) == "html") && cb.0 == 0.0 && b.x == 0.0 && s.pos != Pos::Static {
+        let mine = if own || b.node.is_some_and(|n| self.dom.tag(n) == "html") && cb.0 == 0.0 && b.x == 0.0 && s.pos != Pos::Static {
             (s.border(3), s.border(0), b.w - s.border(1) - s.border(3), b.h - s.border(0) - s.border(2))
         } else {
             cb

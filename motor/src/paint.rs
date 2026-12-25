@@ -232,6 +232,9 @@ pub struct Builder<'a> {
     stick: Option<usize>,
     clips: Vec<Cut>,
     /// Üstteki katmanların kırpma alanı
+    /// `position: absolute` öğenin kabındaki kesme sayısı, kayan alan ve ondan sonra kaydırılan miktar: arada kalan, konumlanmamış
+    /// `overflow: hidden` kutular o öğeyi kesmez
+    hold: (usize, Option<usize>, f32, f32),
     outer: Option<R>,
     /// Akıştan çıkarılmış bir kutunun içinde
     away: bool,
@@ -318,7 +321,11 @@ impl Grow {
     }
 }
 
-struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Option<usize>, stick: Option<usize> }
+/// Sonra çizilecek öğe. `whole` olan kendi katman bağlamını kurar, içindekiler onunla birlikte sıralanır. Olmayanın (z-index'i
+/// yazılmamış `position: relative` gibi) içindeki konumlu öğeler ise dıştaki bağlamın sırasına katılır
+struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Option<usize>, stick: Option<usize>, away: bool, whole: bool, drawn: Option<Drawn> }
+/// Önceden dizilen öğenin çizimi, içindekilerin yerleri ve bağlantıları; sırası gelince listelere eklenir
+type Drawn = (Vec<It>, Vec<Place>, Vec<(R, Id, bool, Option<usize>)>);
 type Later<'b> = Vec<Late<'b>>;
 
 /// Düğümün kutusu ve içinde durduğu kutunun köşesi
@@ -346,7 +353,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, away: false, back: false }
+        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -440,17 +447,34 @@ impl<'a> Builder<'a> {
     }
     fn layer(&mut self, b: &Bx, ox: f32, oy: f32, out: &mut Vec<It>, fixed: bool) {
         let mut later: Later = vec![];
+        let hold = std::mem::replace(&mut self.hold, (self.clips.len(), self.area, 0.0, 0.0));
         self.own(b, ox, oy, out, fixed);
         let mut inner = vec![];
         self.inside(b, ox, oy, &mut inner, &mut later, fixed);
-        later.sort_by_key(|l| l.z);
-        let mut done = false;
         let away = self.away;
         let (area, held) = (self.area, self.stick);
-        for Late { z, k, x, y, clips, area, stick } in later {
-            if k.node.is_some_and(|n| self.dom.tops.iter().any(|t| t.0 == n)) { continue }
+        // Bağlam kurmayan öğeler açılır: içlerindeki konumlu öğeler bu bağlamda, belgedeki sıralarıyla yer alır
+        let mut i = 0;
+        while i < later.len() {
+            if !later[i].whole {
+                let (k, x, y) = (later[i].k, later[i].x, later[i].y);
+                (self.area, self.away) = (later[i].area, later[i].away);
+                let keep = std::mem::replace(&mut self.clips, later[i].clips.clone());
+                let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
+                let (mut l, mut more) = (vec![], vec![]);
+                self.own(k, x, y, &mut l, fixed);
+                self.inside(k, x, y, &mut l, &mut more, fixed);
+                self.clips = keep;
+                later[i].drawn = Some((l, self.all.as_mut().map_or(vec![], |l| l.split_off(places)), self.list.hits.split_off(hits)));
+                later.splice(i + 1..i + 1, more);
+            }
+            i += 1;
+        }
+        later.sort_by_key(|l| l.z);
+        let mut done = false;
+        for Late { z, k, x, y, clips, area, stick, away, drawn, .. } in later {
             (self.area, self.stick) = (area, stick.or(held));
-            self.away = away || matches!(k.s.pos, Pos::Absolute | Pos::Fixed);
+            self.away = away;
             if z >= 0 && !done {
                 out.append(&mut inner);
                 done = true;
@@ -473,13 +497,17 @@ impl<'a> Builder<'a> {
             let keep = std::mem::replace(&mut self.clips, vec![]);
             let o = self.outer;
             self.outer = clips.iter().fold(o, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0))));
-            self.stack(k, x, y, out, fixed);
+            match drawn {
+                Some((mut l, places, hits)) => { out.append(&mut l); if let Some(a) = &mut self.all { a.extend(places) } self.list.hits.extend(hits) }
+                None => self.stack(k, x, y, out, fixed),
+            }
             (self.clips, self.outer) = (keep, o);
             if stick.is_some() { out.push(It::Unstick) }
             (0..n).for_each(|_| out.push(It::Unclip));
         }
         (self.area, self.stick) = (area, held);
         self.away = away;
+        self.hold = hold;
         out.append(&mut inner);
     }
 
@@ -548,6 +576,7 @@ impl<'a> Builder<'a> {
                 Some(n) if n.w > 0.0 => {
                     let mut q = inn;
                     if s.fit > 0 && n.h > 0.0 {
+                        let n = Natural { w: n.w / b.dense, h: n.h / b.dense };
                         let f = match s.fit { 1 => (inn.w / n.w).min(inn.h / n.h), 2 => (inn.w / n.w).max(inn.h / n.h), _ => 1.0 };
                         q = R::new(inn.x + (inn.w - n.w * f) / 2.0, inn.y + (inn.h - n.h * f) / 2.0, n.w * f, n.h * f);
                     }
@@ -752,7 +781,7 @@ impl<'a> Builder<'a> {
             x += dx.px(s.size, Some(b.w), self.env).unwrap_or(0.0);
             y += dy.px(s.size, Some(b.h), self.env).unwrap_or(0.0);
         }
-        let held = self.area;
+        let (held, hold) = (self.area, self.hold);
         // Yapışkan öğenin gezebileceği boy: kayan alanda içeriğin tamamı
         let mut tall = b.h;
         let clip = (s.clip || b.rolls()) && !b.node.is_some_and(|n| self.dom.tag(n) == "html");
@@ -775,23 +804,31 @@ impl<'a> Builder<'a> {
                 self.area = c.2;
                 self.list.areas.push(a);
                 (x, y) = (x - at.0, y - at.1);
+                (self.hold.2, self.hold.3) = (self.hold.2 + at.0, self.hold.3 + at.1);
                 tall += max.1;
             }
             self.clips.push(c);
         }
+        if s.pos != Pos::Static || s.shift.is_some() || s.holds() { self.hold = (self.clips.len(), self.area, 0.0, 0.0) }
         // Önce bloklar, sonra float'lar, en üstte metin
         let order = |k: &Bx| (k.s.float != 0) as u8;
         for pass in 0..2 {
             for k in b.kids.iter().filter(|k| order(k) == pass) {
                 if self.only.is_some_and(|o| k.node.is_some_and(|n| !o.contains(&n))) { continue }
-                if k.s.pos != Pos::Static || (k.s.z.is_some() && matches!(b.k, Kind::Flex | Kind::Grid)) || k.s.opacity < 1.0 && s.opacity == 1.0 || k.s.stretch.is_some() || k.s.turn.is_some() || k.s.thin {
+                let (put, cell) = (k.s.pos != Pos::Static, matches!(b.k, Kind::Flex | Kind::Grid));
+                let whole = k.s.z.is_some() && (put || cell) || matches!(k.s.pos, Pos::Fixed | Pos::Sticky) || k.s.opacity < s.opacity || k.s.shift.is_some() || k.s.stretch.is_some() || k.s.turn.is_some() || k.s.thin || k.s.alone != 0;
+                if put || whole {
+                    // Üst katmandaki öğe ayrıca çizilir
+                    if k.node.is_some_and(|n| self.dom.tops.iter().any(|t| t.0 == n)) { continue }
                     let stick = (k.s.pos == Pos::Sticky).then(|| {
                         let at = |i: usize| k.s.inset[i].px(k.s.size, Some(self.env.vh), self.env);
                         let e = |i: usize| s.border(i) + s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0);
                         Stick { y: y + k.y, h: k.h, top: at(0), bottom: at(2), up: (k.y - e(0)).max(0.0), down: (tall - e(2) - k.y - k.h).max(0.0), area: self.area }
                     }).filter(|s| s.top.is_some() || s.bottom.is_some());
                     let stick = stick.map(|s| { self.list.sticks.push(s); self.list.sticks.len() - 1 });
-                    later.push(Late { z: k.s.z.unwrap_or(0), k, x, y, clips: self.clips.clone(), area: self.area, stick });
+                    let free = k.s.pos == Pos::Absolute && self.hold.0 < self.clips.len();
+                    let (x, y, cuts, area) = if free { (x + self.hold.2, y + self.hold.3, self.hold.0, self.hold.1) } else { (x, y, self.clips.len(), self.area) };
+                    later.push(Late { z: k.s.z.filter(|_| put || cell).unwrap_or(0), k, x, y, clips: self.clips[..cuts].to_vec(), area, stick, away: self.away || matches!(k.s.pos, Pos::Absolute | Pos::Fixed), whole, drawn: None });
                     continue;
                 }
                 self.own(k, x, y, out, fixed);
@@ -871,6 +908,7 @@ impl<'a> Builder<'a> {
             self.clips.pop();
             self.area = held;
         }
+        self.hold = hold;
     }
 }
 

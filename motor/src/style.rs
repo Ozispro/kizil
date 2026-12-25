@@ -131,6 +131,8 @@ pub struct Style {
     pub turn: Option<[f32; 4]>,
     /// Üç boyutlu dönüşle arkası bize dönmüş
     pub flip: bool,
+    /// `isolation`, `will-change`, `filter` gibi, tek başına katman bağlamı kuran özellikler (her biri bir bit)
+    pub alone: u16,
     /// `backface-visibility: hidden`
     pub thin: bool,
     /// Dönüşümün yazıldığı biçimi
@@ -172,6 +174,8 @@ pub struct Style {
 impl Style {
     /// Ölçeği sıfır: yer tutar ama görünmez
     pub fn gone(&self) -> bool { self.stretch.is_some_and(|z| z.0 == 0.0 || z.1 == 0.0) }
+    /// `position: absolute` olan içindekilere kap olur mu (`will-change: transform`, `contain`, `filter`)
+    pub fn holds(&self) -> bool { self.alone & (2 | 4 | 32 | 64 | 128) != 0 }
     pub fn root() -> Self {
         Style {
             color: BLACK, size: 16.0, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, upper: 0, list: "disc".into(), list_inside: false,
@@ -179,7 +183,7 @@ impl Style {
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
-            shift: None, stretch: None, turn: None, flip: false, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
+            shift: None, stretch: None, turn: None, flip: false, alone: 0, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
             cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
@@ -1272,7 +1276,25 @@ impl Cascade {
             }
             "-webkit-text-fill-color" => s.fill = if v == "currentcolor" { None } else { color(v).or(s.fill) },
             "background-clip" | "-webkit-background-clip" => s.cut = commas(v).contains(&"text"),
-            "filter" => s.blur = words(v).iter().find_map(|w| match func(w) { Some(("blur", a)) => len(a)?.px(em, None, e), _ => None }).unwrap_or(0.0).clamp(0.0, 200.0),
+            "will-change" => {
+                let l = commas(v);
+                let bends = l.iter().any(|x| matches!(*x, "transform" | "filter" | "translate" | "scale" | "rotate" | "perspective" | "contain" | "position"));
+                s.alone = s.alone & !(2 | 256) | if bends { 2 } else if l.iter().any(|x| matches!(*x, "opacity" | "z-index")) { 256 } else { 0 };
+            }
+            "isolation" | "contain" | "backdrop-filter" | "-webkit-backdrop-filter" | "clip-path" | "mix-blend-mode" | "perspective" => {
+                let on = match k {
+                    "isolation" => v == "isolate",
+                    "contain" => words(v).iter().any(|x| matches!(*x, "paint" | "layout" | "strict" | "content")),
+                    "mix-blend-mode" => v != "normal",
+                    _ => v != "none",
+                } && !matches!(v, "initial" | "unset" | "revert" | "inherit");
+                let bit = match k { "isolation" => 1, "contain" => 4, "clip-path" => 8, "mix-blend-mode" => 16, "perspective" => 32, _ => 64 };
+                s.alone = s.alone & !bit | if on { bit } else { 0 };
+            }
+            "filter" => {
+                s.blur = words(v).iter().find_map(|w| match func(w) { Some(("blur", a)) => len(a)?.px(em, None, e), _ => None }).unwrap_or(0.0).clamp(0.0, 200.0);
+                s.alone = s.alone & !128 | if v.contains('(') { 128 } else { 0 };
+            }
             "fill" => s.svg[0] = Some(v0.into()), "stroke" => s.svg[1] = Some(v0.into()), "text-anchor" => s.svg[2] = Some(v0.into()),
             "color-scheme" => s.scheme = v.contains("light") as u8 | (v.contains("dark") as u8) << 1,
             "object-fit" => s.fit = match v { "contain" => 1, "cover" => 2, "none" => 3, "scale-down" => 1, _ => 0 },
@@ -1350,6 +1372,47 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     let al = |a: Align| match a { Align::Center => "center", Align::End => "flex-end", Align::Stretch => "stretch", Align::Between => "space-between", Align::Around => "space-around", Align::Evenly => "space-evenly", Align::Baseline => "baseline", Align::Start => "flex-start", Align::Auto => "normal" };
     if k.starts_with("--") { return Some(s.vars.get(k).map_or(String::new(), |v| v.trim().to_string())) }
     let side = |p: &str| ["top", "right", "bottom", "left"].iter().position(|x| p == *x);
+    if let Some(p) = physical(k) { return text(s, &p, size, env) }
+    // Kısaltmalar uzun yazılanlardan kurulur
+    let of = |k: &str| text(s, k, size, env).unwrap_or_default();
+    let four = |a: &str, b: &str| {
+        let v = ["top", "right", "bottom", "left"].map(|x| of(&format!("{a}{x}{b}")));
+        let n = if v[3] != v[1] { 4 } else if v[2] != v[0] { 3 } else if v[1] != v[0] { 2 } else { 1 };
+        v[..n].join(" ")
+    };
+    let pair = |a: String, b: String| if a == b { a } else { format!("{a} {b}") };
+    match k {
+        "margin" | "padding" => return Some(four(&format!("{k}-"), "")),
+        "inset" => return Some(four("", "")),
+        "border-width" | "border-style" | "border-color" => return Some(four("border-", &k[6..])),
+        "border-top" | "border-right" | "border-bottom" | "border-left" => return Some(format!("{} {} {}", of(&format!("{k}-width")), of(&format!("{k}-style")), of(&format!("{k}-color")))),
+        "border" => { let v = ["top", "right", "bottom", "left"].map(|x| of(&format!("border-{x}"))); return Some(if v.iter().all(|x| *x == v[0]) { v[0].clone() } else { String::new() }) }
+        "border-radius" => {
+            let v = ["top-left", "top-right", "bottom-right", "bottom-left"].map(|x| of(&format!("border-{x}-radius")));
+            let n = if v[3] != v[1] { 4 } else if v[2] != v[0] { 3 } else if v[1] != v[0] { 2 } else { 1 };
+            return Some(v[..n].join(" "));
+        }
+        "margin-block" | "margin-inline" | "padding-block" | "padding-inline" | "inset-block" | "inset-inline" => return Some(pair(of(&format!("{k}-start")), of(&format!("{k}-end")))),
+        "flex" => return Some(format!("{} {} {}", s.grow, s.shrink, of("flex-basis"))),
+        "flex-flow" => return Some(format!("{} {}", of("flex-direction"), of("flex-wrap"))),
+        "gap" | "grid-gap" => return Some(pair(of("row-gap"), of("column-gap"))),
+        "grid-row-gap" | "grid-column-gap" => return Some(of(&k[5..])),
+        "list-style" => return Some(format!("{} none {}", of("list-style-position"), of("list-style-type"))),
+        "font" => { let w = of("font-weight"); let l = of("line-height"); return Some([if s.italic { "italic " } else { "" }, &if w == "400" { String::new() } else { w + " " }, &of("font-size"), &if l == "normal" { l.replace("normal", "") } else { format!(" / {l}") }, " ", &s.family].concat()) }
+        "background" => return Some(format!("{} {} {} scroll {} / {} padding-box border-box", of("background-color"), of("background-image"), of("background-repeat"), of("background-position"), of("background-size"))),
+        "background-position-x" | "background-position-y" => { let v = of("background-position"); return v.split(' ').nth(k.ends_with('y') as usize).map(String::from) }
+        "outline" => return Some(format!("{} {} {}", of("outline-width"), of("outline-style"), of("outline-color"))),
+        "outline-width" => return Some(px(s.ring.map_or(3.0, |r| r.0))),
+        "outline-style" => return Some(if s.ring.is_some() { "solid" } else { "none" }.into()),
+        "outline-offset" => return Some(px(s.ring.map_or(0.0, |r| r.1))),
+        "outline-color" => return Some(col(s.ring.map_or(s.color, |r| r.2))),
+        "text-decoration" | "text-decoration-line" => { let l: Vec<_> = [(1, "underline"), (4, "overline"), (2, "line-through")].iter().filter(|x| s.deco & x.0 != 0).map(|x| x.1).collect(); return Some(if l.is_empty() { "none".into() } else { l.join(" ") }) }
+        "text-decoration-color" => return Some(col(s.deco_color.unwrap_or(s.color))),
+        "-webkit-text-fill-color" => return Some(col(s.fill.unwrap_or(s.color))),
+        "border-spacing" => return Some(px(s.bspace)),
+        "aspect-ratio" => if s.aspect.is_none() { return Some("auto".into()) },
+        _ => {}
+    }
     if let Some(i) = k.strip_prefix("margin-").and_then(side) { return Some(len(&s.m[i], "0px")) }
     if let Some(i) = k.strip_prefix("padding-").and_then(side) { return Some(len(&s.p[i], "0px")) }
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-width")).and_then(side) { return Some(px(s.border(i))) }
@@ -1416,24 +1479,64 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "align-content" => if s.content == Align::Stretch { "normal" } else { al(s.content) }.into(), "align-self" => if s.selfa == Align::Auto { "auto" } else { al(s.selfa) }.into(),
         "box-shadow" if s.shadow.is_none() => "none".into(),
         "text-shadow" if s.glow.is_none() => "none".into(),
-        "user-select" => "auto".into(),
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
         "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
         "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, {}, {}, {}, {}, {})", s.turn.map_or(s.stretch.map_or(1.0, |z| z.0), |t| t[0]), s.turn.map_or(0.0, |t| t[1]), s.turn.map_or(0.0, |t| t[2]), s.turn.map_or(s.stretch.map_or(1.0, |z| z.1), |t| t[3]), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
         "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
         "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
-        "animation-name" | "filter" | "clip-path" | "will-change" => "none".into(),
+        "animation-name" => "none".into(),
         "pointer-events" => if s.ghost { "none" } else { "auto" }.into(),
-        "cursor" => "auto".into(),
-        "direction" => "ltr".into(),
         _ => return None,
     })
 }
 
+/// Yazı yönüne göre adlandırılan özelliğin ekrandaki karşılığı: `margin-inline-start` → `margin-left`
+fn physical(k: &str) -> Option<String> {
+    let k = if let Some(r) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-radius")) {
+        return Some(format!("border-{}-radius", match r { "start-start" => "top-left", "start-end" => "top-right", "end-end" => "bottom-right", "end-start" => "bottom-left", _ => return None }));
+    } else { k };
+    if let Some(r) = k.strip_prefix("overflow-") { return Some(match r { "inline" => "overflow-x", "block" => "overflow-y", _ => return None }.into()) }
+    if let Some(m) = k.strip_suffix("-inline-size").or(k.strip_suffix("-block-size")).filter(|m| matches!(*m, "min" | "max")) { return Some(format!("{m}-{}", if k.ends_with("inline-size") { "width" } else { "height" })) }
+    if !["margin-", "padding-", "border-", "inset-"].iter().any(|p| k.starts_with(p)) { return None }
+    for (a, b) in [("inline-start", "left"), ("inline-end", "right"), ("block-start", "top"), ("block-end", "bottom")] {
+        if k.contains(a) { return Some(k.replace(a, b).replace("inset-", "")) }
+    }
+    None
+}
+
+/// Tarayıcının bildiği özelliklerin ilk değerleri: (uzun ad mı, miras alınır mı, değer)
+fn initial(k: &str) -> Option<&'static (bool, bool, &'static str)> { initials().1.get(k) }
+fn initials() -> &'static (String, HashMap<&'static str, (bool, bool, &'static str)>) {
+    static ALL: std::sync::OnceLock<(String, HashMap<&str, (bool, bool, &str)>)> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let m: Vec<_> = include_str!("../assets/ilkdeger.txt").lines().filter_map(|l| {
+            let (k, v) = l.split_once(' ')?;
+            Some((k.trim_start_matches(['*', '^']), (k.starts_with('*'), k.contains('^'), v)))
+        }).collect();
+        (m.iter().filter(|x| x.1.0).map(|x| x.0).collect::<Vec<_>>().join(" "), m.into_iter().collect())
+    })
+}
+pub fn named(k: &str) -> bool { initial(k).is_some() }
+/// Hesaplanmış biçimde sıralanan uzun adlar
+pub fn longs() -> &'static str { &initials().0 }
+/// Yerleşimde ve çizimde kullanılmayan özellik: sayfanın yazdığı değer, yazmadıysa ilk değeri. `written` öğeye yazılanı
+/// (ikinci değer doğruysa üstlerine yazılanı da) verir
+pub fn plain(s: &Style, k: &str, env: Env, written: impl Fn(&str, bool) -> Option<String>) -> Option<String> {
+    let (_, down, first) = *initial(k)?;
+    if first == "currentcolor" || k.ends_with("-color") {
+        let c = written(k, down).and_then(|v| color(&v)).or_else(|| if first == "currentcolor" { Some(s.color) } else { None });
+        if let Some(c) = c { return Some(if c.3 == 255 { format!("rgb({}, {}, {})", c.0, c.1, c.2) } else { format!("rgba({}, {}, {}, {})", c.0, c.1, c.2, (c.3 as f32 / 2.55).round() / 100.0) }) }
+        return Some(first.into());
+    }
+    let v = written(k, down).and_then(|v| crate::css::vars(&v, &s.vars, 0)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !matches!(&**v, "initial" | "inherit" | "unset" | "revert" | "revert-layer"));
+    // Tek uzunluk piksele çevrilir
+    Some(v.map_or(first.into(), |v| if v.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-')) && v.ends_with("em") { crate::css::len(&v).and_then(|l| l.px(s.size, None, env)).map_or(v, |p| format!("{}px", (p * 1000.0).round() / 1000.0)) } else { v }))
+}
+
 /// Bu özelliğin hesaplanmış değeri öğenin sayfadaki boyuna bağlı olabilir mi? Değilse yerleşim beklenmez
 pub fn sized(k: &str) -> bool {
-    !(["--", "font", "transition", "animation", "overflow", "text-", "list-style", "flex-d", "flex-w", "flex-g", "flex-s", "align-", "justify-"].iter().any(|p| k.starts_with(p) && k != "text-indent")
+    !(["--", "font", "transition", "animation", "overflow", "text-", "list-style", "outline", "touch-", "scroll", "resize", "appearance", "contain", "isolation", "mix-", "backdrop", "caret", "accent", "clip-", "hyphens", "writing-", "image-", "counter-", "quotes", "unicode-", "word-", "tab-", "-webkit-", "grid-auto", "zoom", "flex-d", "flex-w", "flex-g", "flex-s", "align-", "justify-"].iter().any(|p| k.starts_with(p) && k != "text-indent")
         || matches!(k, "display" | "position" | "visibility" | "opacity" | "color" | "background-color" | "line-height" | "z-index" | "float" | "css-float" | "box-sizing" | "order" | "letter-spacing" | "white-space" | "border-collapse" | "clear" | "object-fit" | "content" | "cursor" | "pointer-events" | "direction" | "user-select" | "will-change" | "filter"))
 }
 

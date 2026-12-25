@@ -646,7 +646,7 @@ struct Laid { list: List, h: f32, dark: bool }
 struct Spot { r: [f32; 4], fixed: bool, stick: Option<usize> }
 /// Biçimlerin ve yerleşimin dayandığı, belgenin dışındaki koşullar. Biri değişirse hepsi baştan hesaplanır
 #[derive(PartialEq)]
-struct Basis { w: f32, h: f32, dark: bool, live: bool, ads: bool, mute: bool, full: Option<Id>, tops: Vec<(Id, bool)> }
+struct Basis { w: f32, h: f32, k: f32, dark: bool, live: bool, ads: bool, mute: bool, full: Option<Id>, tops: Vec<(Id, bool)> }
 
 /// Değişen anahtarlarını not eden tablo: yerleşim yalnızca onlara bağlı öğelere yeniden bakar
 struct Noted<K, V> { map: HashMap<K, V>, news: HashSet<K> }
@@ -1614,7 +1614,7 @@ impl Page {
         let (m, live) = (self.media(), self.rich());
         let log = std::mem::take(&mut self.dom.as_mut()?.log);
         let dom = self.dom.as_ref()?;
-        let now = Basis { w: self.vw, h: self.vh, dark: self.dark, live, ads: !self.own && self.ctx.net.adblock.load(Relaxed), mute: self.mute, full: dom.full, tops: dom.tops.clone() };
+        let now = Basis { w: self.vw, h: self.vh, k: self.k, dark: self.dark, live, ads: !self.own && self.ctx.net.adblock.load(Relaxed), mute: self.mute, full: dom.full, tops: dom.tops.clone() };
         // Her şey baştan mı hesaplanacak: 2 kurallar da değişti, 1 yalnızca belge
         let mut anew = 2 * (self.basis.as_ref() != Some(&now)) as u8;
         self.basis = Some(now);
@@ -1665,7 +1665,10 @@ impl Page {
         // Sayfadaki bir simge değiştiyse onu kullanan öğeler de değişir
         let drawn = |n: Id| { let mut hit = dom.up(n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some(); if !hit { dom.walk(n, &mut |d, x| { hit |= d.tag(x) == "svg"; !hit }) } hit };
         let iconic = std::mem::take(&mut self.iconic) || !self.uses.is_empty() && (log.fresh.iter().any(|n| drawn(*n)) || log.kids.iter().chain(log.attrs.keys().map(|k| &k.0)).any(|n| dom.up(*n, |d, x| matches!(d.tag(x), "svg" | "symbol")).is_some()));
+        // `<picture>` içindeki seçenekler değiştiyse resim yeniden seçilir
+        let framed: Vec<Id> = log.attrs.keys().filter(|k| dom.tag(k.0) == "source").filter_map(|k| dom.nodes[k.0].parent).chain(log.kids.iter().copied()).filter(|p| dom.tag(*p) == "picture").flat_map(|p| dom.elem_kids(p).filter(|k| dom.tag(*k) == "img")).collect();
         if anew == 0 && !self.looks.absorb(css, dom, log) { anew = 1 }
+        if anew == 0 { for n in framed { self.looks.soil(dom, n, true) } }
         // rem, <html>'in yazı boyudur (`html{font-size:62.5%}` çok yaygındır); onun kendi boyu ilk değere göre hesaplanır
         let html = dom.elem_kids(0).next();
         if anew == 2 || html.is_some_and(|h| !self.looks.valid(h)) {
@@ -1696,7 +1699,7 @@ impl Page {
         let (key, live) = (keyer(self.url.clone(), self.own), self.rich());
         let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
         let ads = (!self.own && self.ctx.net.adblock.load(Relaxed)).then_some(crate::ads::Ads { blocked: &self.ads });
-        let mut l = Layouter { dom, css, looks: &mut self.looks, kept: HashMap::new(), shows: &mut self.shows, uses: &mut self.uses, gen: self.types_gen, light: false, tall: (-1.0, false), grown: false, tally: 0, sh: &mut self.sh, env: css.env, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || self.own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live, ads };
+        let mut l = Layouter { dom, css, looks: &mut self.looks, kept: HashMap::new(), shows: &mut self.shows, uses: &mut self.uses, gen: self.types_gen, light: false, tall: (-1.0, false), grown: false, tally: 0, sh: &mut self.sh, env: css.env, dpr: self.k, images: &self.sizes, sprites: &self.sprites, counts: HashMap::new(), held: vec![], key: &key, values: &self.values, dark: self.dark || self.own, dark_page: false, budget: 400_000, work: 2_000_000, tr: self.tr, wanted: vec![], live, ads };
         let mut b = l.tree(self.tree.take().map(|t| t.0));
         let built = from.elapsed();
         let h = l.page(&mut b);
@@ -2631,10 +2634,12 @@ impl Page {
         (self.out)(Ev::Title(t.chars().filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).take(200).collect()));
     }
     /// Öğenin gösterdiği resmin anahtarı (canvas'ta çizmek ve yüklenme olayı için)
-    fn picture(&self, n: Id) -> Option<Arc<str>> {
-        let s = self.attr(n, "src").filter(|s| !s.trim().is_empty())?;
-        if s.starts_with("data:") || s.starts_with("blob:") { return Some(s.as_str().into()) }
-        self.url.join(s.trim()).ok().filter(|u| u.scheme().starts_with("http")).map(|u| u.as_str().into())
+    fn picture(&self, n: Id) -> Option<Arc<str>> { self.chosen(n).map(|c| c.0) }
+    /// `<img>` hangi dosyayı gösteriyor ve o dosyanın yoğunluğu
+    fn chosen(&self, n: Id) -> Option<(Arc<str>, f32)> {
+        let (s, k) = if self.tag(n) == "img" { layout::img_pick(self.d(), n, layout::View { env: Env { rem: self.rem, vw: self.vw, vh: self.vh }, dark: self.dark, k: self.k })? } else { (self.attr(n, "src").filter(|s| !s.trim().is_empty())?, 1.0) };
+        if s.starts_with("data:") || s.starts_with("blob:") { return Some((s.as_str().into(), k)) }
+        self.url.join(s.trim()).ok().filter(|u| u.scheme().starts_with("http")).map(|u| (u.as_str().into(), k))
     }
     /// Betik bir resmin yüklenmesini istiyor; belgede olmasa da indirilir
     fn watch(&mut self, n: Id) {
@@ -2696,7 +2701,15 @@ impl Page {
         if big { self.fresh() } else if self.unread { self.catch_up(false) }
         let s = self.worn(n)?;
         let r = if big { self.find(n); self.full.get(&n).copied().or(self.rects.get(&n).map(|p| (p.r[2], p.r[3]))) } else { None };
-        style::text(&s, k, r, Env { rem: self.rem, vw: self.vw, vh: self.vh })
+        let env = Env { rem: self.rem, vw: self.vw, vh: self.vh };
+        if matches!(k, "grid-template-columns" | "grid-template-rows") {
+            // Izgaranın yerleşimde bulunan sütunları ve satırları
+            let (mut on, mut x) = (HashSet::new(), Some(n));
+            while let Some(p) = x { on.insert(p); x = self.d().over(p) }
+            let l = self.tree.as_ref().and_then(|t| t.0.of(n, &on)).and_then(|b| b.lines.as_deref());
+            if let Some(l) = l.map(|l| if k.ends_with('s') && k.contains("col") { &l.0 } else { &l.1 }).filter(|l| !l.is_empty()) { return Some(l.iter().map(|v| format!("{}px", (v * 1000.0).round() / 1000.0)).collect::<Vec<_>>().join(" ")) }
+        }
+        style::text(&s, k, r, env).or_else(|| style::plain(&s, k, env, |k, up| self.written(Some(n), k, &|_, _| !up)))
     }
     /// Öğenin hesaplanmış biçemi
     fn worn(&mut self, n: Id) -> Option<Arc<style::Style>> {
@@ -3588,6 +3601,16 @@ pub(crate) mod tests {
         // Sesli okumayı sormadan kullanan sayfa: konuşan ses yok ama betik kırılmaz
         let (t, l) = play("https://deneme.test/", &[], "<p id=o></p><script>speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('a');u.onerror=e=>o.textContent='Ses '+e.error+' '+speechSynthesis.getVoices().length+u.text;speechSynthesis.speak(u)</script>", &[], "Ses", 10);
         assert!(t.contains("Ses synthesis-unavailable 0a"), "{t} {l:?}");
+    }
+
+    /// CSS'in yerleşim ve sıra kuralları, Chrome'un verdiği sonuçlarla: katman bağlamları, konumlu öğeyi kesmeyen kutular,
+    /// küçülen sütunlar, ızgaranın bulunan ölçüleri, `srcset` ve `<picture>`, yüzdeyle sınırlanan resim, bilinen özellik adları
+    #[test]
+    fn css_rules() {
+        let html = r#"<!DOCTYPE html><style>body{margin:0;font:16px serif}.w{position:relative;height:60px;width:300px;overflow:hidden}.r{position:absolute;inset:0;background:red}.t{position:relative}.u{position:relative;z-index:2;height:20px;width:80px}#esn{display:flex;width:100px}#esn>i{display:block;height:5px}#iz{display:grid;grid-template-columns:50px 1fr minmax(20px,2fr) fit-content(40px);column-gap:10px;width:300px;grid-template-rows:12px auto}</style><div class=w><div class=t><div class=u id=ust>x</div></div><div class=r id=resim></div></div><div style="position:relative;height:40px;width:200px"><div style="overflow:hidden;height:10px"><div id=kacan style="position:absolute;top:20px;left:0;width:30px;height:10px"></div></div></div><div style="height:20px"><div style="will-change:transform;height:20px"><div id=kapli style="position:absolute;right:0;top:0;width:10px;height:10px"></div></div></div><div id=esn><i style="width:80px"></i><i style="width:120px"></i><i style="width:90px"><b style="display:block;width:30px;height:1px"></b></i></div><div id=iz><p style="margin:0">a</p><p style="margin:0"></p></div><img id=k srcset="/a.png 1x, /b.png 2x" src=/c.png><picture><source srcset=/d.avif type=image/avif><source srcset="/e.png 300w, /f.png 900w" sizes="200px"><img id=l src=/g.png></picture><div style="height:40px"><img id=m src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'/>" style="max-height:50%"></div><p id=o></p><script>onload=()=>{const at=(x,y)=>document.elementFromPoint(x,y).id,w=e=>e.getBoundingClientRect().width.toFixed(1),n=i=>i.currentSrc.split('/').pop(),s=o.style;o.textContent='Kural '+[at(5,5),at(150,40),at(5,85),kapli.getBoundingClientRect().top,[...esn.children].map(w),getComputedStyle(iz).gridTemplateColumns.split(' ').length,parseFloat(getComputedStyle(iz).gridTemplateRows),n(k),n(l),w(m),m.height,'gap' in s,'foo' in s,'msTransform' in s,getComputedStyle(o).borderRadius,getComputedStyle(esn).flex,getComputedStyle(o).willChange].join(' ');}</script>"#;
+        let want = "Kural ust resim kacan 100 27.6,41.4,31.0 4 12 a.png e.png 40.0 20 true false false 0px 0 1 auto auto";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "Kural", 10);
+        assert!(t.contains(want), "{t} {l:?}");
     }
 
     /// MutationObserver yalnız istenen kayıtları, değişiklik anında izleyenlere verir: süzgeci yok sayılırsa siteler sonsuz döngüye girer
