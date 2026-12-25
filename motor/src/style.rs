@@ -257,10 +257,12 @@ impl Style {
             ..r
         }
     }
+    /// Çocukları esnek kutu ya da ızgara öğesi mi?
+    fn lays(&self) -> bool { matches!(self.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) }
     /// İçindekilere `o` ile aynı şeyi mi aktarır?
     pub fn passes(&self, o: &Style) -> bool {
         macro_rules! same { ($($f:ident)*) => { $(self.$f == o.$f)&&* } }
-        same!(color inside size fixed weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks zoom edge link soft fill deco deco_color opacity sieve family list glow svg ink vars axes)
+        self.lays() == o.lays() && same!(color inside size fixed weight italic lh align mid white spacing gapw accent deco_line upper list_inside visible ghost inert indent collapse bspace breaks zoom edge link soft fill deco deco_color opacity sieve family list glow svg ink vars axes)
     }
     /// Üstün yazısına çekilen çizgi satır içindekilere de çizilir, saydamlığı içindekilerle çarpılır. `free`: üst katmandaki öğe
     fn drawn(&mut self, up: &Style, free: bool) {
@@ -1112,7 +1114,8 @@ impl Cascade {
             run(s, None, imp, Some(size));
         }
         s.size = size;
-        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) { blockify(s) }
+        // Izgaranın ve esnek kutunun içindeki tablo parçası sıradan kutu olur (`tr` ızgara yapılmış tablolar)
+        if s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed) || parent.lays() && matches!(s.display, Display::Row | Display::RowGroup | Display::Cell | Display::Caption) { blockify(s) }
         if s.cut { s.ink = s.back.take().and_then(|b| b.grad().cloned()); s.bg = CLEAR }
         // Ortalanmış bölümdeki tablo ortalanır ama yazıları soldan başlar
         if s.display == Display::Table && s.mid != 0 { (s.mid, s.align) = (0, Align::Start) }
@@ -1511,7 +1514,7 @@ impl Cascade {
             }
             "flex-direction" => (s.column, s.reverse) = (v.starts_with("column"), v.ends_with("reverse")),
             "flex-wrap" => (s.wrap, s.turned) = (v.starts_with("wrap"), v == "wrap-reverse"),
-            "flex-flow" => for w in words(v) { self.set(s, parent, if w.contains("wrap") { "flex-wrap" } else { "flex-direction" }, w) },
+            "flex-flow" => { (s.wrap, s.turned) = (Default::default(), Default::default()); self.set(s, parent, "flex-direction", "row"); for w in words(v) { self.set(s, parent, if w.contains("wrap") { "flex-wrap" } else { "flex-direction" }, w) } }
             "flex" => {
                 if v == "none" { (s.grow, s.shrink, s.basis) = (0.0, 0.0, Len::Auto); return }
                 if v == "auto" { (s.grow, s.shrink, s.basis) = (1.0, 1.0, Len::Auto); return }

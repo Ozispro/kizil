@@ -4554,6 +4554,15 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(t.contains("1|{b>baş{/b>{i>iki{/i>{p>ilkbir iki{/p>{table id=\"t\" title=\"x\">{tbody>{tr>{td>0{/td>{td>1{/td>{td>2{/td>{/tr>{/tbody>{/table>sonra{br>alt{p>orta{/p>{div>ardı{/div> bitti"), "{t}");
     }
 
+    /// Izgara yapılmış tablo satırının hücreleri sütunlarını doldurur; `flex-flow: wrap` yönü ilk hâline döndürür
+    #[test]
+    fn grid_rows_in_tables() {
+        let h = "<!doctype html><style>*{margin:0;padding:0}table{border-collapse:collapse;display:block}tr{display:grid;grid-template-columns:200px 1fr}.f{display:flex;flex-direction:column;width:300px}.f{flex-flow:wrap}</style><table><tr><td id=a>bir<td>iki</table><div class=f><i>uzun</i><i id=y>kısa</i></div><p id=o><script>\
+            const c=getComputedStyle(a);o.textContent=[a.offsetWidth,c.display,y.offsetLeft>0,getComputedStyle(y.parentNode).flexDirection].join('|')+' bitti'</script>";
+        let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
+        assert!(t.contains("200|block|true|row bitti"), "{t}");
+    }
+
     /// `text-box`: ilk satırın üstü ve son satırın altı kırpılır; `zoom` içinde `offsetWidth` ve hesaplanmış boylar büyütülmemiş gibidir
     #[test]
     fn trimmed_text() {
