@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! Yazı tipleri: bulma, yedek yazı tipi seçimi, genişlik ölçümü ve harf çizimi.
 use ab_glyph::{Font, GlyphId, VariableFont};
+use crate::css::Rgba;
 use kutu::Type;
 /// Küçük anahtarlar için hızlı karma; dışarıdan gelen veriyle anahtar üretilmediğinden güvenlidir
 #[derive(Default, Clone, Copy)]
@@ -77,6 +78,8 @@ pub struct Fonts {
     gen: AtomicU32,
     byid: Mutex<HashMap<(fontdb::ID, u16), u16>>,
     names: Mutex<HashMap<(Arc<str>, u16, bool), u16>>,
+    /// Renkli emoji yazı tipi; ilk emojide aranır
+    emoji: std::sync::OnceLock<Option<fontdb::ID>>,
 }
 
 const SANS: [&str; 5] = ["Arial", "Helvetica Neue", "Liberation Sans", "Noto Sans", "DejaVu Sans"];
@@ -87,11 +90,28 @@ const REST: [&str; 14] = [
     "Segoe UI", "Segoe UI Symbol", "Segoe UI Emoji", "Arial", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "Nirmala UI", "Leelawadee UI", "DejaVu Sans", "Noto Sans CJK SC", "Droid Sans Fallback", "Noto Sans Symbols2", "Symbola",
 ];
 
+const EMOJI: [&str; 5] = ["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Twemoji", "JoyPixels"];
+/// Kendiliğinden renkli gösterilen işaretler (Unicode Emoji_Presentation); 1F300 sonrası bütünüyle sayılır
+fn emoji(c: char) -> bool {
+    matches!(c as u32, 0x231a..=0x231b | 0x23e9..=0x23ec | 0x23f0 | 0x23f3 | 0x25fd..=0x25fe | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267f | 0x2693 | 0x26a1 | 0x26aa..=0x26ab | 0x26bd..=0x26be | 0x26c4..=0x26c5 | 0x26ce | 0x26d4 | 0x26ea
+        | 0x26f2..=0x26f3 | 0x26f5 | 0x26fa | 0x26fd | 0x2705 | 0x270a..=0x270b | 0x2728 | 0x274c | 0x274e | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27b0 | 0x27bf | 0x2b1b..=0x2b1c | 0x2b50 | 0x2b55
+        | 0x1f004 | 0x1f0cf | 0x1f18e | 0x1f191..=0x1f19a | 0x1f201 | 0x1f21a | 0x1f22f | 0x1f232..=0x1f236 | 0x1f238..=0x1f23a | 0x1f250..=0x1f251 | 0x1f300..=0x1f64f | 0x1f680..=0x1f6ff | 0x1f7e0..=0x1f7eb | 0x1f90c..=0x1f9ff | 0x1fa70..=0x1faff)
+}
+
 impl Fonts {
+    /// Renkli emoji yazı tipinde `c` harfinin yeri; harf orada renkli değilse yok sayılır
+    fn colored(&self, c: char) -> Option<(fontdb::ID, u16)> {
+        let id = (*self.emoji.get_or_init(|| EMOJI.iter().find_map(|n| self.db.query(&fontdb::Query { families: &[fontdb::Family::Name(n)], ..Default::default() }))))?;
+        self.db.with_face_data(id, |d, i| {
+            let f = ttf_parser::Face::parse(d, i).ok()?;
+            let g = f.glyph_index(c)?;
+            (f.is_color_glyph(g) || f.glyph_raster_image(g, 128).is_some() || f.glyph_svg_image(g).is_some()).then_some((id, g.0))
+        })?
+    }
     pub fn load() -> Arc<Self> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
-        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
+        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default(), emoji: Default::default() })
     }
     pub fn face(&self, i: u16) -> Arc<Face> {
         let v = self.faces.read().unwrap();
@@ -210,7 +230,7 @@ impl Fonts {
                 stretch: [UltraCondensed, ExtraCondensed, Condensed, SemiCondensed, Normal, SemiExpanded, Expanded, ExtraExpanded, UltraExpanded][(wide.clamp(1, 9) - 1) as usize],
             });
         }
-        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default() })
+        Arc::new(Self { db: Arc::new(db), faces: RwLock::default(), free: Mutex::default(), gen: AtomicU32::new(0), byid: Mutex::default(), names: Mutex::default(), emoji: Default::default() })
     }
     pub fn peek(&self, i: u16) -> Option<Arc<Face>> { self.faces.read().unwrap().get(i as usize).cloned().flatten() }
     /// `f` yüzünün tanımı; sayfanın dosyasıysa numarasını `file` verir
@@ -380,6 +400,11 @@ pub struct Bitmap {
     pub w: usize,
     pub h: usize,
     pub a: Vec<u8>,
+    /// Emojinin kendi renkleri; öteki harflerde boştur, onlar yazının rengiyle basılır
+    pub tint: Vec<[u8; 3]>,
+}
+impl Bitmap {
+    pub fn ink(&self, i: usize, c: Rgba) -> Rgba { self.tint.get(i).map_or(c, |t| Rgba(t[0], t[1], t[2], c.3)) }
 }
 
 /// Her iş parçacığının kendi önbelleği vardır; ölçüm sırasında kilit beklenmez.
@@ -389,6 +414,8 @@ pub struct Shaper {
     faces: HashMap<u16, Arc<Face>>,
     picks: HashMap<(Arc<str>, u16, bool), u16>,
     bitmaps: HashMap<(u16, u16, u32, u8), Arc<Bitmap>, Build>,
+    /// Renkli basılacak harfler: (yüz, harfin sırası) → harf
+    bright: HashMap<(u16, u16), char>,
     gen: u32,
     // ---- sayfanın kendi yazı tipleri ----
     web: Vec<WebFace>,
@@ -406,7 +433,7 @@ pub struct Shaper {
 
 impl Shaper {
     pub fn new(fonts: Arc<Fonts>) -> Self {
-        Self { fonts, glyphs: HashMap::default(), faces: HashMap::new(), picks: HashMap::new(), bitmaps: HashMap::default(), gen: 0, web: vec![], made: vec![], wish: HashMap::new(), wanted: vec![], varied: false, suits: HashMap::new(), zeros: HashMap::new(), pairs: vec![] }
+        Self { fonts, glyphs: HashMap::default(), faces: HashMap::new(), picks: HashMap::new(), bitmaps: HashMap::default(), bright: HashMap::new(), gen: 0, web: vec![], made: vec![], wish: HashMap::new(), wanted: vec![], varied: false, suits: HashMap::new(), zeros: HashMap::new(), pairs: vec![] }
     }
     /// Önbellekleri boşaltır, sayfanın indirdiği yazı tiplerini korur
     pub fn slim(&mut self) {
@@ -587,13 +614,16 @@ impl Shaper {
             // Bu harfi taşıyan ve henüz indirilmemiş parça istenir
             let due = self.wish.get(&face).and_then(|l| l.iter().copied().find(|i| { let r = &self.web[*i].rule.ranges; r.is_empty() || r.iter().any(|r| (r.0..=r.1).contains(&(look as u32))) }));
             if let Some(i) = due.filter(|i| !self.wanted.contains(i)) { self.wanted.push(i) }
-            let found = take(face, self) || { let more = self.face(face).more.clone(); more.into_iter().any(|i| take(i, self)) };
+            // Emoji önce renkli aranır; sayfanın kendi yazı tipi ise olduğu gibi kullanılır
+            let vivid = |me: &mut Self, take: &mut dyn FnMut(u16, &mut Self) -> bool| me.fonts.colored(look).and_then(|(id, n)| Some((me.fonts.open(id, 400)?, n))).is_some_and(|(i, n)| { me.bright.insert((i, n), look); take(i, me) });
+            let first = emoji(look) && matches!(self.face(face).src, Src::Sys(..)) && vivid(self, &mut take);
+            let found = first || take(face, self) || { let more = self.face(face).more.clone(); more.into_iter().any(|i| take(i, self)) };
             // Simge harfinin yazı tipi yoksa ya da yoldaysa yerine başka bir şekil konmaz
             if !found && matches!(look, '\u{e000}'..='\u{f8ff}') { g = Glyph { face, id: 0, adv: 1.0 } }
             else if !found {
-                match self.fonts.cover(look, 400) {
+                match self.fonts.cover(look, 400).filter(|_| !emoji(look) || !vivid(self, &mut take)) {
                     Some(i) => drop(take(i, self)),
-                    None => drop(take(face, self)),
+                    None => if !vivid(self, &mut take) { take(face, self); },
                 }
             }
         }
@@ -691,6 +721,30 @@ impl Shaper {
         }
         p.finish()
     }
+    /// Emoji: yazı tipindeki resim ya da renkli katmanlar SVG çizicisiyle büyükçe basılır, sonra ortalaması alınarak küçültülür
+    fn vivid(&mut self, g: Glyph, c: char, px: f32) -> Option<Bitmap> {
+        let Src::Sys(id, _) = self.face(g.face).src else { return None };
+        let name = crate::page::html_escape(&self.fonts.db.face(id)?.families.first()?.0);
+        let px = px.min(400.0);
+        let k = (128.0 / px).ceil().clamp(1.0, 16.0) as usize;
+        let (w, h) = ((g.adv * px).ceil() as usize + 2, (px * 1.5).ceil() as usize);
+        let up = (px * 1.15).round() as i32;
+        let z = k as f32;
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\"><text x=\"{z}\" y=\"{}\" font-family=\"{name}\" font-size=\"{}\">{c}</text></svg>", w * k, h * k, up as f32 * z, px * z);
+        let big = crate::paint::decode(svg.as_bytes(), (w * k) as u32, (h * k) as u32, &self.fonts.db)?;
+        let (mut a, mut tint) = (vec![0; w * h], vec![[0; 3]; w * h]);
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = [0u32; 4];
+                for p in (0..k).flat_map(|j| &big[(y * k + j) * w * k + x * k..][..k]) {
+                    for i in 0..3 { s[i] += p[i] as u32 * p[3] as u32 }
+                    s[3] += p[3] as u32;
+                }
+                if s[3] > 0 { (a[y * w + x], tint[y * w + x]) = ((s[3] / (k * k) as u32) as u8, std::array::from_fn(|i| (s[i] / s[3]) as u8)) }
+            }
+        }
+        a.iter().any(|v| *v > 0).then_some(Bitmap { x: -1, y: -up, w, h, a, tint })
+    }
     pub fn bitmap(&mut self, g: Glyph, px: f32, sub: u8) -> Arc<Bitmap> {
         let key = (g.face, g.id, (px * 8.0) as u32, sub);
         if let Some(b) = self.bitmaps.get(&key) {
@@ -699,15 +753,20 @@ impl Shaper {
         if self.bitmaps.len() > 6000 {
             self.bitmaps.clear();
         }
+        if let Some(b) = self.bright.get(&(g.face, g.id)).copied().and_then(|c| self.vivid(g, c, px)) {
+            let b = Arc::new(b);
+            self.bitmaps.insert(key, b.clone());
+            return b;
+        }
         let f = self.face(g.face).clone();
         // ab_glyph ölçeği satır yüksekliğine göredir; em boyuna çevir
         let scale = px * f.font.font().height_unscaled() / f.units;
         let gl = GlyphId(g.id).with_scale_and_position(scale, ab_glyph::point(sub as f32 / 4.0, 0.0));
-        let mut b = Bitmap { x: 0, y: 0, w: 0, h: 0, a: vec![] };
+        let mut b = Bitmap { x: 0, y: 0, w: 0, h: 0, a: vec![], tint: vec![] };
         if let Some(o) = f.font.font().outline_glyph(gl) {
             let r = o.px_bounds();
             let (w, h) = (r.width().ceil().min(1200.0) as usize, r.height().ceil().min(1200.0) as usize);
-            b = Bitmap { x: r.min.x as i32, y: r.min.y as i32, w, h, a: vec![0; w * h] };
+            b = Bitmap { x: r.min.x as i32, y: r.min.y as i32, w, h, a: vec![0; w * h], tint: vec![] };
             o.draw(|x, y, c| {
                 let i = y as usize * w + x as usize;
                 if (x as usize) < w && i < b.a.len() {

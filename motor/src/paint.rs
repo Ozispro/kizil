@@ -1751,10 +1751,11 @@ impl Canvas {
                     }
                     for col in 0..b.w as i64 {
                         let xx = gx + col;
-                        let a = b.a[(row * b.w as i64 + col) as usize];
+                        let at = (row * b.w as i64 + col) as usize;
+                        let a = b.a[at];
                         if a > 0 && xx >= cx0 && xx < cx1 {
                             let k = if round { a as u32 * self.cover(xx as usize, y as usize) / 255 } else { a as u32 };
-                            mix(&mut self.px[y as usize * self.w + xx as usize], c, k);
+                            mix(&mut self.px[y as usize * self.w + xx as usize], b.ink(at, c), k);
                         }
                     }
                 }
