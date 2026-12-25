@@ -91,3 +91,20 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> { os::leaks(own) }
 /// Dosyayı belleğe eşler. Aynı yazı tipini kullanan bütün süreçler tek kopyayı paylaşır; kapanan süreç de okuyabilir.
 /// Kutuda `name`, pencerenin `lend` ile verdiği addır
 pub fn map(name: &str) -> Option<Bytes> { os::map(name) }
+
+/// Windows: ses kitaplığı ve COM ilk sesten sonra program kapanana dek yüklü kalır. cpal aygıt listesini bütün iş parçacıkları için
+/// bir kez kurar; onu kuran ses iş parçacığı bitince COM, sonradan yüklenen mmdevapi.dll'i (gec.rs) boşaltıyor, ikinci seste program çöküyordu
+pub fn hold_sound() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void; }
+        #[link(name = "ole32")]
+        unsafe extern "system" { fn CoIncrementMTAUsage(cookie: *mut usize) -> i32; }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            LoadLibraryW("mmdevapi.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
+            CoIncrementMTAUsage(&mut 0);
+        });
+    }
+}

@@ -122,6 +122,7 @@
     N.offer(a.download || o.name || 'dosya' + ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'text/csv': '.csv', 'application/json': '.json', 'text/plain': '.txt' }[o.type.split(';')[0]] || ''), o.$_b.slice().buffer); return true;
   };
   tell(URL, { createObjectURL(o) { const u = `blob:${location.origin}/${crypto.randomUUID()}`; stores.set(u, o); if (o instanceof Blob && o.size < 1 << 25) N.hold(u, o.type, o.$_b); return u; }, revokeObjectURL(u) { u = String(u); if (stores.delete(u)) N.revoke(u); } });
+  for (const [C, name] of [[TextEncoder2, 'TextEncoder'], [TextDecoder2, 'TextDecoder'], [Request2, 'Request'], [Response2, 'Response'], [XHR, 'XMLHttpRequest'], [fetch2, 'fetch']]) Object.defineProperty(C, 'name', { value: name, configurable: true });
   give({ TextEncoder: TextEncoder2, TextDecoder: TextDecoder2, ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, Request: Request2, Response: Response2, fetch: fetch2, XMLHttpRequest: XHR });
   tell(Blob.prototype, { stream() { const b = this.$_b; return new ReadableStream({ start: (c) => { if (b.length) c.enqueue(b); c.close(); } }); }, get $_t() { return plain.decode(this.$_b); } });
 

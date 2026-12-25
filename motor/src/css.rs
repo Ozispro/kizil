@@ -1038,9 +1038,13 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
     }
 }
 
+/// Bu adda bir CSS özelliği var mı?
+pub fn knows(k: &str) -> bool {
+    static ALL: std::sync::OnceLock<std::collections::HashSet<&str>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| include_str!("../assets/ozellikler.txt").split_whitespace().collect()).contains(k)
+}
 /// `@supports` ve `CSS.supports`: özelliğin adı tanınıyor, değeri de bilinen eksiklerden değilse
 pub fn supports(q: &str) -> bool {
-    const KNOWN: &str = include_str!("../assets/ozellikler.txt");
     let q = q.trim();
     // En dıştaki " and " ve " or "lardan böler
     let split = |w: &str| {
@@ -1066,7 +1070,7 @@ pub fn supports(q: &str) -> bool {
     let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
     if v.is_empty() { return false }
     if k.starts_with("--") { return true }
-    if !KNOWN.split_whitespace().any(|x| x == k) { return false }
+    if !knows(&k) { return false }
     if ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&&*v) || v.contains("var(") { return true }
     match &*k {
         "color" | "background-color" => v == "currentcolor" || color(&v).is_some(),

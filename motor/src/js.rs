@@ -518,6 +518,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.placed(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
+    // Bilinen CSS özellikleri; desteklenen 2, yalnızca adı tanınan 1
+    ("longs", |_| Ok(s(style::longs()))),
+    ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
     ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
@@ -574,8 +577,9 @@ pub const NATIVE: &[(&str, Native)] = &[
         page(|p| { let (gen, tx) = (p.gen, p.tx.clone()); p.sound.call(&op, a, move |i| drop(tx.send(Cmd::Net(gen, What::Hushed(i))))) })?.map_err(Halt::Range)
     }),
     ("solid", |a| { let i = id(a, 0); page(|p| p.solid.insert(i))?; ok!(true) }),
+    ("current", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.picture(i)).flatten().map_or(String::new(), |k| k.to_string()))?)) }),
     ("watch", |a| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
-    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.picture(i)).flatten().map(|k| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [s.w, s.h, 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.chosen(i)).flatten().map(|(k, d)| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [(s.w / d).round(), (s.h / d).round(), 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("url", |_| Ok(s(&page(|p| p.addr.to_string())?))),
     ("base", |_| Ok(s(&page(|p| p.url.to_string())?))),
     ("parse", |a| {
