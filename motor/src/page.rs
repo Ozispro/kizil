@@ -3319,7 +3319,7 @@ impl Page {
                     if p.len() > 1 { return false }
                     if let Some(c) = p.first() { plain.push((R::new(r.x * self.k, (r.y - top) * self.k, r.w * self.k, r.h * self.k), Rgba(c[0], c[1], c[2], c[3]))) }
                 }
-                It::Rect(r, c, _) if c.3 == 255 && r.w * r.h >= self.vw * self.vh * 0.9 => n = 0,
+                It::Rect(r, c, _) if c.3 == 255 && { let r = r.and(&R::new(0.0, top, self.vw, self.vh)); r.w * r.h >= self.vw * self.vh * 0.9 } => n = 0,
                 It::Text { base, text, c, .. } if c.3 > 60 && (0.0..self.vh).contains(&(base - top)) => n += text.trim().len(),
                 _ => {}
             }
@@ -3362,10 +3362,12 @@ impl Page {
         } else if scripts && (n < 25 && !self.drawn() || n < 250 && !self.drawn() && (self.faults > 0 || !self.scripting)) {
             // İçeriği çizecek betik hâlâ iniyor olabilir
             if self.scripting && (!self.loose.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 25 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if crate::noisy() { eprintln!("boş sayfa: {n} harf, {} hata", self.faults) }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if scripts && self.bare() {
             // Görünür kılacak betik ya da resim hâlâ iniyor olabilir
             if self.scripting && (!self.loose.is_empty() || !self.decoding.is_empty() || self.coming + self.busy > 0 || self.budding()) && self.born.elapsed().as_secs() < if self.fire { 40 } else { 25 } { self.judge = Some(Instant::now() + Duration::from_secs(1)); return }
+            if crate::noisy() { eprintln!("ilk ekran tek renk: {n} harf, {:.0} px, {:.1} sn", self.y, self.born.elapsed().as_secs_f32()) }
             self.needs("Sayfa KızılFire'da boş kaldı");
         } else if let Some(w) = self.embeds() {
             self.needs(w);
