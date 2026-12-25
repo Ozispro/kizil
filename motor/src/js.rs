@@ -406,6 +406,7 @@ impl Js {
                 // Az büyümüş belleği yeniden taramaya değmez
                 if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1) }
                 kutu::trim();
+                if crate::noisy() { let h = self.d.heap() >> 20; eprintln!("dinlenme: betik {h} MB, {}", me.borrow().weight()) }
             }
         }
         Ok(())

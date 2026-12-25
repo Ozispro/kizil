@@ -24,6 +24,11 @@ for s in $LISTE; do
   own /usr/bin/kizil "https://$s/" >/tmp/own.txt 2>&1 & web /usr/bin/kizil "https://$s/" >/dev/null 2>&1 & sleep 4; wide
   sleep 12; both a; ID=$(DISPLAY=:7 xdotool search --onlyvisible --class kizil | head -1)
   say "$s: '$(name)', $(pss), WebKit $(pssw), $(grep -a '^yüklendi' /tmp/own.txt | tail -1), $(grep -a '^bütün işler' /tmp/own.txt | tail -1 | cut -c1-160)"
+  # Bellek neye gidiyor? Süreç süreç, türlerine göre
+  for p in $(pgrep -u okul -f '^/usr/bin/kizil' | while read p; do grep -qz '^KIZIL_DATA=/home/okul/own$' /proc/$p/environ && echo $p; done) $(pgrep -u okul -x kizil-kutu); do
+    awk -v n="$(cat /proc/$p/comm)" '/^[0-9a-f]+-/{k=$6; k=k==""?"adsız":k~/^\[heap/?"yığın":k~/^\[/?"öteki":k~/kizil/?"program":k~/ttf|otf|ttc/?"yazıtipi":k~/memfd|shm/?"ortak":"kitaplık"} /^Pss:/{a[k]+=$2;t+=$2} END{printf "döküm %s %d MB:",n,t/1024; for(k in a)if(a[k]>900)printf " %s %d",k,a[k]/1024; print ""}' /proc/$p/smaps
+  done
+  grep -a '^dinlenme' /tmp/own.txt | tail -2
   wheel; sleep 3; both b; stop
   convert \( /tmp/a-7.png /tmp/a-8.png +append \) \( /tmp/b-7.png /tmp/b-8.png +append \) -append -resize 1920x -quality 50 "$O/${s//\//-}.jpg"
   # Hatalar, bozulan kod parçasıyla birlikte

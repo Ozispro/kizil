@@ -2758,6 +2758,11 @@ impl Page {
         self.stock.insert(k, p.clone());
         Some((p, far))
     }
+    /// Geliştirici günlüğü: sayfanın tuttuğu bellek, MB
+    pub fn weight(&self) -> String {
+        let mb = |n: usize| n >> 20;
+        format!("program {}, resim dosyası {}, açık resim {}, tuval {}, öğe {}", mb(crate::MEM.allocated()), mb(self.bytes.values().map(|b| b.len()).sum()), mb(self.pics.values().map(|p| p.len() * 4).sum()), mb(self.boards.values().map(|b| b.pix.data().len()).sum()), self.dom.as_ref().map_or(0, |d| d.nodes.len()))
+    }
     /// Geliştirici günlüğü: `/div2/p1` yolundaki öğeye uygulanan site kuralları (bkz. .github/pardus/olcu.cjs)
     pub fn rules_at(&mut self, at: &str) {
         let Some(mut n) = self.d().find("body") else { return };
