@@ -5,8 +5,9 @@
   const out = [], name = (e) => e.localName + (e.id ? '#' + String(e.id).slice(0, 24) : '') + '.' + String(e.getAttribute('class') || '').trim().split(/\s+/).slice(0, 3).join('.').slice(0, 60);
   const walk = (e, k) => {
     const n = {};
-    for (const c of (e.shadowRoot || e).children) {
-      const t = c.localName, i = n[t] = (n[t] || 0) + 1; if (/^(script|style|noscript|template|link|meta|br|option)$/.test(t) && !c.getBoundingClientRect().height || out.length > 5000) continue;
+    // Gölge kökü olan öğenin kendi çocukları (yuvalara konanlar) "~" ile ayrılır
+    for (const [c, p] of e.shadowRoot ? [...[...e.shadowRoot.children].map((c) => [c, '']), ...[...e.children].map((c) => [c, '~'])] : [...e.children].map((c) => [c, ''])) {
+      const t = p + c.localName, i = n[t] = (n[t] || 0) + 1; if (/^~?(script|style|noscript|template|link|meta|br|option)$/.test(t) && !c.getBoundingClientRect().height || out.length > 5000) continue;
       const r = c.getBoundingClientRect(), y = r.y + scrollY; if (y > 5000 && getComputedStyle(c).position !== 'fixed') continue;
       const q = k + '/' + t + ':' + i, s = getComputedStyle(c); if (s.display === 'none') continue;
       out.push([q, name(c), Math.round(r.x), Math.round(y), Math.round(r.width), Math.round(r.height), P.map((p) => String(s[p]).slice(0, 60)), (c.currentSrc || (t === 'img' && c.src) || '').slice(0, 80), [...c.childNodes].some((x) => x.nodeType === 3 && x.data.trim()) ? 1 : 0]);

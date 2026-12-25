@@ -9,6 +9,7 @@ description = "KızılFire'ın sayfa kutusu: web sayfasını işleyen süreci do
 
 [dependencies]
 memmap2 = "0.9"
+ab_glyph = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

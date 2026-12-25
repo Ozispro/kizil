@@ -1075,7 +1075,7 @@ impl Layouter<'_> {
             for i in &inl {
                 match i {
                     Inl::Text(t, s, _) => {
-                        let f = self.sh.pick(&s.family, s.weight, s.italic);
+                        let f = self.sh.suit(&s);
                         let keep = matches!(s.white, White::Pre | White::PreWrap);
                         let brk = !matches!(s.white, White::Nowrap | White::Pre);
                         let mut cur = String::new();
@@ -1206,7 +1206,7 @@ impl Layouter<'_> {
                 let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default();
                 let n = b.node.unwrap_or(0);
                 // Metin kutusunun boyu içindekine bağlı değildir
-                let f = self.sh.pick(&s.family, s.weight, s.italic);
+                let f = self.sh.suit(&s);
                 let (a, d) = self.strut(&s, f);
                 let lh = a + d;
                 let box_ = self.dom.tag(n) == "input" && !matches!(self.dom.attr(n, "type").unwrap_or(""), "submit" | "button" | "reset" | "file" | "checkbox" | "radio");
@@ -1214,7 +1214,7 @@ impl Layouter<'_> {
                     let g = |a: &str, d: f32| self.dom.attr(n, a).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(d);
                     let (cols, rows) = (g("cols", 20.0), g("rows", 2.0));
                     let nw = w.unwrap_or_else(|| self.sh.cols(f, s.size, cols, false) + if s.snug { 0.0 } else { 15.0 });
-                    let rows = if s.snug { let f = self.sh.pick(&s.family, s.weight, s.italic); self.sh.rows(f, s.size, s.spacing, &t, nw).len() as f32 } else { rows };
+                    let rows = if s.snug { let f = self.sh.suit(&s); self.sh.rows(f, s.size, s.spacing, &t, nw).len() as f32 } else { rows };
                     (nw, lh * rows)
                 } else { if self.dom.tag(n) == "select" {
                     let mut w = 0f32;
@@ -1257,7 +1257,7 @@ impl Layouter<'_> {
         (w.max(lim(self, &s.minw, cw, px).unwrap_or(0.0)), h2.max(lim(self, &s.minh, ch, py).unwrap_or(0.0)))
     }
     fn width(&mut self, s: &Style, t: &str) -> f32 {
-        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let f = self.sh.suit(&s);
         self.sh.width(f, s.size, s.spacing, t)
     }
 
@@ -1460,7 +1460,7 @@ impl Layouter<'_> {
         let mut k = &mut *b;
         for i in path { k = &mut k.kids[i] }
         let s = k.s.clone();
-        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let f = self.sh.suit(&s);
         let low = y + line + self.strut(&s, f).1;
         if own { k.frags.retain(|f| match f { Frag::Text { base, .. } => *base <= line + 1.0, Frag::Box { y, .. } => *y < line }) }
         // Satırın sonundan, üç nokta sığana dek harf silinir
@@ -1469,7 +1469,7 @@ impl Layouter<'_> {
             let first = !k.frags[..i].iter().any(|f| matches!(f, Frag::Text { base, .. } if (*base - line).abs() <= 1.0));
             let Frag::Text { x, w, text, s, .. } = &mut k.frags[i] else { break };
             if text.ends_with('…') { break }
-            let f = self.sh.pick(&s.family, s.weight, s.italic);
+            let f = self.sh.suit(&s);
             let dots = self.sh.width(f, s.size, s.spacing, "…");
             let mut t = text.trim_end().to_string();
             let mut wide = self.sh.width(f, s.size, s.spacing, &t);
@@ -1604,7 +1604,7 @@ impl Layouter<'_> {
         for i in &inl {
             match i {
                 Inl::Text(t, s, n) => {
-                    let f = self.sh.pick(&s.family, s.weight, s.italic);
+                    let f = self.sh.suit(&s);
                     let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
                     let (a, d) = self.strut(s, f);
                     let shift = self.shift(s);
@@ -1667,7 +1667,7 @@ impl Layouter<'_> {
                     }
                 }
                 Inl::Br(s) => {
-                    let f = self.sh.pick(&s.family, s.weight, s.italic);
+                    let f = self.sh.suit(&s);
                     let (a, d) = self.strut(s, f);
                     st.push(Piece { k: P::Word(String::new(), s.clone(), 0), x: 0.0, w: 0.0, a, d, shift: 0.0 });
                     self.finish(&mut st, b, iw, fl, ox, oy, e, true);
@@ -1697,7 +1697,7 @@ impl Layouter<'_> {
                             // İşaret kutusu satırın çizgisine oturur
                             (Kind::Control, _) if c.node.is_some_and(|n| self.dom.tag(n) == "input" && matches!(self.dom.attr(n, "type").unwrap_or(""), "checkbox" | "radio")) => m[0] + c.h,
                             (Kind::Control, _) => {
-                                let f = self.sh.pick(&s.family, s.weight, s.italic);
+                                let f = self.sh.suit(&s);
                                 let fc = self.sh.face(f).clone();
                                 m[0] + c.h / 2.0 + (fc.asc - fc.desc) * s.size / 2.0
                             }
@@ -1830,7 +1830,7 @@ impl Layouter<'_> {
                 _ => break,
             }
         }
-        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let f = self.sh.suit(&s);
         let (mut a, mut d) = self.strut(&s, f);
         if !cur.iter().any(|p| matches!(p.k, P::Word(..) | P::Space(..))) && cur.iter().any(|p| matches!(p.k, P::Atom(_))) && self.dom.nodes.len() < 3 {
             (a, d) = (0.0, 0.0);
@@ -1946,7 +1946,7 @@ impl Layouter<'_> {
         }
         st.keep = open.into_iter().map(|o| (o.1, o.2)).collect();
         for (x0, x1, s, n, first, last) in boxes {
-            let f = self.sh.pick(&s.family, s.weight, s.italic);
+            let f = self.sh.suit(&s);
             let fc = self.sh.face(f).clone();
             let ed = self.edges(&s, iw);
             let (y0, y1) = (base - (fc.asc * s.size).round() - ed[0], base + (fc.desc * s.size).round() + ed[2]);
@@ -1970,7 +1970,7 @@ impl Layouter<'_> {
         for i in 0..cur.len() {
             let w = cur[i].w;
             if let P::Word(t, s, _) = &mut cur[i].k {
-                let f = self.sh.pick(&s.family, s.weight, s.italic);
+                let f = self.sh.suit(&s);
                 let dots = self.sh.width(f, s.size, s.spacing, "…");
                 if x + w + dots > avail {
                     let mut n = x;

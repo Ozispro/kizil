@@ -49,7 +49,7 @@ if (process.argv[2] === '--kural') {
   try {
     await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('DOM.getDocument');
     const rules = async (k) => {
-      const r = await cdp.send('Runtime.evaluate', { expression: `(() => { let e = document.body; for (const q of ${JSON.stringify(k)}.split('/').filter(Boolean)) { const m = q.match(/^(.*):(\\d+)$/); let n = +m[2]; e = [...(e.shadowRoot || e).children].find((c) => c.localName === m[1] && !--n); if (!e) return null } return e })()` });
+      const r = await cdp.send('Runtime.evaluate', { expression: `(() => { let e = document.body; for (const q of ${JSON.stringify(k)}.split('/').filter(Boolean)) { const m = q.match(/^(.*):(\\d+)$/); let n = +m[2]; const own = m[1][0] === '~'; e = [...(own ? e : e.shadowRoot || e).children].find((c) => c.localName === m[1].slice(own ? 1 : 0) && !--n); if (!e) return null } return e })()` });
       if (!r.result.objectId) return '';
       const { nodeId } = await cdp.send('DOM.requestNode', { objectId: r.result.objectId }), m = await cdp.send('CSS.getMatchedStylesForNode', { nodeId });
       const put = (st) => st.cssProperties.filter((x) => x.text && !x.disabled && keep.test(x.name)).map((x) => `${x.name}:${x.value}`).join(';');

@@ -138,8 +138,10 @@
     W.set(i, n); return n;
   };
   // Seçilenlerin listesi dizidir ve değişmez
-  class NodeList extends Array { static get [Symbol.species]() { return Array; } item(i) { return this[i >>> 0] ?? null; } get [Symbol.toStringTag]() { return 'NodeList'; } }
-  const pack = (a) => { const l = new NodeList(); for (const x of a) l.push(x); return l; }, list = (a) => { const l = new NodeList(); for (const i of a) l.push(wrap(i)); return l; };
+  // Dizi değildir: `Array.isArray` yanlış, `map` ve `filter` yok. Bazı kitaplıklar (GLightbox) dizi sandığı listede yanılıyordu
+  let sized; class NodeList { #n = 0; static { sized = (l, n) => { l.#n = n; return l; }; } get length() { return #n in this ? this.#n : 0; } item(i) { return this[i >>> 0] ?? null; } get [Symbol.toStringTag]() { return 'NodeList'; } }
+  for (const [k, f] of [['forEach', 'forEach'], ['entries', 'entries'], ['keys', 'keys'], ['values', 'values'], [Symbol.iterator, 'values']]) Object.defineProperty(NodeList.prototype, k, { value: Array.prototype[f], writable: true, configurable: true, enumerable: typeof k === 'string' });
+  const pack = (a) => { const l = new NodeList(); let n = 0; for (const x of a) l[n++] = x; return sized(l, n); }, list = (a) => { const l = new NodeList(), n = a.length; for (let i = 0; i < n; i++) l[i] = wrap(a[i]); return sized(l, n); };
   // Ada göre arananlar ve çocuklar canlıdır: `while (l.length) l[0].remove()` gibi döngüler bununla biter
   const called = (a, k) => { const l = a.filter((e) => e.id === k || e.getAttribute('name') === k); if (l.length < 2 || !(l[0] instanceof Field)) return l[0]; const r = pack(l); def(r, 'value', () => l.find((e) => e.checked)?.value ?? '', (v) => { for (const e of l) if (e.value === String(v)) e.checked = true; }); return r; };
   class HTMLCollection { get length() { return 0; } item(i) { return this[i >>> 0] ?? null; } namedItem(n) { return called([...this], String(n)) ?? null; } get [Symbol.toStringTag]() { return 'HTMLCollection'; } }
@@ -161,7 +163,7 @@
   const shadeOf = (i) => { const s = N.shade(i, false); return s >= 0 && s !== null ? s : null; };
   let idle = null;
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
-  const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { l.length = 0; for (const x of k) l.push(wrap(x)); } return l; };
+  const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { const n = k.length; for (let j = l.length; j-- > n;) delete l[j]; for (let j = 0; j < n; j++) l[j] = wrap(k[j]); sized(l, n); } return l; };
   const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
   // MutationObserver: kayıt değişiklik anında, o sırada izleyenlere ve yalnız istedikleri türden yazılır
   const obs = new Set(); let owed = false, hush = false;
@@ -219,14 +221,14 @@
       const last = !b && this.$cn && this.$cn.length;
       const from = n.parentNode, after = obs.size ? b ? b.previousSibling : this.lastChild : null, near = obs.size && from ? [n.previousSibling, n.nextSibling] : null;
       for (const x of add) { if (!N.put(this.$kz, x.$kz, b ? b.$kz : -1)) throw new RangeError('Belge çok büyük'); }
-      if (from && from.$cn) relist(from); if (this.$cn) { if (!b && from === null && this.$cn.length === last) for (const x of add) this.$cn.push(x); else relist(this); }
+      if (from && from.$cn) relist(from); if (this.$cn) { if (!b && from === null && this.$cn.length === last) { let i = this.$cn.length; for (const x of add) this.$cn[i++] = x; sized(this.$cn, i); } else relist(this); }
       for (const x of add) born(x);
       if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this);
       if (obs.size) { if (from) note({ type: 'childList', target: from, removedNodes: [n], previousSibling: near[0], nextSibling: near[1] }); if (add.length) note({ type: 'childList', target: this, addedNodes: add, nextSibling: b || null, previousSibling: after === n ? null : after }); }
       return n;
     }
     appendChild(n) { return this.insertBefore(n, null); }
-    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); const [a, b] = obs.size ? [n.previousSibling, n.nextSibling] : []; N.off(n.$kz); if (this.$cn) { const i = this.$cn.indexOf(n); if (i >= 0) this.$cn.splice(i, 1); } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, removedNodes: [n], previousSibling: a, nextSibling: b }); return n; }
+    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); const [a, b] = obs.size ? [n.previousSibling, n.nextSibling] : []; N.off(n.$kz); if (this.$cn) { const l = this.$cn, e = l.length - 1; let i = Array.prototype.indexOf.call(l, n); if (i >= 0) { for (; i < e; i++) l[i] = l[i + 1]; delete l[e]; sized(l, e); } } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, removedNodes: [n], previousSibling: a, nextSibling: b }); return n; }
     replaceChild(n, o) {
       if (!o || o.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); if (n === o) return o;
       if (!obs.size) { this.insertBefore(n, o); this.removeChild(o); return o; }
@@ -694,7 +696,7 @@
     getElementById(i) { return wrap(N.byid(String(i))); } getElementsByName(n) { const q = `[name="${String(n).replace(/["\\]/g, '\\$&')}"]`; return live(() => [...this.querySelectorAll(q)], NodeList); }
     get cookie() { return N.cookie(); } set cookie(v) { N.setcookie(String(v)); } get URL() { return N.url(); } get documentURI() { return N.url(); } get baseURI() { return N.base(); } get domain() { return location.hostname; } set domain(v) {} get referrer() { return ''; } get location() { return location; } set location(v) { location.href = v; }
     get readyState() { return state; } get hidden() { return false; } get visibilityState() { return 'visible'; } get characterSet() { return 'UTF-8'; } get charset() { return 'UTF-8'; } get compatMode() { return 'CSS1Compat'; } get contentType() { return 'text/html'; } get defaultView() { return window; } get doctype() { return this.$_dt ||= new DocumentType(KEY, 'html'); } get implementation() { return { createHTMLDocument: (t) => { const d = side('', false); if (t !== undefined) d.title = t; return d; }, createDocument: (ns, q) => side(q ? `<${q}></${q}>` : '', true), createDocumentType: (n) => new DocumentType(KEY, n), hasFeature: () => true }; }
-    get activeElement() { return this.$_a && this.$_a.isConnected ? (roots.size ? aim(this.$_a, this) : this.$_a) : this.body; } hasFocus() { return true; } get currentScript() { return cur; } get styleSheets() { const l = [...this.querySelectorAll('style,link[rel~=stylesheet]')].map((e) => e.sheet).filter(Boolean); l.item = (i) => l[i] || null; return l; } get fonts() { return { ready: Promise.resolve(), load: () => Promise.resolve([]), check: () => true, addEventListener() {}, forEach() {} }; }
+    get activeElement() { return this.$_a && this.$_a.isConnected ? (roots.size ? aim(this.$_a, this) : this.$_a) : this.body; } hasFocus() { return true; } get currentScript() { return cur; } get styleSheets() { const l = [...this.querySelectorAll('style,link[rel~=stylesheet]')].map((e) => e.sheet).filter(Boolean); Object.defineProperty(l, 'item', { value: (i) => l[i] || null }); return l; } get fonts() { return { ready: Promise.resolve(), load: () => Promise.resolve([]), check: () => true, addEventListener() {}, forEach() {} }; }
     // `document.all` hep bir nesnedir: Google'ın denetleyicisi boş değeri `değer !== document.all` diye ayırır
     get timeline() { return this.$_tl ||= Object.defineProperty({}, 'currentTime', { get: () => performance.now(), enumerable: true }); } getAnimations() { return [...moving]; }
     get all() { return every(this, '*'); } get forms() { return every(this, 'form'); } get images() { return every(this, 'img'); } get links() { return every(this, 'a[href],area[href]'); } get scripts() { return every(this, 'script'); } get anchors() { return every(this, 'a[name]'); } get embeds() { return every(this, 'embed'); } get plugins() { return every(this, 'embed'); } get applets() { return live(() => []); }

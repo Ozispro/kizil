@@ -1944,7 +1944,7 @@ impl Page {
         let env = Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 };
         let p: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(w), env).unwrap_or(0.0));
         let t = self.current(n);
-        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let f = self.sh.suit(&s);
         let off = self.attr(n, "wrap").is_some_and(|v| v.eq_ignore_ascii_case("off")) || matches!(s.white, style::White::Pre | style::White::Nowrap);
         let w = if off { f32::MAX } else { (w - p[1] - p[3] - s.border(1) - s.border(3)).max(1.0) };
         let k = self.sh.rows(f, s.size, s.spacing, &t, w).len();
@@ -2769,7 +2769,9 @@ impl Page {
         for q in at.split('/').filter(|q| !q.is_empty()) {
             let Some((tag, i)) = q.rsplit_once(':') else { return };
             let d = self.d();
-            let own = &d.nodes[d.shades.get(&n).copied().unwrap_or(n)].kids;
+            // "~": gölge kökü olan öğenin kendi çocuğu
+            let (tag, light) = tag.strip_prefix('~').map_or((tag, false), |t| (t, true));
+            let own = &d.nodes[d.shades.get(&n).copied().filter(|_| !light).unwrap_or(n)].kids;
             let Some(k) = own.iter().copied().filter(|k| d.tag(*k) == tag).nth(i.parse::<usize>().unwrap_or(1).max(1) - 1) else { return };
             n = k;
         }

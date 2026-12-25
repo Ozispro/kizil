@@ -725,7 +725,7 @@ impl<'a> Builder<'a> {
             let c = fade(s.color, s.opacity);
             match t {
                 Some(t) => {
-                    let f = self.sh.pick(&s.family, s.weight, s.italic);
+                    let f = self.sh.suit(&s);
                     let w = self.sh.width(f, s.size, 0.0, t);
                     out.push(It::Text { x: x - w - s.size * 0.4, base, w, text: t.as_str().into(), face: f, size: s.size, spacing: 0.0, c, node: 0 });
                 }
@@ -823,7 +823,7 @@ impl<'a> Builder<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn label(&mut self, s: &Style, t: &str, r: R, c: Rgba, a: Align, out: &mut Vec<It>, node: Id) {
-        let f = self.sh.pick(&s.family, s.weight, s.italic);
+        let f = self.sh.suit(&s);
         let fc = self.sh.face(f).clone();
         let w = self.sh.width(f, s.size, s.spacing, t);
         let x = r.x + match a { Align::Center => ((r.w - w) / 2.0).max(0.0), Align::End => (r.w - w).max(0.0), _ => 0.0 };
@@ -884,7 +884,7 @@ impl<'a> Builder<'a> {
         let focus = self.focus.filter(|f| f.0 == n);
         if let Some((t, hint)) = &b.label {
             let c = if *hint { b.hint.map_or(fade(ink, 0.55), |c| fade(c, s.opacity)) } else { ink };
-            let f = self.sh.pick(&s.family, s.weight, s.italic);
+            let f = self.sh.suit(&s);
             if tag == "textarea" {
                 let fc = self.sh.face(f).clone();
                 let lh = s.line_height();
@@ -1019,7 +1019,7 @@ impl<'a> Builder<'a> {
                 }
                 Frag::Text { x: fx, base, w, text, s, node } if s.visible => {
                     let c = fade(s.fill.unwrap_or(s.color), s.opacity);
-                    let f = self.sh.pick(&s.family, s.weight, s.italic);
+                    let f = self.sh.suit(&s);
                     let (tx, ty) = (x + fx, y + base);
                     let dc = fade(s.deco_color.unwrap_or(s.color), s.opacity);
                     let t = (s.size / 14.0).max(1.0).round();

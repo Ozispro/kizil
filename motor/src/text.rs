@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Yazı tipleri: bulma, yedek yazı tipi seçimi, genişlik ölçümü ve harf çizimi.
-use ab_glyph::{Font, FontVec, GlyphId, VariableFont};
+use ab_glyph::{Font, GlyphId, VariableFont};
+use kutu::Type;
 /// Küçük anahtarlar için hızlı karma; dışarıdan gelen veriyle anahtar üretilmediğinden güvenlidir
 #[derive(Default, Clone, Copy)]
 pub struct Fast(u64);
@@ -33,7 +34,7 @@ use std::{
 };
 
 pub struct Face {
-    font: Arc<FontVec>,
+    font: Arc<Type>,
     units: f32,
     pub asc: f32,
     pub desc: f32,
@@ -54,7 +55,9 @@ pub struct Face {
 enum Pairs { None, Kern, Gpos(Vec<u16>) }
 /// Yüz nereden geldi: (bilgisayardaki yazı tipi, kalınlık) ya da (sayfanın indirdiği dosya, kalınlık)
 #[derive(Clone)]
-enum Src { Sys(fontdb::ID, u16), Web(Arc<Vec<u8>>, u16) }
+enum Src { Sys(fontdb::ID, u16), Web(Arc<Vec<u8>>, u16, Axes) }
+/// Değişken yazı tipinin eksenleri ve binle çarpılmış değerleri: ("opsz", 48000)
+pub type Axes = Vec<(u32, i32)>;
 
 /// Bir sayfanın yüklediği yazı tipi. Kullanan son sayfa ve görüntü kapanınca belleği geri verilir.
 pub struct Web { id: u16, fonts: Arc<Fonts> }
@@ -106,10 +109,15 @@ impl Fonts {
         if let Some(i) = self.byid.lock().unwrap().get(&(id, weight)) {
             return Some(*i);
         }
-        let mut f = self.db.with_face_data(id, |d, i| FontVec::try_from_vec_and_index(d.to_vec(), i).ok())??;
+        let mut f = match self.db.face_source(id)? {
+            // Kutuda dosyalar zaten belleğe eşlidir
+            (fontdb::Source::Binary(b), i) => Type::new(b, i)?,
+            // Pencere, açık kaldığı sürede değişebilecek dosyayı eşlemez, okur
+            _ => self.db.with_face_data(id, |d, i| Type::new(Arc::new(d.to_vec()), i))??,
+        };
         let own = self.db.face(id).map_or(400, |f| f.weight.0);
         // Tek dosyada bütün kalınlıkları taşıyan (değişken) yazı tipleri
-        let var = f.set_variation(b"wght", weight as f32);
+        let var = f.set(b"wght", weight as f32);
         let (units, a, d, gap) = metrics(&f)?;
         let mut v = self.faces.write().unwrap();
         v.push(Some(Arc::new(Face { font: Arc::new(f), units, asc: a, desc: d, gap, fake: weight >= 600 && own < 600 && !var, more: vec![], icons: None, src: Src::Sys(id, weight), pairs: Default::default(), cols: Default::default() })));
@@ -169,7 +177,7 @@ impl Fonts {
 /// Bilgisayardaki yazı tiplerinin listesi: dosyalar ve sırasıyla yüzler (dosyası, içindeki yeri, adları, eğikliği, kalınlığı, genişliği, eş aralıklı mı)
 pub type Table = (Vec<String>, Vec<((u32, u32), Vec<String>, (u8, u16, u16, bool))>);
 /// Yüzün öteki süreçte yeniden kurulabilen tanımı
-pub struct Def { /** sayfanın indirdiği dosya mı */ pub file: bool, /** dosyanın numarası ya da listedeki yeri */ pub at: u32, pub weight: u16, pub fake: bool, pub more: Vec<u16> }
+pub struct Def { /** sayfanın indirdiği dosya mı */ pub file: bool, /** dosyanın numarası ya da listedeki yeri */ pub at: u32, pub weight: u16, pub fake: bool, pub more: Vec<u16>, pub axes: Axes }
 /// Kutunun gönderdiği yüzlerin buradaki karşılıkları
 #[derive(Default)]
 pub struct Guests { files: HashMap<u32, Arc<Vec<u8>>>, faces: HashMap<u16, (u16, Option<Arc<Web>>)> }
@@ -205,8 +213,8 @@ impl Fonts {
     pub fn peek(&self, i: u16) -> Option<Arc<Face>> { self.faces.read().unwrap().get(i as usize).cloned().flatten() }
     /// `f` yüzünün tanımı; sayfanın dosyasıysa numarasını `file` verir
     pub fn define(&self, f: &Face, file: &mut dyn FnMut(&Arc<Vec<u8>>) -> u32) -> Option<Def> {
-        let (file, at, weight) = match &f.src { Src::Sys(id, w) => (false, self.db.faces().position(|x| x.id == *id)? as u32, *w), Src::Web(b, w) => (true, file(b), *w) };
-        Some(Def { file, at, weight, fake: f.fake, more: f.more.clone() })
+        let (file, at, weight, axes) = match &f.src { Src::Sys(id, w) => (false, self.db.faces().position(|x| x.id == *id)? as u32, *w, vec![]), Src::Web(b, w, x) => (true, file(b), *w, x.clone()) };
+        Some(Def { file, at, weight, fake: f.fake, more: f.more.clone(), axes })
     }
 }
 impl Guests {
@@ -219,10 +227,11 @@ impl Guests {
         let base = match sys {
             Some(p) => fonts.peek(p).map(|f| Face { font: f.font.clone(), units: f.units, asc: f.asc, desc: f.desc, gap: f.gap, fake: d.fake, more, icons: None, src: f.src.clone(), pairs: Default::default(), cols: Default::default() }),
             None => self.files.get(&d.at).filter(|_| d.file).and_then(|b| {
-                let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
-                f.set_variation(b"wght", d.weight as f32);
+                let mut f = Type::new(b.clone(), 0)?;
+                f.set(b"wght", d.weight as f32);
+                turn(&mut f, &d.axes);
                 let (units, asc, desc, gap) = metrics(&f)?;
-                Some(Face { font: Arc::new(f), units, asc, desc, gap, fake: d.fake, more, icons: None, src: Src::Web(b.clone(), d.weight), pairs: Default::default(), cols: Default::default() })
+                Some(Face { font: Arc::new(f), units, asc, desc, gap, fake: d.fake, more, icons: None, src: Src::Web(b.clone(), d.weight, d.axes), pairs: Default::default(), cols: Default::default() })
             }),
         };
         if let Some(w) = base.and_then(|f| fonts.put(f)) { self.faces.insert(i, (w.id, Some(w))); }
@@ -232,7 +241,9 @@ impl Guests {
     pub fn held(&self) -> Vec<Arc<Web>> { self.faces.values().filter_map(|f| f.1.clone()).collect() }
 }
 
-fn metrics(f: &FontVec) -> Option<(f32, f32, f32, f32)> {
+fn turn(f: &mut Type, axes: &[(u32, i32)]) { for (k, v) in axes.iter().take(16) { f.set(&k.to_be_bytes(), *v as f32 / 1000.0); } }
+fn metrics(f: &Type) -> Option<(f32, f32, f32, f32)> {
+    let f = f.font();
     let units = f.units_per_em().filter(|u| *u > 0.0)?;
     let (a, d) = (f.ascent_unscaled() / units, -f.descent_unscaled() / units);
     Some(if !(a + d).is_finite() || a + d <= 0.1 || a + d > 4.0 { (units, 0.93, 0.25, 0.0) } else { (units, a, d, (f.line_gap_unscaled() / units).clamp(0.0, 1.0)) })
@@ -249,7 +260,7 @@ pub struct FaceRule {
     /// local("…"): bilgisayarda kurulu yazı tipi
     pub local: Vec<String>,
 }
-enum Load { Idle, Asked, Bad, Ready(Arc<Vec<u8>>, Icons, Vec<(u16, Arc<Web>)>) }
+enum Load { Idle, Asked, Bad, Ready(Arc<Vec<u8>>, Icons, Vec<((u16, Axes), Arc<Web>)>) }
 /// Simge adları ve en uzun adın boyu
 pub type Icons = Option<Arc<(HashMap<String, char>, usize)>>;
 pub struct WebFace { rule: FaceRule, load: Load }
@@ -263,9 +274,10 @@ pub fn unwrap(b: Vec<u8>) -> Option<(Vec<u8>, Icons)> {
         b"wOFF" => { if size(&b)? > MOST { return None } wuff::decompress_woff1(&b).ok()? }
         _ => b,
     };
-    metrics(&FontVec::try_from_vec(b.clone()).ok()?)?;
+    let b = Arc::new(b);
+    metrics(&Type::new(b.clone(), 0)?)?;
     let icons = icons(&b);
-    Some((b, icons))
+    Some((Arc::unwrap_or_clone(b), icons))
 }
 /// Kendi harfi olmayan bağlı simgeler (Swiper'ın okları) buradan başlayarak yazı tipindeki sırasıyla anılır
 const UNNAMED: u32 = 0x10_0000;
@@ -301,8 +313,8 @@ fn icons(b: &[u8]) -> Icons {
 
 impl Face {
     fn columns(&self, index: u32) -> (f32, f32) {
-        let zero = self.font.h_advance_unscaled(self.font.glyph_id('0')) / self.units;
-        let Ok(f) = ttf_parser::Face::parse(self.font.as_slice(), index) else { return (zero, zero) };
+        let zero = self.font.font().h_advance_unscaled(self.font.font().glyph_id('0')) / self.units;
+        let Ok(f) = ttf_parser::Face::parse(self.font.data(), index) else { return (zero, zero) };
         let avg = f.raw_face().table(ttf_parser::Tag::from_bytes(b"OS/2")).and_then(|t| t.get(2..4)).map_or(0.0, |b| i16::from_be_bytes([b[0], b[1]]) as f32 / self.units);
         let b = f.global_bounding_box();
         (if avg > 0.0 { avg } else { zero }, (b.x_max as f32 - b.x_min as f32) / self.units)
@@ -311,7 +323,7 @@ impl Face {
     fn pair(&self, index: u32, a: u16, b: u16) -> f32 {
         use ttf_parser::gpos::{PairAdjustment, PositioningSubtable as Sub};
         if matches!(self.pairs.get(), Some(Pairs::None)) { return 0.0 }
-        let Ok(f) = ttf_parser::Face::parse(self.font.as_slice(), index) else { return 0.0 };
+        let Ok(f) = ttf_parser::Face::parse(self.font.data(), index) else { return 0.0 };
         let (a, b) = (ttf_parser::GlyphId(a), ttf_parser::GlyphId(b));
         let v = match self.pairs.get_or_init(|| pairs(&f)) {
             Pairs::None => 0,
@@ -372,6 +384,9 @@ pub struct Shaper {
     made: Vec<Arc<Web>>,
     wish: HashMap<u16, Vec<usize>>,
     wanted: Vec<usize>,
+    /// Sayfanın yazı tiplerinden birinin kalınlıktan başka ekseni var
+    varied: bool,
+    suits: HashMap<(Arc<str>, u16, bool, u16, Option<Arc<Axes>>), u16>,
     /// `ch` birimi: `0` harfinin yazı boyuna oranı
     zeros: HashMap<(Arc<str>, u16, bool), f32>,
     /// Harf çiftlerinin aralığı: yeri çiftten bulunan, dolunca büyümeyen küçük bir önbellek
@@ -380,7 +395,7 @@ pub struct Shaper {
 
 impl Shaper {
     pub fn new(fonts: Arc<Fonts>) -> Self {
-        Self { fonts, glyphs: HashMap::default(), faces: HashMap::new(), picks: HashMap::new(), bitmaps: HashMap::default(), gen: 0, web: vec![], made: vec![], wish: HashMap::new(), wanted: vec![], zeros: HashMap::new(), pairs: vec![] }
+        Self { fonts, glyphs: HashMap::default(), faces: HashMap::new(), picks: HashMap::new(), bitmaps: HashMap::default(), gen: 0, web: vec![], made: vec![], wish: HashMap::new(), wanted: vec![], varied: false, suits: HashMap::new(), zeros: HashMap::new(), pairs: vec![] }
     }
     /// Önbellekleri boşaltır, sayfanın indirdiği yazı tiplerini korur
     pub fn slim(&mut self) {
@@ -410,6 +425,8 @@ impl Shaper {
     fn repick(&mut self) {
         (self.picks, self.wish, self.wanted) = (HashMap::new(), HashMap::new(), vec![]);
         self.made.clear();
+        self.suits.clear();
+        self.varied = self.web.iter().any(|w| matches!(&w.load, Load::Ready(b, ..) if ttf_parser::Face::parse(b, 0).is_ok_and(|f| f.variation_axes().into_iter().any(|a| a.tag != ttf_parser::Tag::from_bytes(b"wght")))));
     }
     /// Yazılarda geçen ama henüz indirilmemiş dosyaların adresleri
     pub fn wants(&mut self) -> Vec<Vec<String>> {
@@ -426,23 +443,32 @@ impl Shaper {
         self.made.iter().cloned().chain(self.web.iter().flat_map(|w| if let Load::Ready(_, _, l) = &w.load { l.iter().map(|x| x.1.clone()).collect() } else { vec![] })).collect()
     }
     /// İndirilen dosyanın bu kalınlıktaki yüzü
-    fn instance(&mut self, i: usize, weight: u16) -> Option<u16> {
+    fn instance(&mut self, i: usize, weight: u16, suit: Option<(f32, &Axes)>) -> Option<u16> {
         let w = self.web.get_mut(i)?;
         let Load::Ready(b, icons, made) = &mut w.load else { return None };
         let (lo, hi) = w.rule.weight;
         let at = weight.clamp(lo, hi);
         let fake = weight >= 600 && hi < 600;
-        let key = if fake { at + 1 } else { at };
+        let mut f = Type::new(b.clone(), 0)?;
+        // Yazı boyuna göre değişen harfler ("opsz") ve font-variation-settings; aralığın dışındaki değer uca çekilir
+        let mut axes: Axes = suit.map_or(vec![], |(size, own)| f.font().variations().into_iter().filter_map(|a| {
+            let tag = u32::from_be_bytes(a.tag);
+            let v = own.iter().rev().find(|x| x.0 == tag).map(|x| x.1 as f32 / 1000.0).or((&a.tag == b"opsz" && !own.iter().any(|x| x.0 == 0)).then_some(size))?.clamp(a.min_value, a.max_value);
+            (v != a.default_value || &a.tag == b"wght").then_some((tag, (v * 1000.0) as i32))
+        }).collect());
+        // Boydan boya küçük farklar için ayrı kesim açılmaz
+        if made.len() > 24 { axes.clear() }
+        let key = (if fake { at + 1 } else { at }, axes);
         if let Some(m) = made.iter().find(|m| m.0 == key) { return Some(m.1.id) }
-        let mut f = FontVec::try_from_vec(b.to_vec()).ok()?;
-        f.set_variation(b"wght", at as f32);
+        f.set(b"wght", at as f32);
+        turn(&mut f, &key.1);
         let (units, asc, desc, gap) = metrics(&f)?;
-        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone(), src: Src::Web(b.clone(), at), pairs: Default::default(), cols: Default::default() })?;
+        let m = self.fonts.put(Face { font: Arc::new(f), units, asc, desc, gap, fake, more: vec![], icons: icons.clone(), src: Src::Web(b.clone(), at, key.1.clone()), pairs: Default::default(), cols: Default::default() })?;
         made.push((key, m.clone()));
         Some(m.id)
     }
     /// Listede sayfanın kendi yazı tipi varsa: yüklenmiş parçalardan ve sistem yedeğinden bir yüz kurar
-    fn compose(&mut self, family: &Arc<str>, weight: u16, italic: bool) -> Option<u16> {
+    fn compose(&mut self, family: &Arc<str>, weight: u16, italic: bool, suit: Option<(f32, &Axes)>) -> Option<u16> {
         let names: Vec<String> = crate::css::commas(family).into_iter().map(|n| n.trim().trim_matches(['"', '\'']).to_lowercase()).collect();
         if !names.iter().any(|n| self.web.iter().any(|w| w.rule.family == *n)) { return None }
         let (mut chain, mut wish, mut rest) = (vec![], vec![], vec![]);
@@ -457,7 +483,7 @@ impl Shaper {
             let l: Vec<usize> = (0..self.web.len()).rev().filter(|i| self.web[*i].rule.family == *n && far(&self.web[*i].rule) == best).collect();
             for i in l {
                 if self.web[i].rule.urls.is_empty() { chain.extend(self.web[i].rule.local.iter().find_map(|n| self.fonts.query(n, weight, italic))); continue }
-                match self.web[i].load { Load::Idle | Load::Asked => wish.push(i), Load::Ready(..) => chain.extend(self.instance(i, weight)), Load::Bad => {} }
+                match self.web[i].load { Load::Idle | Load::Asked => wish.push(i), Load::Ready(..) => chain.extend(self.instance(i, weight, suit)), Load::Bad => {} }
             }
         }
         chain.extend(self.fonts.pick(&rest.join(",").into(), weight, italic));
@@ -491,8 +517,19 @@ impl Shaper {
         if let Some(i) = self.picks.get(&key) {
             return *i;
         }
-        let i = if self.web.is_empty() { None } else { self.compose(family, weight, italic) }.or_else(|| self.fonts.pick(family, weight, italic)).unwrap_or(0);
+        let i = if self.web.is_empty() { None } else { self.compose(family, weight, italic, None) }.or_else(|| self.fonts.pick(family, weight, italic)).unwrap_or(0);
         self.picks.insert(key, i);
+        i
+    }
+    /// Biçimin yazı tipi: sayfanın değişken yazı tipleri varsa boyuna ve eksen ayarlarına göre seçilir
+    pub fn suit(&mut self, s: &crate::style::Style) -> u16 {
+        if !self.varied { return self.pick(&s.family, s.weight, s.italic) }
+        let size = s.size.round().clamp(1.0, 400.0);
+        let key = (s.family.clone(), s.weight, s.italic, size as u16, s.axes.clone());
+        if let Some(i) = self.suits.get(&key) { return *i }
+        let none = Axes::new();
+        let i = self.compose(&s.family, s.weight, s.italic, Some((size, s.axes.as_deref().unwrap_or(&none)))).unwrap_or_else(|| self.pick(&s.family, s.weight, s.italic));
+        self.suits.insert(key, i);
         i
     }
     pub fn zero(&mut self, family: &Arc<str>, weight: u16, italic: bool) -> f32 {
@@ -516,10 +553,10 @@ impl Shaper {
         if !silent {
             let mut take = |i: u16, me: &mut Self| {
                 let f = me.face(i);
-                let mut id = f.font.glyph_id(look);
-                if let Some(n) = (look as u32).checked_sub(UNNAMED).filter(|n| id.0 == 0 && f.icons.is_some() && (*n as usize) < f.font.glyph_count()) { id = GlyphId(n as u16) }
+                let mut id = f.font.font().glyph_id(look);
+                if let Some(n) = (look as u32).checked_sub(UNNAMED).filter(|n| id.0 == 0 && f.icons.is_some() && (*n as usize) < f.font.font().glyph_count()) { id = GlyphId(n as u16) }
                 let ok = id.0 != 0;
-                g = Glyph { face: i, id: id.0, adv: f.font.h_advance_unscaled(id) / f.units };
+                g = Glyph { face: i, id: id.0, adv: f.font.font().h_advance_unscaled(id) / f.units };
                 ok
             };
             // Bu harfi taşıyan ve henüz indirilmemiş parça istenir
@@ -613,7 +650,7 @@ impl Shaper {
             let k = px / f.units;
             let at = |p: &ab_glyph::Point| (x + p.x * k, -p.y * k);
             let mut last = None;
-            for c in f.font.outline(GlyphId(g.id)).filter(|_| g.id != 0).into_iter().flat_map(|o| o.curves) {
+            for c in f.font.font().outline(GlyphId(g.id)).filter(|_| g.id != 0).into_iter().flat_map(|o| o.curves) {
                 let (a, b) = match &c { C::Line(a, b) => (a, b), C::Quad(a, _, b) => (a, b), C::Cubic(a, _, _, b) => (a, b) };
                 if last != Some((a.x, a.y)) { if last.is_some() { p.close() } let s = at(a); p.move_to(s.0, s.1) }
                 last = Some((b.x, b.y));
@@ -639,10 +676,10 @@ impl Shaper {
         }
         let f = self.face(g.face).clone();
         // ab_glyph ölçeği satır yüksekliğine göredir; em boyuna çevir
-        let scale = px * f.font.height_unscaled() / f.units;
+        let scale = px * f.font.font().height_unscaled() / f.units;
         let gl = GlyphId(g.id).with_scale_and_position(scale, ab_glyph::point(sub as f32 / 4.0, 0.0));
         let mut b = Bitmap { x: 0, y: 0, w: 0, h: 0, a: vec![] };
-        if let Some(o) = f.font.outline_glyph(gl) {
+        if let Some(o) = f.font.font().outline_glyph(gl) {
             let r = o.px_bounds();
             let (w, h) = (r.width().ceil().min(1200.0) as usize, r.height().ceil().min(1200.0) as usize);
             b = Bitmap { x: r.min.x as i32, y: r.min.y as i32, w, h, a: vec![0; w * h] };

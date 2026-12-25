@@ -443,7 +443,7 @@ pub fn color(s: &str) -> Option<Rgba> {
 pub enum Pseudo {
     /** Tam ekran gösterilen öğe */ Full, /** `:popover-open` */ Popped, /** `:modal` */ Modal, /** `:open` */ Open,
     First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always, Required, Optional, Editable, ReadOnly,
-    Lang(Vec<String>),
+    Lang(Vec<String>), /** :dir(rtl) mi */ Dir(bool),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
     Not(Vec<Selector>), Is(Vec<Selector>), Has(Vec<Selector>),
     /// Gölge ağacının ev sahibi; boş liste koşulsuzdur
@@ -638,6 +638,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "read-write" => Pseudo::Editable,
                     "read-only" => Pseudo::ReadOnly,
                     "lang" if !arg.is_empty() => Pseudo::Lang(commas(arg).into_iter().map(|x| x.trim_matches(['"', '\'']).to_ascii_lowercase()).collect()),
+                    "dir" => Pseudo::Dir(arg.trim().eq_ignore_ascii_case("rtl")),
                     "nth-child" => { let (a, b) = nth(arg)?; Pseudo::Nth(a, b) }
                     "nth-last-child" => { let (a, b) = nth(arg)?; Pseudo::NthLast(a, b) }
                     "nth-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthT(a, b) }
@@ -648,7 +649,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "has" => Pseudo::Has(sub(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
-                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
+                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -832,6 +833,7 @@ impl Compound {
                 Pseudo::Editable => editable(d, n),
                 Pseudo::ReadOnly => !editable(d, n),
                 // En yakın `lang`; `tr`, `tr-TR` ile de eşleşir
+                Pseudo::Dir(rtl) => *rtl == d.up(n, |d, x| d.attr(x, "dir").is_some_and(|v| v.eq_ignore_ascii_case("rtl") || v.eq_ignore_ascii_case("ltr"))).and_then(|x| d.attr(x, "dir")).is_some_and(|v| v.eq_ignore_ascii_case("rtl")),
                 Pseudo::Lang(l) => d.up(n, |d, x| d.attr(x, "lang").is_some()).and_then(|x| d.attr(x, "lang")).is_some_and(|v| {
                     let v = v.trim().to_ascii_lowercase();
                     l.iter().any(|w| !w.is_empty() && v.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('-')))
@@ -928,6 +930,7 @@ impl Compound {
                 Pseudo::Required | Pseudo::Optional => say(&["required"], r),
                 Pseudo::Disabled | Pseudo::Enabled => { say(&["disabled"], r); say(&["disabled"], down) }
                 Pseudo::Editable | Pseudo::ReadOnly => { say(&["readonly", "type", "disabled"], r); say(&["disabled"], down) }
+                Pseudo::Dir(_) => { say(&["dir"], r); say(&["dir"], down) }
                 Pseudo::Lang(_) => { say(&["lang"], r); say(&["lang"], down) }
                 _ => {}
             }

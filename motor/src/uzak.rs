@@ -223,8 +223,8 @@ impl Gate {
             KEEP => { let (session, k, v): (bool, String, Option<String>) = Tel::get(&mut i)?; self.ctx.keep(&(self.tab.clone(), self.within().part), session, &self.url()?, k, v) }
             FILE => { let n = u32::get(&mut i)?; self.view.guests.file(n, i.rest().to_vec()) }
             FACE => {
-                let (n, (file, at), weight, fake, more) = Tel::get(&mut i)?;
-                self.view.guests.face(&self.ctx.fonts, n, Def { file, at, weight, fake, more });
+                let (n, (file, at), weight, fake, (more, axes)) = Tel::get(&mut i)?;
+                self.view.guests.face(&self.ctx.fonts, n, Def { file, at, weight, fake, more, axes });
             }
             SCENE => self.scene(i)?,
             LOG => { let t = String::get(&mut i)?; self.logs += 1; if self.logs <= 5 { crate::store::log(&format!("kutu: {}", t.chars().take(1000).collect::<String>())) } }
@@ -458,7 +458,7 @@ impl Export {
             n
         }) as u32) else { return };
         for m in &d.more { self.face(*m, deep + 1) }
-        self.link.send(frame(FACE, |o| (i, (d.file, d.at), d.weight, d.fake, d.more).put(o)));
+        self.link.send(frame(FACE, |o| (i, (d.file, d.at), d.weight, d.fake, (d.more, d.axes)).put(o)));
     }
 }
 

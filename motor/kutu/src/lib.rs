@@ -37,6 +37,22 @@ mod os {
 /// Belleğe eşlenmiş dosya
 pub type Bytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
+/// Baytlarını kopyalamadan kullanan yazı tipi: aynı dosyanın bütün kesimleri ve süreçleri tek kopyayı paylaşır
+pub struct Type { font: ab_glyph::FontRef<'static>, data: Bytes }
+impl Type {
+    pub fn new(data: Bytes, index: u32) -> Option<Self> {
+        let b: &[u8] = (*data).as_ref();
+        // Güvenli: `data` yazı tipiyle birlikte tutulur ve ondan sonra bırakılır, içeriği de değişmez (`Bytes` ya eşlenmiş salt okunur
+        // dosya ya da kimsenin değiştiremediği ortak bellektir). Dışarıya 'static ömür verilmez
+        let b: &'static [u8] = unsafe { std::slice::from_raw_parts(b.as_ptr(), b.len()) };
+        Some(Self { font: ab_glyph::FontRef::try_from_slice_and_index(b, index).ok()?, data })
+    }
+    pub fn font(&self) -> &ab_glyph::FontRef<'_> { &self.font }
+    pub fn data(&self) -> &[u8] { (*self.data).as_ref() }
+    /// Değişken yazı tipinin eksenini ayarlar
+    pub fn set(&mut self, axis: &[u8; 4], v: f32) -> bool { ab_glyph::VariableFont::set_variation(&mut self.font, axis, v) }
+}
+
 /// Kutudaki süreç
 pub struct Kid(os::Kid);
 impl Kid {
