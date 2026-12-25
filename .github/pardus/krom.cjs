@@ -9,6 +9,6 @@ const { chromium } = require('playwright-core'), fs = require('fs');
   try { await p.goto(process.argv[2], { waitUntil: 'domcontentloaded', timeout: 25000 }); } catch (e) { console.log('krom hata', String(e).slice(0, 200)); }
   await p.waitForTimeout(9000);
   if (!izle) try { await p.evaluate(fs.readFileSync(__dirname + '/yokla.js', 'utf8')); } catch (e) { console.log('krom hata', String(e).slice(0, 200)); }
-  if (izle) { await p.mouse.click(620, 392); await p.waitForTimeout(3000); await p.screenshot({ path: process.argv[4], type: 'jpeg', quality: 80 }); }
+  if (izle) { await p.evaluate(fs.readFileSync(process.argv[5], 'utf8')); await p.waitForTimeout(9000); await p.mouse.click(620, 392); await p.waitForTimeout(3000); await p.screenshot({ path: process.argv[4], type: 'jpeg', quality: 80 }); }
   await p.waitForTimeout(500); process.exit(0);
 })();
