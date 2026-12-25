@@ -1304,15 +1304,19 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let go = match name.as_str() {
                 "media" => media(q, m),
                 "supports" => supports(q),
-                "container" => !q.contains("style(") && !q.contains("scroll-state("),
+                "container" => !q.contains("scroll-state("),
                 "layer" | "scope" => true,
                 _ => false,
             };
             if go {
                 let (asked, scoped) = (name == "container", name == "scope");
                 if asked {
-                    let i = if q.starts_with('(') || q.starts_with("not") && !q[3..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { 0 } else { ident(q) };
-                    out.asks.push((q[..i].to_string(), q[i..].trim().to_ascii_lowercase().replace("inline-size", "width").replace("block-size", "height")));
+                    let i = if q.starts_with('(') || q.starts_with("style(") || q.starts_with("not") && !q[3..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { 0 } else { ident(q) };
+                    out.asks.push((q[..i].to_string(), {
+                        let t = q[i..].trim();
+                        // Değişkenlerin adında ve değerinde büyük küçük harf ayrıdır
+                        if t.contains("style(") { t.to_string() } else { t.to_ascii_lowercase() }.replace("inline-size", "width").replace("block-size", "height")
+                    }));
                 }
                 let name = if name == "layer" { sublayer(at.layer, &if q.is_empty() { nameless() } else { q.to_string() }) } else { at.layer.into() };
                 if name != at.layer { layer(out, name.clone()); }

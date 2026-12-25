@@ -2916,15 +2916,17 @@ impl Layouter<'_> {
         let (w0, h0) = (b.w - e[1] - e[3], b.h - e[0] - e[2]);
         let side = |a: Align| if a == Align::Auto { s.items } else { a };
         let free = |a: Align, room: f32| match a { Align::Center | Align::Around | Align::Evenly => room / 2.0, Align::End => room, _ => 0.0 };
+        // Boyu içeriğine bağlı kutuda yüzdeyle yazılmış dikey kayma yok sayılır
+        let firm = (b.want[3] >= 0.0 || self.px(&s, &s.h, Some(b.want[1]).filter(|h| *h >= 0.0)).is_some()).then_some(h0);
         // Satır içi `position:relative`
         for (i, f) in b.frags.iter_mut().enumerate() {
             let (Frag::Text { s, .. } | Frag::Box { s, .. }) = &*f;
             if s.pos != Pos::Relative { continue }
             b.nudged.push(match &*f { Frag::Text { x, base, .. } => (i, *x, *base), Frag::Box { x, y, .. } => (i, *x, *y) });
             hangs = true;
-            let g = |i: usize, base: f32| s.inset[i].px(s.size, Some(base), self.env);
-            let dx = g(3, mine.2).or_else(|| g(1, mine.2).map(|v| -v)).unwrap_or(0.0);
-            let dy = g(0, mine.3).or_else(|| g(2, mine.3).map(|v| -v)).unwrap_or(0.0);
+            let g = |i: usize, base: Option<f32>| s.inset[i].px(s.size, base, self.env);
+            let dx = g(3, Some(w0)).or_else(|| g(1, Some(w0)).map(|v| -v)).unwrap_or(0.0);
+            let dy = g(0, firm).or_else(|| g(2, firm).map(|v| -v)).unwrap_or(0.0);
             match f { Frag::Text { x, base, .. } => { *x += dx; *base += dy } Frag::Box { x, y, .. } => { *x += dx; *y += dy } }
         }
         for k in &mut b.kids {
@@ -2933,9 +2935,11 @@ impl Layouter<'_> {
             match ks.pos {
                 Pos::Relative | Pos::Sticky => {
                     if ks.pos == Pos::Relative {
-                        let g = |i: usize, base: f32| ks.inset[i].px(ks.size, Some(base), self.env);
-                        k.x += g(3, mine.2).or_else(|| g(1, mine.2).map(|v| -v)).unwrap_or(0.0);
-                        k.y += g(0, mine.3).or_else(|| g(2, mine.3).map(|v| -v)).unwrap_or(0.0);
+                        // Yüzdeler konumlanmış ataya göre değil, içinde durduğu kutuya göredir
+                        let (cw, ch) = (Some(k.want[0]), Some(k.want[1]).filter(|h| *h >= 0.0));
+                        let g = |i: usize, base: Option<f32>| ks.inset[i].px(ks.size, base, self.env);
+                        k.x += g(3, cw).or_else(|| g(1, cw).map(|v| -v)).unwrap_or(0.0);
+                        k.y += g(0, ch).or_else(|| g(2, ch).map(|v| -v)).unwrap_or(0.0);
                     }
                 }
                 Pos::Absolute | Pos::Fixed => {

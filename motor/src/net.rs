@@ -322,9 +322,10 @@ impl Jar {
     pub fn set(&mut self, u: &Url, line: &str) {
         let Some(host) = u.host_str().map(|h| h.to_ascii_lowercase()) else { return };
         let mut it = line.split(';');
-        let Some((n, v)) = it.next().and_then(|p| p.split_once('=')) else { return };
+        // Adsız çerez: `document.cookie = "deneme"`. Adlı bir çerez gibi görünemez
+        let (n, v) = it.next().map_or(("", ""), |p| p.split_once('=').unwrap_or(("", p)));
         let (n, v) = (n.trim(), v.trim());
-        if n.is_empty() || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
+        if n.is_empty() && (v.is_empty() || v.contains('=') || v.starts_with("__")) || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
             return;
         }
         let dir = u.path().rsplit_once('/').map_or("/", |x| if x.0.is_empty() { "/" } else { x.0 });
@@ -391,7 +392,7 @@ impl Jar {
         self.list(u, false, false, true)
     }
     pub fn from_script(&mut self, u: &Url, line: &str) {
-        let n = line.split(['=', ';']).next().unwrap_or("").trim();
+        let n = line.split(';').next().and_then(|p| p.split_once('=')).map_or("", |p| p.0.trim());
         let own = u.host_str().is_some_and(|h| self.0.get(&site(h)).into_iter().flatten().any(|c| c.hidden && c.name == n));
         // Betik HttpOnly çerezin üstüne yazamaz, böyle bir çerez de oluşturamaz
         if !own && !line.split(';').skip(1).any(|a| a.trim().eq_ignore_ascii_case("httponly")) { self.set(u, line) }
@@ -412,7 +413,7 @@ impl Jar {
                 && !(cross && (c.same == 2 || c.same == 1 && post))
         }).collect();
         v.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
-        v.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+        v.iter().map(|c| if c.name.is_empty() { c.value.clone() } else { format!("{}={}", c.name, c.value) }).collect::<Vec<_>>().join("; ")
     }
     pub fn clear(&mut self) {
         self.0.clear();
@@ -1697,6 +1698,11 @@ mod tests {
         assert!(j.get(&s, false, false).contains("g=1"));
         j.set(&s, "a=; Domain=ornek.com.tr; Path=/; Max-Age=0");
         assert!(!j.get(&s, false, false).contains("a="));
+        let t = u("https://deneme.test/");
+        j.from_script(&t, "test");
+        j.from_script(&t, "=a=1");
+        j.from_script(&t, "; Path=/");
+        assert_eq!(j.script(&t), "test");
     }
 
     /// Uzun adı geri çeviren siteye bir kez de yalnızca kendi adımızla sorulur; ad o sitede öyle kalır

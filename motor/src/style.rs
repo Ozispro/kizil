@@ -769,6 +769,25 @@ fn cq(v: &str) -> bool { v.contains("cq") && v.as_bytes().windows(3).any(|w| (w[
 impl Style {
     /// Kapsayıcı sorgusu: adı uyan en yakın kapsayıcı koşulu sağlıyor mu?
     fn meets(&self, name: &str, q: &str) -> bool {
+        // style(--ad: değer): bakılan, üst öğenin değişkenidir. Yerine her boyda doğru ya da yanlış olan bir koşul konur
+        let styled;
+        let q = if let Some(mut i) = q.find("style(") {
+            let mut t = q.to_string();
+            loop {
+                let mut d = 0;
+                let Some(e) = t[i..].char_indices().find(|(_, c)| { d += match c { '(' => 1, ')' => -1, _ => 0 }; *c == ')' && d == 0 }).map(|x| i + x.0) else { return false };
+                let f = t[i + 6..e].trim();
+                let (k, v) = f.split_once(':').map_or((f, None), |(k, v)| (k.trim(), Some(v.trim())));
+                let now = self.vars.get(k).map(|x| x.trim());
+                let same = |v: &str| { let v = vars(v, &self.vars); match (v, now) { (Some(v), Some(n)) => v.trim() == n, (None, None) => true, _ => false } };
+                let ok = k.starts_with("--") && match v { None => now.is_some(), Some("initial") => now.is_none(), Some(v) => same(v) };
+                t.replace_range(i..=e, if ok { "(min-width:0px)" } else { "(min-width:9999999px)" });
+                match t.find("style(") { Some(x) => i = x, None => break }
+            }
+            if t.matches("width").count() == q.matches("style(").count() && !t.contains("height") { return crate::css::media(&t, crate::css::Media { w: 1.0, h: 1.0, dark: false }) }
+            styled = t;
+            styled.as_str()
+        } else { q };
         let tall = q.contains("height") || q.contains("aspect") || q.contains("orientation");
         let mut c = self.inside.as_ref();
         while let Some(x) = c {
