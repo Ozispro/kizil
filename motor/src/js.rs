@@ -69,6 +69,8 @@ pub enum Job {
     /// Ses kaynağının çalması bitti
     Hushed(u32),
     Win(&'static str),
+    /// Geçiş ya da canlandırma olayı: öğe, parçası, olay, adı, geçen saniye
+    Moved(Id, u8, &'static str, std::sync::Arc<str>, f32),
     Hash(String, String),
     Pop,
     /// Sayfa duruldu: kullanılmayan bellek geri verilir
@@ -82,7 +84,7 @@ impl Job {
         match self {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
-            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Moved(..) => "canlandırma".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
@@ -359,6 +361,7 @@ impl Js {
                 self.gate([s("frame"), V::Num(t)])?;
                 me.borrow_mut().flush();
             }
+            Job::Moved(id, part, kind, name, t) => { self.gate([s("moved"), n(Some(id)), V::List(vec![s(kind), s(&name), V::Num(t as f64), s(["", "::before", "::after"][part as usize % 3])])])?; }
             Job::Film(i) => { self.gate([s("film"), V::Num(i as f64)])?; }
             Job::Flow(i, f) => {
                 let (k, v) = match f {
@@ -650,6 +653,15 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("now", |_| ok!(page(|p| (p.born.elapsed().as_secs_f64() * 10_000.0).round() / 10.0)?)),
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
+    // element.animate(): no, öğe, kareler, süre, bekleme, tekrar (eksi: sonsuz), şimdiki yeri, yön, dolgu, eğri, duruyor mu
+    ("move", |a| {
+        let (i, n, css, t) = (num(a, 0), id(a, 1), text(a, 2)?, [3, 4, 5, 6].map(|i| num(a, i) as f32));
+        let how = [text(a, 7)?, text(a, 8)?, text(a, 9)?];
+        let held = yes(a, 10);
+        page(|p| p.animate(i, n, &css, &t, how, held))?;
+        ok!(true)
+    }),
+    ("unmove", |a| { let (i, n) = (num(a, 0), id(a, 1)); page(|p| p.unanimate(i, n))?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
     // Beklemeli istek (`open(…, false)`): yanıt gelene kadar sayfanın betikleri durur
     ("await", |a| {

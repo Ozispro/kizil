@@ -1191,6 +1191,8 @@ pub struct Sheet {
     pub faces: Vec<crate::text::FaceRule>,
     /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
     pub props: Vec<Prop>,
+    /// @keyframes: adı ve kareleri
+    pub frames: Vec<(Arc<str>, Arc<crate::hareket::Frames>)>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
@@ -1468,6 +1470,19 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let i = ident(rule);
             let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
+            if name.ends_with("keyframes") {
+                if out.frames.len() < 5000 && !q.is_empty() {
+                    let (mut l, mut b) = (vec![], body);
+                    while let Some(e) = scan(b, b"{") {
+                        let r = &b[e + 1..];
+                        let n = block(r);
+                        l.push((b[..e].trim_matches(|c: char| c.is_whitespace() || matches!(c, ';' | '}')).to_string(), declarations(&r[..n])));
+                        b = &r[(n + 1).min(r.len())..];
+                    }
+                    out.frames.push((q.trim_matches(['"', '\'']).into(), crate::hareket::frames(l).into()));
+                }
+                continue
+            }
             if name == "property" {
                 if q.starts_with("--") && out.props.len() < 5000 {
                     let l = declarations(body);

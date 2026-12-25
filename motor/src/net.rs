@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Ağ: şifreli DNS, HTTP/1.1, HTTP/2, TLS ve güvenlik kuralları. Bütün bağlantılar buradan geçer.
+use crate::{onbellek, oncu::Scout};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read},
@@ -320,7 +321,7 @@ pub fn unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 /// Çerezin Expires tarihi (RFC 6265 5.1.1), 1970'ten beri saniye olarak
-fn date(s: &str) -> Option<i64> {
+pub(crate) fn date(s: &str) -> Option<i64> {
     let (mut time, mut day, mut month, mut year) = (None, None, None, None);
     for t in s.split(|c: char| !(c.is_ascii_alphanumeric() || c == ':')).filter(|t| !t.is_empty()) {
         let n = t.parse::<i64>().ok();
@@ -567,6 +568,10 @@ pub struct Net {
     plain: Mutex<HashSet<String>>,
     /// Kısa ad söylenen siteler: uzun adı robot sanıp geri çevirdiler
     short: Mutex<HashSet<String>>,
+    /// Diskte saklanan dosyalar
+    pub kept: Arc<onbellek::Store>,
+    /// Sayfa inerken istenmeye başlanan dosyalar
+    early: Mutex<HashMap<String, (Instant, tokio::sync::oneshot::Receiver<Result<Resp, String>>)>>,
     /// Gizli sekmelerin ağı aynı listeyi kullanır
     pub block: Arc<RwLock<Block>>,
     pub adblock: AtomicBool,
@@ -659,6 +664,7 @@ impl Net {
         self.hsts.lock().unwrap().clear();
         self.plain.lock().unwrap().clear();
         self.short.lock().unwrap().clear();
+        self.early.lock().unwrap().clear();
     }
     pub(crate) fn with_roots(dns: &str, roots: rustls::RootCertStore) -> Arc<Self> {
         Self::make(dns, roots, Arc::default(), cfg!(target_os = "linux"))
@@ -688,6 +694,8 @@ impl Net {
             hsts: Mutex::default(),
             plain: Mutex::default(),
             short: Mutex::default(),
+            kept: Arc::default(),
+            early: Mutex::default(),
             block,
             adblock: AtomicBool::new(true),
             https_only: AtomicBool::new(false),
@@ -721,7 +729,7 @@ impl Net {
             let mut head = format!("POST {} HTTP/1.1\r\nHost: {}\r\nAccept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\n\r\n", sv.path, sv.host, q.len()).into_bytes();
             head.extend(&q);
             if let Some((mut s, _)) = self.reuse(&key, false) {
-                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await {
+                if let Ok((h, b, keep)) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, &|_, _, _, _| (), LULL).await {
                     if h.0 == 200 {
                         if keep { self.keep(key, s, false) }
                         return parse(&b);
@@ -731,7 +739,7 @@ impl Net {
             let ips = if sv.ips.is_empty() { system(&sv.host).await? } else { sv.ips.clone() };
             let s = race(ips, 443).await.ok_or_else(|| err("DNS sunucusuna ulaşılamadı"))?;
             let mut s: Stream = Box::new(self.secure_tls(&sv.host, s, 10).await?);
-            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, LULL).await?;
+            let (h, b, keep) = exchange(&mut s, &head, false, 65535, &|_, _| false, None, &|_, _, _, _| (), LULL).await?;
             if h.0 != 200 {
                 return Err(err("DNS sunucusu isteği reddetti"));
             }
@@ -925,7 +933,7 @@ impl Net {
     }
 
     /// `heard`: sunucu yanıta başlayınca doğru olur
-    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>, heard: &AtomicBool) -> R<Resp> {
+    async fn once(&self, r: &Req, u: &Url, body: Option<&[u8]>, heard: &AtomicBool, ahead: Option<&Scout>) -> R<Resp> {
         let tls = u.scheme() == "https";
         let host = u.host_str().ok_or_else(|| err("Adres geçersiz."))?;
         let port = u.port_or_known_default().unwrap_or(80);
@@ -989,6 +997,12 @@ impl Net {
             true
         };
         let tap: Option<Tap> = if live.is_some() { Some(&tap) } else { None };
+        // Sayfanın çerezleri, dosyaları istenmeden yerine konur
+        let peek = |st: u16, h: &HashMap<String, String>, c: &[String], d: &[u8]| {
+            let Some(a) = ahead.filter(|_| st == 200) else { return };
+            if !c.is_empty() { self.pot(&r.within, u, |j| c.iter().take(60).for_each(|c| j.set(u, c))) }
+            a.feed(u, h, d);
+        };
         let (most, first) = (limits(r.kind), patience(r.kind));
         let public = (sub || r.within.frame || body.is_some()) && r.from.as_ref().is_some_and(|f| !is_local(f)) && !(cfg!(feature = "cek") && std::env::var_os("YEREL").is_some());
         let key = place(u);
@@ -1004,7 +1018,7 @@ impl Net {
             let mut s = match s {
                 Line::One(s) => s,
                 Line::Many(m) => {
-                    match exchange2(m, u, method, &msg, body, most, &stop, tap, first).await {
+                    match exchange2(m, u, method, &msg, body, most, &stop, tap, &peek, first).await {
                         Ok(x) => break x,
                         // Site bu istek için eskisini istiyor
                         Err(Slip::Single) => { self.single.lock().unwrap().insert(key.clone()); self.part(&key); stale = true }
@@ -1017,7 +1031,7 @@ impl Net {
                     continue;
                 }
             };
-            match exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, first).await {
+            match exchange(&mut s, &msg, method == "HEAD", most, &stop, tap, &peek, first).await {
                 Ok((h, b, keep)) => { if keep { self.keep(key, s, near) } break (h, b) }
                 Err(_) if old && begun.load(Relaxed) => return Err(err("Yanıt yarıda kesildi.")),
                 // Sunucu boştaki bağlantıyı kapatmış olabilir
@@ -1075,15 +1089,42 @@ impl Net {
     pub fn learn(&self, r: &Resp) {
         if r.head.contains_key(NAMED) { self.short.lock().unwrap().insert(site(r.url.host_str().unwrap_or(""))); }
     }
+    /// Sayfa inerken bulunan dosyayı istemeye başlar; asıl istek gelince yanıtı o alır
+    pub fn early(self: Arc<Self>, r: Req) {
+        let Some(n) = onbellek::name(&r, &r.url) else { return };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        {
+            let mut l = self.early.lock().unwrap();
+            l.retain(|_, e| e.0.elapsed() < Duration::from_secs(30));
+            if l.contains_key(&n) || l.len() > 200 { return }
+            l.insert(n, (Instant::now(), rx));
+        }
+        tokio::spawn(async move { let _ = tx.send(self.fresh_get(r, None).await); });
+    }
+    /// Sayfayı açar; `scripts`: betikleri de çalışacak
+    pub async fn open(self: &Arc<Self>, r: Req, scripts: bool) -> Result<Resp, String> {
+        if self.far.is_some() || r.kind != Kind::Page || r.within.frame { return self.get(r).await }
+        #[cfg(feature = "cek")]
+        if std::env::var_os("ONCUSUZ").is_some() { return self.get(r).await }
+        let s = Scout::new(self.clone(), scripts);
+        self.fresh_get(r, Some(&s)).await
+    }
     pub async fn get(&self, r: Req) -> Result<Resp, String> {
         if r.url.scheme() == "data" && r.kind != Kind::Page { return data(&r.url) }
         if let Some(l) = &self.far { return l.get(r).await }
+        if let Some(n) = onbellek::name(&r, &r.url) {
+            let got = self.early.lock().unwrap().remove(&n);
+            if let Some((_, rx)) = got { if let Ok(r) = rx.await { return r } }
+        }
+        self.fresh_get(r, None).await
+    }
+    async fn fresh_get(&self, r: Req, ahead: Option<&Scout>) -> Result<Resp, String> {
         let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
-        let r = self.run(r).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
+        let r = self.run(r, ahead).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
         if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
         r
     }
-    async fn run(&self, r: Req) -> R<Resp> {
+    async fn run(&self, mut r: Req, ahead: Option<&Scout>) -> R<Resp> {
         let mut u = r.url.clone();
         let mut body = r.body.clone();
         let top = r.from.clone();
@@ -1107,6 +1148,16 @@ impl Net {
             let known = self.plain.lock().unwrap().contains(&host);
             let up = if must || !known { self.upgrade(&u) } else { u.clone() };
             let raised = up != u;
+            // Saklanan dosya süresi dolmadıysa sorulmadan kullanılır; dolduysa siteye yalnızca değişip değişmediği sorulur
+            let name = onbellek::name(&r, &up);
+            let old = match &name { Some(n) => onbellek::find(&self.kept, n).await, None => None };
+            let (kept, stale) = match old { Some(k) if k.fresh => (Some(k.resp), None), k => (None, k) };
+            if let Some(resp) = kept {
+                if r.kind == Kind::Fetch && r.from.as_ref().is_some_and(|t| t.origin() != up.origin() && !allowed(&resp.head, Some(t))) { return Err(err("Site bu isteğe izin vermiyor (CORS).")) }
+                return Ok(resp);
+            }
+            let had = r.extra.clone();
+            if let Some(k) = &stale { let e = r.extra.get_or_insert_default(); if e.method.is_empty() { e.method = "GET".into() } e.heads.extend(k.ask.iter().cloned()) }
             // Sayfanın kendisi sıra beklemez: önceki sayfanın kuyruğu yeni sayfayı geciktirmesin
             let lane = self.lane(&up);
             // Resimler iki yeri boş bırakır: sayfanın stili ve betikleri onların arkasında beklemesin
@@ -1121,7 +1172,7 @@ impl Net {
             let held = (turn, wide);
             let heard = AtomicBool::new(false);
             let work = async {
-                let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard));
+                let mut work = std::pin::pin!(self.once(&r, &up, body.as_deref(), &heard, ahead));
                 let late = || Err(err("Site yanıt vermedi."));
                 // Şifreli denemede sunucu birkaç saniyede ses vermezse şifresize dönülür
                 if raised && !must {
@@ -1136,12 +1187,19 @@ impl Net {
                 Ok(x) => x,
                 Err(_) if raised && !must => {
                     self.plain.lock().unwrap().insert(host);
-                    self.once(&r, &u, body.as_deref(), &heard).await?
+                    self.once(&r, &u, body.as_deref(), &heard, ahead).await?
                 }
                 Err(e) if raised && self.https_only.load(Relaxed) => return Err(err(format!("Bu site güvenli bağlantıyı desteklemiyor ve \"yalnızca HTTPS\" açık. ({e})"))),
                 Err(e) => return Err(e),
             };
             u = resp.url.clone();
+            r.extra = had;
+            if let (304, Some(mut k)) = (resp.status, stale) {
+                // Değişmemiş: yeni süresiyle eskisi kullanılır
+                for (h, v) in resp.head { if !matches!(h.as_str(), "content-length" | "content-encoding" | "content-type" | "transfer-encoding") { k.resp.head.insert(h, v); } }
+                resp = k.resp;
+            }
+            if let (200, Some(n), true) = (resp.status, name, resp.url == up) { onbellek::keep(&self.kept, n, &resp) }
             // Başka kaynağın yanıtını betik ancak o site izin verirse okuyabilir (CORS)
             if r.kind == Kind::Fetch && r.extra.as_ref().is_none_or(|e| e.method != "OPTIONS") {
                 if let Some(t) = r.from.as_ref().filter(|t| t.origin() != u.origin()) {
@@ -1618,14 +1676,16 @@ fn allowed(h: &HashMap<String, String>, from: Option<&Url>) -> bool {
 }
 /// Akan yanıtın alıcısı: önce gövdesiz çağrılır (parçalar istenmiyorsa `false`), sonra her parçayla
 type Tap<'a> = &'a (dyn Fn(u16, &HashMap<String, String>, Option<Vec<u8>>) -> bool + Sync);
+/// Sayfanın inen parçalarına bakan: durum, başlıklar, çerezler, parça
+type Peek<'a> = &'a (dyn Fn(u16, &HashMap<String, String>, &[String], &[u8]) + Sync);
 /// İsteği gönderir, yanıtı okur. (başlık, gövde, bağlantı yeniden kullanılabilir mi)
-async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, first: Duration) -> R<(Head, Vec<u8>, bool)> {
+async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, peek: Peek<'_>, first: Duration) -> R<(Head, Vec<u8>, bool)> {
     let late = |_| err("Site yanıt vermedi.");
     for part in msg.chunks(1 << 16) { timeout(LULL, s.write_all(part)).await.map_err(late)?? }
     timeout(LULL, s.flush()).await.map_err(late)??;
     let mut buf = Vec::with_capacity(8192);
     let head = timeout(first, header(s, &mut buf)).await.map_err(late)??;
-    let (st, h, _) = &head;
+    let (st, h, c) = &head;
     if stop(*st, h) {
         return Ok((head, vec![], false));
     }
@@ -1641,6 +1701,7 @@ async fn exchange(s: &mut Stream, msg: &[u8], no_body: bool, max: usize, stop: &
     }
     // Uzun süre hiç veri gelmezse bağlantı kopmuş sayılır
     while let Some(d) = timeout(LULL, b.next(s)).await.map_err(late)?? {
+        peek(*st, h, c, &d);
         raw.extend(d);
         if raw.len() > max {
             return Err(err("Sayfa izin verilenden büyük."));
@@ -1664,7 +1725,7 @@ impl From<h2::Error> for Slip {
 }
 /// `exchange`in HTTP/2 karşılığı; `msg` HTTP/1.1 için hazırlanmış istektir, başlıkları ondan alınır
 #[allow(clippy::too_many_arguments)]
-async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8]>, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, first: Duration) -> Result<(Head, Vec<u8>), Slip> {
+async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8]>, max: usize, stop: &(dyn Fn(u16, &HashMap<String, String>) -> bool + Sync), tap: Option<Tap<'_>>, peek: Peek<'_>, first: Duration) -> Result<(Head, Vec<u8>), Slip> {
     let late = |_| Slip::Lost(err("Site yanıt vermedi."));
     let odd = || Slip::Lost(err("Adres geçersiz."));
     let mut m = timeout(first, m.ready()).await.map_err(|_| Slip::Unsent)?.map_err(|_| Slip::Unsent)?;
@@ -1710,6 +1771,7 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
         let d = match d { Ok(d) => d, Err(e) if e.reason() == Some(h2::Reason::NO_ERROR) => break, Err(_) => return Err(Slip::Lost(err("Yanıt yarıda kesildi."))) };
         let _ = b.flow_control().release_capacity(d.len());
         if let Some(t) = live { t(st, &head.1, Some(d.to_vec())); continue }
+        peek(st, &head.1, &head.2, &d);
         raw.extend_from_slice(&d);
         if raw.len() > max { return Err(Slip::Lost(err("Sayfa izin verilenden büyük."))) }
     }
@@ -2083,6 +2145,65 @@ mod tests {
     }
 
     /// Uzun bir resim kuyruğu sayfanın betiğini bekletmez.
+    /// Sayfa inerken dosyaları istenir, çerezi onlarla gider; ikinci açılışta saklanan kullanılır, eskiyen yalnızca sorulur
+    #[test]
+    fn ahead_and_kept() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = l.local_addr().unwrap().port();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        std::thread::spawn(move || for s in l.incoming() {
+            let (mut s, log) = (s.unwrap(), log.clone());
+            std::thread::spawn(move || {
+                let (mut b, mut one) = (vec![], [0u8; 1]);
+                while s.read(&mut one).unwrap_or(0) == 1 {
+                    b.push(one[0]);
+                    if !b.ends_with(b"\r\n\r\n") { continue }
+                    let q = String::from_utf8_lossy(&b).into_owned();
+                    b.clear();
+                    let has = |w: &str| q.to_ascii_lowercase().contains(w);
+                    log.lock().unwrap().push(format!("{}{}{}", q.split(' ').nth(1).unwrap(), if has("cookie: c=1") { "+c" } else { "" }, if has("if-none-match: \"e\"") { "?" } else { "" }));
+                    let part = |s: &mut std::net::TcpStream, t: &str| s.write_all(t.as_bytes()).is_ok();
+                    match q.split(' ').nth(1).unwrap() {
+                        "/" => {
+                            let (x, y) = ("<link rel=stylesheet href=a.css><script src=b.js></script>", "<p>son");
+                            part(&mut s, &format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: c=1\r\nContent-Length: {}\r\n\r\n{x}", x.len() + y.len()));
+                            std::thread::sleep(Duration::from_millis(400));
+                            log.lock().unwrap().push("son".into());
+                            part(&mut s, y);
+                        }
+                        "/b.js" if has("if-none-match") => { part(&mut s, "HTTP/1.1 304 Not Modified\r\nETag: \"e\"\r\nCache-Control: no-cache\r\n\r\n"); }
+                        "/b.js" => { part(&mut s, "HTTP/1.1 200 OK\r\nETag: \"e\"\r\nCache-Control: no-cache\r\nContent-Length: 2\r\n\r\nok"); }
+                        _ => { part(&mut s, "HTTP/1.1 200 OK\r\nCache-Control: max-age=100\r\nContent-Length: 2\r\n\r\nok"); }
+                    }
+                }
+            });
+        });
+        let d = std::env::temp_dir().join(format!("kizil-one-{}", std::process::id()));
+        let n = Net::new("system");
+        n.kept.open(d.clone());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let from = u(&format!("http://127.0.0.1:{p}/"));
+        let turn = || rt.block_on(async {
+            seen.lock().unwrap().clear();
+            assert_eq!(n.open(Req::new(from.clone(), Kind::Page, None), true).await.unwrap().status, 200);
+            for (a, k) in [("a.css", Kind::Style), ("b.js", Kind::Script)] {
+                let r = n.get(Req::new(from.join(a).unwrap(), k, Some(from.clone()))).await.unwrap();
+                assert_eq!((r.status, &r.body[..]), (200, &b"ok"[..]));
+            }
+            // Yazma arkada sürer
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut l = seen.lock().unwrap().clone();
+            let e = l.iter().position(|x| x == "son").unwrap();
+            l[..e].sort();
+            l.join(" ")
+        });
+        assert_eq!(turn(), "/ /a.css+c /b.js+c son");
+        assert_eq!(turn(), "/+c /b.js+c? son");
+        n.kept.clear();
+        assert_eq!(turn(), "/+c /a.css+c /b.js+c son");
+        let _ = std::fs::remove_dir_all(&d);
+    }
     #[test]
     fn scripts_before_pictures() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -11,6 +11,7 @@ use crate::{
     layout::{self, option_value, Layouter, Natural},
     net::{self, Kind, Net, Req, Resp},
     paint::{self, Builder, It, List, Pics, Shots, FILM, FRAME, LIVE, R},
+    shot::{self, Shot},
     style::{self, Cascade, Display, Looks, Pos, Set, Style},
     sound::{self, Sound},
     film::{Film, Note},
@@ -513,6 +514,8 @@ struct Page {
     busy: usize,
     total: usize,
     pics: Shots,
+    /// Çizim alanlarının bir önceki görüntüleri: yeni kare onların belleğine yazılır
+    spares: HashMap<Arc<str>, Arc<Shot>>,
     /// Betiğin çizdiği alanlar ve onlarda kullanılan açılmış resimler
     boards: HashMap<Id, Board>,
     stock: canvas::Stock,
@@ -546,6 +549,10 @@ struct Page {
     tree: Option<(layout::Bx, f32, bool, Env)>,
     /// Bütün öğelerin biçimleri
     looks: Looks,
+    /// Hareketlerin son karesinin anı
+    stepped: f64,
+    /// Bir hareket karesinin ortalama süresi (saniye): ağır sayfada kareler seyrekleşir, sayfa tıklamaya yine yanıt verir
+    toil: f64,
     /// Hangi resmi hangi öğeler gösteriyor; başka öğelere bakan simgeler (`<use>`)
     shows: HashMap<Arc<str>, HashSet<Id>>,
     uses: HashSet<Id>,
@@ -672,6 +679,8 @@ struct Page {
     beaten: Instant,
     /// Gönderilen sahne henüz ekrana çizilmedi
     flying: Option<Instant>,
+    /// Pencereye gidip daha çizilmeyen kare sayısı
+    aloft: u8,
     sound: Sound,
     films: HashMap<Id, Film>,
     /// Videoların ekrana giden yüzü
@@ -691,6 +700,9 @@ struct Page {
 struct Live { key: Arc<str>, w: f32, h: f32, look: Rc<Look>, vars: Arc<HashMap<Arc<str>, Arc<str>>> }
 /// Saniyede 60 kare
 const BEAT: Duration = Duration::from_micros(16_667);
+/// Hareketlerin saati
+fn zero() -> Instant { static Z: std::sync::OnceLock<Instant> = std::sync::OnceLock::new(); *Z.get_or_init(Instant::now) }
+fn clock() -> f64 { zero().elapsed().as_secs_f64() }
 
 /// Bir biçim sayfası; `scope` gölge köküdür (0: belge)
 struct Slot { key: u64, node: Id, scope: Id, sig: Arc<str>, media: String, src: String, sheet: Option<Arc<Sheet>>, /** içine aktarıldığı katman ve ondan önce adı geçmiş katmanlar */ layer: Arc<(String, Vec<String>)> }
@@ -784,7 +796,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), spares: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), stepped: 0.0, toil: 0.0, shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, aloft: 0, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -794,12 +806,44 @@ impl Page {
         let t = self.timers.iter().map(|t| t.0 + slow).min().filter(|_| self.scripting && self.phase > 0);
         let css = (self.scripting && self.phase == 0 && self.sheets_left > 0).then_some(self.css_until);
         let load = (self.scripting && self.phase == 1).then(|| self.load_by());
-        [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next(), self.rest].into_iter().flatten().min()
+        [self.due, t, css, load, self.judge, self.glance, self.frame.filter(|_| self.shown), self.next(), self.moving(), self.rest].into_iter().flatten().min()
     }
-    /// Betiğin istediği karenin zamanı: ekran öncekini çizmeden yenisi hazırlanmaz
+    /// Geçişlerin ve canlandırmaların sıradaki karesi
+    fn moving(&self) -> Option<Instant> {
+        if !self.shown || self.last.is_none() { return None }
+        let near = |n: Id| !self.listed || self.spot(n).is_some_and(|r| r[1] < self.y + self.vh + 200.0 && r[1] + r[3] > self.y - 200.0);
+        let t = zero() + Duration::from_secs_f64(self.looks.moves.next(self.stepped, (self.toil * 1.6).clamp(BEAT.as_secs_f64(), 0.25), near)?.max(0.0));
+        Some(self.flying.filter(|_| self.aloft > 1).map_or(t, |f| t.max(f + Duration::from_millis(100))))
+    }
+    /// Hareketlerin yeni karesini hazırlar ve olaylarını betiğe bildirir
+    fn step(&mut self) {
+        if self.moving().is_none_or(|t| t > Instant::now()) { return }
+        if self.aloft > 1 { (self.flying, self.aloft) = (None, 0) }
+        self.stepped = clock();
+        let Some(dom) = &self.dom else { return };
+        if self.looks.advance(dom, self.stepped) { self.stale = true; self.show(); self.toil += (clock() - self.stepped - self.toil) * 0.2 }
+    }
+    /// `element.animate()`
+    pub fn animate(&mut self, i: f64, n: Id, css: &str, t: &[f32], [dir, fill, ease]: [String; 3], held: bool) {
+        if !self.has(n) || css.len() > 1 << 20 { return }
+        let mut s = css::Sheet::default();
+        css::sheet(&format!("@keyframes x{{{css}}}"), self.media(), &mut s);
+        let Some((_, frames)) = s.frames.pop() else { return };
+        let at = |i: usize| t.get(i).copied().filter(|v| !v.is_nan()).unwrap_or(0.0);
+        self.looks.moves.now = clock();
+        self.looks.moves.add(n, i, frames, [at(0), at(1), at(2), at(3)], (&dir, &fill, &ease), held);
+        self.nudge(n);
+    }
+    pub fn unanimate(&mut self, i: f64, n: Id) { if self.looks.moves.end(n, i) && self.has(n) { self.nudge(n) } }
+    fn nudge(&mut self, n: Id) {
+        if let Some(d) = &self.dom { self.looks.nudge(d, n) }
+        self.stale = true;
+        self.later(0);
+    }
+    /// Betiğin istediği karenin zamanı. Pencere bir kareyi çizerken sayfa sonrakini hazırlar, ondan öteye geçmez
     fn next(&self) -> Option<Instant> {
         let t = self.beaten + BEAT;
-        (self.beat && self.shown && self.scripting && self.phase > 0).then(|| self.flying.map_or(t, |f| t.max(f + Duration::from_millis(100))))
+        (self.beat && self.shown && self.scripting && self.phase > 0).then(|| self.flying.filter(|_| self.aloft > 1).map_or(t, |f| t.max(f + Duration::from_millis(100))))
     }
     /// Bekleyen dosyalar olsa da sayfa bu anda yüklenmiş sayılır. YouTube büyük betiklerini yavaş internette de bulur
     fn load_by(&self) -> Instant { self.css_until + Duration::from_secs(if self.fire && !self.sim() { 20 } else { 4 }) }
@@ -836,6 +880,8 @@ impl Page {
         }
         if self.jobs.is_empty() && self.next().is_some_and(|t| t <= now) {
             self.beat = false;
+            // Pencere uzun süredir ses vermiyorsa bekleyen kareler sayılmaz
+            if self.aloft > 1 { (self.flying, self.aloft) = (None, 0) }
             // Kare zamanları kaymasın diye bir sonraki, gecikmeden değil planlanan andan sayılır
             self.beaten = if now < self.beaten + BEAT * 3 / 2 { self.beaten + BEAT } else { now };
             self.jobs.push_back(Job::Frame);
@@ -875,6 +921,8 @@ impl Page {
                 if self.pictures() || new { self.send() }
             }
         }
+        self.step();
+        for (n, part, kind, name, t) in std::mem::take(&mut self.looks.moves.news) { if self.scripting && self.types.contains(kind) && !name.starts_with('\u{1}') { self.jobs.push_back(Job::Moved(n, part, kind, name, t)) } }
         // Sayfanın bütün betikleri beklenmeden anlaşılanlar
         if self.scripting && !self.glanced && self.shown && self.last.is_some() && self.sheets_left == 0 {
             self.glanced = true;
@@ -1045,7 +1093,7 @@ impl Page {
                 self.films.values().for_each(|f| f.set("show", b as u8 as f64));
                 if b { self.soon(0) } else {
                     // Arka plandaki sekme çizilmiş hiçbir şey tutmaz
-                    self.pics = HashMap::new();
+                    (self.pics, self.spares) = Default::default();
                     if self.boxed { (self.out)(Ev::Bare) }
                     self.last = None;
                     self.ready = None;
@@ -1095,7 +1143,7 @@ impl Page {
                     self.jobs.push_back(Job::Click { at, hit: node, x, y, new });
                 } else if let Some(n) = node { self.click(n, x, new) } else { self.leave() }
             }
-            Cmd::Drawn => self.flying = None,
+            Cmd::Drawn => { self.aloft = self.aloft.saturating_sub(1); if self.aloft == 0 { self.flying = None } }
             Cmd::Mouse(m) => if self.through(&m) {} else if { self.drag(&m); self.fire && self.scripting } {
                 // Art arda gelen hareketlerin yalnızca sonuncusu işlenir
                 if let (Act::Move, Some(Job::Mouse(o))) = (m.kind, self.jobs.back_mut()) { if o.kind == Act::Move && o.finger == m.finger { *o = m; return } }
@@ -1333,10 +1381,11 @@ impl Page {
         if let Some(w) = &self.role { r.within = cerceve::within(w) }
         let n = self.ctx.net.clone();
         let (from, came) = (r.url.clone(), r.from.clone());
+        let scripts = !self.plain && self.ctx.js.load(Relaxed);
         self.trip += 1;
         let (tx, g) = (self.tx.clone(), self.trip);
         self.ctx.rt.spawn(async move {
-            let mut got = n.get(r).await;
+            let mut got = n.open(r, scripts).await;
             // Sunucu bu adı kendisi yazamaz
             if let Ok(r) = &mut got { r.head.remove(net::CAME); if let Some(c) = came.and_then(|c| net::referrer(&c, &r.url)) { r.head.insert(net::CAME.into(), c); } }
             let _ = tx.send(Cmd::Net(g, What::Page(got, from)));
@@ -1572,7 +1621,7 @@ impl Page {
         self.dom = None;
         self.sizes = Noted::default();
         self.bytes = HashMap::new();
-        self.pics = HashMap::new();
+        (self.pics, self.spares) = Default::default();
         self.asked = HashSet::new();
         self.ads = HashSet::new();
         self.decoding = HashSet::new();
@@ -1713,6 +1762,7 @@ impl Page {
 
     /// Belgedeki değişiklikleri biçimlere işler; yerleşime dokunmaz
     fn sync(&mut self) -> Option<()> {
+        (self.looks.moves.now, self.looks.moves.live) = (clock(), self.last.is_some() && self.sheets_left == 0 && (self.phase > 0 || !self.scripting));
         if !self.unread { return self.dom.as_ref().map(|_| ()) }
         if self.restyle { self.styles() }
         // Tam ekrandaki öğe sayfadan kaldırıldıysa tam ekran da biter
@@ -1787,7 +1837,7 @@ impl Page {
             if rem != self.rem { (self.rem, anew) = (rem, 2) }
         }
         if anew > 0 {
-            if anew == 2 { self.looks = Looks::default() } else { self.looks.clear() }
+            if anew == 2 { self.looks.renew() } else { self.looks.clear() }
             self.tree = None;
             self.shows.clear();
             self.uses.clear();
@@ -2058,7 +2108,7 @@ impl Page {
         // Çizim listesi paylaşılır, yalnızca resim tablosu yenilenir
         let pics = Pics { shots: self.pics.clone(), arts: self.arts.clone(), films: self.reels.clone(), ..Default::default() };
         let s = Arc::new(Scene { list: s.list.clone(), pics, links: s.links.clone(), faces: s.faces.clone(), ..*s });
-        if self.fire { self.flying = Some(Instant::now()) }
+        if self.fire { (self.flying, self.aloft) = (Some(Instant::now()), self.aloft.saturating_add(1)) }
         (self.out)(Ev::Scene(s.clone()));
         self.drew = Instant::now();
         self.last = Some((spots, s));
@@ -2132,7 +2182,8 @@ impl Page {
             (self.out)(Ev::Pic(k.clone(), p));
             two
         } else { p };
-        self.pics.insert(k, Arc::new(p));
+        let w = if self.boxed { p.len() } else { k.1 as usize };
+        self.pics.insert(k, Arc::new(Shot::new(p, w)));
     }
     /// Görünen yerin yakınındaki resimleri ekran boyutunda açar, uzaktakileri bırakır. Çizim alanı değiştiyse true
     fn pictures(&mut self) -> bool {
@@ -2157,9 +2208,12 @@ impl Page {
         for k in areas {
             let Some(b) = k.0[6..].parse().ok().and_then(|n: Id| self.boards.get_mut(&n)) else { continue };
             if !std::mem::take(&mut b.dirty) && self.pics.contains_key(&k) { continue }
-            let p = b.shot(k.1, k.2);
+            // Kutudan pencereye resmin bütünü gider; farkını pencere bulur
+            let old = self.pics.get(&k).filter(|_| !self.boxed).cloned();
+            let p = b.shot(k.1, k.2, old.as_deref(), shot::back(self.spares.remove(&k.0)));
             self.pics.retain(|q, _| q.0 != k.0);
-            if let Some(p) = p { self.pic(k, p) }
+            if let Some(o) = old { self.spares.insert(k.0.clone(), o); }
+            if let Some(p) = p { if self.boxed { self.pic(k, p.px) } else { self.pics.insert(k, Arc::new(p)); } }
             new = true;
         }
         for k in near {
@@ -2172,7 +2226,7 @@ impl Page {
             let db = self.ctx.fonts.db.clone();
             self.task(async move {
                 let (w, h) = (k.1, k.2);
-                What::Pic(k, tokio::task::spawn_blocking(move || paint::decode(&b, w, h, &db).map(|mut p| { if let Some(c) = color { c.apply(&mut p) } p })).await.ok().flatten())
+                What::Pic(k, tokio::task::spawn_blocking(move || paint::decode(&b, w, h, &db).map(|mut p| { if let Some(c) = color { c.apply(&mut p) } shot::premul(&mut p); p })).await.ok().flatten())
             });
         }
         new
@@ -2933,7 +2987,7 @@ impl Page {
     /// Çizimde kullanılacak resim: <img> ya da başka bir <canvas>
     fn source(&mut self, n: Id, me: Id) -> Option<(Arc<resvg::tiny_skia::Pixmap>, bool)> {
         if !self.has(n) || n == me { return None }
-        if self.tag(n) == "canvas" { let b = self.boards.get(&n)?; return Some((Arc::new(b.pix.clone()), b.taint)) }
+        if self.tag(n) == "canvas" { let b = self.boards.get(&n)?; return Some((b.pix.clone(), b.taint)) }
         let k = self.picture(n)?;
         let far = !k.starts_with("data:") && Url::parse(&k).ok().is_none_or(|u| u.origin() != self.addr.origin());
         if let Some(p) = self.stock.get(&k) { return Some((p.clone(), far)) }
@@ -2948,7 +3002,7 @@ impl Page {
     /// Geliştirici günlüğü: sayfanın tuttuğu bellek, MB
     pub fn weight(&self) -> String {
         let mb = |n: usize| n >> 20;
-        format!("program {}, resim dosyası {}, açık resim {}, tuval {}, öğe {}", mb(crate::MEM.allocated()), mb(self.bytes.values().map(|b| b.len()).sum()), mb(self.pics.values().map(|p| p.len() * 4).sum()), mb(self.boards.values().map(|b| b.pix.data().len()).sum()), self.dom.as_ref().map_or(0, |d| d.nodes.len()))
+        format!("program {}, resim dosyası {}, açık resim {}, tuval {}, öğe {}", mb(crate::MEM.allocated()), mb(self.bytes.values().map(|b| b.len()).sum()), mb(self.pics.values().map(|p| p.px.len() * 4).sum()), mb(self.boards.values().map(|b| b.pix.data().len()).sum()), self.dom.as_ref().map_or(0, |d| d.nodes.len()))
     }
     /// Geliştirici günlüğü: `/div2/p1` yolundaki öğeye uygulanan site kuralları (bkz. .github/pardus/olcu.cjs)
     pub fn rules_at(&mut self, at: &str) {
@@ -3208,7 +3262,7 @@ impl Page {
         (self.brought, self.bases, self.atlas, self.pass) = (HashSet::new(), vec![], vec![], String::new());
         self.solid = HashSet::new();
         (self.boards, self.stock, self.frame, self.eyes) = (HashMap::new(), HashMap::new(), None, vec![]);
-        (self.beat, self.flying, self.cursor, self.sound, self.met) = (false, None, "", Sound::default(), false);
+        (self.beat, self.flying, self.aloft, self.cursor, self.sound, self.met) = (false, None, 0, "", Sound::default(), false);
         (self.films, self.reels) = (HashMap::new(), HashMap::new());
         self.flows.drain().for_each(|f| f.1.abort());
         self.wires.clear();
@@ -3453,8 +3507,8 @@ impl Page {
                     let r = r.and(v).and(&R::new(0.0, top, self.vw, self.vh));
                     if r.w * r.h < self.vw * self.vh / 2000.0 { continue }
                     let Some((_, p)) = self.pics.iter().find(|p| p.0.0 == *k) else { continue };
-                    if p.len() > 1 { return false }
-                    if let Some(c) = p.first() { plain.push((R::new(r.x * self.k, (r.y - top) * self.k, r.w * self.k, r.h * self.k), Rgba(c[0], c[1], c[2], c[3]))) }
+                    if p.px.len() > 1 { return false }
+                    if let Some(c) = p.px.first() { plain.push((R::new(r.x * self.k, (r.y - top) * self.k, r.w * self.k, r.h * self.k), Rgba(c[0], c[1], c[2], c[3]))) }
                 }
                 It::Rect(r, c, _) if c.3 == 255 && { let r = r.and(&R::new(0.0, top, self.vw, self.vh)); r.w * r.h >= self.vw * self.vh * 0.9 } => n = 0,
                 It::Text { base, text, c, .. } if c.3 > 60 && (0.0..self.vh).contains(&(base - top)) => n += text.trim().len(),
@@ -3973,11 +4027,25 @@ pub(crate) mod tests {
     #[test]
     fn rem_and_animations() {
         let html = "<style>html{font-size:62.5%}body{margin:0}#k{font:1.6rem/2.4rem serif;width:20rem}</style><div id=k>a</div><p id=o></p><script>const L=[],w=(...a)=>L.push(a.join(' ')),s=getComputedStyle(k);w(s.fontSize,s.lineHeight,k.offsetHeight,k.offsetWidth);\
-            const a=k.animate([{opacity:0},{opacity:.5}],{duration:40,fill:'forwards'});w(a.playState,k.getAnimations().length);a.onfinish=()=>w('bitti',a.playState,k.style.opacity);const b=new Animation(new KeyframeEffect(k,{opacity:[0,1]},9e6),document.timeline);b.finished.catch(e=>w(e.name));b.play();b.cancel();\
+            const a=k.animate([{opacity:0},{opacity:.5}],{duration:40,fill:'forwards'});w(a.playState,k.getAnimations().length);a.onfinish=()=>w('bitti',a.playState,s.opacity+k.style.opacity);const b=new Animation(new KeyframeEffect(k,{opacity:[0,1]},9e6),document.timeline);b.finished.catch(e=>w(e.name));b.play();b.cancel();\
             setTimeout(()=>{w(document.getAnimations().length);o.textContent='Rem '+L.join(', ')},200)</script>";
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Rem", 10); assert!(t.split_whitespace().collect::<Vec<_>>().join(" ").contains("Rem 16px 24px 24 200, running 1, AbortError, bitti finished 0.5, 0"), "{u}: {t} {l:?}") }
     }
 
+    /// Geçişlerin ve canlandırmaların ara değerleri, olayları ve bitince kalan biçim
+    #[test]
+    fn movements() {
+        let html = "<style>.x{width:50px;height:50px;animation:1s linear -.3s paused both}@keyframes a{to{transform:rotate(360deg)}}@keyframes b{from{opacity:0;transform:translateY(20px)}}@keyframes c{from{width:10px}50%{width:40%}}\
+            #m{position:relative;left:0;transition:left .1s linear,opacity 9s}#m.on{left:100px;opacity:0}#f{opacity:0;animation:b .05s forwards}#h{display:none;animation:a 1s infinite}</style><div style=width:200px><div class=x style=animation-name:a></div><div class=x style=animation-name:b></div><div class=x style=animation-name:c></div></div><div id=m>m</div><div id=f>f</div><div id=h></div><p id=o></p>\
+            <script>const L=[],w=(...a)=>L.push(a.join(' ')),g=getComputedStyle;for(const e of document.querySelectorAll('.x')){const s=g(e);w(s.transform,s.opacity,s.width)}\
+            for(const t of ['transitionend','animationend'])document.addEventListener(t,e=>w(t,e.target.id,e.propertyName||e.animationName));\
+            const p=m.animate({width:['0px','100px']},1000);p.pause();p.currentTime=250;w(g(m).width);p.cancel();w(g(m).width!=='25px');\
+            setTimeout(()=>{m.className='on';w(g(m).left,g(m).transitionDuration);setTimeout(()=>{w(g(m).left,+g(m).opacity>.9,g(f).opacity);o.textContent='Son '+L.join(', ')},400)},300)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "Son", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("matrix(-0.309017, 0.951056, -0.951056, -0.309017, 0, 0) 1 50px, matrix(1, 0, 0, 1, 0, 14) 0.3 50px, none 1 52px, 25px, true,"), "{t} {l:?}");
+        assert!(t.contains("animationend f b, 0px 0.1s, 9s, transitionend m left, 100px true 0"), "{t} {l:?}");
+    }
     /// Satır içi öğelerin iki yanındaki boşluk da kutunun genişliğine girer (yoksa yazı alta kayar); esnek kutunun çocuğu betiğe blok görünür
     #[test]
     fn inline_sides() {

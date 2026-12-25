@@ -210,11 +210,12 @@ struct Tab {
     /// Farenin altındaki öğenin istediği imleç (ham girdili sayfalar)
     cursor: Option<CursorIcon>,
     /// Gelen son sahne henüz ekrana çizilmedi
-    fresh: bool,
+    /// Gelip daha çizilmeyen sahne sayısı
+    fresh: u8,
 }
 impl Tab {
     fn new(id: u64, url: &str, title: &str) -> Self {
-        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, rolls: HashMap::new(), hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false, quiet: false, pin: false, cursor: None, fresh: false }
+        Tab { id, tx: None, scene: None, url: url.into(), own: url.starts_with("kizil:"), title: title.into(), icon: vec![], load: 1.0, shown: 1.0, y: 0.0, to: 0.0, x: 0.0, seen: 0.0, rolls: HashMap::new(), hist: vec![], pos: 0, nav: Nav::New, back_to: None, zoom: 1.0, w: 0.0, sel: None, offer: None, asked: None, eng: false, web: None, base: 0, off: None, used: Instant::now(), posted: false, quiet: false, pin: false, cursor: None, fresh: 0 }
     }
 }
 
@@ -365,6 +366,12 @@ struct App {
     glide: Option<(&'static str, f32, f32, Instant)>,
     /// Yalnızca yazı alanı hareketli: sonraki karede bütün pencere değil bu bölüm çizilir
     typing: Option<R>,
+    /// Yalnızca üstteki çubuk hareketli (yükleme çizgisi, dönen noktalar); sayfa yeniden çizilmez
+    strip: bool,
+    /// Yalnızca sayfa kayıyor
+    slide: bool,
+    /// Tuvalde duran sayfaların yeri: (sekme, görünen alan, sol, üst, ölçek)
+    seats: Vec<(u64, R, f32, f32, f32)>,
     /// Pencerenin bütünü yeniden çizilmeli
     whole: std::cell::Cell<bool>,
     /// Kılavuzdaki "Yerini göster": aydınlatılan yer
@@ -479,6 +486,9 @@ pub fn run(first: Option<String>) {
     let net = Net::new(&s.str("dns", "cloudflare"));
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
+    // Dosya listesi pencereyi bekletmeden okunur
+    let kept = net.kept.clone();
+    std::thread::spawn(move || kept.open(store::data().join("onbellek")));
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let logins = hatir::Keep::start(store::data().join("oturumlar"), ctx.clone(), s.on("logins", true));
@@ -505,7 +515,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        wide: None, downs: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
     let _ = ev.run_app(&mut a);
@@ -533,6 +543,13 @@ impl App {
     }
     fn paint(&self) {
         self.whole.set(true);
+        self.redraw();
+    }
+    /// Üstteki çubuk hareket ederken yalnızca onu yeniler
+    fn bar_only(&mut self) {
+        let (w, _) = self.size();
+        if self.webby() || self.addr.is_some() || self.find.is_some() || self.menu.is_some() { return self.paint() }
+        self.hurt.push(R::new(0.0, 0.0, (w * self.k).ceil(), (TOP * self.k).ceil()));
         self.redraw();
     }
     fn redraw(&self) {
@@ -1164,7 +1181,7 @@ impl App {
             "guncelle" => { self.up.check(); return self.tell("Yeni sürüm var mı diye bakılıyor…") }
             "yerimi-sil" => { if self.s.marked(&arg) { self.s.mark(&arg, ""); } self.tabs[i].nav = Nav::Same; ("yerimleri", list(self, "marks")) }
             "gecmisten-sil" => { if let Some(l) = self.s.v["visits"].as_array_mut() { l.retain(|x| x[0] != arg.as_str()) } self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
-            "gecmisi-sil" => { self.s.v["visits"] = json!([]); self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
+            "gecmisi-sil" => { self.ctx.net.kept.clear(); self.s.v["visits"] = json!([]); self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
             "motor-sil" => { self.s.set_engine(&arg, None); self.s.save(); self.tabs[i].nav = Nav::Same; let n = &self.ctx.net; ("ayarlar", own::settings(&self.s, &n.dns_name(), n.jar.lock().unwrap().count(), n.blocked.load(Relaxed))) }
             "chromium" => {
                 if let Ok(x) = Url::parse(&arg) { if x.scheme().starts_with("http") { self.tabs[i].nav = Nav::Same; self.to_web(i, &x) } }
@@ -1172,7 +1189,7 @@ impl App {
             }
             "cerez-sil" | "kaydet" | "ayarlar" => {
                 if u.path() == "cerez-sil" {
-                    for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
+                    for c in [&self.ctx, &self.qctx] { c.net.clear_cookies(); c.net.kept.clear(); if let Ok(mut m) = c.shelf.lock() { m.clear() } }
                     self.logins.save();
                     if let Some(v) = self.tabs.iter().filter(|t| t.quiet).find_map(|t| t.web.as_ref()) { v.wipe() }
                     // Sistem motorunun profili ortaktır: açık bir görünüm yoksa ilk açılışta silinir
@@ -1362,7 +1379,14 @@ impl App {
                 if here { self.name() }
             }
             Ev::Icon(p) => self.tabs[i].icon = p,
-            Ev::Progress(p) => { let t = &mut self.tabs[i]; if p < t.load && t.load >= 1.0 { t.shown = 0.0 } t.load = p }
+            Ev::Progress(p) => {
+                let t = &mut self.tabs[i];
+                // Yükleme sürerken yalnızca üstteki çizgi ilerler
+                let only = p < 1.0 && t.load < 1.0;
+                if p < t.load && t.load >= 1.0 { t.shown = 0.0 }
+                t.load = p;
+                if only { return self.bar_only() }
+            }
             Ev::Scene(s) => {
                 if !self.seen(i) { return }
                 let h = self.pane(i).h / self.tabs[i].zoom;
@@ -1385,11 +1409,16 @@ impl App {
                     if r.seq != a.seq { *r = Roll { at, to: at, sent: at, seq: a.seq } }
                     r.to = [r.to[0].min(a.max.0), r.to[1].min(a.max.1)];
                 }
-                t.fresh = true;
+                t.fresh = t.fresh.saturating_add(1);
                 // Sayfanın yalnızca değişen yerleri yeniden çizilir
                 let old = t.scene.replace(s.clone()).filter(|o| s.raw && o.raw && !jump && (o.w, o.h, o.k, o.back, o.risky) == (s.w, s.h, s.k, s.back, s.risky));
                 if let Some(l) = old.and_then(|o| paint::changed((&o.list, &o.pics), (&s.list, &s.pics))) {
                     let l = self.placed(i, l);
+                    // Görünürde hiçbir şey değişmedi: pencere hiç çizilmez
+                    if l.is_empty() {
+                        self.tabs[i].fresh -= 1;
+                        return self.send(i, Cmd::Drawn);
+                    }
                     self.hurt.extend(l);
                     return self.redraw();
                 }
@@ -1400,7 +1429,7 @@ impl App {
                 // Videonun yeni karesi: yalnızca videonun yeri çizilir
                 let Some(s) = self.tabs[i].scene.clone().filter(|_| self.seen(i)) else { return };
                 let mut now = paint::Pics::default();
-                if let Some(f) = s.pics.films.get(&k) { now.films.insert(k, f.clone()); } else if let Some(f) = s.pics.frames.get(&k) { now.frames.insert(k, f.clone()); self.tabs[i].fresh = true } else { return }
+                if let Some(f) = s.pics.films.get(&k) { now.films.insert(k, f.clone()); } else if let Some(f) = s.pics.frames.get(&k) { now.frames.insert(k, f.clone()); self.tabs[i].fresh = self.tabs[i].fresh.max(1) } else { return }
                 match paint::changed((&s.list, &paint::Pics::default()), (&s.list, &now)) { Some(l) => { let l = self.placed(i, l); self.hurt.extend(l); return self.redraw() } None => {} }
             }
             Ev::Scroll(y) => self.tabs[i].to = (y - 8.0).max(0.0),
@@ -1570,7 +1599,7 @@ impl App {
         let (Some(pw), Some(ph)) = (std::num::NonZeroU32::new(s.width), std::num::NonZeroU32::new(s.height)) else { return };
         let dt = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
-        self.live = false;
+        (self.live, self.strip, self.slide) = (false, false, false);
         // Yumuşak geçiş: her karede kalan yolun sabit bir oranı alınır
         let ease = |v: &mut f32, to: f32, speed: f32, live: &mut bool, tiny: f32| {
             if (*v - to).abs() <= tiny { *v = to } else { *v += (to - *v) * (1.0 - (-dt * speed).exp()); *live = true }
@@ -1580,7 +1609,7 @@ impl App {
         let (w, h) = self.size();
         let (n, pins) = (self.tabs.len(), self.pins());
         let each = ((w - 60.0 - PINNED * pins as f32) / (n - pins).max(1) as f32).clamp(44.0, 210.0);
-        let mut live = false;
+        let (mut live, mut strip, mut slide) = (false, false, false);
         let c = self.cur.min(self.tabs.len() - 1);
         self.cur = c;
         for t in &mut self.tabs { ease(&mut t.w, if t.pin { PINNED } else { each }, 20.0, &mut live, 0.4) }
@@ -1595,7 +1624,7 @@ impl App {
                 t.to = t.to.clamp(0.0, (sc.h - r.h / z).max(0.0));
                 t.x = t.x.clamp(0.0, (sc.w - r.w / z).max(0.0));
             }
-            ease(&mut t.y, t.to, 16.0, &mut live, 0.3);
+            ease(&mut t.y, t.to, 16.0, &mut slide, 0.3);
             let mut moved = vec![];
             for (n, r) in &mut t.rolls {
                 for i in 0..2 { ease(&mut r.at[i], r.to[i], 16.0, &mut live, 0.3) }
@@ -1603,24 +1632,33 @@ impl App {
                 if far > 40.0 || far > 0.0 && r.at == r.to { r.sent = r.at; moved.push((*n, r.at)) }
             }
             let l = t.load;
-            ease(&mut t.shown, l, if l >= 1.0 { 14.0 } else { 5.0 }, &mut live, 0.004);
+            ease(&mut t.shown, l, if l >= 1.0 { 14.0 } else { 5.0 }, &mut strip, 0.004);
             let live = t.scene.as_ref().is_some_and(|s| s.live & 8 != 0);
             if (t.y - t.seen).abs() > if live { 6.0 } else { r.h / z * 0.4 } { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
             for (n, at) in moved { self.send(c, Cmd::Roll(n, at[0], at[1])) }
         }
-        self.live = live;
+        (self.live, self.strip, self.slide) = (live, strip, slide);
         let same = (self.cv.w, self.cv.h) == (s.width as usize, s.height as usize);
         self.cv.resize(s.width as usize, s.height as usize);
         // Harf belirirken yalnızca yazı alanı, sayfa değişince yalnızca değişen yerleri çizilir
         let whole = self.whole.replace(false);
         let calm = !whole && same && !live && self.intro.is_none() && self.lamp.is_none();
+        // Yalnızca kayan sayfanın görüntüsü taşınır, açılan ve yerinde duran yerler çizilir
+        let slid = calm && self.seats.iter().any(|q| self.index(q.0).is_some_and(|i| self.seat(i) != *q));
+        let calm = calm && (!slid || self.typing.is_none() && film.is_none() && self.slid(w, h));
         let part = self.typing.take().filter(|_| calm);
         let hurt = paint::merged(std::mem::take(&mut self.hurt).into_iter().filter(|_| calm), 6);
         if part.is_none() && !hurt.is_empty() {
             let (n, area) = (hurt.len(), hurt.iter().map(|r| r.w * r.h).sum::<f32>());
             self.patch(&hurt, w, h);
-            self.present(&win, pw, ph, Some(hurt));
-            return clock(self.last, &format!("{n} parça {area}"));
+            let few = if slid { both.into_iter().flatten().map(|i| self.seat(i).1).chain(hurt).collect() } else { hurt };
+            self.present(&win, pw, ph, Some(few));
+            return clock(self.last, &format!("{n} parça {area}{}", if slid { " kaydı" } else { "" }));
+        }
+        // Pencerenin örtüsü kalktı: tuvaldeki görüntü olduğu gibi verilir
+        if part.is_none() && calm && film.is_none() && !self.webby() {
+            self.present(&win, pw, ph, None);
+            return clock(self.last, "aynı");
         }
         if self.addr.is_none() && self.find.is_none() { self.glide = None }
         if let Some(r) = part { self.cv.push(r, [0.0; 4]) }
@@ -1635,7 +1673,7 @@ impl App {
             self.push = 0.0;
             self.float_hide();
         }
-        if part.is_none() { for i in both.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } } }
+        if part.is_none() { self.seats.clear(); for i in both.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } } }
         if let (Some(m), Some(p)) = (both[1], self.pair) {
             self.rect(R::new((w * p.at).round() - GAP / 2.0, TOP, GAP, h - TOP), if self.seam.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { DIM } else { LINE }, 0.0);
             // Araç çubuğunun hangi sayfayı yönettiği üstteki çizgiden anlaşılır
@@ -1667,8 +1705,10 @@ impl App {
         for r in l {
             self.cv.push(*r, [0.0; 4]);
             let film = self.film();
+            let bars = film.is_none() && r.y < (TOP * self.k).ceil();
             let l = if film.is_some() { [film, None] } else { [Some(self.cur), self.mate()] };
             for i in l.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } }
+            if bars { self.draw_bars(w) }
             if film.is_none() { self.draw_card(w) }
             self.draw_over(w, h);
             self.cv.pop();
@@ -1693,7 +1733,7 @@ impl App {
                 let _ = if l.is_empty() { b.present() } else { b.present_with_damage(&l) };
             }
         }
-        for i in [Some(self.cur), self.mate()].into_iter().flatten() { if std::mem::take(&mut self.tabs[i].fresh) { self.send(i, Cmd::Drawn) } }
+        for i in [Some(self.cur), self.mate()].into_iter().flatten() { for _ in 0..std::mem::take(&mut self.tabs[i].fresh) { self.send(i, Cmd::Drawn) } }
     }
     /// Sayfadaki yerlerin pencerede kapladığı pikseller
     fn placed(&self, c: usize, l: Vec<(R, bool)>) -> Vec<R> {
@@ -1903,11 +1943,45 @@ impl App {
         let hint = R::new(b.x, b.y + b.h + 8.0, b.w.max(210.0), 20.0);
         self.label(R::new(hint.x.min(w - hint.w - 8.0), hint.y, hint.w, hint.h), "Kapatmak için boş yere tıkla", 13.0, 400, INK, false);
     }
+    /// Sayfanın pencerede duracağı yer
+    fn seat(&self, c: usize) -> (u64, R, f32, f32, f32) {
+        let (k, t, r) = (self.k, &self.tabs[c], self.pane(c));
+        let (z, v) = (t.zoom * k, R::new((r.x * k).round(), (r.y * k).round(), (r.w * k).round(), (r.h * k).round()));
+        (t.id, v, (v.x - t.x * z).round(), (v.y - t.y * z).round(), z)
+    }
+    /// Kayan sayfanın tuvaldeki görüntüsünü taşır, yeniden çizilecek yerleri `hurt`e ekler. Bütünü çizilmeliyse false
+    fn slid(&mut self, w: f32, h: f32) -> bool {
+        // Sayfanın üstünde duran kutular onunla kaymaz
+        if self.webby() || self.addr.is_some() || self.find.is_some() || self.menu.is_some() || self.say.is_some() || !self.asks.is_empty() || self.downs.iter().any(|d| d.end.is_none()) || self.tabs[self.cur].offer.is_some() || self.card_at(w).is_some() { return false }
+        let k = self.k;
+        let mut out = vec![];
+        for (id, v, x, y, z) in self.seats.clone() {
+            let Some(i) = self.index(id).filter(|i| self.seen(*i)) else { return false };
+            let now = self.seat(i);
+            if now == (id, v, x, y, z) { continue }
+            let d = now.3 - y;
+            let Some(s) = self.tabs[i].scene.clone().filter(|_| (now.1, now.2, now.4) == (v, x, z) && d.abs() < v.h * 0.8) else { return false };
+            self.cv.slide(v, d as isize);
+            out.extend(self.hurt.iter().map(|r| R::new(r.x, r.y + d, r.w, r.h).and(&v)));
+            out.push(if d > 0.0 { R::new(v.x, v.y, v.w, d) } else { R::new(v.x, v.y + v.h + d, v.w, -d) });
+            // Kaydırma çubuğu ve alttaki bağlantı adresi
+            let bar = (12.0 * k).ceil();
+            out.push(R::new(v.x + v.w - bar, v.y, bar, v.h));
+            let tip = R::new(v.x, ((h - 26.0) * k).floor(), v.w * 0.72 + 24.0 * k, 27.0 * k);
+            out.extend([tip.and(&v), R::new(tip.x, tip.y + d, tip.w, tip.h).and(&v)]);
+            out.extend(paint::moored(&s.list, z, x, (y, now.3), &v));
+        }
+        self.hurt.extend(out.into_iter().filter(|r| r.w > 0.0 && r.h > 0.0));
+        true
+    }
     fn draw_page(&mut self, c: usize) {
         let k = self.k;
         let z = self.tabs[c].zoom;
         let r = self.pane(c);
-        let view = R::new((r.x * k).round(), (r.y * k).round(), (r.w * k).round(), (r.h * k).round());
+        let seat = self.seat(c);
+        let view = seat.1;
+        self.seats.retain(|q| q.0 != seat.0);
+        self.seats.push(seat);
         self.cv.push(view, [0.0; 4]);
         let Some(s) = self.tabs[c].scene.clone() else {
             let b = if self.tabs[c].own { BG } else { Rgba(20, 20, 26, 255) };
@@ -1916,8 +1990,9 @@ impl App {
             return;
         };
         self.cv.rect(view, s.back, [0.0; 4]);
-        let (dx, dy) = ((view.x - self.tabs[c].x * z * k).round(), (view.y - self.tabs[c].y * z * k).round());
+        let (dx, dy) = (seat.2, seat.3);
         self.cv.rolls = self.tabs[c].rolls.iter().map(|(n, r)| (*n, (r.at[0], r.at[1]))).collect();
+        self.cv.span = Some((view.y, view.y + view.h));
         self.cv.draw(&s.list.items, &mut self.sh, &s.pics, z * k, dx, dy);
         // Seçili metin ve bulunan sözcükler
         let mut marks: Vec<(R, Rgba)> = vec![];
@@ -1942,6 +2017,7 @@ impl App {
         for (r, col) in marks {
             self.cv.rect(R::new(r.x * z * k + dx, r.y * z * k + dy, r.w * z * k, r.h * z * k), col, [0.0; 4]);
         }
+        self.cv.span = Some((view.y, view.y + view.h));
         self.cv.draw(&s.list.fixed, &mut self.sh, &s.pics, z * k, view.x, view.y);
         // Kaydırma çubuğu
         if s.h * z > r.h + 1.0 {
@@ -1990,7 +2066,7 @@ impl App {
                 // Dönen nokta
                 let a = self.last.elapsed().as_secs_f32() + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);
                 for q in 0..3 { let g = a * 6.0 - q as f32 * 0.7; self.rect(R::new(r.x + 17.0 + g.cos() * 6.0 - 1.8, cy + g.sin() * 6.0 - 1.8, 3.6, 3.6), Rgba(255, 51, 85, 255 - q * 80), 1.8) }
-                self.live = true;
+                self.strip = true;
             } else if quiet {
                 self.icon("gizli", r.x + 17.0, cy, 19.0, VIOLET, false);
             } else {
@@ -2456,7 +2532,7 @@ impl App {
         let t = &mut self.tabs[i];
         t.to = (t.to - d.1).max(0.0);
         t.x -= d.0;
-        self.paint();
+        if self.webby() { self.paint() } else { self.redraw() }
     }
     /// Sayfayı klavyeyle kaydırır
     fn step(&mut self, c: usize, name: &str, shift: bool) {
@@ -2468,7 +2544,7 @@ impl App {
         if let Some(a) = area.filter(|_| d != 0.0) { self.roll_by(c, a.node, 0.0, -d); return self.paint() }
         let t = &mut self.tabs[c];
         match name { "ArrowLeft" => t.x -= 60.0, "ArrowRight" => t.x += 60.0, _ => t.to = (t.to + d).max(0.0) }
-        if d != 0.0 || name.starts_with("Arrow") { self.paint() }
+        if d != 0.0 || name.starts_with("Arrow") { if self.webby() { self.paint() } else { self.redraw() } }
     }
     /// Sayfadaki sağ tık menüsü
     fn context(&mut self, c: usize, x: f32, y: f32) {
@@ -3397,7 +3473,7 @@ impl ApplicationHandler<Msg> for App {
         if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
-            if self.live || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }
+            if self.live || self.slide || self.strip || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }
             return;
         }
         {
@@ -3408,9 +3484,17 @@ impl ApplicationHandler<Msg> for App {
             let now = Instant::now();
             if next <= now { self.redraw() }
             ev.set_control_flow(ControlFlow::WaitUntil(next.max(now + Duration::from_millis(2))));
-        } else if self.live {
+        } else if self.live || self.strip && self.say.is_some() {
             self.paint();
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
+        } else if self.slide {
+            self.redraw();
+            ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
+        } else if self.strip {
+            // Dönen noktalara saniyede 60 kare yeter
+            let (next, now) = (self.last + Duration::from_millis(16), Instant::now());
+            if next <= now { self.bar_only() }
+            ev.set_control_flow(ControlFlow::WaitUntil(next.max(now + Duration::from_millis(2))));
         } else if let Some((_, t)) = &self.say {
             let end = *t + Duration::from_millis(3150);
             if end <= Instant::now() { self.paint(); ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16))) } else { ev.set_control_flow(ControlFlow::WaitUntil(end)) }
