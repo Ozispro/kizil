@@ -206,7 +206,7 @@ impl App {
         let mut items: Vec<(String, Do)> = self.downs.iter().rev().take(TRAY).map(|d| (d.name.clone(), Do::File(d.id))).collect();
         if items.is_empty() { items.push(("Henüz dosya indirmedin".into(), Do::None)) }
         items.push(("Bütün indirilenler".into(), Do::Own("kizil:indirilenler")));
-        self.menu = Some(Menu { at: (self.size().0 - 370.0, TOP - 4.0), w: 360.0, top: 0, items, tall: true });
+        self.menu = Some(Menu { at: (self.size().0 - 370.0, top_h() - 4.0), w: 360.0, top: 0, items, tall: true });
     }
     /// Listedeki satırın sağındaki düğme: sürüyorsa durdurur, bittiyse klasörde gösterir
     pub(super) fn tray_side(&mut self, i: usize) {
@@ -225,17 +225,17 @@ impl App {
         let Some(d) = self.downs.iter().find(|x| x.id == *id) else { return };
         let (state, share, busy, ok, bad, stop) = (d.state(), d.share(), d.end.is_none(), d.done() && !d.gone, matches!(d.end, Some(Err(_))), d.task.is_some());
         if over { self.rect(q, LINE, 7.0) }
-        self.icon(if bad { "uyari" } else if busy { "indir" } else { "dosya" }, q.x + 22.0, q.y + q.h / 2.0, 22.0, if busy { RED } else if ok { INK } else { DIM }, false);
+        self.icon(if bad { "uyari" } else if busy { "indir" } else { "dosya" }, q.x + 22.0, q.y + q.h / 2.0, 22.0, if busy { red() } else if ok { INK } else { DIM }, false);
         let room = q.w - 44.0 - 44.0;
         self.label(R::new(q.x + 44.0, q.y + 6.0, room, 20.0), t, 13.5, 600, if ok || busy { INK } else { DIM }, false);
         self.label(R::new(q.x + 44.0, q.y + 25.0, room, 18.0), &state, 12.0, 400, DIM, false);
         if let Some(p) = share.filter(|_| busy) {
             self.rect(R::new(q.x + 44.0, q.y + q.h - 7.0, room, 3.0), FIELD, 1.5);
-            self.rect(R::new(q.x + 44.0, q.y + q.h - 7.0, room * p, 3.0), RED, 1.5);
+            self.rect(R::new(q.x + 44.0, q.y + q.h - 7.0, room * p, 3.0), red(), 1.5);
         }
         if ok || stop {
             let b = R::new(q.x + q.w - 38.0, q.y + q.h / 2.0 - 16.0, 32.0, 32.0);
-            if b.has(mx, my) { self.rect(b, RED, 8.0) }
+            if b.has(mx, my) { self.rect(b, red(), 8.0) }
             self.icon(if ok { "klasor" } else { "kapat" }, b.x + 16.0, b.y + 16.0, 19.0, INK, false);
             self.hot.push((b, Act::Side(i)));
         }
@@ -249,8 +249,8 @@ impl App {
             // Boyu bilinmeyen dosya varsa çizgi dolu durur
             let p = if l.iter().all(|d| d.size > 0) { (got as f32 / size as f32).min(1.0) } else { 1.0 };
             self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0, 3.0), LINE, 1.5);
-            self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0 * p, 3.0), RED, 1.5);
-        } else if self.shelf.news { self.rect(R::new(r.x + 23.0, r.y + 3.0, 7.0, 7.0), RED, 3.5) }
+            self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0 * p, 3.0), red(), 1.5);
+        } else if self.shelf.news { self.rect(R::new(r.x + 23.0, r.y + 3.0, 7.0, 7.0), red(), 3.5) }
     }
 
     // ---- sabitlenen sekmeler ----
@@ -264,10 +264,12 @@ impl App {
         let cur = self.tabs[self.cur].id;
         let mut t = self.tabs.remove(i);
         t.pin = !t.pin;
+        t.group = 0;
         let on = t.pin;
         let at = self.pins();
         self.tabs.insert(at, t);
         self.cur = self.index(cur).unwrap_or(0);
+        self.tidy();
         self.later();
         self.tell(if on { "Sekme sabitlendi" } else { "Sekmenin sabitlemesi kaldırıldı" });
     }
@@ -313,7 +315,7 @@ impl App {
         let w = self.size().0;
         let (n, _) = self.room_sites(w);
         let items = self.s.list("pins").into_iter().skip(n).map(|(u, t)| (if t.is_empty() { site_of(&u) } else { t }, Do::Site(u, false))).collect();
-        self.menu = Some(Menu { at: (split_at(w).x - 200.0, TOP - 4.0), w: 260.0, top: 0, items, tall: false });
+        self.menu = Some(Menu { at: (split_at(w).x - 200.0, top_h() - 4.0), w: 260.0, top: 0, items, tall: false });
     }
     fn room_sites(&self, w: f32) -> (usize, bool) {
         let n = self.s.v["pins"].as_array().map_or(0, Vec::len);
@@ -326,14 +328,14 @@ impl App {
         SIDE + named(w) + (n + more as usize) as f32 * SLOT
     }
     pub(super) fn pill_at(&self, w: f32) -> R {
-        R::new(w - self.right(w) - PILL + 10.0, TABS + 9.0, PILL - 12.0, 28.0)
+        R::new(w - self.right(w) - PILL + 10.0, tabs_h() + 9.0, PILL - 12.0, 28.0)
     }
     pub(super) fn draw_sites(&mut self, w: f32) {
         let (n, more) = self.room_sites(w);
         let mut x = w - self.right(w) + 2.0;
         let l = self.s.list("pins");
         for (i, (u, name)) in l.iter().take(n).enumerate() {
-            let q = R::new(x, TABS + 7.0, 32.0, 32.0);
+            let q = R::new(x, tabs_h() + 7.0, 32.0, 32.0);
             if q.has(self.mouse.0, self.mouse.1) && self.menu.is_none() { self.rect(q, FIELD, 8.0) }
             let h = site_of(u);
             match self.shelf.pics.get(&h) {
@@ -344,14 +346,14 @@ impl App {
                 }
                 None => {
                     let c: String = h.chars().next().or(name.chars().next()).unwrap_or('?').to_uppercase().collect();
-                    self.rect(R::new(q.x + 7.0, q.y + 7.0, 18.0, 18.0), Rgba(92, 28, 44, 255), 5.0);
+                    self.rect(R::new(q.x + 7.0, q.y + 7.0, 18.0, 18.0), dusk(0.3), 5.0);
                     self.label(R::new(q.x + 7.0, q.y + 7.0, 18.0, 18.0), &c, 12.0, 600, INK, true);
                 }
             }
             self.hot.push((q, Act::Site(i)));
             x += SLOT;
         }
-        if more { self.button(R::new(x, TABS + 7.0, 32.0, 32.0), "asagi", Act::More, true) }
+        if more { self.button(R::new(x, tabs_h() + 7.0, 32.0, 32.0), "asagi", Act::More, true) }
     }
     /// Sabitlenenlerin simgelerini hatırlar, artık gerekmeyenleri siler
     pub(super) fn note_icons(&mut self) {

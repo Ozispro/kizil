@@ -2,6 +2,51 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+Öteki tarayıcıların en sevilen özellikleri Kızıl'da. Motorun yeni adı **KızılFire Nitro+ v1.1.1** (deneysel).
+
+**Sekmeler**
+
+- **Sekme grupları** (Chrome, Firefox, Edge): Sekmeleri adı ve rengi olan gruplara topla, gruba basınca daralt. Gruplar kapatıp açınca geri gelir.
+- **Dikey sekmeler** (Edge, Brave, Firefox): Sekmeler solda, adları okunur biçimde durur; istersen yalnızca simgeleri kalır.
+- **Sekmeyi sürükle:** Sekmenin yerini fareyle değiştir, gruba sürükleyerek kat.
+- **Sekmelerde ara** (Chrome): Ctrl+Shift+A. Adres kutusu da açık olan sayfayı önerir.
+- Sekmeyi çoğalt, öteki sekmeleri kapat.
+
+**Hız ve bellek**
+
+- **Uyuyan sekmeler** (Edge): Bir saat bakmadığın sekme uyur ve bellek kullanmaz, tıklayınca yeniden açılır.
+- **Bellek sınırı ve Performans sayfası** (Opera GX): Hangi sekmenin ne kadar bellek kullandığını gör, sınır koy, tek düğmeyle arkadakileri uyut.
+
+**Sayfa araçları**
+
+- **Okuma modu** (Firefox, Edge): F9. Yalnızca yazı ve resimler kalır.
+- **Koyu siteler** (Opera GX): Koyu görünümü olmayan siteyi de koyu göster; tek tek ya da hepsi.
+- **Ekran görüntüsü** (Firefox, Edge): Ctrl+Shift+S. Windows'ta Chromium ile açılan sayfalarda çalışmaz.
+- **Temiz bağlantı** (Brave): Kopyalanan adresten izleme ekleri çıkar.
+- **Bu siteyi unut** (Firefox, Brave) ve **Tertemiz başla** (Tor Browser): Bir siteden ya da bütün gezintiden bu bilgisayarda kalanları sil.
+
+**Görünüm**
+
+- **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+
+**Düzeltme**
+
+- Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
+
+## Kizil V.0.4.7
+
+**Değişen**
+
+- **Varsayılan arama motoru Google:** DuckDuckGo okul ağlarında açılmadığı için. Ayarlar'da Google, Mojeek ya da Vikipedi seçtiysen seçimin değişmez; DuckDuckGo'yu Ayarlar'dan yeniden seçebilirsin.
+
+**Düzeltilen**
+
+- **Google'ın robot kontrolü daha az çıkmalı:** Şifreli DNS açıkken Kızıl sitelere yalnızca IPv4 ile bağlanıyordu. Birçok internet sağlayıcısında bu adresi çok sayıda abone paylaşır, Google da kalabalık adreslere robot kontrolü gösterebilir. Artık bağlantında IPv6 varsa öteki tarayıcılardaki gibi önce o kullanılır ve bir sitenin gördüğü adres istekten isteğe değişmez.
+- KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
+- Bağlanılamayan sunucu adresi hata verir vermez sıradaki adres denenir.
+
 ## Kizil V.0.4.6
 
 KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır, sayfalar daha hızlı çizilir.

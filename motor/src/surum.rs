@@ -5,7 +5,7 @@
 //! özel sürümün kendisi hiçbir yerde yayınlanmaz. Bölümü olmayan program bildiğimiz Kızıl'dır.
 use crate::page::html_escape as e;
 use serde_json::Value;
-use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::OnceLock};
+use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, OnceLock}};
 
 /// Yeni programın özel sürümleri tanıdığı da bu yazının içinde geçmesinden anlaşılır; derleyici onu parçalamasın diye `mark` ile okunur
 static MARK: [u8; 16] = *b"KIZIL-OZEL-SURUM";
@@ -68,10 +68,24 @@ pub fn sky() -> &'static str { text("gok", "#26101a") }
 pub fn own() -> &'static str { text("motor", crate::web::OWN) }
 /// Motorun adı ve sürümü birlikte
 pub fn engine() -> String {
-    match text("motor_uzun", "") { "" => format!("{} v{}", crate::web::OWN, crate::ENGINE), t => t.into() }
+    match text("motor_uzun", "") { "" => format!("{} {} · deneysel", crate::web::OWN, crate::ENGINE), t => t.into() }
 }
-/// Kendi sayfalarımızda motorun adı
+/// Seçilebilen vurgu renkleri. Mor yok: o gizli sekmenin rengi
+pub const COLORS: [(&str, &str, [u8; 3]); 7] = [
+    ("", "Kızıl", [255, 51, 85]), ("mavi", "Mavi", [47, 116, 240]), ("yesil", "Yeşil", [22, 146, 92]), ("turuncu", "Turuncu", [214, 92, 24]), ("pembe", "Pembe", [214, 56, 142]), ("turkuaz", "Turkuaz", [12, 138, 158]), ("gri", "Gri", [104, 108, 128]),
+];
+static ACCENT: AtomicUsize = AtomicUsize::new(0);
+pub fn set_accent(k: &str) { ACCENT.store(COLORS.iter().position(|c| c.0 == k).unwrap_or(0), Relaxed) }
+pub fn accent() -> [u8; 3] { COLORS[ACCENT.load(Relaxed) % COLORS.len()].2 }
+pub fn hex(c: [u8; 3]) -> String { format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]) }
+/// Kendi sayfalarımızdaki kızıl tonları seçilen renge çevirir
+fn paint(html: String, c: [u8; 3]) -> String {
+    let mix = |to: f32, p: f32| hex(c.map(|v| (v as f32 * p + to * (1.0 - p)) as u8));
+    html.replace("#ff3355", &hex(c)).replace("#ff6b84", &mix(255.0, 0.62)).replace("#2a1119", &mix(14.0, 0.17)).replace("#26101a", &mix(15.0, 0.13))
+}
+/// Kendi sayfalarımızda motorun adı ve vurgu rengi
 pub fn dress(html: String) -> String {
+    let html = if ACCENT.load(Relaxed) == 0 { html } else { paint(html, accent()) };
     if own() == crate::web::OWN { html } else { html.replace(own(), crate::web::OWN).replace(crate::web::OWN, own()) }
 }
 
@@ -103,6 +117,44 @@ pub fn turn(n: u64) -> String {
     // Bu sürümde olmayan bir özelliğin köşesi çıkmaz
     let l: Vec<&Value> = notes(v).filter(|n| crate::guide::TOPICS.iter().any(|t| n["id"] == t.id)).collect();
     if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[(n % l.len() as u64) as usize])) }
+}
+/// Kısayolların altındaki ek köşeler. İçerik programla gelir, başlıkların önündeki ad özel bölümden: eski bölümlü kurulum da güncellenince görür
+pub fn more(n: u64) -> String {
+    let Some(v) = skin() else { return String::new() };
+    // Türkiye saati
+    let days = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| (t.as_secs() + 3 * 3600) / 86400);
+    let s = |k: &str| e(v[k].as_str().unwrap_or_default());
+    format!("<div style=\"padding:0 24px\">{}</div>", extra(&s("kose1"), &s("kose2"), n, days))
+}
+/// İki kapılı uzun bir araba, yandan
+const CAR: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"60\" viewBox=\"0 0 200 60\" style=\"float:right;margin:4px 0 0 14px\"><path d=\"M6 43C4 36 7 31 14 29L62 24C76 13 92 8 112 8C132 8 148 14 162 23L188 27C194 29 196 34 195 43L190 46H10Z\" fill=\"#2f7fd6\"/><path d=\"M72 24C83 16 94 12 109 12V25ZM114 12C129 12 141 16 152 24L114 25Z\" fill=\"#0d1a22\"/><path d=\"M111 26V44M20 36H180\" fill=\"none\" stroke=\"#1d5596\" stroke-width=\"1.4\"/><path d=\"M9 33L20 31V35L8 36ZM186 30H194V34H187Z\" fill=\"#ffe9a8\"/><circle cx=\"42\" cy=\"45\" r=\"12\" fill=\"#0b0b10\"/><circle cx=\"42\" cy=\"45\" r=\"7\" fill=\"#aeb8c4\"/><circle cx=\"158\" cy=\"45\" r=\"12\" fill=\"#0b0b10\"/><circle cx=\"158\" cy=\"45\" r=\"7\" fill=\"#aeb8c4\"/></svg>";
+const POOL: &str = include_str!("../assets/koseler.txt");
+fn pool(kind: &str) -> Vec<Vec<&'static str>> {
+    POOL.lines().filter_map(|l| l.split_once('|')).filter(|(k, _)| *k == kind).map(|(_, r)| r.split('|').collect()).collect()
+}
+/// 1 Ocak 1970'ten bu yana geçen günün ayı ve günü
+fn month_day(days: u64) -> (u64, u64) {
+    let doe = (days + 719_468) % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let m = (5 * doy + 2) / 153;
+    (if m < 10 { m + 3 } else { m - 9 }, doy - (153 * m + 2) / 5 + 1)
+}
+fn extra(left: &str, right: &str, n: u64, days: u64) -> String {
+    const MONTHS: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+    let pick = |k: &str| { let l = pool(k); l[(n % l.len() as u64) as usize].iter().map(|t| e(t)).collect::<Vec<_>>() };
+    let (m, d) = month_day(days);
+    let today = format!("{m:02}-{d:02}");
+    // Bugünün olayı yoksa en son geçen; yılın başında aralığa döner
+    let l = pool("T");
+    let t = l.iter().filter(|t| t[0] <= &today[..]).max_by_key(|t| t[0]).or(l.iter().max_by_key(|t| t[0])).unwrap();
+    let month = t[0][..2].parse::<usize>().map_or("", |m| MONTHS[m - 1]);
+    let (q, idiom, say, car) = (pick("S"), pick("D"), pick("C"), pick("A"));
+    let open = |ask: &str, text: &str, a: &str| format!("<details><summary style=\"color:#ff7a90;font-size:14px;cursor:pointer\">{ask}{} {text}</summary><p><b>{a}</b></p></details>", if text.is_empty() { "?" } else { ":" });
+    format!("{CSS}<div class=\"kose\"><div><h2>{left}: {}</h2><p><b>{} {month} {}, {}</b></p><p>{}</p>{}</div><div><h2>{right}: deyim</h2><p><b>{}</b>: {}</p><p>{}</p>{}</div></div><div class=\"kose\"><div>{CAR}<h2>{right}: 8'li BMW'ler</h2><p><b>{}</b></p><p><b>{}</b>: {}</p>{}</div></div>",
+        if t[0] == today { "tarihte bugün" } else { "tarihte bu günlerde" }, t[0][3..].trim_start_matches('0'), t[1], e(t[2]), e(t[3]), open("Bil bakalım", &q[0], &q[1]),
+        idiom[0], idiom[1], idiom[2], open("İngilizcesi ne", &say[0], &say[1]),
+        car[0], car[2], car[3], open("Türkçesi ne", "", &car[1]))
 }
 /// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
 pub fn make(a: &[String]) -> io::Result<()> {
@@ -161,5 +213,21 @@ mod tests {
         assert!(tail(&new).unwrap().is_none());
         assert!(!special() && turn(0).is_empty());
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn corner_pool() {
+        assert_eq!([0, 59, 20_812, 11_016].map(month_day), [(1, 1), (3, 1), (12, 25), (2, 29)]);
+        for (k, n) in [("T", 4), ("S", 2), ("D", 3), ("C", 2), ("A", 4)] {
+            assert!(pool(k).len() > 9 && pool(k).iter().all(|l| l.len() == n && l.iter().all(|t| !t.is_empty())), "{k}");
+        }
+        assert!(pool("T").windows(2).all(|w| w[0][0] < w[1][0]) && pool("T").iter().all(|t| t[0].len() == 5));
+        assert!(POOL.lines().all(|l| l.starts_with('#') || ["T|", "S|", "D|", "C|", "A|"].iter().any(|k| l.starts_with(k))));
+        let h = extra("Sol", "Sağ", 0, 20_812);
+        assert!(h.contains("Sol: tarihte bugün") && h.contains("25 Aralık 1921"));
+        assert!(extra("", "", 0, 20_813).contains("tarihte bu günlerde"));
+        // Her gün ve her açılışta bir köşe çıkar
+        for n in 0..400 { extra("", "", n, 20_812 + n); }
+        assert!(more(0).is_empty());
     }
 }

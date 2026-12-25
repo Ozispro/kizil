@@ -12,6 +12,7 @@ use crate::{
     net::{self, Flow, Kind, Live, Net, Req, Resp, Within},
     page::{self, Act, Cmd, Ctx, Ev, Scene},
     paint::{It, List, Pics, Shots, R},
+    shot::Shot,
     tel::{In, Tel},
     text::{Def, Face, Fonts, Guests, Table},
 };
@@ -160,6 +161,8 @@ impl Kutu {
     }
     /// Kutu bu adresin sitesine mi ayrılmış? Bir süreçte yalnızca tek sitenin sayfaları açılır
     pub fn holds(&self, u: &Url) -> bool { self.site.as_ref() == Some(&site(u)) }
+    /// Sürecin numarası; bellek listesinde sekmesi böyle bulunur
+    pub fn pid(&self) -> u32 { hold(&self.kid).id() }
     pub fn send(&self, c: &Cmd) {
         if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..) | Cmd::Files(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
@@ -265,13 +268,15 @@ impl Gate {
                 Ev::Nest(n, x)
             }
             Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, top)) }
-            Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } self.view.shots.insert(k, Arc::new(p)); return Some(()) }
+            Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } let s = Shot::new(p, k.1 as usize);
+                let s = match self.view.shots.get(&k) { Some(o) if k.0.starts_with("tuval:") => s.since(o), _ => s };
+                self.view.shots.insert(k, Arc::new(s)); return Some(()) }
             Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
             Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
-            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) => return Some(()),
+            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) | Ev::Pid(_) => return Some(()),
             e => e,
         };
         (self.out)(e);

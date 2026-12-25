@@ -27,14 +27,15 @@ pub fn start(s: &Store) -> String {
         let k = h.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % 8;
         format!("<a class=\"d\" href=\"{}\"><b style=\"background:{}\">{}</b><span>{}</span></a>", e(u), C[k], e(&h.chars().next().unwrap_or('?').to_uppercase().to_string()), e(n))
     }).collect();
+    let turn = s.v["kose"].as_u64().unwrap_or(0);
     shell("Hızlı erişim", &format!("<style>html{{background:#0d0d12 linear-gradient(180deg,{} 0,#0d0d12 420px) no-repeat}}
 .top{{text-align:center;padding:60px 20px 0}}.top svg{{width:92px;height:92px}}.top h1{{font-size:30px;letter-spacing:.5px;margin:10px 0 2px}}
 form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;border:1px solid #34343f;border-radius:26px;padding:5px 5px 5px 8px}}form input{{flex:1;min-width:0;background:none!important;border:0!important}}form button{{border-radius:22px}}
 .g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
-<div class=\"top\">{}<h1>{}</h1><span class=\"tag\">{}</span></div><div style=\"padding:0 24px\"><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"{}\"><button>Ara</button></form></div>{}<div class=\"g\">{tiles}</div>
-<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::turn(s.v["kose"].as_u64().unwrap_or(0))))
+<div class=\"top\">{}<h1>{}</h1><span class=\"tag\">{}</span></div><div style=\"padding:0 24px\"><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"{}\"><button>Ara</button></form></div>{}<div class=\"g\">{tiles}</div>{}
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::turn(turn), surum::more(turn)))
 }
 
 fn enc(u: &str) -> String {
@@ -110,6 +111,8 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
+<h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}
+<h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Şu an: {}</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>
@@ -118,9 +121,14 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         web::NAME,
         opt(&s.str("engine", "auto"), &[("auto", "Otomatik (önerilen)"), ("own", "Her zaman KızılFire"), ("web", if cfg!(windows) { "Her zaman Chromium" } else { "Her zaman WebKit" })]),
         chk("js", true, "JavaScript (KızılFire'da)", "Kapatırsan sayfalar daha hızlı ve güvenli açılır, ama düğmelerin bir bölümü çalışmaz"),
-        opt(&s.str("search", "ddg"), &[("ddg", "DuckDuckGo"), ("google", "Google"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
+        opt(&s.search(), &[("google", "Google"), ("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
+        opt(&s.str("renk", ""), &surum::COLORS.map(|c| (c.0, c.1))),
+        chk("dikey", false, "Sekmeler solda dursun", "Çok sekme açınca adları okunur kalır"),
+        chk("koyu", false, "Aydınlık siteleri de koyulaştır", "Koyu görünümü olmayan sitelerin renkleri Kızıl'da çevrilir. Beğenmediğin siteyi Sayfa araçları'ndan kendi rengine döndürebilirsin"),
+        opt(&s.str("uyku", "60"), &[("0", "Kapalı"), ("15", "15 dakika sonra"), ("30", "30 dakika sonra"), ("60", "1 saat sonra"), ("180", "3 saat sonra")]),
+        opt(&s.str("ram", "0"), &[("0", "Sınır yok"), ("1", "1 GB"), ("2", "2 GB"), ("3", "3 GB"), ("4", "4 GB"), ("6", "6 GB")]),
         chk("update", true, "Kendiliğinden güncelle", if !cfg!(target_os = "macos") { "Her açılışta bakar; yeni sürüm kendiliğinden iner, doğrulanır ve yeniden başlatınca açılır" } else { "Yeni sürüm çıkınca üstte haber verir" }),
         surum::version(),
         e(dns),
@@ -134,7 +142,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 
 pub fn about() -> String {
     shell("Hakkında", &format!("<style>.wrap svg{{width:84px;height:84px}}li{{margin:5px 0;color:#c4c4d0}}</style><div class=\"wrap\">{4}<h1>{2}</h1><span class=\"tag\">{3}</span> <span class=\"tag\">{1}</span>
-<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript'i açık kaynaklı V8 ve Boa çalıştırır. <b>+Fire</b>, betikleri V8 ile makine koduna çevirir; bu yüzden hızlıdır. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
+<p>Kızıl'ın iki motoru var. Siteleri önce kendi motorumuz <b>KızılFire</b> açar: HTML ve CSS okuyucusu, yerleşim, çizim, belge ve ağ katmanı Rust ile sıfırdan yazıldı; JavaScript'i açık kaynaklı V8 ve Boa çalıştırır. <b>Nitro+</b>, betikleri V8 ile makine koduna çeviren sürümüdür; bu yüzden hızlıdır ve daha deneyseldir. YouTube, sohbet uygulamaları, alışveriş ve banka siteleriyle KızılFire'ın açamadığı sayfalar aynı sekmede işletim sisteminin motoruyla ({0}) açılır.</p>
 <h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. İstisnalar V8'e, ekran kartına ve kapalı sürece bağlanan küçük parçalardır. {5}</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; oturumların bu bilgisayarda durur, gizli sekmelerinki diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
 <h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>

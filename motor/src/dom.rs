@@ -24,6 +24,15 @@ pub struct Node {
     pub data: Data,
 }
 
+/// Okuma modundaki bölümlerin türleri
+pub const HEAD: u8 = 0;
+pub const SMALL: u8 = 1;
+pub const TEXT: u8 = 2;
+pub const ITEM: u8 = 3;
+pub const QUOTE: u8 = 4;
+pub const CODE: u8 = 5;
+pub const PICTURE: u8 = 6;
+
 #[derive(Debug, Clone)]
 pub struct Dom {
     pub nodes: Vec<Node>,
@@ -292,6 +301,54 @@ impl Dom {
         }
         out.truncate(out.trim_end_matches(' ').len());
         out
+    }
+    /// Sayfanın asıl yazısı: başlığı ve sırayla bölümleri (tür, yazı). Yazı bulunamazsa bölüm yoktur.
+    /// En çok paragraf yazısı taşıyan öğe aranır; paragrafın uzunluğu üst öğelerine azalarak eklenir
+    pub fn article(&self) -> (String, Vec<(u8, String)>) {
+        const SKIP: [&str; 20] = ["nav", "aside", "footer", "form", "script", "style", "noscript", "template", "button", "select", "textarea", "iframe", "svg", "canvas", "video", "audio", "object", "input", "dialog", "head"];
+        let one = |n: Id| self.shown(n).split_whitespace().collect::<Vec<_>>().join(" ");
+        let gone = |n: Id| SKIP.contains(&self.tag(n)) || self.attr(n, "hidden").is_some() || self.attr(n, "aria-hidden") == Some("true") || matches!(self.attr(n, "role"), Some("navigation" | "banner" | "complementary" | "contentinfo"));
+        let mut score: HashMap<Id, f32> = HashMap::new();
+        let mut first = None;
+        self.walk(0, &mut |d, n| {
+            if n != 0 && gone(n) { return false }
+            if d.tag(n) == "h1" && first.is_none() { first = Some(one(n)).filter(|t| !t.is_empty()) }
+            if d.tag(n) != "p" { return true }
+            let len = one(n).chars().count();
+            let (mut up, mut share) = (d.nodes[n].parent, 1.0);
+            while let Some(x) = up.filter(|_| len >= 40 && share > 0.2) {
+                *score.entry(x).or_default() += len as f32 * share;
+                (up, share) = (d.nodes[x].parent, share / 2.0);
+            }
+            false
+        });
+        let title = first.or_else(|| self.find("title").map(|n| one(n))).unwrap_or_default();
+        // Eşitlikte belgede önce gelen seçilir
+        let Some(best) = score.into_iter().filter(|s| s.1 >= 200.0).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|s| s.0) else { return (title, vec![]) };
+        let (mut out, mut size) = (vec![], 0);
+        self.walk(best, &mut |d, n| {
+            if gone(n) || out.len() >= 5000 || size > 2 << 20 { return false }
+            let tag = d.tag(n);
+            let kind = match tag { "h1" | "h2" => HEAD, "h3" | "h4" | "h5" | "h6" => SMALL, "p" | "figcaption" | "tr" | "dt" | "dd" => TEXT, "li" => ITEM, "blockquote" => QUOTE, "pre" => CODE, "img" => PICTURE, _ => return true };
+            // İçinde yine bölümler olan madde ve alıntı parça parça alınır
+            let mut deep = false;
+            if matches!(kind, ITEM | QUOTE) { d.walk(n, &mut |d, x| { deep |= x != n && matches!(d.tag(x), "p" | "ul" | "ol" | "pre" | "h2" | "h3" | "h4"); !deep }) }
+            if deep { return true }
+            let t = match kind {
+                PICTURE => {
+                    let small = ["width", "height"].iter().any(|k| d.attr(n, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok()).is_some_and(|v| v < 80.0));
+                    let src = d.attr(n, "data-src").or(d.attr(n, "src")).unwrap_or("");
+                    if small || src.starts_with("data:") { String::new() } else { src.into() }
+                }
+                CODE => d.shown(n),
+                _ => one(n),
+            };
+            if !t.is_empty() && !(kind == HEAD && t == title) { size += t.len(); out.push((kind, t)) }
+            // Paragrafın içindeki resimler de kalsın
+            if kind == TEXT { d.walk(n, &mut |d, x| { if let Some(s) = d.attr(x, "src").filter(|s| d.tag(x) == "img" && !s.starts_with("data:")) { if d.attr(x, "width").and_then(|v| v.parse::<f32>().ok()).is_none_or(|v| v >= 80.0) { out.push((PICTURE, s.into())) } } true }) }
+            false
+        });
+        (title, out)
     }
     /// Belge sırasıyla gezer; `f` false dönerse alt ağaca inilmez. Özyineleme yok: derin belge yığını taşıramaz.
     pub fn walk(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {

@@ -29,6 +29,8 @@ pub enum WebEv {
     Up(String),
     Full(bool),
     Sound(bool),
+    /// Kullanıcı sayfadaki bir kutuya yazdı
+    Typed,
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -246,8 +248,9 @@ impl Shared {
                     Some("yer") => if same(&text("u")) { f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)) },
                     Some("odak") => f7(WebEv::Focus),
                     Some("simge") => f7(WebEv::Icon(text("u"))),
-                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
+                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNYAOS\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
+                    Some("yazdi") => f7(WebEv::Typed),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
                 }
@@ -318,7 +321,19 @@ impl View {
     pub fn place(&self, r: R, show: bool) {
         if show {
             let (b, q) = bounds(r);
-            if self.last.replace(q) != q { let _ = self.v.set_bounds(b); }
+            if self.last.replace(q) != q {
+                let _ = self.v.set_bounds(b);
+                // X boy değişikliğini sonradan bildirince GTK eski yerleşime döner: yan yana açılan sayfa kırpık kalıyordu
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::prelude::WidgetExt;
+                    use wry::WebViewExtUnix;
+                    let v = self.v.webview();
+                    let k = v.scale_factor().max(1) as u32;
+                    let a = gtk::Allocation::new(0, 0, (q.2 / k).max(1) as i32, (q.3 / k).max(1) as i32);
+                    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(40), move || if v.allocation() != a { v.size_allocate(&a) });
+                }
+            }
         }
         if self.shown.replace(show) != show { let _ = self.v.set_visible(show); }
     }
@@ -384,6 +399,41 @@ impl View {
     pub fn wipe(&self) {
         let _ = self.v.clear_all_browsing_data();
     }
+    /// Sitenin çerezlerini siler; kaç tane olduğunu döndürür
+    pub fn forget(&self, site: &str) -> usize {
+        let l = self.v.cookies().unwrap_or_default();
+        let l: Vec<_> = l.iter().filter(|c| c.domain().is_some_and(|d| net::site(d.trim_start_matches('.')) == site)).collect();
+        for c in &l { let _ = self.v.delete_cookie(c); }
+        l.len()
+    }
+    /// Sayfanın görünen bölümünün görüntüsünü ister. false: bu sistemde yapılamıyor
+    #[cfg(target_os = "linux")]
+    pub fn shot(&self, f: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        use wry::WebViewExtUnix;
+        self.v.webview().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gtk::gio::Cancellable::NONE, move |r| f(r.ok().and_then(pixels)));
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn shot(&self, _: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool { false }
+}
+
+/// Görüntüyü düz RGBA piksellere çevirir
+#[cfg(target_os = "linux")]
+fn pixels(s: gtk::cairo::Surface) -> Option<(u32, u32, Vec<u8>)> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    let i = ImageSurface::try_from(s).ok()?;
+    let (w, h) = (i.width(), i.height());
+    // Kendi yüzeyimize kopyalanır: okuyabilmek için yüzeyin tek sahibi olmak gerekir
+    let mut o = ImageSurface::create(Format::Rgb24, w, h).ok()?;
+    let c = Context::new(&o).ok()?;
+    c.set_source_surface(&i, 0.0, 0.0).ok()?;
+    c.paint().ok()?;
+    drop(c);
+    let row = o.stride() as usize;
+    let d = o.data().ok()?;
+    let px = d.chunks_exact(row).flat_map(|r| r[..w as usize * 4].chunks_exact(4)).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+    Some((w as u32, h as u32, px))
 }
 
 /// Bizim motorun henüz kaldıramadığı bilinen uygulama siteleri; doğrudan sistem motorunda açılır.
@@ -405,6 +455,14 @@ pub fn heavy(u: &url::Url) -> bool {
     // 3B çizim (motor/gl) macOS'ta yok: oradaki 3B simülasyonlar da sistem motorunda
     if phet(h) { return sim(u).is_none() || cfg!(target_os = "macos") && solid(u) }
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
+}
+
+/// Google robot denetimine kendi motorumuzda düştüyse istenen asıl adres. Sistem motorunun kendi çerezleri var:
+/// denetim sayfası değil asıl sayfa ona sorulur, denetim gerekiyorsa Google orada yine gösterir
+pub fn asked(u: &url::Url) -> url::Url {
+    let own = |x: &url::Url| x.scheme() == "https" && x.host_str().is_some_and(|h| net::site(h).starts_with("google."));
+    if !own(u) || !u.path().starts_with("/sorry/") { return u.clone() }
+    u.query_pairs().find(|q| q.0 == "continue").and_then(|q| url::Url::parse(&q.1).ok()).filter(|x| own(x) && !x.path().starts_with("/sorry/")).unwrap_or_else(|| u.clone())
 }
 
 const PHET: &str = "phet.colorado.edu";
@@ -446,6 +504,12 @@ mod tests {
         for s in ["https://www.akbank.com/", "https://trello.com/", "https://www.canva.com/tr_tr/", "https://www.notion.com/", "https://telegram.org/", "https://store.steampowered.com/", "https://www.n11.com/", "https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
         assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
         assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");
+    }
+    #[test]
+    fn robot_check() {
+        let ask = |s: &str| asked(&url::Url::parse(s).unwrap()).to_string();
+        assert_eq!(ask("https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dkedi&q=EgS"), "https://www.google.com/search?q=kedi");
+        for s in ["https://www.google.com/sorry/index?continue=https://kotu.com/&q=E", "https://www.google.com/sorry/index?continue=javascript:1", "https://www.google.com/search?q=a&continue=https://www.google.com/x", "https://kotu.com/sorry/index?continue=https://www.google.com/"] { assert_eq!(ask(s), s) }
     }
     #[test]
     fn blocker_files() {

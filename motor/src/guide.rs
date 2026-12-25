@@ -21,25 +21,38 @@ pub struct Topic {
 }
 
 const SETTINGS: Place = Place::Row("Ayarlar");
+const TOOLS: Place = Place::Row("Sayfa araçları");
 const MENU: &str = "Sağ üstteki <b>üç çizgiye</b> bas.";
 
 #[rustfmt::skip]
 pub const TOPICS: &[Topic] = &[
     Topic { id: "ara", icon: "ara", title: "Arama yap, siteye git", words: "adres çubuğu google bul link yaz arama motoru duckduckgo", place: Some(Place::Addr), say: "Aradığını buraya yaz",
         steps: &["Üstteki <b>uzun kutuya</b> tıkla.", "Aradığın şeyi ya da site adresini yaz.", "<kbd>Enter</kbd>'a bas."],
-        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: DuckDuckGo, Google, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
+        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: Google, DuckDuckGo, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
     Topic { id: "yanyana", icon: "yan", title: "İki sayfayı yan yana aç", words: "2 sayfa ikili tab ekranı böl ikiye bölme bölünmüş split çift ekran aynı anda modu", place: Some(Place::Split), say: "Ekranı ikiye bölen düğme bu",
         steps: &["Sağ üstteki <b>Yan yana</b> düğmesine bas. Ekran ikiye bölünür.", "Yeni açılan tarafa ikinci siteyi yaz.", "Tek sayfaya dönmek için <b>aynı düğmeye</b> yeniden bas."],
         tips: &["Açık bir sekmeyi yanına almak için ona sağ tıkla, <b>Açık sekmeyle yan yana göster</b>'i seç.", "Üstünde renkli çizgi olan sayfa seçilidir. Ötekine geçmek için içine tıkla.", "Genişliği ayarlamak için aradaki çizgiyi sürükle.", "Pencere darsa düğmenin yazısı gizlenir, yalnızca iki sütunlu simgesi kalır."] },
     Topic { id: "ders", icon: "tam", title: "Derste simülasyon ya da video aç", words: "phet okul öğretmen fizik kimya matematik biyoloji deney simülasyon youtube akıllı tahta parmak", place: Some(Place::Addr), say: "Buraya phet.colorado.edu/tr yaz",
         steps: &["Üstteki <b>uzun kutuya</b> <b>phet.colorado.edu/tr</b> yaz, <kbd>Enter</kbd>'a bas.", "Simülasyonunu seç, <b>oynat</b> düğmesine bas.", "Parçaları fareyle ya da <b>parmağınla</b> sürükle."],
         tips: &["Sayfanın bütün ekranı kaplaması için <kbd>F11</kbd>'e bas, çıkmak için yeniden bas.", "YouTube videosunda sağ alttaki köşeli düğme tam ekran yapar. Çıkmak için <kbd>Esc</kbd>'e bas.", "Simülasyonlar KızılFire'da açılır ve az bellek kullanır. 3B olanlar ve YouTube __MOTOR__ ile açılır.", "Simülasyonun resmini kaydetmek için onun sağ altındaki <b>PhET</b> menüsünü aç, <b>Ekran görüntüsü</b>'nü (Screenshot) seç.", "Simülasyon ders sırasında dondu mu? Adres kutusunun solundaki <b>yenile</b> düğmesine bas."] },
-    Topic { id: "sekme", icon: "arti", title: "Yeni sekme aç, sekme kapat", words: "tab artı çarpı bağlantı link uyuyan ram bellek", place: Some(Place::New), say: "Yeni sekme için artıya bas",
+    Topic { id: "sekme", icon: "arti", title: "Yeni sekme aç, sekme kapat", words: "tab artı çarpı bağlantı link", place: Some(Place::New), say: "Yeni sekme için artıya bas",
         steps: &["Açmak için sekmelerin yanındaki <b>artıya</b> bas.", "Kapatmak için sekmenin <b>çarpısına</b> bas."],
         tips: &["Bağlantıyı yeni sekmede açmak için <kbd>__CTRL__</kbd> basılıyken tıkla.", "Kızıl'ı yeniden açınca sekmelerin geri gelir. İstemezsen Ayarlar'dan <b>Açık sekmeleri hatırla</b>'yı kapat.", "Arka planda en çok üç __MOTOR__ sekmesi açık kalır. Ötekiler uyur, tıklayınca yeniden yüklenir."] },
     Topic { id: "sekmesabit", icon: "igne", title: "Sekmeyi sabitle", words: "pin pinle iğne sabit sekme küçült hep açık kapanmasın raptiye", place: Some(Place::Tab), say: "Sekmeye sağ tıkla, Sekmeyi sabitle'yi seç",
         steps: &["Üstteki <b>sekmeye</b> sağ tıkla. Akıllı tahtada parmağını basılı tut.", "<b>Sekmeyi sabitle</b>'ye bas. Sekme küçülür ve en sola geçer."],
         tips: &["Sabitlenen sekme yanlışlıkla kapanmaz ve Kızıl'ı yeniden açınca geri gelir.", "Geri almak için ona sağ tıkla, <b>Sekmenin sabitlemesini kaldır</b>'a bas.", "Gizli sekmeler ve başlangıç sayfası sabitlenmez."] },
+    Topic { id: "sekmegrup", icon: "grup", title: "Sekmeleri grupla", words: "grup renk klasör topla düzenle ders ödev ayır sekme grubu", place: Some(Place::Tab), say: "Sekmeye sağ tıkla, Yeni gruba ekle'yi seç",
+        steps: &["Üstteki <b>sekmeye</b> sağ tıkla. Akıllı tahtada parmağını basılı tut.", "<b>Yeni gruba ekle</b>'ye bas.", "Gruba bir ad yaz, <kbd>Enter</kbd>'a bas."],
+        tips: &["Grubun <b>adına</b> basınca sekmeleri gizlenir, yeniden basınca açılır.", "Başka sekmeyi gruba almak için onu iki üyenin arasına sürükle ya da sağ tık menüsünden grubu seç.", "Rengini ve adını değiştirmek için grubun adına sağ tıkla. <b>Grubu dağıt</b> sekmeleri kapatmaz.", "Gruptaki sayfadan yeni sekmede açtığın bağlantı aynı gruba girer."] },
+    Topic { id: "sekmesol", icon: "dikey", title: "Sekmeleri sola al", words: "dikey sekmeler yan liste sol kenar taşı sürükle sırala vertical", place: Some(Place::Tab), say: "Sekmeye sağ tıkla, Sekmeleri sola al'ı seç",
+        steps: &["Herhangi bir <b>sekmeye</b> sağ tıkla.", "<b>Sekmeleri sola al</b>'a bas."],
+        tips: &["Alttaki <b>ok</b> bölümü daraltır: yalnızca simgeler kalır.", "Geri almak için sekmeye sağ tıkla, <b>Sekmeleri üste al</b>'a bas.", "Sekmenin yerini değiştirmek için onu tutup sürükle. Üstteki sekmelerde de çalışır."] },
+    Topic { id: "sekmeara", icon: "ara", title: "Açık sekmelerde ara", words: "hangi sekme kayboldu bulamıyorum çok sekme geç", place: Some(Place::Row("Sekmelerde ara")), say: "Açık sekmelerin listesi burada",
+        steps: &[MENU, "<b>Sekmelerde ara</b>'ya bas.", "Sayfanın adından birkaç harf yaz, <kbd>Enter</kbd>'a bas."],
+        tips: &["Daha hızlısı: <kbd>__CTRL__</kbd>, <kbd>Shift</kbd> ve <kbd>A</kbd>.", "Adres kutusuna yazarken de açık sekmeler önerilir; aynı sayfayı ikinci kez açmazsın."] },
+    Topic { id: "performans", icon: "gosterge", title: "Belleği azalt, sekmeleri uyut", words: "ram bellek yavaş kasıyor donuyor performans uyku uyut sınır hızlandır gx", place: Some(Place::Row("Performans")), say: "Hangi sekme ne kadar bellek kullanıyor, burada",
+        steps: &[MENU, "<b>Performans</b>'a bas.", "<b>Arkadakilerin hepsini uyut</b>'a bas."],
+        tips: &["Uyuyan sekme bellek kullanmaz ve simgesi soluk görünür. Tıklayınca sayfa yeniden yüklenir.", "Bir saat bakmadığın sekme kendiliğinden uyur. Süreyi ve <b>Bellek sınırı</b>'nı <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin.", "Sabitlenmiş, gizli, ses çalan, dosya indiren ve kutusuna yazı yazdığın sekmeler kendiliğinden uyumaz."] },
     Topic { id: "sitesabit", icon: "igne", title: "Siteyi araç çubuğuna sabitle", words: "pin pinle iğne kısayol simge düğme sık girdiğim site raptiye", place: Some(Place::Pin), say: "Bir site açıkken iğne burada çıkar",
         steps: &["Sabitlemek istediğin siteyi aç.", "Adres kutusunun içindeki <b>iğneye</b> bas. Sitenin simgesi sağ üste gelir.", "Siteye gitmek için o <b>simgeye</b> bas."],
         tips: &["Kaldırmak ya da yerini değiştirmek için simgeye sağ tıkla.", "Sığmayan siteler simgelerin yanındaki <b>okun</b> içinde durur. Pencere çok darsa simgeler gizlenir."] },
@@ -67,6 +80,24 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "bul", icon: "bul", title: "Sayfada sözcük bul", words: "ctrl f sayfa içinde kelime yazı arama", place: Some(Place::Row("Sayfada bul")), say: "Açık sayfanın içinde arar",
         steps: &[MENU, "<b>Sayfada bul</b>'a bas.", "Sözcüğü yaz. <kbd>Enter</kbd> sonrakine geçer."],
         tips: &["Kapatmak için <kbd>Esc</kbd>'e bas."] },
+    Topic { id: "okuma", icon: "kitap", title: "Okuma modunu aç", words: "yazı oku sade makale haber reklamsız kitap reader dikkat", place: Some(TOOLS), say: "Okuma modu Sayfa araçları'nın içinde",
+        steps: &["Okumak istediğin yazıyı aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Okuma modu</b>'na bas."],
+        tips: &["Yalnızca yazı ve resimler kalır; menüler ve kutular gizlenir.", "Daha hızlısı <kbd>F9</kbd>. Yeniden basınca sayfaya dönersin.", "Uzun yazısı olmayan sayfalarda çalışmaz."] },
+    Topic { id: "koyu", icon: "ay", title: "Siteyi koyu göster", words: "karanlık gece modu dark göz yoruyor beyaz parlak siyah tema", place: Some(TOOLS), say: "Koyu gösterme Sayfa araçları'nın içinde",
+        steps: &["Siteyi aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Bu siteyi koyu göster</b>'e bas."],
+        tips: &["Kızıl bu seçimi o site için hatırlar. Geri almak için aynı yerden <b>Bu siteyi kendi renginde göster</b>'e bas.", "Hepsi koyu olsun istersen <a href=\"kizil:ayarlar\">Ayarlar</a>'da <b>Aydınlık siteleri de koyulaştır</b>'ı işaretle.", "Bazı sitelerde renkler tuhaf görünebilir."] },
+    Topic { id: "ekran", icon: "kamera", title: "Sayfanın resmini çek", words: "ekran görüntüsü screenshot foto resim kaydet png", place: Some(TOOLS), say: "Ekran görüntüsü Sayfa araçları'nın içinde",
+        steps: &["Sayfayı aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Ekran görüntüsü al</b>'a bas."],
+        tips: &["Sayfanın görünen bölümü İndirilenler klasörüne PNG olarak kaydedilir.", "Daha hızlısı: <kbd>__CTRL__</kbd>, <kbd>Shift</kbd> ve <kbd>S</kbd>.", "__EKRAN__"] },
+    Topic { id: "baglanti", icon: "aktar", title: "Temiz bağlantı paylaş", words: "link kopyala paylaş takip izleme utm adres gönder", place: Some(TOOLS), say: "Temiz bağlantı Sayfa araçları'nın içinde",
+        steps: &["Paylaşacağın sayfayı aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Temiz bağlantıyı kopyala</b>'ya bas."],
+        tips: &["Adresin sonundaki, seni izlemeye yarayan ekler çıkarılır. Bağlantı aynı sayfayı açar.", "Bir bağlantıya sağ tıklayıp <b>Bağlantı adresini kopyala</b> dersen o da temizlenir."] },
+    Topic { id: "unut", icon: "supurge", title: "Siteyi unut, tertemiz başla", words: "iz silme sil çıkış yap oturum kapat her şeyi temizle ortak bilgisayar çerez", place: Some(TOOLS), say: "İkisi de Sayfa araçları'nın içinde",
+        steps: &["Unutulacak siteyi aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Bu siteyi unut</b>'a bas.", "Açılan sayfada <b>Siteyi unut</b>'a bas."],
+        tips: &["Sitedeki oturumun kapanır; çerezleri ve geçmişteki kayıtları silinir. Yer imlerin ve şifrelerin kalır.", "Bütün siteler için <b>Tertemiz başla</b>'yı seç: sekmeler kapanır, geçmiş ve oturumlar silinir. Ortak bilgisayardan kalkarken işe yarar.", "Bu bilgisayardaki izleri siler. Girdiğin site ve okulun ağı ziyaretini yine bilebilir."] },
+    Topic { id: "renk", icon: "renk", title: "Kızıl'ın rengini değiştir", words: "tema temayı görünüm vurgu mavi yeşil pembe turuncu kişiselleştir", place: Some(SETTINGS), say: "Renk seçimi Ayarlar'ın içinde",
+        steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Vurgu rengi</b>'ni seç, alttaki <b>Kaydet</b>'e bas."],
+        tips: &["Düğmeler, çizgiler ve başlangıç sayfası seçtiğin renge döner."] },
     Topic { id: "buyut", icon: "buyut", title: "Yazıları büyüt ya da küçült", words: "yakınlaştır uzaklaştır zoom küçük görünmüyor okunmuyor boyut", place: Some(Place::Row("Yakınlaştır")), say: "Her basışta sayfa biraz büyür",
         steps: &[MENU, "<b>Yakınlaştır</b> ya da <b>Uzaklaştır</b>'a bas."],
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
@@ -98,7 +129,7 @@ fn fold(s: &str) -> String {
 
 /// En uygun konular önce. Sözcüğün eki farklı olabilir ("sekmeyi", "sekmeler"), bu yüzden başı karşılaştırılır.
 fn search(q: &str) -> Vec<&'static Topic> {
-    const SKIP: &str = " nasil nerede nereden neden icin olan bir bu ne var mi mu ve ya da ile gibi istiyorum yapilir yaparim yapabilirim kullanilir acilir kizil tarayici ozellik ";
+    const SKIP: &str = " nasil nerede nereden neden icin olan bir bu ne var mi mu ve ya da ile gibi istiyorum yapilir yaparim yapabilirim yap kullanilir acilir kizil tarayici ozellik ";
     let q = fold(q);
     let words: Vec<String> = q.split_whitespace().filter(|w| !SKIP.contains(&format!(" {w} "))).map(|w| w.chars().take(5).collect()).collect();
     let has = |hay: &str, w: &str| hay.split_whitespace().any(|h| h.starts_with(w));
@@ -161,6 +192,7 @@ fn fill(s: &str) -> String {
     s.replace("__CTRL__", if mac { "Cmd" } else { "Ctrl" }).replace("__MOTOR__", web::NAME)
         .replace("__GIZLI__", if mac { "Mac'te WebKit ile açılan gizli sayfalarda şifreli DNS ve reklam listesi çalışmaz." } else if win { "" } else { "Linux'ta WebKit ile açılan gizli sekmeler oturumu birbiriyle paylaşmaz." })
         .replace("__KASA__", if win { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık yoksa şifre kaydedilemez." })
+        .replace("__EKRAN__", if win { "Chromium ile açılan sayfalarda bunun yerine <kbd>Windows</kbd>, <kbd>Shift</kbd> ve <kbd>S</kbd>'ye bas." } else if mac { "WebKit ile açılan sayfalarda çalışmaz." } else { "" })
         .replace("__REKLAM__", if win { "Kapatıp açtıysan Kızıl'ı yeniden başlat." } else if mac { "WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir." } else { "" })
         .replace("__DNS__", if mac { "WebKit, Mac'in kendi DNS'ini kullanır." } else { "" })
         .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar ve indirir. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
@@ -173,6 +205,7 @@ fn keys() -> String {
         ("__CTRL__+T", "Yeni sekme", true),
         ("__CTRL__+W", "Sekmeyi kapat", true),
         ("__CTRL__+Shift+T", "Kapatılan sekmeyi aç", true),
+        ("__CTRL__+Shift+A", "Açık sekmelerde ara", true),
         ("__CTRL__+Shift+Y", "Yan yana iki sayfa", true),
         ("__CTRL__+Shift+N", "Yeni gizli sekme", true),
         ("Ctrl+Tab", "Sonraki sekme (Shift ile önceki)", true),
@@ -181,6 +214,8 @@ fn keys() -> String {
         ("Alt+Sağ ok", "İleri", false),
         ("__CTRL__+R", "Sayfayı yenile", true),
         ("__CTRL__+F", "Sayfada bul", true),
+        ("F9", "Okuma modu", true),
+        ("__CTRL__+Shift+S", "Ekran görüntüsü al", true),
         ("__CTRL__+D", "Yer imi ekle ya da sil", true),
         ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", false),
         ("Ctrl+H", "Geçmiş", false),
@@ -201,18 +236,19 @@ mod tests {
             let g = topic(t);
             assert!(!g.contains("__") && !svg_icon(t.icon).is_empty(), "{}", t.id);
             // Kılavuzun gösterdiği menü satırı gerçekten var
+            if t.place == Some(TOOLS) { assert!(include_str!("ozellik.rs").contains(match t.id { "okuma" => "Okuma modu", "koyu" => "Bu siteyi koyu göster", "ekran" => "Ekran görüntüsü al", "baglanti" => "Temiz bağlantıyı kopyala", _ => "Bu siteyi unut" })) }
             if let Some(Place::Row(r)) = t.place { assert!(ui.contains(&format!("(\"{r}\".into()")), "{r}") }
             // Kılavuzdan kılavuza bağlantılar
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil", "Bellek sınırı", "Vurgu rengi", "Aydınlık siteleri de koyulaştır"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
     }
     #[test]
     fn finds_topics() {
-        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol")] {
+        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol"), ("sekme grubu", "sekmegrup"), ("dikey sekmeler", "sekmesol"), ("ram çok kullanıyor", "performans"), ("okuma modu", "okuma"), ("karanlık mod", "koyu"), ("ekran görüntüsü", "ekran"), ("siteyi unut", "unut"), ("temayı mavi yap", "renk")] {
             assert_eq!(search(q).first().map(|t| t.id), Some(id), "{q}");
         }
         assert!(search("qwxz").is_empty() && search("").is_empty());

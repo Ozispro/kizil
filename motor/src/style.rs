@@ -32,8 +32,10 @@ pub struct Grad {
 pub enum Pic { None, Url(Arc<str>), Grad(Arc<Grad>) }
 /// Zemin katmanları, en üstteki başta. Her özellik kendi listesini tutar; kısa kalan liste başa döner
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Back { pub pics: Vec<Pic>, pub sizes: Vec<BgSize>, pub at: Vec<(Len, Len)>, pub reps: Vec<(bool, bool)> }
+pub struct Back { pub pics: Vec<Pic>, pub sizes: Vec<BgSize>, pub at: Vec<(Len, Len)>, pub reps: Vec<(bool, bool)>, /** mask-clip: 0 kenarlıkla, 1 iç boşlukla, 2 yalnız içerik */ pub cuts: Vec<u8>, /** mask-composite: katman altındakilerle nasıl birleşir (0 add, 1 subtract, 2 intersect, 3 exclude) */ pub mixes: Vec<u8> }
 impl Back {
+    pub fn cut(&self, i: usize) -> u8 { if self.cuts.is_empty() { 0 } else { self.cuts[i % self.cuts.len()] } }
+    pub fn mix(&self, i: usize) -> u8 { if self.mixes.is_empty() { 0 } else { self.mixes[i % self.mixes.len()] } }
     pub fn size(&self, i: usize) -> &BgSize { if self.sizes.is_empty() { &BgSize::Auto } else { &self.sizes[i % self.sizes.len()] } }
     pub fn place(&self, i: usize) -> &(Len, Len) { if self.at.is_empty() { &(ZERO, ZERO) } else { &self.at[i % self.at.len()] } }
     pub fn rep(&self, i: usize) -> (bool, bool) { if self.reps.is_empty() { (true, true) } else { self.reps[i % self.reps.len()] } }
@@ -487,6 +489,8 @@ fn place(w: &[&str]) -> Option<(Len, Len)> {
     (x.is_some() || y.is_some()).then(|| (x.unwrap_or(half.clone()), y.unwrap_or(half)))
 }
 /// Karışım biçimleri, `Style::blend` sırasıyla
+fn mask_box(w: &str) -> Option<u8> { Some(match w { "border-box" => 0, "padding-box" | "padding" => 1, "content-box" | "content" => 2, _ => return None }) }
+fn mask_mix(w: &str) -> Option<u8> { Some(match w { "add" | "source-over" => 0, "subtract" | "source-out" => 1, "intersect" | "source-in" => 2, "exclude" | "xor" => 3, _ => return None }) }
 pub const BLENDS: [&str; 16] = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
 fn decor(w: &str) -> Option<u8> { ["solid", "dashed", "dotted", "double", "wavy"].iter().position(|x| *x == w).map(|i| i as u8) }
 fn path(v: &str) -> Option<Path> {
@@ -1403,12 +1407,20 @@ impl Cascade {
                 // Zeminle aynı söz dizimi: geçici bir stile yazdırılıp oradan alınır
                 let mut x = Style::root();
                 (x.size, x.back) = (s.size, s.mask.take());
+                let mut kept = x.back.as_ref().map(|b| (b.cuts.clone(), b.mixes.clone())).unwrap_or_default();
                 let k = k.trim_start_matches("-webkit-").replace("mask", "background");
                 self.set(&mut x, parent, &k, v0);
+                if k == "background" {
+                    let l: Vec<Vec<String>> = commas(v).into_iter().map(|l| parts(l).into_iter().map(|w| w.to_ascii_lowercase()).collect()).collect();
+                    kept = (l.iter().map(|l| l.iter().rev().find_map(|w| mask_box(w)).unwrap_or(0)).collect(), l.iter().map(|l| l.iter().find_map(|w| mask_mix(w)).unwrap_or(0)).collect());
+                }
+                if let Some(b) = x.back.as_mut().filter(|_| kept.0.iter().chain(&kept.1).any(|v| *v > 0)) { let b = Arc::make_mut(b); (b.cuts, b.mixes) = kept }
                 s.mask = x.back.filter(|b| !b.pics.is_empty() || !b.sizes.is_empty() || !b.at.is_empty() || !b.reps.is_empty());
                 let on = s.mask.as_ref().is_some_and(|b| b.pics.iter().any(|p| *p != Pic::None));
                 s.alone = s.alone & !512 | if on { 512 } else { 0 };
             }
+            "mask-clip" | "-webkit-mask-clip" => { let l = commas(v).into_iter().map(|x| mask_box(x.trim()).unwrap_or(0)).collect(); Arc::make_mut(s.mask.get_or_insert_default()).cuts = l }
+            "mask-composite" | "-webkit-mask-composite" => { let l = commas(v).into_iter().map(|x| mask_mix(x.trim()).unwrap_or(0)).collect(); Arc::make_mut(s.mask.get_or_insert_default()).mixes = l }
             "background-repeat" => { let l = commas(v).into_iter().map(|x| repeat(&words(x))).collect(); s.backs().reps = l }
             "background-size" => { let l: Vec<_> = commas(v).into_iter().filter_map(|x| bg_size(&words(x))).collect(); if !l.is_empty() { s.backs().sizes = l } }
             "background-position" => { let l: Vec<_> = commas(v).into_iter().filter_map(|x| place(&words(x))).collect(); if !l.is_empty() { s.backs().at = l } }

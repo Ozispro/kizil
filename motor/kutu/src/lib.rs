@@ -24,7 +24,7 @@ mod os;
 mod os {
     use super::*;
     pub struct Kid;
-    impl Kid { pub fn lend(&self, p: &str) -> String { p.into() } pub fn stop(&mut self) {} pub fn end(&mut self) {} }
+    impl Kid { pub fn lend(&self, p: &str) -> String { p.into() } pub fn id(&self) -> u32 { 0 } pub fn stop(&mut self) {} pub fn end(&mut self) {} }
     pub fn map(_: &str) -> Option<crate::Bytes> { None }
     pub fn open(_: &[&str], _: &[(&str, OsString)], _: bool) -> io::Result<(Kid, File, File)> { Err(io::ErrorKind::Unsupported.into()) }
     pub fn tidy() {}
@@ -64,6 +64,8 @@ impl Kid {
     /// Süreç kapandıysa neyle kapandığı
     #[cfg(windows)]
     pub fn code(&self) -> Option<u32> { self.0.code() }
+    /// Sürecin numarası
+    pub fn id(&self) -> u32 { self.0.id() }
     /// Süreci bitirir, bittiğini beklemez
     pub fn stop(&mut self) { self.0.stop() }
     /// Süreci bitirir ve ondan kalanları toplar
@@ -122,5 +124,51 @@ pub fn hold_sound() {
             LoadLibraryW("mmdevapi.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
             CoIncrementMTAUsage(&mut 0);
         });
+    }
+}
+
+/// Bu programın ve başlattığı bütün süreçlerin kendilerine ait belleği (bayt): (süreç, bellek). İlk sırada programın kendisi durur
+pub fn family() -> Vec<(u32, u64)> {
+    let (all, me) = (os_table(), std::process::id());
+    let mut l = vec![me];
+    let mut i = 0;
+    while let Some(p) = l.get(i).copied() {
+        l.extend(all.iter().filter(|x| x.1 == p && x.0 != p && !l.contains(&x.0)).map(|x| x.0).collect::<Vec<_>>());
+        i += 1;
+    }
+    l.into_iter().map(|p| (p, os_memory(p))).collect()
+}
+#[cfg(windows)]
+use os::{memory as os_memory, table as os_table};
+/// (süreç, onu başlatan)
+#[cfg(not(windows))]
+fn os_table() -> Vec<(u32, u32)> {
+    let dirs = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    dirs.filter_map(|d| {
+        let id = d.file_name().to_str()?.parse().ok()?;
+        // Adın içinde boşluk ve ayraç olabilir: "12 (ad) S 7 …"
+        let t = std::fs::read_to_string(d.path().join("stat")).ok()?;
+        Some((id, t.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?))
+    }).collect()
+}
+/// Süreçler arasında paylaşılan program dosyaları sayılmaz, yoksa her sekmede yeniden sayılırlardı
+#[cfg(not(windows))]
+fn os_memory(id: u32) -> u64 {
+    let t = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap_or_default();
+    let kb = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()).unwrap_or(0);
+    (kb("RssAnon:") + kb("RssShmem:")) << 10
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod family_tests {
+    #[test]
+    fn counts_children() {
+        let mut c = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" }).args(if cfg!(windows) { &["-n", "20", "127.0.0.1"][..] } else { &["20"] }).stdout(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let l = super::family();
+        assert!(l[0].0 == std::process::id() && l[0].1 > 100 << 10, "{l:?}");
+        assert!(l.iter().any(|x| x.0 == c.id() && x.1 > 0), "{l:?}");
+        c.kill().unwrap();
+        c.wait().unwrap();
     }
 }
