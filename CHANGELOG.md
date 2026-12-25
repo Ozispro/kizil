@@ -2,6 +2,35 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.6
+
+KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır, sayfalar daha hızlı çizilir.
+
+**Yeni**
+
+- **Windows'ta siteler de kapalı süreçte:** Betikli siteler Windows'ta da V8 ile, kendi kilitli sürecinde açılır. Pardus ve Linux 0.4.5'ten beri böyleydi.
+- **Daha çok site KızılFire'da:** Steam, Epic, Roblox, Airbnb, Temu, Bing, Waze, OpenStreetMap, THY, Lichess, turkcell.com.tr gibi 30'dan fazla site artık doğrudan bizim motorumuzda açılıyor. Discord, Slack, Zoom, Telegram ve dokuz bankanın tanıtım sayfaları da öyle; giriş yapılan bölümleri öteki motorda kalır.
+- **Dosya yükleme:** KızılFire'daki sayfalara dosya seçip gönderebilirsin.
+- **Yerleşim Chrome'a çok yaklaştı:** Izgara, sütun, tablo ve kapsayıcı sorguları, hesaplı renkler, gömülü yazı tipleri ve kırpılmış biçimler sitelerin beklediği gibi çalışır.
+- **Banka onayı gibi yönlendiren formlar:** Kendiliğinden gönderilen formlar ve iç sayfadan üst sayfaya geçişler çalışır.
+
+**Hız ve bellek**
+
+- Bir site sonradan biçim kuralı eklediğinde yalnızca etkilenen öğeler yeniden hesaplanır. Büyük bir deneme sayfasında bu iş 24 milisaniyeden 3 milisaniyeye indi.
+- Üç boyutlu PhET simülasyonları daha az bellek harcar ve zayıf bilgisayarlarda daha hızlı çalışır.
+
+**Düzeltilen**
+
+- Biçim dosyasına gömülü resimler arkalarından gelen kuralları bozabiliyordu; Discord bu yüzden dağınık açılıyordu.
+- Hesapla yazılmış renkler yok sayılıyordu, bazı sitelerde düğmelerin arka planı görünmüyordu.
+- Üç boyutlu simülasyon açıkken Kızıl kapanınca çökmüyor. Windows'ta aynı anda iki üç boyutlu sayfa açmak da çökertmiyor.
+
+**Bilinen eksikler**
+
+- YouTube, Google, alışveriş ve sohbet sitelerinin çoğu hâlâ doğrudan Chromium ya da WebKit ile açılır.
+- YouTube ve PhET dışındaki sitelerde KızılFire video ve ses oynatmaz; oynat düğmesine basınca öteki motoru önerir.
+- macOS ve iOS dosyaları bu sürümde yok.
+
 ## Kizil V.0.4.5
 
 Windows ve Pardus/Linux sürümü. Bundan sonraki güncellemeler kendiliğinden kurulur.
