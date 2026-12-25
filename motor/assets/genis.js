@@ -72,24 +72,64 @@
   });
 
   // ---- yazı tipleri ----
-  const facing = new Set(); let sheet3 = null;
+  // `facing`: betiğin eklediği yüzler; `early`: eklenmeden yüklenenler (kendilerine özel bir adla indirilir); biçim dosyalarındakiler `styled`
+  const facing = new Set(), early = new Set(); let sheet3 = null, styled = [], faceNo = 0;
   const FACE = { style: 'normal', weight: 'normal', stretch: 'normal', unicodeRange: 'U+0-10FFFF', variant: 'normal', featureSettings: 'normal', variationSettings: 'normal', display: 'auto', ascentOverride: 'normal', descentOverride: 'normal', lineGapOverride: 'normal' };
+  const bare3 = (t) => String(t).trim().replace(/^(["'])(.*)\1$/, '$2'), RANK = { unloaded: 0, loading: 1, loaded: 2, error: 3 }, STATES = Object.keys(RANK);
   class FontFace {
     constructor(family, source, o = {}) {
-      const b = view(source); let s = String(source); if (b) { let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); s = `url(data:font/ttf;base64,${btoa(t)})`; }
-      this.family = String(family).replace(/^(["'])(.*)\1$/, '$2'); for (const k in FACE) this[k] = o[k] === undefined ? FACE[k] : String(o[k]); this.status = 'unloaded'; let go; this.loaded = new Promise((ok) => { go = ok; }); Object.defineProperties(this, { $_s: { value: s }, $go: { value: go } });
+      const b = view(source); let s = String(source); if (b) { let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); s = `url("data:font/ttf;base64,${btoa(t)}")`; }
+      this.family = bare3(family); for (const k in FACE) this[k] = o[k] === undefined ? FACE[k] : String(o[k]); this.status = 'unloaded'; let ok, no; this.loaded = new Promise((a, b) => { ok = a; no = b; }); this.loaded.catch(() => {}); Object.defineProperties(this, { $_s: { value: s }, $_n: { value: 'kizil-yuz-' + ++faceNo }, $go: { value: ok }, $no: { value: no }, $_k: { value: null, writable: true } });
+      if (b) this.load();
     }
-    load() { if (this.status === 'unloaded') { this.status = 'loading'; setTimeout(() => { this.status = 'loaded'; this.$go(this); }, 30); } return this.loaded; }
+    load() { if (this.status === 'unloaded') { this.status = 'loading'; if (!this.$_k && !facing.has(this)) { early.add(this); reface(); } faceRows(this); faceWatch(); } return this.loaded; }
   }
-  const faceText = (f) => `@font-face{font-family:"${f.family.replace(/["\\]/g, '')}";src:${f.$_s};font-style:${f.style};font-weight:${f.weight};font-stretch:${f.stretch};unicode-range:${f.unicodeRange}}`;
-  const reface = () => { if (!sheet3) { sheet3 = new CSSStyleSheet(); underlay.push(sheet3.$_i); } sheet3.replaceSync([...facing].map(faceText).join('\n')); N.adopt(document.$kz, [...(document.$ad || []).map((s) => s.$_i), ...underlay].join()); };
-  // Biçim dosyasındaki yüzler de sayılır: bekleyen sayfa boş liste alırsa yazı tipi hiç gelmedi sanır
-  const facesFor = (f) => { const n = /(?:^|\s|,)(?:"([^"]+)"|'([^']+)'|([^\s,\d][^,]*))\s*(?:,|$)/.exec(String(f).replace(/^.*?\d[\w.%/]*\s+/, '')), k = n ? (n[1] || n[2] || n[3]).trim() : '', l = [...facing].filter((x) => x.family === k); return l.length ? l : [Object.assign(new FontFace(k, 'local("")'), { status: 'loaded' })]; };
+  const faceText = (f, n) => `@font-face{font-family:"${(n || f.family).replace(/["\\]/g, '')}";src:${f.$_s};font-style:${f.style};font-weight:${f.weight};font-stretch:${f.stretch};unicode-range:${f.unicodeRange}}`;
+  const reface = () => { if (!sheet3) { sheet3 = new CSSStyleSheet(); underlay.push(sheet3.$_i); } sheet3.replaceSync([...[...facing].map((f) => faceText(f)), ...[...early].map((f) => faceText(f, f.$_n))].join('\n')); N.adopt(document.$kz, [...(document.$ad || []).map((s) => s.$_i), ...underlay].join()); };
+  const weigh = (w) => ({ normal: 400, bold: 700, lighter: 300, bolder: 700 })[w] || parseFloat(w) || 400;
+  // Motorun bildiği yüzler; `ask`: indirilecek yüz. Biçim dosyasındaki her yüz tek bir FontFace nesnesidir
+  const faceRows = (ask) => {
+    const read = (i) => N.faces(i).split('\n').filter(Boolean).map((l) => { const [f, lo, hi, it, st] = l.split('\t'); return { f, lo: +lo, hi: +hi, it: it === '1', st: +st }; });
+    let rows = read(-1); const taken = new Set(), of = (f) => { const n = early.has(f) ? f.$_n : f.family, w = weigh(f.weight), it = /^(italic|oblique)/.test(f.style); return rows.findIndex((r, i) => !taken.has(i) && r.f.toLowerCase() === n.toLowerCase() && (early.has(f) || f.$_k ? f.$_k === null || f.$_k === keyOf(r) : r.it === it && r.lo <= w && w <= r.hi)); };
+    const keyOf = (r) => [r.f, r.lo, r.hi, r.it].join();
+    const mine = [...facing, ...early].map((f) => [f, of(f)]); for (const [, i] of mine) taken.add(i);
+    const old = styled; styled = []; const seen = new Map();
+    rows.forEach((r, i) => { if (taken.has(i) || r.f.startsWith('kizil-yuz-')) return; const k = keyOf(r), n = seen.get(k) || 0; seen.set(k, n + 1); let f = old.filter((x) => x.$_k === k)[n]; if (!f) { f = new FontFace(r.f, '', { weight: r.lo === r.hi ? String(r.lo) : r.lo + ' ' + r.hi, style: r.it ? 'italic' : 'normal' }); f.$_k = k; } styled.push(f); mine.push([f, i]); });
+    if (ask) { const m = mine.find((x) => x[0] === ask); if (m && m[1] >= 0) rows = read(m[1]); }
+    // Dosyası olmayan yüz (`local()`) motorun listesinde yoksa hazır sayılır
+    for (const [f, i] of mine) { const st = i < 0 ? (f.status === 'unloaded' ? 0 : 2) : rows[i].st, was = RANK[f.status]; if (st === was || was > 1 || was === 1 && st === 0) continue; f.status = STATES[st]; if (st > 1) { news.push(f); faceWatch(); } if (st === 2) f.$go(f); else if (st === 3) f.$no(new DOMException('Yazı tipi indirilemedi', 'NetworkError')); }
+    return [...styled, ...facing];
+  };
+  // Yoldaki yazı tipi bitene dek arada bakılır; hiçbiri uzun süre bekletmez
+  let watching = 0, since = 0, ready3 = null, ended = null, news = [];
+  const faceWatch = () => { if (!watching) { since = Date.now(); watching = setTimeout(faceTick, 25); } };
+  const faceTick = () => {
+    const l = faceRows(), all = [...l, ...early], wait = all.filter((f) => f.status === 'loading');
+    if ((wait.length || document.readyState === 'loading') && Date.now() - since < 10000) { watching = setTimeout(faceTick, wait.length ? 40 : 25); return; }
+    watching = 0; const done = news.filter((f) => f.status === 'loaded'), bad = news.filter((f) => f.status === 'error'); news = []; if (wait.length) faceWatch();
+    if (ended) { const go = ended; ended = null; go(faceSet); }
+    if (done.length) faceSet.dispatchEvent(new FontFaceSetLoadEvent('loadingdone', { fontfaces: done })); if (bad.length) faceSet.dispatchEvent(new FontFaceSetLoadEvent('loadingerror', { fontfaces: bad }));
+  };
+  // "italic 700 16px/1.2 Ad, serif" → yazıya en uygun yüzler
+  const facesFor = (t) => {
+    const m = /^(.*?)(?:^|\s)(?:[\d.]+[a-z%]+|(?:xx?-)?(?:small|large)|medium|smaller|larger)(?:\s*\/\s*\S+)?\s+(.+)$/i.exec(String(t).trim()); if (!m) throw new DOMException(`'${t}' yazı tipi okunamadı`, 'SyntaxError');
+    const w = weigh((/\b(bold|bolder|lighter|[1-9]\d{2})\b/.exec(m[1]) || [])[1]), it = /\b(italic|oblique)\b/.test(m[1]), out = [], l = faceRows();
+    for (const n of m[2].split(',').map((x) => bare3(x).toLowerCase())) {
+      const near = (f) => { const [a, b = a] = f.weight.split(/\s+/).map(weigh), d = w < a ? a - w : w > b ? w - b : 0; return d + (/^(italic|oblique)/.test(f.style) === it ? 0 : 5000); };
+      const k = l.filter((f) => f.family.toLowerCase() === n), best = Math.min(...k.map(near)); out.push(...k.filter((f) => near(f) === best));
+    }
+    return out;
+  };
   class FontFaceSet extends EventTarget {
-    get size() { return facing.size; } get status() { return 'loaded'; } get ready() { return Promise.resolve(this); } has(f) { return facing.has(f); } add(f) { facing.add(f); f.load(); reface(); return this; } delete(f) { const r = facing.delete(f); if (r) reface(); return r; } clear() { facing.clear(); if (sheet3) reface(); }
-    forEach(f, t) { for (const x of facing) f.call(t, x, x, this); } keys() { return facing.values(); } values() { return facing.values(); } entries() { return facing.entries(); } [Symbol.iterator]() { return facing.values(); } check() { return true; } load(f) { return Promise.all(facesFor(f).map((x) => x.load())); }
+    get size() { return faceRows().length; } get status() { return faceRows().some((f) => f.status === 'loading') ? 'loading' : 'loaded'; }
+    get ready() { if (!ended && (document.readyState === 'loading' || this.status === 'loading')) { ready3 = new Promise((ok) => { ended = ok; }); faceWatch(); } return ready3 || (ready3 = Promise.resolve(this)); }
+    has(f) { return faceRows().includes(f); } add(f) { if (!(f instanceof FontFace)) throw new TypeError('FontFace bekleniyordu'); if (!facing.has(f) && !f.$_k) { early.delete(f); facing.add(f); reface(); if (f.status === 'loading') faceWatch(); } return this; }
+    delete(f) { const r = facing.delete(f); if (r) reface(); return r; } clear() { if (facing.size) { facing.clear(); reface(); } }
+    forEach(f, t) { for (const x of faceRows()) f.call(t, x, x, this); } keys() { return faceRows().values(); } values() { return faceRows().values(); } *entries() { for (const x of faceRows()) yield [x, x]; } [Symbol.iterator]() { return faceRows().values(); }
+    check(f) { return facesFor(f).every((x) => x.status === 'loaded'); } async load(f) { return Promise.all(facesFor(f).map((x) => x.load())); }
+    addEventListener(t, ...r) { super.addEventListener(t, ...r); if (/^loading/.test(t)) faceWatch(); }
   }
-  handlers(FontFaceSet.prototype); const faceSet = new FontFaceSet(); tell(Document.prototype, { get fonts() { return faceSet; } }); give({ FontFace, FontFaceSet, FontFaceSetLoadEvent: evc('FontFaceSetLoadEvent', Event, { fontfaces: [] }) });
+  handlers(FontFaceSet.prototype); for (const t of ['loading', 'loadingdone', 'loadingerror']) { const k = Symbol(t); def(FontFaceSet.prototype, 'on' + t, function () { return this[k]?.f || null; }, function (f) { if (this[k]) this.removeEventListener(t, this[k]); this[k] = null; if (typeof f === 'function') { const g = (e) => f.call(this, e); g.f = f; this.addEventListener(t, g); this[k] = g; } }); } const faceSet = new FontFaceSet(), FontFaceSetLoadEvent = evc('FontFaceSetLoadEvent', Event, { fontfaces: [] }); tell(Document.prototype, { get fonts() { return faceSet; } }); give({ FontFace, FontFaceSet, FontFaceSetLoadEvent });
 
   // ---- ortam sorguları: pencerenin boyu ya da tema değişince dinleyenlere haber verilir ----
   const asked = new Set();

@@ -241,6 +241,7 @@ impl State {
                 let node = self.name(n, node);
                 if let Some(a) = self.last.as_ref().and_then(|s| s.list.areas.iter().find(|a| a.node == n)) { (self.out)(Ev::Menu { node, at: R::new(at.x + a.r.x - o.0, at.y + a.r.y - o.1, at.w, at.h), opts }) }
             }
+            Ev::Pick { node, accept, multi } => { let node = self.name(n, node); (self.out)(Ev::Pick { node, accept, multi }) }
             Ev::Full(b) => { q.full = b; let _ = self.back.send(Cmd::Nest(n, Down::Full(b))); }
             Ev::Up(Up::Load) => { let h = hold(&q.pane).scene.as_ref().map_or(0.0, |s| s.h); let _ = self.back.send(Cmd::Nest(n, Down::Load(h))); }
             Ev::Up(Up::Say { from, to, body, top }) => {
@@ -319,6 +320,7 @@ impl State {
                 }
                 if let Some((q, i)) = self.names.get(n).and_then(|v| Some((self.kids.get(&v.0)?, v.1))) { let _ = q.to.send(Cmd::Roll(i, *x, *y)); return true }
             }
+            Cmd::Files(n, l) => if let Some((q, i)) = self.names.get(n).and_then(|v| Some((self.kids.get(&v.0)?, v.1))) { let _ = q.to.send(Cmd::Files(i, l.clone())); return true },
             Cmd::Choose(n, v) => if let Some((q, i)) = self.names.get(n).and_then(|v| Some((self.kids.get(&v.0)?, v.1))) { let _ = q.to.send(Cmd::Choose(i, v.clone())); return true },
             _ => {}
         }

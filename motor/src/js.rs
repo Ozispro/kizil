@@ -71,6 +71,8 @@ pub enum Job {
     Win(&'static str),
     Hash(String, String),
     Pop,
+    /// Sayfa duruldu: kullanılmayan bellek geri verilir
+    Rest,
     Code(String),
 }
 impl Job {
@@ -80,7 +82,7 @@ impl Job {
         match self {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
-            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
@@ -95,10 +97,13 @@ thread_local! {
     static TOTAL: RefCell<HashMap<String, (u32, f32)>> = RefCell::default();
 }
 
+/// Betik motorunun neden durdurulduğu günlüğe yazılır
+fn note(why: &str) { if crate::noisy() { eprintln!("betik durdu: {why}") } }
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
     let r = HERE.with(|h| h.borrow().upgrade()).ok_or(Halt::Stop)?;
-    let mut p = r.try_borrow_mut().map_err(|_| Halt::Stop)?;
+    let Ok(mut p) = r.try_borrow_mut() else { note("sayfa kilitli"); return Err(Halt::Stop) };
     if Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY {
+        note(if Instant::now() > p.until { "süre bitti" } else { "bellek bitti" });
         return Err(Halt::Stop);
     }
     Ok(f(&mut p))
@@ -184,6 +189,8 @@ trait Dil {
     fn graph(&mut self, m: usize) -> Done<Graph>;
     /// Çizgesi hazır modülü çalıştırır. `call`: sonucu bekleyen import() çağrısı
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()>;
+    fn slim(&mut self) {}
+    fn heap(&mut self) -> usize { 0 }
 }
 impl Dil for Vm {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>> { Vm::gate(self, a) }
@@ -193,6 +200,8 @@ impl Dil for Vm {
     fn known(&self, key: &str) -> Option<Option<usize>> { Vm::known(self, key) }
     fn graph(&mut self, m: usize) -> Done<Graph> { Ok(Vm::graph(self, m)) }
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()> { Vm::launch(self, m, call) }
+    fn slim(&mut self) { Vm::slim(self) }
+    fn heap(&mut self) -> usize { Vm::heap(self) }
 }
 const HOOKS: ates::Hooks = ates::Hooks {
     locate: |name, by| page(|p| p.locate(name, by)).ok().flatten(),
@@ -274,11 +283,13 @@ impl Js {
         let ok = self.ask([s("mouse"), n(Some(t)), pos, l])?;
         let mut p = me.borrow_mut();
         match (old, hit) {
-            (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { p.values.extend(o); p.soon(0) },
+            (Some(o), Some(h)) => if ok { p.jobs.push_back(Job::Input(h, "input")); p.jobs.push_back(Job::Input(h, "change")) } else { for (n, v) in o { p.store(n, v) } p.soon(0) },
             (_, Some(h)) if ok => p.click(h, x, new),
             (_, None) => p.leave(),
             _ => {}
         }
+        // Ham fare olaylarını almayan sayfada dokunulan düğme de odağa gelir (`:focus-within` ile açılan menüler)
+        if ok && names.len() > 1 { let f = p.focus.map(|f| f.0).or(hit); p.attend(f) }
         Ok(())
     }
 
@@ -321,7 +332,14 @@ impl Js {
             Job::Click { at, hit, x, y, new } => self.tap(me, at, hit, (x, y), new, &["pointerdown", "mousedown", "pointerup", "mouseup", "click"])?,
             Job::Mouse(m) => {
                 let quiet = matches!(m.kind, Act::Move | Act::Leave);
-                let (at, sy) = { let mut p = me.borrow_mut(); if !quiet { p.meet() } (if m.kind == Act::Leave { None } else { p.placed(); p.under(m.x, m.y) }, p.y) };
+                let (at, sy) = {
+                    let mut p = me.borrow_mut();
+                    if !quiet { p.meet() }
+                    let at = if m.kind == Act::Leave { None } else { p.placed(); p.under(m.x, m.y) };
+                    // Parmakla dokunulan öğe, parmak kalkınca üstüne gelinmiş sayılır
+                    if if m.finger > 0 { m.kind == Act::Up } else { matches!(m.kind, Act::Move | Act::Leave | Act::Down) } { p.heat(at) }
+                    (at, p.y)
+                };
                 let v = [m.kind as u8 as f32, m.x, m.y - sy, m.button as f32, m.held as f32, m.mods as f32, m.by.0, m.by.1, m.finger as f32].map(V::from);
                 let r = self.gate([s("ptr"), n(at), V::List(v.into())])?;
                 let out = |e| (me.borrow().out)(e);
@@ -361,6 +379,8 @@ impl Js {
                 if self.ask(v("keydown"))? { me.borrow_mut().edited(|p| p.key(k)) }
                 self.gate(v("keyup"))?;
             }
+            #[cfg(feature = "cek")]
+            Job::Text(t) if t.starts_with('\u{1}') => { self.gate([s("konsol")])?; self.d.eval(&t[1..], "")? }
             Job::Text(t) => {
                 let one = t.chars().count() == 1;
                 let code = t.chars().next().map_or(0, |c| c.to_ascii_uppercase() as u32);
@@ -392,6 +412,14 @@ impl Js {
             Job::Keep(i) => drop(self.gate([s("keep"), n(Some(i))])?),
             Job::Hash(a, b) => drop(self.gate([s("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate([s("pop")])?),
+            Job::Rest => {
+                let now = self.d.heap();
+                let mut p = me.borrow_mut();
+                // Az büyümüş belleği yeniden taramaya değmez
+                if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1); drop(p) }
+                kutu::trim();
+                if crate::noisy() { let h = self.d.heap() >> 20; eprintln!("dinlenme: betik {h} MB, {}", me.borrow().weight()) }
+            }
         }
         Ok(())
     }
@@ -435,7 +463,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         me.borrow_mut().give_up();
         return;
     }
-    let Some(x) = js.as_mut() else { return };
+    let Some(x) = js.as_mut() else { return note("motor yok") };
     let (t, what) = (Instant::now(), crate::noisy().then(|| j.name(me)));
     SPENT.with(|m| m.borrow_mut().clear());
     let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));
@@ -446,6 +474,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         // Yarım kalmış motor bırakılırken yeniden çökebilir; belleği feda edilir
         Err(_) => std::mem::forget(js.take()),
     }
+    note("sayfa göründüğü hâliyle kalır");
     me.borrow_mut().give_up();
 }
 
@@ -492,7 +521,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("inner", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { for k in &p.d().nodes[i].kids { html::write(p.d(), *k, &mut o, 0) } } o })?)) }),
     ("outer", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { html::write(p.d(), i, &mut o, 0) } o })?)) }),
     ("attr", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.has(i).then(|| p.d().attr(i, &k).map(String::from)).flatten())?)) }),
-    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.values.remove(&i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
+    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.unstore(i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style"); p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("names", |a| { let i = id(a, 0); let l = page(|p| match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Elem { attrs, .. }) => attrs.iter().map(|x| s(&x.0)).collect(), _ => vec![] })?; list(l) }),
     ("byid", |a| { let k = text(a, 0)?; Ok(n(page(|p| p.byid(&k))?)) }),
@@ -500,14 +529,24 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("all", |a| { let (i, q) = (id(a, 0), text(a, 1)?); match page(|p| p.query(i, &q, false))? { Some(l) => list(l.into_iter().map(|x| n(Some(x)))), None => Ok(V::Null) } }),
     ("is", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.selector(&q).map(|l| p.has(i) && p.d().is_elem(i) && l.iter().any(|x| x.matches(p.d(), i)))).map(|r| r.map_or(V::Null, V::from)) }),
     // Ekrandaki yeri ve ölçüsü; `transform` ile büyütülmüşse ardından kendi ölçüsü
-    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.full.get(&i).copied())))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("rect", |a| { let i = id(a, 0); match page(|p| p.rect(i).map(|r| (r, p.plain_size(i, &r))))? { Some((r, f)) => list(r.into_iter().chain(f.into_iter().flat_map(|f| [f.0, f.1])).map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("at", |a| { let (x, y) = (num(a, 0) as f32, num(a, 1) as f32); Ok(n(page(|p| { p.placed(); let y = y + p.y; p.under(x, y) })?)) }),
     ("look", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.look(i, &k))?)) }),
+    // Bilinen CSS özellikleri; desteklenen 2, yalnızca adı tanınan 1
+    ("longs", |_| Ok(s(style::longs()))),
+    ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.store(i, v); p.touch(false) })?; ok!(true) }),
+    ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
+    ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
+    ("putfile", |a| {
+        let (i, d) = (id(a, 0), crate::page::Doc { name: text(a, 1)?, kind: text(a, 2)?, time: num(a, 3), data: a.bytes(4).unwrap_or_default() });
+        page(|p| if p.has(i) && p.kind(i) == "file" { let mut l = p.docs.remove(&i).unwrap_or_default(); if l.iter().map(|d| d.data.len()).sum::<usize>() + d.data.len() <= crate::page::HEFTY { l.push(d) } p.put_files(i, l) })?;
+        ok!(true)
+    }),
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
-    ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
-    ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } })?; ok!(true) }),
+    ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.store(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
+    ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } p.attend(p.has(i).then_some(i)) })?; ok!(true) }),
     ("act", |a| { let i = id(a, 0); page(|p| if let Some(t) = p.has(i).then(|| paint::target(p.d(), i)).flatten() { if p.toggle(t).is_some() { p.jobs.push_back(Job::Input(t, "input")); p.jobs.push_back(Job::Input(t, "change")) } else { p.click(t, 0.0, false) } })?; ok!(true) }),
     ("submit", |a| { let (f, b) = (id(a, 0), id(a, 1)); page(|p| if p.has(f) { let b = p.has(b).then_some(b); p.send_form(b, f) })?; ok!(true) }),
     ("listen", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if matches!(t.as_str(), "load" | "error") && p.has(i) && p.tag(i) == "img" && p.picture(i).is_some_and(|k| !p.sizes.contains_key(&k)) { p.watch(i) } if p.types.len() < 400 && p.types.insert(t) { p.soon(30) } })?; ok!(true) }),
@@ -528,6 +567,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("locate", |a| { let (t, at) = (text(a, 0)?, text(a, 1)?); Ok(opt(page(|p| p.locate(&t, &at))?)) }),
     ("draw", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| p.draw(i, &t))?; ok!(true) }),
     ("resize", |a| { let i = id(a, 0); page(|p| { p.boards.remove(&i); p.pics.retain(|k, _| *k.0 != *format!("tuval:{i}")); })?; ok!(true) }),
+    ("faces", |a| { let i = a.num(0).filter(|i| *i >= 0.0).map(|i| i as usize); Ok(V::from(page(|p| p.fonts(i))?)) }),
     ("measure", |a| { let (f, t) = (text(a, 0)?, text(a, 1)?); let v = page(|p| crate::canvas::measure(&mut p.sh, &f, &t))?; list(v.map(|v| V::Num(v as f64))) }),
     ("pixels", |a| {
         let (i, x, y, w, h) = (id(a, 0), num(a, 1) as i32, num(a, 2) as i32, num(a, 3).clamp(1.0, 16384.0) as u32, num(a, 4).clamp(1.0, 16384.0) as u32);
@@ -559,8 +599,10 @@ pub const NATIVE: &[(&str, Native)] = &[
         page(|p| { let (gen, tx) = (p.gen, p.tx.clone()); p.sound.call(&op, a, move |i| drop(tx.send(Cmd::Net(gen, What::Hushed(i))))) })?.map_err(Halt::Range)
     }),
     ("solid", |a| { let i = id(a, 0); page(|p| p.solid.insert(i))?; ok!(true) }),
+    ("current", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.picture(i)).flatten().map_or(String::new(), |k| k.to_string()))?)) }),
     ("watch", |a| { let i = id(a, 0); page(|p| if p.has(i) { p.watch(i) })?; ok!(true) }),
-    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.picture(i)).flatten().map(|k| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [s.w, s.h, 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("natural", |a| { let i = id(a, 0); match page(|p| p.has(i).then(|| p.chosen(i)).flatten().map(|(k, d)| p.sizes.get(&k).map_or([0.0, 0.0, 0.0], |s| [(s.w / d).round(), (s.h / d).round(), 1.0])))? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
+    ("came", |_| Ok(s(&page(|p| p.came.clone())?))),
     ("url", |_| Ok(s(&page(|p| p.addr.to_string())?))),
     ("base", |_| Ok(s(&page(|p| p.url.to_string())?))),
     ("parse", |a| {
@@ -580,11 +622,16 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
     ("setcookie", |a| { let t = text(a, 0)?; page(|p| p.ctx.net.set_cookie(&p.addr, &t, &p.within()))?; ok!(true) }),
     ("title", |_| { page(|p| p.retitle())?; ok!(true) }),
+    ("sound", |a| { let i = id(a, 0); page(|p| V::from(if p.has(i) { p.d().sound(i).map_or(-1.0, |v| v as u8 as f32) } else { -1.0 })) }),
+    ("warn", |a| { let t = text(a, 0)?; page(|p| if p.says < 30 { p.says += 1; (p.out)(Ev::Say(t.chars().take(160).collect())) })?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
+    // Yazı kutusundaki metnin, kaydırmadan görünmesi için gereken boyu
+    ("depth", |a| { let i = id(a, 0); page(|p| { let r = p.rect(i)?; p.depth(i, r[2]) }).map(|v| v.map_or(V::Null, |v| V::Num(v as f64))) }),
+    ("span", |a| { let i = id(a, 0); match page(|p| p.span(i))? { Some((w, h)) => list([V::Num(w as f64), V::Num(h as f64)]), None => Ok(V::Null) } }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
@@ -596,6 +643,16 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
+    // Beklemeli istek (`open(…, false)`): yanıt gelene kadar sayfanın betikleri durur
+    ("await", |a| {
+        let (m, u, h, t) = (text(a, 0)?, text(a, 1)?, text(a, 2)?, text(a, 3)?);
+        let b = if a.none(4) { None } else { a.bytes(4) };
+        let f = page(|p| p.fetch_now(m, u, h, t, b))?;
+        match ates::waiting(f) {
+            Ok(r) => { let h: String = r.head.iter().filter(|h| !h.0.starts_with("set-cookie")).map(|h| format!("{}: {}\n", h.0, h.1)).collect(); Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&h), V::Bytes(r.body)])) }
+            Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli: {e}") } Ok(V::Null) }
+        }
+    }),
     ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
     ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
     // Canlı bağlantıya ileti: tür, içerik
@@ -704,7 +761,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("offer", |a| { let (t, b) = (text(a, 0)?, a.bytes(1).unwrap_or_default()); page(|p| if p.touched() && !b.is_empty() && b.len() < 200 << 20 { (p.out)(Ev::Keep { name: crate::net::clean_name(&t), data: b }) })?; ok!(true) }),
     ("noisy", |_| ok!(crate::chatty() as f64)),
     ("near", |a| ok!(if crate::noisy() { a.near(0) } else { String::new() })),
-    ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
+    ("log", |a| { let t = text(a, 0)?; page(|p| if t.starts_with("Hata") { p.complain(&t) } else if let (true, Some(at)) = (crate::noisy(), t.strip_prefix("?kural ")) { p.rules_at(at) } else if crate::noisy() { eprintln!("konsol: {}", t.chars().take(1000).collect::<String>()) })?; ok!(true) }),
 ];
 
 pub const FRAG: &str = "#parça";

@@ -1,6 +1,6 @@
 [package]
 name = "kizil-motor"
-version = "0.4.5"
+version = "0.4.6"
 license = "GPL-3.0-only"
 repository = "https://github.com/Ozispro/kizil"
 edition = "2021"
@@ -61,9 +61,12 @@ x11rb = "0.13"
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
+# Dosya seçme penceresi (Linux'ta GTK'nin kendisi kullanılır)
+rfd = { version = "0.15", default-features = false }
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.15", default-features = false }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [dev-dependencies]

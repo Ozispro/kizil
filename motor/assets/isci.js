@@ -82,6 +82,7 @@
       postMessage(d, t) { if (!arguments.length) throw new TypeError("Failed to execute 'postMessage' on 'Worker': 1 argument required, but only 0 present."); if (this.$_l) this.$_l.send(0, '', d, listOf(t)); else N.crew('copy', d); }
       terminate() { const l = this.$_l; if (!l) return; this.$_l = null; l.ports.clear(); crews.delete(l.id); N.crew('end', l.id); }
     }
+    for (const k of ['onmessage', 'onmessageerror', 'onerror']) Worker.prototype[k] = null;
     give({ Worker });
   } else {
     const [name, at] = WHO, url = new URL(at), link = chief = new Link(0, 'i'), quit = Symbol('bitti'); let early = [], over = false;
@@ -95,7 +96,9 @@
     class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
     class WorkerLocation {} class WorkerNavigator {}
     Object.setPrototypeOf(place, WorkerLocation.prototype); Object.freeze(place);
-    give({ name, importScripts, WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator, constructor: DedicatedWorkerGlobalScope, onmessage: null, onmessageerror: null, origin: place.origin, postMessage(d, t) { if (!arguments.length) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present."); link.send(0, '', d, listOf(t)); }, close() { if (over) return; over = true; soon(() => link.send(2, '')); } });
+    const beat = (f) => setTimeout(() => f(performance.now()), 16);
+    Object.defineProperty(G, Symbol.toStringTag, { value: 'DedicatedWorkerGlobalScope', configurable: true });
+    give({ requestAnimationFrame: beat, cancelAnimationFrame: (n) => clearTimeout(n), name, importScripts, WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator, constructor: DedicatedWorkerGlobalScope, onmessage: null, onmessageerror: null, origin: place.origin, postMessage(d, t) { if (!arguments.length) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present."); link.send(0, '', d, listOf(t)); }, close() { if (over) return; over = true; soon(() => link.send(2, '')); } });
     Object.defineProperty(G, 'location', { value: place, writable: false, configurable: true });
     delete navigator.serviceWorker; delete navigator.mediaDevices;
     link.get = (kind, data, ports) => { if (early) early.push([data, ports]); else if (!over) dispatch(G, new MessageEvent('message', { data, ports })); };

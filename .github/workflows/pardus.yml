@@ -4,13 +4,21 @@
 name: Pardus
 on:
   workflow_dispatch:
+    inputs:
+      yokla:
+        description: 'Yalnız bu siteleri yokla (a.com b.com), paket ve öteki denemeler olmadan'
+        default: ''
   pull_request:
     paths: ['motor/**', '.github/pardus/**', '.github/workflows/pardus.yml']
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: pardus-${{ inputs.yokla && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
   paket:
+    if: ${{ !inputs.yokla }}
     runs-on: ubuntu-latest
     container: debian:bookworm
     steps:
@@ -41,7 +49,9 @@ jobs:
           KUTULU=1 cargo test --release page::  # Sayfa sınamaları bir de kapalı kutunun içinde, V8 ile
         working-directory: motor
   dene:
-    # Yayındaki sürüm derlemeyi beklemeden denenir
+    if: ${{ !inputs.yokla }}
+    # Paketi beklerken makine tutmasın: sıra doluyken paket hiç başlayamıyordu
+    needs: paket
     strategy:
       fail-fast: false
       matrix:
@@ -79,12 +89,14 @@ jobs:
         with:
           name: sonuc-${{ matrix.sistem }}-${{ matrix.paket }}-${{ matrix.deneme }}
           path: cikti
-  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [kiyas:a.com b.com] bu siteler KızılFire ve WebKit ile yan yana, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta), [profil:a.com b.com] motor bu sitelerde zamanı nerede harcıyor
+  # Uzun denemeler, yalnızca son işlemenin iletisinde istenirse: [hepsi] bütün PhET simülasyonları (15 dakika), [phet:ad ad] yalnız bunlar, [youtube] YouTube KızılFire'da, [siteler] gündelik siteler yeni ve yayındaki sürümle yan yana, [siteler:a.com b.com] yalnız bunlar, üçer kez ve sırayla, [kiyas:a.com b.com] bu siteler KızılFire ve WebKit ile yan yana, [yenile:a.com b.com] yayındaki paketle aç, yenile, öteki motora geç (iki Pardus'ta), [profil:a.com b.com] motor bu sitelerde zamanı nerede harcıyor, [yokla:a.com b.com] bu sitelerde ne boş kalıyor
   karar:
+    if: ${{ !inputs.yokla }}
     runs-on: ubuntu-latest
     outputs:
       isler: ${{ steps.k.outputs.isler }}
       profil: ${{ steps.k.outputs.profil }}
+      yokla: ${{ steps.k.outputs.yokla }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,6 +115,8 @@ jobs:
           echo "isler=[${l#,}]" | tee -a "$GITHUB_OUTPUT"
           p=; case $m in *'[profil:'*) p=${m#*'[profil:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 .-');; esac
           echo "profil=$p" | tee -a "$GITHUB_OUTPUT"
+          p=; case $m in *'[yokla:'*) p=${m#*'[yokla:'}; p=$(printf %s "${p%%]*}" | tr -cd 'a-z0-9 ./+=-');; esac
+          echo "yokla=$p" | tee -a "$GITHUB_OUTPUT"
   profil:
     needs: karar
     if: needs.karar.outputs.profil != ''
@@ -118,6 +132,23 @@ jobs:
           restore-keys: profil-
       - run: bash .github/pardus/profil.sh "${{ needs.karar.outputs.profil }}"
         timeout-minutes: 40
+  yokla:
+    needs: karar
+    if: always() && (inputs.yokla || needs.karar.outputs.yokla != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: yokla-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: yokla-
+      - env:
+          SITELER: ${{ inputs.yokla || needs.karar.outputs.yokla }}
+        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_@#,^:*[]!-')"
+        timeout-minutes: 50
   uzun:
     needs: karar
     if: needs.karar.outputs.isler != '[]'

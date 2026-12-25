@@ -4,10 +4,10 @@
 //! Okuyan taraf gelen hiçbir şeye güvenmez: eksik ya da bozuk ileti `None` olur, uzunluklar eldeki bayta göre sınırlanır.
 use crate::{
     cerceve::{Down, Nest, Perch, Up},
-    css::{Len, Rgba, Unit},
+    css::{Fun, Len, Rgba, Unit},
     net::{Extra, Flow, Kind, Req, Resp, Within},
-    page::{Act, Cmd, Ev, Key, Mouse, Press, CURSORS},
-    paint::{Area, It, List, Stick, R},
+    page::{Act, Cmd, Doc, Ev, Key, Mouse, Press, CURSORS},
+    paint::{Area, Group, It, List, Stick, R},
     style::{Grad, Shadow},
     vault::Login,
 };
@@ -151,15 +151,17 @@ impl Tel for Rgba {
 
 tel!(struct R { x, y, w, h });
 tel!(enum Unit { 0 Em, 1 Rem, 2 Vw, 3 Vh, 4 Vmin, 5 Vmax, 6 Ch });
-tel!(enum Len { 0 Auto, 1 Px(a), 2 Pct(a), 3 U(a, b), 4 Sum(a), 5 Mul(a, b), 6 Min(a), 7 Max(a), 8 MinC, 9 MaxC, 10 Fit, 11 Fr(a) });
+tel!(enum Fun { 0 Near, 1 Up, 2 Down, 3 Zero, 4 Mod, 5 Rem, 6 Abs, 7 Hypot, 8 Sign, 9 Sqrt, 10 Pow, 11 Exp, 12 Log, 13 Sin, 14 Cos, 15 Tan });
+tel!(enum Len { 0 Auto, 1 Px(a), 2 Pct(a), 3 U(a, b), 4 Sum(a), 5 Mul(a, b), 6 Min(a), 7 Max(a), 8 MinC, 9 MaxC, 10 Fit, 11 Fr(a), 12 Fun(a, b) });
 tel!(struct Grad { angle, stops, radial, conic, repeat, at, circle, reach, wide, tile });
 tel!(struct Shadow { x, y, blur, spread, color, inset, under });
 tel!(struct Area { node, r, vis, fixed, at, max, user, bare, seq });
 tel!(struct Stick { y, h, top, bottom, up, down, area });
+tel!(struct Group { at, path, masked, blend, drops });
 tel!(enum It {
     0 Rect(a, b, c), 1 Grad(a, b, c), 2 Border(a, b, c, d), 3 Dash(a, b, c, d, e), 4 Shadow(a, b, c), 5 Img(a, b, c, d, e),
     6 Text { x, base, w, text, face, size, spacing, c, node }, 7 Glow { x, base, text, face, size, spacing, c, blur },
-    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick
+    8 Clip(a, b), 9 Unclip, 10 Roll(a), 11 Stick(a), 12 Unstick, 13 Warp(a, b, c), 14 Unwarp, 15 Group(a, b), 16 Masked, 17 Ungroup, 18 Frost(a, b, c)
 });
 tel!(struct List { items, fixed, hits, veils, areas, sticks, canvas, anchors, veil } lives: vec![]);
 
@@ -172,9 +174,10 @@ tel!(enum Act { 0 Move, 1 Down, 2 Up, 3 Wheel, 4 Leave });
 tel!(struct Mouse { kind, x, y, button, held, mods, by, finger });
 tel!(struct Press { down, name, code, num, mods, again, side, edit, text });
 tel!(struct Login { host, https, user, pass });
+tel!(struct Doc { name, kind, time, data });
 tel!(enum Cmd {
     0 Take(a, b, c), 1 Leave, 2 Size(a, b, c), 3 View(a), 4 Roll(a, b, c), 5 Click { node, x, y, new }, 6 Hover(a, b), 7 Mouse(a), 8 Drawn, 9 Press(a),
-    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a)
+    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b)
 } else _);
 
 // ---- sayfanın içindeki sayfalar ----
@@ -202,7 +205,7 @@ impl Tel for &'static str {
 tel!(enum Ev {
     0 Commit { url, own, swap }, 1 Title(a), 2 Icon(a), 3 Progress(a), 4 Scroll(a), 5 Error(a, b), 6 File { name, size, req, view }, 7 Keep { name, data },
     8 Menu { node, at, opts }, 9 Open(a, b), 10 Own(a, b), 11 Say(a), 12 Copy(a), 13 Moved(a, b), 14 Hop(a), 15 Need(a, b), 16 Film(a), 17 Full(a), 18 Cursor(a),
-    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a)
+    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }
 } else Self::Scene(_));
 
 #[cfg(test)]
@@ -227,13 +230,14 @@ mod tests {
         let r = R { x: 1.5, y: -2.0, w: 3e5, h: 0.0 };
         let c = Rgba(1, 2, 3, 255);
         let area = Area { node: 7, r, vis: r, fixed: true, at: (1.0, 2.0), max: (3.0, 4.0), user: (true, false), bare: false, seq: 9 };
-        let len = Len::Sum(vec![Len::Px(1.0), Len::Mul(2.0, Box::new(Len::Min(vec![Len::U(3.0, Unit::Vw), Len::Pct(50.0)]))), Len::Auto]);
+        let len = Len::Sum(vec![Len::Px(1.0), Len::Mul(2.0, Box::new(Len::Min(vec![Len::U(3.0, Unit::Vw), Len::Pct(50.0)].into()))), Len::Auto].into());
         check(List {
             items: vec![
                 It::Rect(r, c, [1.0; 4]), It::Grad(r, Grad { angle: 90.0, stops: vec![(c, Some(len.clone()))], repeat: true, at: Some((len.clone(), len.clone())), circle: true, reach: 2, wide: Some((len.clone(), len)), tile: Some(([1.0, 2.0, 3.0, 4.0], (true, false))), ..Default::default() }.into(), [0.0; 4]),
                 It::Border(r, [1.0; 4], [c; 4], [2.0; 4]), It::Shadow(r, [0.0; 4], Shadow { x: 1.0, y: 2.0, blur: 3.0, spread: 4.0, color: c, inset: true, under: false }.into()),
                 It::Text { x: 1.0, base: 2.0, w: 3.0, text: "Merhaba ğüşiöç".into(), face: 3, size: 16.0, spacing: 0.0, c, node: 5 },
-                It::Clip(r, [0.0; 4]), It::Roll(area.clone().into()), It::Unclip, It::Unstick,
+                It::Clip(r, [0.0; 4]), It::Roll(area.clone().into()), It::Unclip, It::Unstick, It::Warp(r, [0.0, 1.0, -1.0, 0.0], (1.0, 2.0)), It::Unwarp,
+                It::Group(r, crate::paint::Group { at: r, path: vec![(0.0, 0.5), (1.0, 0.0), (1.0, 1.0)], masked: true, blend: 3, drops: vec![] }.into()), It::Masked, It::Ungroup, It::Frost(r, [1.0; 4], 8.0),
             ],
             areas: vec![area.into()], ..Default::default()
         });
@@ -241,12 +245,12 @@ mod tests {
         let resp = Resp { url: u(), status: 200, head: HashMap::from([("content-type".into(), "text/html".into())]), body: vec![0, 1, 2, 255], file: None };
         for c in [
             Cmd::Take(resp, true, 3), Cmd::Leave, Cmd::Size(900.0, 600.0, 1.25), Cmd::Roll(4, 1.0, -2.0), Cmd::Click { node: Some(8), x: 1.0, y: 2.0, new: true },
-            Cmd::Text("yazı".into()), Cmd::Key(Key::Enter), Cmd::Fill(Box::new(Login { host: "deneme.test".into(), https: true, user: "ali".into(), pass: "gizli".into() })), Cmd::Stop,
+            Cmd::Text("yazı".into()), Cmd::Key(Key::Enter), Cmd::Files(3, vec![Doc { name: "a.txt".into(), kind: "text/plain".into(), time: 5.0, data: vec![1, 0, 255] }]), Cmd::Fill(Box::new(Login { host: "deneme.test".into(), https: true, user: "ali".into(), pass: "gizli".into() })), Cmd::Stop,
         ] { check(c) }
         let req = Req { url: u(), kind: Kind::Fetch, body: Some(vec![9; 40]), from: Some(u()), extra: Some(Box::new(Extra { method: "POST".into(), heads: vec![("x-a".into(), "b".into())], ctype: "text/plain".into(), live: None, pipe: None })), within: Within::default() };
         for e in [
             Ev::Commit { url: u(), own: false, swap: true }, Ev::Title("Başlık".into()), Ev::Load(req, false, 1), Ev::Pic(("https://deneme.test/r.png".into(), 2, 2), vec![[1, 2, 3, 4]; 4]),
-            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Bare,
+            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Pick { node: 4, accept: "image/*".into(), multi: true }, Ev::Bare,
         ] { check(e) }
         check(Flow::Head(206, "https://deneme.test/v".into(), HashMap::new()));
     }

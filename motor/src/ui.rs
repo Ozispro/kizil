@@ -11,6 +11,7 @@ use crate::{
     import, own, uzak,
     page::{self, Cmd, Ev, Key, Press, Scene},
     paint::{self, Canvas, It, R},
+    secici,
     store::{self, Store},
     surum,
     text::{Fonts, Shaper},
@@ -83,6 +84,9 @@ pub enum Msg {
     /// Aktarılabilecek tarayıcılar bulundu
     Found(Vec<import::Profile>),
     Took(Box<import::Taken>),
+    /// Sayfanın dosya kutusu için seçilenler
+    Picked(u64, usize, Vec<PathBuf>),
+    Read(u64, usize, Vec<page::Doc>, bool),
     /// Güncelleme haberi ve kullanıcının isteyip istemediği
     News(News, bool),
 }
@@ -1411,6 +1415,10 @@ impl App {
                 let y = r.y + (at.y + at.h - self.tabs[i].y) * z;
                 self.menu = Some(Menu { at: (r.x + (at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, Do::Choose(node, v))).collect(), top: 0, tall: false });
             }
+            Ev::Pick { node, accept, multi } => if here {
+                let (p, id) = (self.proxy.clone(), self.tabs[i].id);
+                if let Some(w) = &self.win { secici::pick(w, &accept, multi, move |l| drop(p.send_event(Msg::Picked(id, node, l)))) }
+            },
             Ev::Open(r, true) => { let (u, quiet) = (r.url.to_string(), self.tabs[i].quiet); self.open_as(&u, false, Some(r), quiet) }
             Ev::Open(r, false) => {
                 let t = &mut self.tabs[i];
@@ -1510,8 +1518,10 @@ impl App {
         if w > r.w {
             let dots = self.sh.width(f, size, 0.0, "…");
             let (mut x, mut o) = (0.0, String::new());
+            let mut last = None;
             for ch in s.chars() {
-                let a = self.sh.glyph(f, ch).adv * size;
+                let g = self.sh.glyph(f, ch);
+                let a = (g.adv + self.sh.near(last.replace(g), g)) * size;
                 if x + a + dots > r.w { break }
                 x += a;
                 o.push(ch);
@@ -2148,10 +2158,13 @@ impl App {
             let fc = self.sh.face(f).clone();
             let base = r.y + r.h / 2.0 + (fc.asc - fc.desc) * 14.0 / 2.0;
             let mut x = (r.x - off) * k;
+            let mut last = None;
             for (i, c) in e.t.iter().enumerate() {
+                let g = self.sh.glyph(f, *c);
+                x += self.sh.near(last.replace(g), g) * 14.0 * k;
                 let p = e.fresh.iter().find(|f| f.0 <= i && i < f.1).map_or(1.0, |f| ease(f.2, FADE));
                 self.cv.text(&mut self.sh, x, (base + 5.0 * (1.0 - p)) * k, c.encode_utf8(&mut [0; 4]), f, 14.0 * k, 0.0, Rgba(INK.0, INK.1, INK.2, (255.0 * (0.35 + 0.65 * p)) as u8));
-                x += self.sh.glyph(f, *c).adv * 14.0 * k;
+                x += g.adv * 14.0 * k;
             }
         } else {
             let t = e.text();
@@ -2345,9 +2358,10 @@ impl App {
         }
         let i = best?.1;
         let It::Text { x, text, face, size, spacing, .. } = &s.list.items[i] else { return None };
-        let (mut cx, mut n) = (*x, 0);
+        let (mut cx, mut n, mut last) = (*x, 0, None);
         for c in text.chars() {
-            let a = self.sh.glyph(*face, c).adv * size + spacing;
+            let g = self.sh.glyph(*face, c);
+            let a = (g.adv + self.sh.near(last.replace(g), g)) * size + spacing;
             if cx + a / 2.0 > px { break }
             cx += a;
             n += 1;
@@ -2484,7 +2498,8 @@ impl App {
                         // Tıklanan harfe git
                         let f = self.sh.pick(&"system-ui".into(), 400, false);
                         let (mut cx, mut n) = (182.0, 0);
-                        for c in &e.t { let a = self.sh.glyph(f, *c).adv * 14.0; if cx + a / 2.0 > x { break } cx += a; n += 1 }
+                        let mut last = None;
+                        for c in &e.t { let g = self.sh.glyph(f, *c); let a = (g.adv + self.sh.near(last.replace(g), g)) * 14.0; if cx + a / 2.0 > x { break } cx += a; n += 1 }
                         e.go(n, false);
                     }
                     self.addr = Some(e);
@@ -3226,6 +3241,11 @@ impl ApplicationHandler<Msg> for App {
             self.s.v["seen"] = json!(VERSION);
             self.s.save();
         }
+        // Başlangıç sayfasındaki köşe her açılışta değişir
+        if surum::special() {
+            self.s.v["kose"] = json!(self.s.v["kose"].as_u64().map_or(0, |n| n.wrapping_add(1)));
+            self.s.save();
+        }
         self.cur = usize::MAX;
         let e = self.s.str("search", "ddg");
         let first = self.first.take().filter(|u| u.starts_with("http")).map_or(HOME.to_string(), |u| go_to(&u, &e));
@@ -3241,6 +3261,11 @@ impl ApplicationHandler<Msg> for App {
             Msg::Vault(v) => if self.vault.names.is_empty() { self.vault = *v; self.paint() },
             Msg::Found(l) => { self.found = Some(l); self.refresh("kizil:aktar") }
             Msg::Took(t) => self.took(*t),
+            Msg::Picked(id, n, l) => { let p = self.proxy.clone(); std::thread::spawn(move || { let (l, big) = secici::read(&l); drop(p.send_event(Msg::Read(id, n, l, big))) }); }
+            Msg::Read(id, n, l, big) => {
+                if big { self.tell("Seçilen dosyalar çok büyük: bir seferde en çok 80 MB yüklenebilir") } else if l.is_empty() { self.tell("Dosya okunamadı") }
+                if let Some(i) = self.index(id).filter(|_| !l.is_empty()) { self.send(i, Cmd::Files(n, l)) }
+            }
             Msg::News(n, asked) => {
                 let t = match &n {
                     News::Latest => Some(format!("En yeni sürümü kullanıyorsun: {}", surum::version())),
@@ -3355,7 +3380,7 @@ impl ApplicationHandler<Msg> for App {
         }
         self.hold();
         web::pump();
-        if cfg!(target_os = "linux") && self.tabs.iter().any(|t| t.web.is_some()) {
+        if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
             if self.live || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }

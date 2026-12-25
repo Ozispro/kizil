@@ -9,6 +9,22 @@
   class CompressionStream extends TransformStream { constructor(k) { super(squeeze(k, true)); } }
   class DecompressionStream extends TransformStream { constructor(k) { super(squeeze(k, false)); } }
 
+  // ---- çerezler ve bildirimler ----
+  if (G.isSecureContext !== false) {
+    const list = () => document.cookie.split('; ').filter(Boolean).map((c) => { const i = c.indexOf('='); return { name: i < 0 ? '' : c.slice(0, i), value: c.slice(i + 1) }; });
+    const pick = (o) => (typeof o === 'string' ? o : o?.name);
+    const told = (changed, deleted) => { const e = new Event('change'); e.changed = changed; e.deleted = deleted; queueMicrotask(() => { store.dispatchEvent(e); if (typeof store.onchange === 'function') store.onchange(e); }); };
+    class CookieStore extends EventTarget {
+      async get(o) { const n = pick(o); return list().find((c) => n === undefined || c.name === n) || null; }
+      async getAll(o) { const n = pick(o); return list().filter((c) => n === undefined || c.name === n); }
+      async set(o, v) { if (typeof o === 'string') o = { name: o, value: v }; const { name, value, expires, domain, path = '/', sameSite = 'strict' } = o; document.cookie = `${name}=${value}; path=${path}; SameSite=${sameSite}; Secure${domain ? '; domain=' + domain : ''}${expires != null ? '; expires=' + new Date(+expires).toUTCString() : ''}`; told([{ name, value }], []); }
+      async delete(o) { const n = pick(o); document.cookie = `${n}=; path=${o?.path || '/'}; expires=Thu, 01 Jan 1970 00:00:00 GMT${o?.domain ? '; domain=' + o.domain : ''}`; told([], [{ name: n }]); }
+    }
+    const store = new CookieStore(); store.onchange = null;
+    Object.assign(G, { CookieStore }); Object.defineProperty(G, 'cookieStore', { value: store, configurable: true, enumerable: true });
+  }
+  G.ReportingObserver ||= class ReportingObserver { constructor(f) { if (typeof f !== 'function') throw new TypeError('İşlev bekleniyordu'); } observe() {} disconnect() {} takeRecords() { return []; } };
+
   // ---- resimler ----
   class ImageBitmap { constructor() { throw new TypeError('Illegal constructor'); } get width() { return this.$_c ? this.$_c.width : 0; } get height() { return this.$_c ? this.$_c.height : 0; } get naturalWidth() { return this.width; } get naturalHeight() { return this.height; } get $kz() { return this.$_c ? this.$_c.$kz : undefined; } close() { this.$_c = null; } }
   const createImageBitmap = async (src, ...a) => {
@@ -265,3 +281,30 @@
   })();
   give(idb);
   }
+  // Siteler bir yeteneği `'signal' in AbortController.prototype` diye arar. Burada bu alanlar nesnenin kendisinde durduğundan
+  // sınıfa da adları konur; nesne kendi değerini yine kendisinde taşır
+  for (const l of [
+    'AbortController signal|AbortSignal aborted reason|Animation effect timeline id playbackRate playState startTime currentTime pending replaceState finished ready|AnimationEvent animationName|Attr ownerElement name',
+    'BaseAudioContext sampleRate destination listener|Blob type size|BlobEvent data|BroadcastChannel name|ByteLengthQueuingStrategy highWaterMark|CSSRule cssText parentStyleSheet parentRule',
+    'CSSStyleSheet disabled type title media parentStyleSheet ownerRule',
+    'CanvasRenderingContext2D canvas fillStyle strokeStyle globalAlpha globalCompositeOperation lineWidth lineCap lineJoin miterLimit lineDashOffset font textAlign textBaseline direction imageSmoothingEnabled imageSmoothingQuality shadowBlur shadowColor shadowOffsetX shadowOffsetY filter letterSpacing fontKerning',
+    'ClipboardEvent clipboardData|CloseEvent code reason wasClean|CommandEvent source command|CompositionEvent data|CountQueuingStrategy highWaterMark|Crypto subtle|DOMException code|DOMPointReadOnly x y z w|DOMQuad p1 p2 p3 p4',
+    'DOMRect left x top y width height right bottom|DataTransfer dropEffect effectAllowed files items|DeviceMotionEvent acceleration accelerationIncludingGravity rotationRate interval|DeviceOrientationEvent alpha beta gamma absolute',
+    'DragEvent dataTransfer|ElementInternals states|ErrorEvent message filename lineno colno error|Event type bubbles cancelable composed defaultPrevented srcElement currentTarget target timeStamp eventPhase',
+    'File type size name lastModified webkitRelativePath|FileReader readyState error result',
+    'FontFace family style weight stretch unicodeRange variant featureSettings variationSettings display ascentOverride descentOverride lineGapOverride status loaded|FontFaceSetLoadEvent fontfaces|FormDataEvent formData',
+    'HashChangeEvent oldURL newURL|ImageData width height data colorSpace|InputEvent data inputType|IntersectionObserver root rootMargin thresholds|KeyboardEvent key code keyCode charCode repeat location isComposing',
+    'KeyframeEffect target pseudoElement composite|MediaEncryptedEvent initDataType initData|MediaMetadata title artist album artwork|MediaQueryList media|MediaQueryListEvent media matches|MediaSource sourceBuffers activeSourceBuffers',
+    'MessageChannel port1 port2|MessageEvent data origin source ports|MimeTypeArray length|MouseEvent ctrlKey shiftKey altKey metaKey clientX clientY pageX pageY screenX screenY x y button buttons which relatedTarget movementX movementY',
+    'NamedNodeMap length|NodeIterator root referenceNode|PageTransitionEvent persisted|PerformanceEntry name entryType startTime duration|PerformanceMark detail|PerformanceMeasure detail|PerformanceNavigation type',
+    'PerformanceNavigationTiming initiatorType nextHopProtocol workerStart redirectStart redirectEnd fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd transferSize encodedBodySize decodedBodySize responseStatus serverTiming unloadEventStart unloadEventEnd type redirectCount activationStart',
+    'PerformanceTiming navigationStart fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd domLoading unloadEventStart unloadEventEnd redirectStart redirectEnd domInteractive domContentLoadedEventStart domContentLoadedEventEnd domComplete loadEventStart loadEventEnd',
+    'PluginArray length|PointerEvent pointerId pointerType isPrimary width height pressure tangentialPressure tiltX tiltY twist altitudeAngle azimuthAngle|PopStateEvent state|ProgressEvent lengthComputable loaded total',
+    'PromiseRejectionEvent promise reason|Request url method headers signal credentials mode cache redirect referrer referrerPolicy integrity keepalive destination|Response status statusText headers url redirected type',
+    'ScreenOrientation type angle|SourceBuffer updating appendWindowStart appendWindowEnd|SourceBufferList length|SpeechSynthesisUtterance text lang voice volume rate pitch|StorageEvent key|SubmitEvent submitter',
+    'TextEncoderStream readable writable encoding|TextMetrics width actualBoundingBoxLeft actualBoundingBoxRight actualBoundingBoxAscent actualBoundingBoxDescent fontBoundingBoxAscent fontBoundingBoxDescent',
+    'TextTrack kind label language id mode cues activeCues|TextTrackCue startTime endTime id pauseOnExit|ToggleEvent oldState newState source',
+    'Touch clientX clientY pageX pageY screenX screenY radiusX radiusY rotationAngle force identifier target|TouchEvent touches targetTouches changedTouches|TrackEvent track|TransformStream readable writable|TransitionEvent propertyName',
+    'TreeWalker currentNode root whatToShow filter|UIEvent view detail|VisualViewport width height scale offsetLeft offsetTop pageLeft pageTop|WheelEvent deltaX deltaY deltaMode|WritableStream locked',
+    'XMLHttpRequest status responseURL statusText responseType timeout withCredentials upload|XPathResult resultType',
+  ].join('|').split('|')) { const [n, ...k] = l.split(' '), p = G[n]?.prototype; if (p) for (const x of k) if (!(x in p)) Object.defineProperty(p, x, { value: undefined, writable: true, configurable: true }); }

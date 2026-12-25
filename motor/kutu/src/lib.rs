@@ -37,6 +37,22 @@ mod os {
 /// Belleğe eşlenmiş dosya
 pub type Bytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
+/// Baytlarını kopyalamadan kullanan yazı tipi: aynı dosyanın bütün kesimleri ve süreçleri tek kopyayı paylaşır
+pub struct Type { font: ab_glyph::FontRef<'static>, data: Bytes }
+impl Type {
+    pub fn new(data: Bytes, index: u32) -> Option<Self> {
+        let b: &[u8] = (*data).as_ref();
+        // Güvenli: `data` yazı tipiyle birlikte tutulur ve ondan sonra bırakılır, içeriği de değişmez (`Bytes` ya eşlenmiş salt okunur
+        // dosya ya da kimsenin değiştiremediği ortak bellektir). Dışarıya 'static ömür verilmez
+        let b: &'static [u8] = unsafe { std::slice::from_raw_parts(b.as_ptr(), b.len()) };
+        Some(Self { font: ab_glyph::FontRef::try_from_slice_and_index(b, index).ok()?, data })
+    }
+    pub fn font(&self) -> &ab_glyph::FontRef<'_> { &self.font }
+    pub fn data(&self) -> &[u8] { (*self.data).as_ref() }
+    /// Değişken yazı tipinin eksenini ayarlar
+    pub fn set(&mut self, axis: &[u8; 4], v: f32) -> bool { ab_glyph::VariableFont::set_variation(&mut self.font, axis, v) }
+}
+
 /// Kutudaki süreç
 pub struct Kid(os::Kid);
 impl Kid {
@@ -45,6 +61,9 @@ impl Kid {
     pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(Kid, File, File)> { os::open(args, env, loud).map(|(k, w, r)| (Kid(k), w, r)) }
     /// Dosyayı kutuya yalnızca okunur olarak verir; kutu, dönen adı `map` ile açar
     pub fn lend(&self, path: &str) -> String { self.0.lend(path) }
+    /// Süreç kapandıysa neyle kapandığı
+    #[cfg(windows)]
+    pub fn code(&self) -> Option<u32> { self.0.code() }
     /// Süreci bitirir, bittiğini beklemez
     pub fn stop(&mut self) { self.0.stop() }
     /// Süreci bitirir ve ondan kalanları toplar
@@ -62,6 +81,22 @@ pub fn quit(code: i32) -> ! { os::quit(code) }
 /// Süreç daha hiçbir dosya açmamışken çağrılmalıdır
 pub fn tidy() { os::tidy() }
 
+/// Belleği idareli kullanmaya ayarlar; sürecin ilk işlerindendir. Boşalan büyük parçalar hemen geri verilir,
+/// her iş parçacığı kendi bellek havuzunu açmaz
+pub fn thrift() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 4 << 20);
+    }
+}
+/// Boşalmış ama süreçte tutulan belleği bilgisayara geri verir
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::malloc_trim(0); }
+}
+
 /// Süreci kapatır; geri dönüşü yoktur, sonradan açılan iş parçacıkları da kapalı doğar
 pub fn lock() -> Result<(), String> { os::lock() }
 
@@ -72,3 +107,20 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> { os::leaks(own) }
 /// Dosyayı belleğe eşler. Aynı yazı tipini kullanan bütün süreçler tek kopyayı paylaşır; kapanan süreç de okuyabilir.
 /// Kutuda `name`, pencerenin `lend` ile verdiği addır
 pub fn map(name: &str) -> Option<Bytes> { os::map(name) }
+
+/// Windows: ses kitaplığı ve COM ilk sesten sonra program kapanana dek yüklü kalır. cpal aygıt listesini bütün iş parçacıkları için
+/// bir kez kurar; onu kuran ses iş parçacığı bitince COM, sonradan yüklenen mmdevapi.dll'i (gec.rs) boşaltıyor, ikinci seste program çöküyordu
+pub fn hold_sound() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void; }
+        #[link(name = "ole32")]
+        unsafe extern "system" { fn CoIncrementMTAUsage(cookie: *mut usize) -> i32; }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            LoadLibraryW("mmdevapi.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
+            CoIncrementMTAUsage(&mut 0);
+        });
+    }
+}

@@ -59,6 +59,13 @@ const SCENE: u8 = 10;
 const LOG: u8 = 11;
 const PUSH: u8 = 12;
 
+/// Kutudan gelen sayfa isteğinde yalnızca dosyalı formun türü geçerlidir; başlıkları ve yöntemi sayfa seçemez
+fn parts(r: &Req) -> Option<Box<net::Extra>> {
+    let t = &r.extra.as_ref().filter(|_| r.body.is_some())?.ctype;
+    let b = t.strip_prefix("multipart/form-data; boundary=")?;
+    (b.len() < 71 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')).then(|| Box::new(net::Extra { method: "POST".into(), ctype: t.clone(), ..Default::default() }))
+}
+
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn frame(kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut o = vec![0, 0, 0, 0, kind];
@@ -107,9 +114,8 @@ impl Drop for Kutu {
 
 /// Bu bilgisayarda kutu kapatılamıyor: sayfalar eskisi gibi pencerenin kendi sürecinde, Boa ile açılır
 static BAD: AtomicBool = AtomicBool::new(false);
-/// Bu işletim sisteminde kutu var mı. Windows'ta süreç doğar doğmaz kapanıyor, macOS'ta kaçış sınaması açık buluyor:
-/// düzelene kadar oralarda sayfalar pencerenin sürecinde, Boa ile açılır
-pub fn able() -> bool { cfg!(target_os = "linux") && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
+/// Bu işletim sisteminde kutu var mı. macOS'ta kaçış sınaması açık buluyor: düzelene kadar orada sayfalar pencerenin sürecinde, Boa ile açılır
+pub fn able() -> bool { cfg!(any(target_os = "linux", windows)) && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
 pub fn usable(ctx: &Ctx) -> bool { ctx.kutu && !BAD.load(Relaxed) }
 pub fn give_up(why: &str) {
     if !BAD.swap(true, Relaxed) { crate::store::log(&format!("sayfa kutusu kullanılamıyor: {why}")) }
@@ -155,7 +161,7 @@ impl Kutu {
     /// Kutu bu adresin sitesine mi ayrılmış? Bir süreçte yalnızca tek sitenin sayfaları açılır
     pub fn holds(&self, u: &Url) -> bool { self.site.as_ref() == Some(&site(u)) }
     pub fn send(&self, c: &Cmd) {
-        if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
+        if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..) | Cmd::Files(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
     }
     /// Sayfayı kutuya verir
@@ -224,8 +230,8 @@ impl Gate {
             KEEP => { let (session, k, v): (bool, String, Option<String>) = Tel::get(&mut i)?; self.ctx.keep(&(self.tab.clone(), self.within().part), session, &self.url()?, k, v) }
             FILE => { let n = u32::get(&mut i)?; self.view.guests.file(n, i.rest().to_vec()) }
             FACE => {
-                let (n, (file, at), weight, fake, more) = Tel::get(&mut i)?;
-                self.view.guests.face(&self.ctx.fonts, n, Def { file, at, weight, fake, more });
+                let (n, (file, at), weight, fake, (more, axes)) = Tel::get(&mut i)?;
+                self.view.guests.face(&self.ctx.fonts, n, Def { file, at, weight, fake, more, axes });
             }
             SCENE => self.scene(i)?,
             LOG => { let t = String::get(&mut i)?; self.logs += 1; if self.logs <= 5 { crate::store::log(&format!("kutu: {}", t.chars().take(1000).collect::<String>())) } }
@@ -245,24 +251,24 @@ impl Gate {
         let e = match e {
             Ev::Commit { swap, .. } => { self.view = View::default(); Ev::Commit { url, own: false, swap } }
             Ev::Moved(u, new) => { if u.origin() != url.origin() { return None } hold(&self.seat).url = Some(u.clone()); Ev::Moved(u, new) }
-            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, new) }
-            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, swap, n))); } return Some(()) }
+            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, new) }
+            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, swap, n))); } return Some(()) }
             Ev::Nest(n, x) => {
                 let x = match x {
                     Nest::Open { req, html, lone, name, sandbox, size } => {
                         if req.as_ref().is_some_and(|r| !web(&r.url)) || !(size.0.is_finite() && size.1.is_finite()) { return Some(()) }
-                        Nest::Open { req: req.map(|r| Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }), html, lone, name, sandbox, size: (size.0.clamp(1.0, 2e4), size.1.clamp(1.0, 2e4)) }
+                        Nest::Open { req: req.map(|r| Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }), html, lone, name, sandbox, size: (size.0.clamp(1.0, 2e4), size.1.clamp(1.0, 2e4)) }
                     }
                     Nest::Size(w, h) if !(w.is_finite() && h.is_finite()) => return Some(()),
                     x => x,
                 };
                 Ev::Nest(n, x)
             }
-            Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, top)) }
+            Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, top)) }
             Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } self.view.shots.insert(k, Arc::new(p)); return Some(()) }
             Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
-            Ev::Copy(_) | Ev::Keep { .. } if !touched => return Some(()),
+            Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
             Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) => return Some(()),
@@ -350,7 +356,10 @@ fn sound(l: &List) -> bool {
             It::Glow { x, base, size, spacing, blur, .. } => num(*x) && num(*base) && (0.0..1e5).contains(size) && num(*spacing) && (0.0..=1e4).contains(blur),
             It::Roll(a) => area(a),
             It::Stick(s) => stick(s),
-            It::Unclip | It::Unstick => true,
+            It::Warp(r, m, p) => rect(r) && edge(m) && num(p.0) && num(p.1),
+            It::Group(r, g) => rect(r) && rect(&g.at) && g.path.len() <= 500 && g.path.iter().all(|p| num(p.0) && num(p.1)) && g.drops.len() <= 4 && g.drops.iter().all(|s| num(s.x) && num(s.y) && (0.0..=1e3).contains(&s.blur)),
+            It::Frost(r, q, b) => rect(r) && edge(q) && (0.0..=1e3).contains(b),
+            It::Unclip | It::Unstick | It::Unwarp | It::Masked | It::Ungroup => true,
         })
 }
 
@@ -456,13 +465,14 @@ impl Export {
             n
         }) as u32) else { return };
         for m in &d.more { self.face(*m, deep + 1) }
-        self.link.send(frame(FACE, |o| (i, (d.file, d.at), d.weight, d.fake, d.more).put(o)));
+        self.link.send(frame(FACE, |o| (i, (d.file, d.at), d.weight, d.fake, (d.more, d.axes)).put(o)));
     }
 }
 
 /// `kizil-motor --kutu`: önce hazırlanır, sonra kendini kapatır, sayfayı ancak ondan sonra okur
 pub fn serve() -> ! {
     kutu::tidy();
+    kutu::thrift();
     let Some((mut rx, mut tx)) = kutu::pipes() else { kutu::quit(2) };
     if tx.write_all(MARK).is_err() { kutu::quit(0) }
     let mut b = vec![];
@@ -478,6 +488,7 @@ pub fn serve() -> ! {
     // Ağ pencerede olduğundan yalnızca saat gerekir
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build() { Ok(r) => r, Err(e) => fail(e.to_string()) };
     ates::prepare();
+    if crate::chatty() > 2 { ates::NOSY.store(true, Relaxed) }
     let ctx = Arc::new(Ctx { net: Net::far(link.clone()), fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
     let x = Arc::new(Mutex::new(Export { link: link.clone(), fonts, list: None, links: None, faces: HashMap::new(), files: vec![] }));
     let page = page::start(ctx, false, move |e| hold(&x).send(e));
@@ -495,6 +506,15 @@ mod tests {
     use crate::page::tests::{play_in, serve};
 
     /// Sınama programı kutu olarak böyle açılır (`command`)
+    /// Kutudaki sayfa, sayfa isteğine kendi başlığını ya da yöntemini ekleyemez; yalnızca dosyalı formun türü geçer
+    #[test]
+    fn form_parts() {
+        let r = |t: &str, body: Option<Vec<u8>>| Req { body, extra: Some(Box::new(net::Extra { method: "DELETE".into(), heads: vec![("Cookie".into(), "a=b".into())], ctype: t.into(), ..Default::default() })), ..Req::new(Url::parse("https://a.test/").unwrap(), Kind::Page, None) };
+        let e = parts(&r("multipart/form-data; boundary=----Kizil0a", Some(vec![1]))).unwrap();
+        assert!(e.method == "POST" && e.heads.is_empty() && e.ctype.ends_with("Kizil0a"));
+        for t in ["application/json", "multipart/form-data; boundary=a\r\nX: y", "multipart/form-data; boundary=a b"] { assert!(parts(&r(t, Some(vec![1]))).is_none(), "{t}") }
+        assert!(parts(&r("multipart/form-data; boundary=a", None)).is_none());
+    }
     #[test]
     #[ignore]
     fn inside() {
@@ -525,7 +545,7 @@ mod tests {
     // Kutunun kapalı olduğu sistemlerde `able` düzelince denenir
     /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn workers() {
         let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
             "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
@@ -548,7 +568,7 @@ mod tests {
     /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
     /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn frames() {
         let (p, log) = serve(|q| {
             let say = "<script>const say=t=>parent.postMessage(t,'*');document.cookie='ic=1';try{localStorage.k='v'}catch{}</script>";
@@ -569,8 +589,8 @@ mod tests {
             <script>document.cookie='ana=1';let n=0;addEventListener('message',e=>{{o.textContent+=(e.origin===location.origin?'':e.origin==='{far}'?'uzak:':e.origin+':')+e.data+'; ';if(e.source===ic.contentWindow&&!n++){{ic.contentWindow.postMessage('gitmez','https://baska.test');ic.contentWindow.postMessage('gider','{far}')}}}})</script>{}{}{}{}{}{}{}",
             f("src=/ayni"), f("sandbox src=/kum"), f("sandbox=allow-scripts src=/kum"), f("src=/yasak"), f("src=/ata"), f("srcdoc=\"<script>parent.postMessage('yazılı '+document.cookie,'*')</script>\""), f("src='data:text/html,<script>parent.postMessage(1+document.cookie,&quot;*&quot;)</script>'"));
         let (t, l) = play_in(c.clone(), &at, &[], &html, &["tıkla"], "tık ", 20);
-        for x in ["uzak:ic ic=1200ad", "uzak:yankı gidertruetrue", "; ayni ana=1,ic=1", "null:kum [ic=1]", "yazılı ana=1", "null:1;", "uzak:tık 42"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
-        assert!(!t.contains("gitmez") && !t.contains("yasak") && !t.contains("ata;") && t.matches("kum").count() == 1, "{t}");
+        for x in ["uzak:ic ic=1200ad", "uzak:yankı gidertruetrue", "ayni ana=1,ic=1", "null:kum [ic=1]", "yazılı ana=1", "null:1;", "uzak:tık 42"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
+        assert!(!t.contains("uzak:ayni") && !t.contains("null:ayni") && !t.contains("gitmez") && !t.contains("yasak") && !t.contains("ata;") && t.matches("kum").count() == 1, "{t}");
         // İçteki sayfanın yazdıkları, aynı adres kendi sekmesinde açılınca görünmez
         let read = "<body><script>document.body.append('['+document.cookie+localStorage.length+'] bitti')</script>";
         let (t, _) = play_in(c, &format!("{far}/"), &[], read, &[], "bitti", 20);
@@ -600,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
             "/veri" => ("Content-Type: application/json\r\nSet-Cookie: gizli=1; HttpOnly\r\nSet-Cookie: acik=2\r\n".into(), "{\"a\":\"Ğ\"}".into()),

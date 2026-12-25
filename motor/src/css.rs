@@ -15,6 +15,42 @@ pub const BLACK: Rgba = Rgba(0, 0, 0, 255);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unit { Em, Rem, Vw, Vh, Vmin, Vmax, Ch }
 
+/// Sayılara ve uzunluklara uygulanan CSS işlevleri
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fun { Near, Up, Down, Zero, Mod, Rem, Abs, Hypot, Sign, Sqrt, Pow, Exp, Log, Sin, Cos, Tan }
+impl Fun {
+    fn named(s: &str) -> Option<Fun> {
+        Some(match s {
+            "round" => Fun::Near, "mod" => Fun::Mod, "rem" => Fun::Rem, "abs" => Fun::Abs, "hypot" => Fun::Hypot, "sign" => Fun::Sign, "sqrt" => Fun::Sqrt,
+            "pow" => Fun::Pow, "exp" => Fun::Exp, "log" => Fun::Log, "sin" => Fun::Sin, "cos" => Fun::Cos, "tan" => Fun::Tan,
+            _ => return None,
+        })
+    }
+    fn of(self, v: &[f32]) -> Option<f32> {
+        let (a, b) = (*v.first()?, v.get(1).copied());
+        let step = b.unwrap_or(1.0);
+        let r = match self {
+            Fun::Near => (a / step + 0.5).floor() * step,
+            Fun::Up => (a / step).ceil() * step,
+            Fun::Down => (a / step).floor() * step,
+            Fun::Zero => (a / step).trunc() * step,
+            Fun::Mod => a - (a / b?).floor() * b?,
+            Fun::Rem => a % b?,
+            Fun::Abs => a.abs(),
+            Fun::Hypot => v.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            Fun::Sign => if a == 0.0 { 0.0 } else { a.signum() },
+            Fun::Sqrt => a.sqrt(),
+            Fun::Pow => a.powf(b?),
+            Fun::Exp => a.exp(),
+            Fun::Log => b.map_or(a.ln(), |b| a.log(b)),
+            Fun::Sin => a.sin(),
+            Fun::Cos => a.cos(),
+            Fun::Tan => a.tan(),
+        };
+        r.is_finite().then_some(r)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Len {
     #[default]
@@ -22,10 +58,13 @@ pub enum Len {
     Px(f32),
     Pct(f32),
     U(f32, Unit),
-    Sum(Vec<Len>),
+    // Listeler kutulanır: biçimlerin çoğunda boş duran otuz uzunluğun her biri 32 değil 16 bayttır
+    Sum(Box<Vec<Len>>),
     Mul(f32, Box<Len>),
-    Min(Vec<Len>),
-    Max(Vec<Len>),
+    Min(Box<Vec<Len>>),
+    Max(Box<Vec<Len>>),
+    /// `round()`, `mod()`, `rem()`, `abs()`, `hypot()`
+    Fun(Fun, Box<Vec<Len>>),
     MinC,
     MaxC,
     Fit,
@@ -35,7 +74,8 @@ pub const ZERO: Len = Len::Px(0.0);
 
 /// Uzunlukları piksele çevirmek için gereken ortam
 #[derive(Clone, Copy, Debug)]
-pub struct Env { pub rem: f32, pub vw: f32, pub vh: f32 }
+pub struct Env { pub rem: f32, pub vw: f32, pub vh: f32, /// `0` harfinin yazı boyuna oranı
+    pub ch: f32 }
 
 impl Len {
     /// None: auto ya da yüzdenin dayanağı belli değil
@@ -47,7 +87,7 @@ impl Len {
             Len::U(v, u) => v * match u {
                 Unit::Em => em,
                 Unit::Rem => e.rem,
-                Unit::Ch => em * 0.5,
+                Unit::Ch => em * e.ch,
                 Unit::Vw => e.vw / 100.0,
                 Unit::Vh => e.vh / 100.0,
                 Unit::Vmin => e.vw.min(e.vh) / 100.0,
@@ -57,8 +97,17 @@ impl Len {
             Len::Mul(k, l) => k * f(l)?,
             Len::Min(v) => v.iter().map(f).collect::<Option<Vec<_>>>()?.into_iter().fold(f32::INFINITY, f32::min),
             Len::Max(v) => v.iter().map(f).collect::<Option<Vec<_>>>()?.into_iter().fold(f32::NEG_INFINITY, f32::max),
+            Len::Fun(k, v) => k.of(&v.iter().map(f).collect::<Option<Vec<_>>>()?)?,
             _ => return None,
         })
+    }
+    /// Yüzdeyle mi yazıldı ya da içinde yüzde var mı?
+    pub fn part(&self) -> bool {
+        match self { Len::Pct(_) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) | Len::Fun(_, v) => v.iter().any(Len::part), Len::Mul(_, l) => l.part(), _ => false }
+    }
+    /// `0` harfinin enine bağlı mı?
+    pub fn zero(&self) -> bool {
+        match self { Len::U(_, Unit::Ch) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) | Len::Fun(_, v) => v.iter().any(Len::zero), Len::Mul(_, l) => l.zero(), _ => false }
     }
 }
 
@@ -113,15 +162,15 @@ pub fn len(s: &str) -> Option<Len> {
         let all = || commas(a).into_iter().map(|x| calc(x, 0).map(|v| v.0)).collect::<Option<Vec<_>>>();
         return match f {
             "calc" | "-webkit-calc" => calc(a, 0).map(|v| v.0),
-            "min" => Some(Len::Min(all()?)),
-            "max" => Some(Len::Max(all()?)),
+            "min" => Some(Len::Min(all()?.into())),
+            "max" => Some(Len::Max(all()?.into())),
             "clamp" => {
                 let v = all()?;
-                (v.len() == 3).then(|| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()])]))
+                (v.len() == 3).then(|| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()].into())].into()))
             }
             "fit-content" => Some(Len::Fit),
             "env" => Some(ZERO),
-            _ => None,
+            _ => apply(f, a, 0).map(|v| v.0),
         };
     }
     let mut i = low.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))?;
@@ -142,7 +191,7 @@ pub fn len(s: &str) -> Option<Len> {
         "vh" | "svh" | "dvh" | "lvh" | "vb" => Len::U(v, Unit::Vh),
         "vmin" => Len::U(v, Unit::Vmin),
         "vmax" => Len::U(v, Unit::Vmax),
-        "ch" | "ex" | "ic" => Len::U(v, Unit::Ch),
+        "ch" => Len::U(v, Unit::Ch), "ex" => Len::U(v * 0.5, Unit::Em), "ic" => Len::U(v, Unit::Em),
         "lh" | "rlh" => Len::U(v * 1.4, Unit::Em),
         "pt" => Len::Px(v * 4.0 / 3.0),
         "pc" => Len::Px(v * 16.0),
@@ -157,9 +206,33 @@ pub fn len(s: &str) -> Option<Len> {
 /// `calc(1.25 / .875)` gibi birimsiz sonuç
 pub fn number(s: &str) -> Option<f32> {
     let s = s.trim();
-    s.parse().ok().or_else(|| match func(s) { Some(("calc", a)) => match calc(a, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }, _ => None })
+    s.parse().ok().or_else(|| func(s).and_then(|_| match calc(s, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }))
 }
 /// (uzunluk, birimsiz mi). Birimsiz sayı Px içinde taşınır.
+/// Matematik işlevleri. Girdilerin hepsi sayıysa sonuç da sayıdır
+fn apply(f: &str, a: &str, depth: u32) -> Option<(Len, bool)> {
+    let mut l = commas(a);
+    let mut k = Fun::named(f);
+    if k == Some(Fun::Near) {
+        k = match l.first()?.trim() { "nearest" => Some(Fun::Near), "up" => Some(Fun::Up), "down" => Some(Fun::Down), "to-zero" => Some(Fun::Zero), _ => None };
+        if k.is_some() { l.remove(0); } else { k = Some(Fun::Near) }
+    }
+    // Açılar radyana çevrilir
+    let turn = |x: &str| { let x = x.trim(); [("deg", 180.0), ("grad", 200.0), ("rad", std::f32::consts::PI), ("turn", 0.5)].iter().find_map(|(u, n)| Some((Len::Px(x.strip_suffix(u)?.parse::<f32>().ok()? * std::f32::consts::PI / n), true))) };
+    let angle = matches!(k, Some(Fun::Sin | Fun::Cos | Fun::Tan));
+    let v = l.into_iter().map(|x| if angle { turn(x) } else { None }.or_else(|| calc(x, depth + 1))).collect::<Option<Vec<_>>>()?;
+    let plain = v.iter().all(|x| x.1);
+    let l: Vec<Len> = v.into_iter().map(|x| x.0).collect();
+    let n: Option<Vec<f32>> = l.iter().map(|x| if let Len::Px(v) = x { Some(*v) } else { None }).collect();
+    let edge = |v: &[Len]| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()].into())].into());
+    if f == "clamp" && l.len() != 3 { return None }
+    if let Some(n) = n.filter(|n| !n.is_empty()) {
+        let r = match f { "min" => n.iter().copied().fold(f32::INFINITY, f32::min), "max" => n.iter().copied().fold(f32::NEG_INFINITY, f32::max), "clamp" => n[1].min(n[2]).max(n[0]), _ => k?.of(&n)? };
+        return Some((Len::Px(r), plain || f == "sign"));
+    }
+    Some((match f { "min" => Len::Min(l.into()), "max" => Len::Max(l.into()), "clamp" => edge(&l), _ => Len::Fun(k?, l.into()) }, false))
+}
+
 fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if depth > 24 {
         return None;
@@ -182,7 +255,7 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
         let k = if b[i] == b'-' { -1.0 } else { 1.0 };
         return Some(match (l, r) {
             ((Len::Px(x), n), (Len::Px(y), m)) if n == m => (Len::Px(x + k * y), n),
-            (l, r) => (Len::Sum(vec![l.0, if k < 0.0 { Len::Mul(-1.0, Box::new(r.0)) } else { r.0 }]), false),
+            (l, r) => (Len::Sum(vec![l.0, if k < 0.0 { Len::Mul(-1.0, Box::new(r.0)) } else { r.0 }].into()), false),
         });
     }
     if let Some(i) = mul {
@@ -199,12 +272,30 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Some(x) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         return calc(x, depth + 1);
     }
+    // İç içe `calc()` ayraç gibidir: birimsiz sonuç birimsiz kalır (`calc(calc(max(0, 1)) * 48px)`)
+    if let Some((_, a)) = func(s).filter(|(f, _)| matches!(*f, "calc" | "-webkit-calc")) { return calc(a, depth + 1) }
+    if let Some((f, a)) = func(s).filter(|(f, _)| matches!(*f, "min" | "max" | "clamp") || Fun::named(f).is_some()) { return apply(f, a, depth + 1) }
+    match s { "pi" => return Some((Len::Px(std::f32::consts::PI), true)), "e" => return Some((Len::Px(std::f32::consts::E), true)), _ => {} }
     // Tailwind yuvarlak köşeyi `calc(infinity * 1px)` diye yazar
     if let "infinity" | "-infinity" = s { return Some((Len::Px(if s.starts_with('-') { -1e6 } else { 1e6 }), true)) }
     if let Ok(v) = s.parse::<f32>() {
         return Some((Len::Px(v), true));
     }
+    // Renklerdeki açı, derece olarak sayıya döner
+    if let Some(v) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)].iter().find_map(|(u, k)| Some(s.strip_suffix(u)?.parse::<f32>().ok()? * k)) { return Some((Len::Px(v), true)) }
     len(s).map(|l| (l, false))
+}
+/// Yalnız yüzdelerden oluşan hesabın sonucu
+fn share(l: &Len) -> Option<f32> {
+    Some(match l {
+        Len::Pct(v) => *v,
+        Len::Px(v) => *v,
+        Len::Sum(l) => l.iter().map(share).sum::<Option<f32>>()?,
+        Len::Mul(k, l) => k * share(l)?,
+        Len::Min(l) => l.iter().map(share).try_fold(f32::INFINITY, |a, b| Some(a.min(b?)))?,
+        Len::Max(l) => l.iter().map(share).try_fold(f32::NEG_INFINITY, |a, b| Some(a.max(b?)))?,
+        _ => return None,
+    })
 }
 
 fn to_lab(c: Rgba) -> [f32; 3] {
@@ -276,48 +367,65 @@ pub fn color(s: &str) -> Option<Rgba> {
         if f == "light-dark" {
             return color(commas(a).first()?);
         }
-        // Göreli renk: "from <renk> l c h / .5"
-        let rel;
-        let a = match a.strip_prefix("from ") {
-            Some(r) if f.starts_with("ok") || f.starts_with("rgb") => {
-                let w = words(r);
-                let c = color(w.first()?)?;
-                let l = to_lab(c);
-                let v = |t: &str| match (t, f) {
-                    ("l", _) => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", _) => l[1].hypot(l[2]), ("h", _) => l[2].atan2(l[1]).to_degrees(),
-                    ("r", _) => c.0 as f32, ("g", _) => c.1 as f32, ("b", _) => c.2 as f32, ("alpha", _) => c.3 as f32 / 255.0, _ => f32::NAN,
-                };
-                rel = w[1..].iter().map(|t| { let x = v(t); if x.is_nan() { t.to_string() } else { x.to_string() } }).collect::<Vec<_>>().join(" ");
-                rel.as_str()
+        // Göreli renk: "from <renk> l c h / .5"; bileşen adları `calc()` içinde de geçebilir
+        let (mut rel, mut veil) = (String::new(), 255);
+        let a = if let Some(r) = a.strip_prefix("from ") {
+            let r = r.trim_start();
+            let c = color(words(r).first()?)?;
+            veil = c.3;
+            let u = [c.0, c.1, c.2].map(|v| v as f32 / 255.0);
+            let (top, low) = (u[0].max(u[1]).max(u[2]), u[0].min(u[1]).min(u[2]));
+            let d = top - low;
+            let hue = 60.0 * if d <= 0.0 { 0.0 } else if top == u[0] { ((u[1] - u[2]) / d).rem_euclid(6.0) } else if top == u[1] { (u[2] - u[0]) / d + 2.0 } else { (u[0] - u[1]) / d + 4.0 };
+            let l = to_lab(c);
+            let v = |t: &str| Some(match (t, f) {
+                ("alpha", _) => c.3 as f32 / 255.0,
+                ("l", "oklch" | "oklab") => l[0], ("a", "oklab") => l[1], ("b", "oklab") => l[2], ("c", "oklch") => l[1].hypot(l[2]), ("h", "oklch") => l[2].atan2(l[1]).to_degrees().rem_euclid(360.0),
+                ("r", "rgb" | "rgba") => c.0 as f32, ("g", "rgb" | "rgba") => c.1 as f32, ("b", "rgb" | "rgba") => c.2 as f32,
+                ("r", "color") => u[0], ("g", "color") => u[1], ("b", "color") => u[2],
+                ("h", "hsl" | "hsla" | "hwb") => hue, ("w", "hwb") => low * 100.0, ("b", "hwb") => 100.0 - top * 100.0,
+                ("l", "hsl" | "hsla") => (top + low) * 50.0,
+                ("s", "hsl" | "hsla") => if d <= 0.0 { 0.0 } else { d / (1.0 - (top + low - 1.0).abs()) * 100.0 },
+                _ => return None,
+            });
+            let r = &r[words(r)[0].len()..];
+            let mut at = 0;
+            while at < r.len() {
+                let n = r[at..].find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '%' | '-' | '_'))).unwrap_or(r.len() - at);
+                match v(&r[at..at + n]) { Some(x) => rel.push_str(&x.to_string()), None => rel.push_str(&r[at..at + n]) }
+                at += n;
+                if let Some(c) = r[at..].chars().next() { rel.push(c); at += c.len_utf8() }
             }
-            _ => a,
-        };
-        let a = a.replace(['/', ','], " ");
-        let mut p = words(&a);
+            rel.as_str()
+        } else { a };
+        // `calc()` içindeki bölme işareti ayraç değildir
+        let mut p = split(a, |c| c.is_whitespace() || matches!(c, '/' | ','));
         let space = if f == "color" && !p.is_empty() { p.remove(0) } else { "" };
         let num = |i: usize, full: f32| -> Option<f32> {
-            let x = p.get(i)?;
+            let x = *p.get(i)?;
             match x.strip_suffix('%') {
                 Some(v) => v.parse::<f32>().ok().map(|v| v / 100.0 * full),
-                None if *x == "none" => Some(0.0),
-                None => x.trim_end_matches("deg").parse().ok(),
+                None if x == "none" => Some(0.0),
+                None => match calc(x.strip_prefix("calc").unwrap_or(x), 0)? { (Len::Px(v), true) => Some(v), (l, _) => Some(share(&l)? / 100.0 * full) },
             }
         };
-        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { 255 };
+        let al = if p.len() > 3 { (num(3, 1.0)? * 255.0).round() as u8 } else { veil };
         return match f {
             "rgb" | "rgba" => Some(Rgba(num(0, 255.0)?.round() as u8, num(1, 255.0)?.round() as u8, num(2, 255.0)?.round() as u8, al)),
             "hsl" | "hsla" => {
-                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) / 30.0, num(1, 1.0)?, num(2, 1.0)?);
+                let (h, s, l) = (num(0, 360.0)?.rem_euclid(360.0) as f64 / 30.0, num(1, 1.0)?, num(2, 1.0)?);
                 let (s, l) = (if s > 1.0 { s / 100.0 } else { s }, if l > 1.0 { l / 100.0 } else { l });
+                // 25,5 gibi yarımlar küçük sayı türünde aşağı kayar
+                let [s, l] = [s, l].map(|v| (v as f64 * 1e6).round() / 1e6);
                 let a = s * l.min(1.0 - l);
-                let c = |n: f32| {
+                let c = |n: f64| {
                     let k = (n + h) % 12.0;
-                    ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
+                    (((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255e6).round() / 1e6).round() as u8
                 };
                 Some(Rgba(c(0.0), c(8.0), c(4.0), al))
             }
             "hwb" => {
-                let (w, b) = (num(1, 1.0)?, num(2, 1.0)?);
+                let [w, b] = [num(1, 1.0)?, num(2, 1.0)?].map(|v| if v > 1.0 { v / 100.0 } else { v });
                 let (w, b) = if w + b > 1.0 { (w / (w + b), b / (w + b)) } else { (w, b) };
                 let c = color(&format!("hsl({} 100% 50%)", num(0, 360.0)?))?;
                 let k = |v: u8| (v as f32 * (1.0 - w - b) + w * 255.0).round() as u8;
@@ -367,8 +475,8 @@ pub fn color(s: &str) -> Option<Rgba> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pseudo {
     /** Tam ekran gösterilen öğe */ Full, /** `:popover-open` */ Popped, /** `:modal` */ Modal, /** `:open` */ Open,
-    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always, Required, Optional, Editable, ReadOnly,
-    Lang(Vec<String>),
+    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, /** `:hover` */ Hover, /** `:focus` */ Focus, /** `:focus-visible` */ Caret, /** `:focus-within` */ Near, /** `:target` */ Aim, /** `:valid` mi, `:invalid` mi */ Valid(bool), /** `:placeholder-shown` */ Hint, Always, Required, Optional, Editable, ReadOnly,
+    Lang(Vec<String>), /** :dir(rtl) mi */ Dir(bool),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
     Not(Vec<Selector>), Is(Vec<Selector>), Has(Vec<Selector>),
     /// Gölge ağacının ev sahibi; boş liste koşulsuzdur
@@ -406,7 +514,7 @@ fn ident(s: &str) -> usize {
     }
     s.len()
 }
-fn unesc(s: &str) -> String {
+pub fn unesc(s: &str) -> String {
     if !s.contains('\\') {
         return s.into();
     }
@@ -530,6 +638,8 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     *spec += v.iter().map(|s| s.spec).max().unwrap_or(0);
                     (depth < 6).then_some(v)
                 };
+                // `:not()` ile `:has()` öyle değildir: tek tanınmayan parça kuralı düşürür
+                let all = |spec: &mut u32| sub(spec).filter(|v| v.len() == commas(arg).len());
                 let p = match name.as_str() {
                     "before" => { el = El::Before; continue }
                     "after" => { el = El::After; continue }
@@ -548,7 +658,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "last-of-type" => Pseudo::LastT,
                     "only-of-type" => Pseudo::OnlyT,
                     "root" | "scope" => Pseudo::Root,
-                    "link" | "any-link" => Pseudo::Link,
+                    "link" | "any-link" | "-webkit-any-link" => Pseudo::Link,
                     "empty" => Pseudo::Empty,
                     "checked" => Pseudo::Checked,
                     "fullscreen" | "-webkit-full-screen" => Pseudo::Full,
@@ -563,17 +673,26 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "read-write" => Pseudo::Editable,
                     "read-only" => Pseudo::ReadOnly,
                     "lang" if !arg.is_empty() => Pseudo::Lang(commas(arg).into_iter().map(|x| x.trim_matches(['"', '\'']).to_ascii_lowercase()).collect()),
+                    "dir" => Pseudo::Dir(arg.trim().eq_ignore_ascii_case("rtl")),
                     "nth-child" => { let (a, b) = nth(arg)?; Pseudo::Nth(a, b) }
                     "nth-last-child" => { let (a, b) = nth(arg)?; Pseudo::NthLast(a, b) }
                     "nth-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthT(a, b) }
                     "nth-last-of-type" => { let (a, b) = nth(arg)?; Pseudo::NthLastT(a, b) }
-                    "not" => Pseudo::Not(sub(&mut spec)?),
+                    "not" => Pseudo::Not(all(&mut spec)?),
                     "is" | "matches" | "-webkit-any" => Pseudo::Is(sub(&mut spec)?),
                     "where" => Pseudo::Is(sub(&mut 0)?),
-                    "has" => Pseudo::Has(sub(&mut spec)?),
+                    "has" => Pseudo::Has(all(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
-                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "dir" | "current" => Pseudo::Never,
+                    "hover" => Pseudo::Hover,
+                    "focus" => Pseudo::Focus,
+                    "focus-visible" => Pseudo::Caret,
+                    "focus-within" => Pseudo::Near,
+                    "target" => Pseudo::Aim,
+                    "valid" => Pseudo::Valid(true),
+                    "invalid" => Pseudo::Valid(false),
+                    "placeholder-shown" => Pseudo::Hint,
+                    "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "active" | "visited" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -678,6 +797,68 @@ fn disabled(d: &Dom, n: Id) -> bool {
     let legend = d.elem_kids(set).find(|k| d.tag(*k) == "legend");
     legend.is_none() || up(&|_, x| Some(x) == legend).is_none()
 }
+/// Alanın içindeki yazı: kullanıcının yazdığı, yoksa sayfada yazılı olan
+fn worth(d: &Dom, n: Id) -> std::borrow::Cow<'_, str> {
+    if let Some(v) = d.vals.get(&n) { return v.as_str().into() }
+    match d.tag(n) {
+        "textarea" => d.text(n).into(),
+        "select" => { let mut v = None; d.walk(n, &mut |d, x| { if v.is_none() && d.tag(x) == "option" && chosen(d, x) { v = Some(crate::layout::option_value(d, x)) } v.is_none() }); v.unwrap_or_default().into() }
+        _ => d.attr(n, "value").unwrap_or("").into(),
+    }
+}
+/// Kutu ya da seçenek düğmesi işaretli mi
+fn marked(d: &Dom, n: Id) -> bool {
+    d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio")) && d.vals.get(&n).map_or(d.attr(n, "checked").is_some(), |v| v == "1")
+}
+/// Listenin seçili seçeneği mi; hiçbiri seçilmemişse ilki seçilidir
+fn chosen(d: &Dom, n: Id) -> bool {
+    let Some(s) = d.up(n, |d, x| d.tag(x) == "select") else { return d.attr(n, "selected").is_some() };
+    let mut l = vec![];
+    d.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
+    if let Some(v) = d.vals.get(&s) { if let Some(x) = l.iter().find(|x| crate::layout::option_value(d, **x) == *v) { return *x == n } }
+    if d.attr(s, "multiple").is_some() { return d.attr(n, "selected").is_some() }
+    l.iter().rev().find(|x| d.attr(**x, "selected").is_some()).or(l.first()) == Some(&n)
+}
+/// Alan kurallarına uyuyor mu (`required`, `type=email` …). Denetlenmeyen öğede `None`
+pub fn sound(d: &Dom, n: Id) -> Option<bool> {
+    let tag = d.tag(n);
+    if matches!(tag, "form" | "fieldset") {
+        let mut ok = true;
+        d.walk(n, &mut |d, x| { ok &= !control(d, x) || sound(d, x) != Some(false); ok });
+        return Some(ok);
+    }
+    if !control(d, n) || disabled(d, n) || d.attr(n, "readonly").is_some() { return None }
+    let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
+    if tag == "button" { return (!matches!(kind.as_str(), "button" | "reset")).then_some(true) }
+    if tag == "input" && matches!(kind.as_str(), "hidden" | "button" | "reset") { return None }
+    let need = d.attr(n, "required").is_some();
+    if tag == "input" && matches!(kind.as_str(), "checkbox" | "radio") {
+        let Some(name) = d.attr(n, "name").filter(|_| kind == "radio") else { return Some(!need || marked(d, n)) };
+        // Seçenek düğmelerinden biri gerekliyse hepsi gereklidir; biri seçiliyse hepsi doğrudur
+        let (mut hit, mut need, form) = (false, need, d.up(n, |d, x| d.tag(x) == "form"));
+        d.walk(form.unwrap_or(0), &mut |d, x| { if d.tag(x) == "input" && d.attr(x, "name") == Some(name) { hit |= marked(d, x); need |= d.attr(x, "required").is_some() } !hit });
+        return Some(hit || !need);
+    }
+    let v = worth(d, n);
+    if v.is_empty() { return Some(!need) }
+    if tag != "input" { return Some(true) }
+    let num = |a: &str| d.attr(n, a).and_then(|v| v.trim().parse::<f64>().ok());
+    Some(match kind.as_str() {
+        "email" => v.split(',').take(if d.attr(n, "multiple").is_some() { usize::MAX } else { 1 }).all(|m| mail(m.trim())) && (d.attr(n, "multiple").is_some() || !v.contains(',')),
+        "url" => url::Url::parse(v.trim()).is_ok(),
+        "number" | "range" => v.trim().parse::<f64>().is_ok_and(|x| {
+            let whole = |s: f64| { let q = (x - num("min").unwrap_or(0.0)) / s; (q - q.round()).abs() < 1e-6 };
+            num("min").is_none_or(|m| x >= m) && num("max").is_none_or(|m| x <= m) && (kind == "range" || match d.attr(n, "step") { Some(s) if s.eq_ignore_ascii_case("any") => true, s => whole(s.and_then(|s| s.trim().parse().ok()).filter(|s: &f64| *s > 0.0).unwrap_or(1.0)) })
+        }),
+        "date" | "month" | "week" | "time" | "datetime-local" => d.attr(n, "min").is_none_or(|m| &*v >= m) && d.attr(n, "max").is_none_or(|m| &*v <= m),
+        _ => true,
+    })
+}
+fn mail(v: &str) -> bool {
+    let Some((a, b)) = v.split_once('@') else { return false };
+    let part = |p: &str| !p.is_empty() && p.len() < 64 && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+    !a.is_empty() && a.bytes().all(|c| c.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&c)) && b.split('.').all(part)
+}
 /// İçine yazı yazılabilen alan
 fn editable(d: &Dom, n: Id) -> bool {
     let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
@@ -749,7 +930,14 @@ impl Compound {
                 Pseudo::Popped => d.tops.contains(&(n, false)),
                 Pseudo::Modal => d.tops.contains(&(n, true)) || d.full == Some(n),
                 Pseudo::Open => matches!(d.tag(n), "details" | "dialog") && d.attr(n, "open").is_some(),
-                Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
+                Pseudo::Checked => match d.tag(n) { "option" => chosen(d, n), "input" => marked(d, n), _ => false },
+                Pseudo::Hover => d.hot.contains(&n),
+                Pseudo::Focus => d.near.first() == Some(&n),
+                Pseudo::Caret => d.near.first() == Some(&n) && editable(d, n),
+                Pseudo::Near => d.near.contains(&n),
+                Pseudo::Aim => d.aim == Some(n),
+                Pseudo::Valid(v) => sound(d, n) == Some(*v),
+                Pseudo::Hint => editable(d, n) && d.attr(n, "placeholder").is_some() && worth(d, n).is_empty(),
                 Pseudo::Disabled => disabled(d, n),
                 Pseudo::Enabled => control(d, n) && !disabled(d, n),
                 Pseudo::Required => field(d, n) && d.attr(n, "required").is_some(),
@@ -757,6 +945,7 @@ impl Compound {
                 Pseudo::Editable => editable(d, n),
                 Pseudo::ReadOnly => !editable(d, n),
                 // En yakın `lang`; `tr`, `tr-TR` ile de eşleşir
+                Pseudo::Dir(rtl) => *rtl == d.up(n, |d, x| d.attr(x, "dir").is_some_and(|v| v.eq_ignore_ascii_case("rtl") || v.eq_ignore_ascii_case("ltr"))).and_then(|x| d.attr(x, "dir")).is_some_and(|v| v.eq_ignore_ascii_case("rtl")),
                 Pseudo::Lang(l) => d.up(n, |d, x| d.attr(x, "lang").is_some()).and_then(|x| d.attr(x, "lang")).is_some_and(|v| {
                     let v = v.trim().to_ascii_lowercase();
                     l.iter().any(|w| !w.is_empty() && v.strip_prefix(w.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('-')))
@@ -794,7 +983,7 @@ impl Selector {
     pub fn fits(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         self.parts[0].0.matches(d, n, c) && self.rest(d, n, 0, None, c)
     }
-    /// Bu seçici hiçbir zaman tutmaz (`:hover`, `::selection` …)
+    /// Bu seçici hiçbir zaman tutmaz (`:active`, `::selection` …)
     pub fn never(&self) -> bool { self.parts.iter().any(|(c, _)| c.pseudos.contains(&Pseudo::Never)) }
     /// Kuralın aranacağı ad: kimliği, ilk sınıfı, etiketi ya da ilk özniteliği; hiçbiri yoksa 0
     pub fn key(&self) -> u32 {
@@ -847,12 +1036,19 @@ impl Compound {
         let down = if r == Reach::Own { Reach::Down } else { r };
         for p in &self.pseudos {
             match p {
-                Pseudo::Checked => say(&["checked", "selected"], r),
+                Pseudo::Checked => say(&["checked", "selected", ":value"], r),
+                Pseudo::Hover => say(&[":hover"], r),
+                Pseudo::Focus | Pseudo::Caret => say(&[":focus"], r),
+                Pseudo::Near => say(&[":near"], r),
+                Pseudo::Aim => say(&[":target", "id"], r),
+                Pseudo::Hint => say(&["placeholder", "value", ":value", "type"], r),
+                Pseudo::Valid(_) => say(&["required", "value", ":value", "checked", "type", "min", "max", "step", "disabled", "readonly"], r),
                 Pseudo::Link => say(&["href"], r),
                 Pseudo::Open => say(&["open"], r),
                 Pseudo::Required | Pseudo::Optional => say(&["required"], r),
                 Pseudo::Disabled | Pseudo::Enabled => { say(&["disabled"], r); say(&["disabled"], down) }
                 Pseudo::Editable | Pseudo::ReadOnly => { say(&["readonly", "type", "disabled"], r); say(&["disabled"], down) }
+                Pseudo::Dir(_) => { say(&["dir"], r); say(&["dir"], down) }
                 Pseudo::Lang(_) => { say(&["lang"], r); say(&["lang"], down) }
                 _ => {}
             }
@@ -875,11 +1071,10 @@ impl Selector {
         let (c, x) = (&self.parts[0].0, Ctx::default());
         c.slotted.iter().any(|s| s.matches(d, n)) && c.bare(d, slot, x) && self.rest(d, slot, 0, None, x)
     }
-    /// `::part`: `host` öğesinin gölgesindeki `n`
-    pub fn parts_of(&self, d: &Dom, host: Id, n: Id) -> bool {
+    /// `::part`: `host` öğesinin gölgesinde bu adları taşıyan parça
+    pub fn parts_of(&self, d: &Dom, host: Id, names: &[&str]) -> bool {
         let (c, z) = (&self.parts[0].0, Ctx::default());
-        let l = d.attr(n, "part").unwrap_or("");
-        c.part.iter().all(|p| l.split_ascii_whitespace().any(|x| x == p)) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
+        c.part.iter().all(|p| names.contains(&p.as_str())) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
     }
     /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
     fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {
@@ -935,24 +1130,37 @@ impl Selector {
 
 pub type Decl = (Arc<str>, Arc<str>, bool);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     pub sel: Selector,
     pub decls: Arc<Vec<Decl>>,
-    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`. `style::Set` içinde ise katmanın gücü
+    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`
     pub layer: u32,
+    /// İçinde bulunduğu `@container` sorguları: (kapsayıcının adı, koşul). Hepsi sağlanmalıdır
+    pub asks: Option<Arc<Vec<(String, String)>>>,
+    /// Seçicinin `key`, `needs` ve `never` sonuçları: takım her kurulduğunda yeniden hesaplanmaz
+    pub key: u32,
+    pub needs: [u32; 4],
+    pub never: bool,
 }
 /// Katmana konmamış kural bütün katmanlardan güçlüdür
 pub const FREE: u32 = u32::MAX;
 
 #[derive(Default, Debug)]
 pub struct Sheet {
-    pub rules: Vec<Rule>,
+    pub rules: Vec<Arc<Rule>>,
     pub imports: Vec<Import>,
     pub faces: Vec<crate::text::FaceRule>,
+    /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
+    pub props: Vec<Prop>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
+    /// Okunmakta olan yerin `@container` sorguları
+    asks: Vec<(String, String)>,
+    /// Kuralların özeti, ilk sorulduğunda çıkarılır
+    pub digest: std::sync::OnceLock<crate::style::Digest>,
 }
+pub type Prop = (Arc<str>, bool, Option<Arc<str>>);
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import { pub url: String, pub layer: String, pub before: Vec<String> }
@@ -993,7 +1201,7 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
     if f.starts_with('(') || f.starts_with("not ") {
         return clause(f, m, depth + 1);
     }
-    let e = Env { rem: 16.0, vw: m.w, vh: m.h };
+    let e = Env { rem: 16.0, vw: m.w, vh: m.h, ch: 0.5 };
     let px = |s: &str| len(s).and_then(|l| l.px(16.0, None, e));
     let feat = |s: &str| match s.trim() { "width" | "device-width" => Some(m.w), "height" | "device-height" => Some(m.h), _ => None };
     if f.contains(['<', '>']) {
@@ -1038,9 +1246,13 @@ fn clause(q: &str, m: Media, depth: u32) -> bool {
     }
 }
 
+/// Bu adda bir CSS özelliği var mı?
+pub fn knows(k: &str) -> bool {
+    static ALL: std::sync::OnceLock<std::collections::HashSet<&str>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| include_str!("../assets/ozellikler.txt").split_whitespace().collect()).contains(k)
+}
 /// `@supports` ve `CSS.supports`: özelliğin adı tanınıyor, değeri de bilinen eksiklerden değilse
 pub fn supports(q: &str) -> bool {
-    const KNOWN: &str = include_str!("../assets/ozellikler.txt");
     let q = q.trim();
     // En dıştaki " and " ve " or "lardan böler
     let split = |w: &str| {
@@ -1066,24 +1278,45 @@ pub fn supports(q: &str) -> bool {
     let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
     if v.is_empty() { return false }
     if k.starts_with("--") { return true }
-    if !KNOWN.split_whitespace().any(|x| x == k) { return false }
+    if !knows(&k) { return false }
     if ["inherit", "initial", "unset", "revert", "revert-layer"].contains(&&*v) || v.contains("var(") { return true }
     match &*k {
         "color" | "background-color" => v == "currentcolor" || color(&v).is_some(),
         "display" => ["none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "list-item", "table", "inline-table", "table-row", "table-cell", "table-caption", "table-row-group", "contents", "flow-root"].contains(&&*v),
         "position" => ["static", "relative", "absolute", "fixed", "sticky"].contains(&&*v),
-        _ => !v.contains("subgrid") && !v.contains("masonry") && !v.starts_with("-moz-") && !v.contains("anchor("),
+        _ => !v.contains("masonry") && !v.starts_with("-moz-") && !v.contains("anchor("),
     }
 }
 
 pub fn strip_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut r = s;
-    while let Some(i) = r.find("/*") {
-        out.push_str(&r[..i]);
-        r = r[i + 2..].find("*/").map_or("", |e| &r[i + 2 + e + 2..]);
+    let b = s.as_bytes();
+    let (mut out, mut from, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            out.push_str(&s[from..i]);
+            i = s[i + 2..].find("*/").map_or(s.len(), |e| i + e + 4);
+            from = i;
+        } else { i = lump(b, i) }
     }
-    out + r
+    out + s.get(from..).unwrap_or("")
+}
+/// `i` konumundaki parçanın bittiği yer: tırnaklı yazı, tırnaksız `url(…)`, kaçışlı ya da tek harf. Yazının ve adresin içindeki
+/// `/*`, `{`, `;` ve tırnak anlamsızdır: `[accept="image/*"]`, `url(data:image/svg+xml,<svg xmlns='…'>)`
+fn lump(b: &[u8], i: usize) -> usize {
+    let end = |mut i: usize, q: u8, line: bool| {
+        while i < b.len() && b[i] != q && !(line && b[i] == b'\n') { i += 1 + (b[i] == b'\\') as usize }
+        (i + 1).min(b.len())
+    };
+    match b[i] {
+        b'\\' => (i + 2).min(b.len()),
+        q @ (b'"' | b'\'') => end(i + 1, q, true),
+        b'u' | b'U' if b.len() > i + 4 && b[i..i + 4].eq_ignore_ascii_case(b"url(") => {
+            let j = i + 4 + b[i + 4..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+            // Tırnaklı adres sıradan bir işlev gibi okunur
+            if matches!(b.get(j), Some(b'"' | b'\'')) { i + 3 } else { end(j, b')', false) }
+        }
+        _ => i + 1,
+    }
 }
 
 /// `{`, `;` ya da `}` konumunu bulur; tırnak ve parantezleri atlar.
@@ -1091,19 +1324,12 @@ fn scan(s: &str, stop: &[u8]) -> Option<usize> {
     let (b, mut i, mut d) = (s.as_bytes(), 0, 0);
     while i < b.len() {
         match b[i] {
-            b'\\' => i += 1,
-            q @ (b'"' | b'\'') => {
-                i += 1;
-                while i < b.len() && b[i] != q && b[i] != b'\n' {
-                    i += 1 + (b[i] == b'\\') as usize;
-                }
-            }
             b'(' => d += 1,
-            b')' => d -= 1,
-            c if d <= 0 && stop.contains(&c) => return Some(i),
+            b')' => d = (d - 1).max(0),
+            c if d == 0 && stop.contains(&c) => return Some(i),
             _ => {}
         }
-        i += 1;
+        i = lump(b, i);
     }
     None
 }
@@ -1121,6 +1347,16 @@ fn block(s: &str) -> usize {
     s.len()
 }
 
+/// `-webkit-` ile de yazılabilen, anlamı aynı özellikler
+const SAME: [&str; 60] = [
+    "transform", "transform-origin", "transform-style", "backface-visibility", "perspective", "perspective-origin", "transition", "transition-property", "transition-duration",
+    "transition-delay", "transition-timing-function", "animation", "animation-name", "animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
+    "animation-play-state", "animation-timing-function", "box-sizing", "box-shadow", "border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+    "background-size", "background-origin", "background-clip", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat", "mask-origin",
+    "mask-clip", "mask-composite", "filter", "clip-path", "opacity", "order", "flex", "flex-basis", "flex-direction",
+    "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "align-content", "align-items", "align-self", "justify-content", "appearance",
+    "user-select", "column-count", "column-gap", "column-width", "columns", "shape-outside",
+];
 pub fn declarations(s: &str) -> Vec<Decl> {
     let mut out = vec![];
     let mut r = s;
@@ -1137,9 +1373,11 @@ pub fn declarations(s: &str) -> Vec<Decl> {
                 Some(i) if v[i + 1..].trim().eq_ignore_ascii_case("important") => (v[..i].trim(), true),
                 _ => (v.trim(), false),
             };
-            let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+            let mut k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+            if let Some(r) = k.strip_prefix("-webkit-").filter(|r| SAME.contains(r)) { k = r.to_string() }
+            // Sayfanın içine gömülü yazı tipi ve resim uzun olabilir.
             // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
-            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < 60_000 {
+            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < if v.contains("data:") { 16 << 20 } else { 60_000 } {
                 out.push((k.into(), v.into(), imp));
             }
         }
@@ -1152,11 +1390,11 @@ pub const MAX_RULES: usize = 60_000;
 
 pub fn sheet(src: &str, m: Media, out: &mut Sheet) {
     let s = strip_comments(src);
-    inner(&s, m, out, In { parent: None, layer: "" }, 0);
+    inner(&s, m, out, In { parent: None, layer: "", scope: None }, 0);
 }
-/// Kuralın içinde bulunduğu yer: üst kuralın seçicisi ve katmanın adı
+/// Kuralın içinde bulunduğu yer: üst kuralın seçicisi, katmanın adı, `@scope` kökü ve sınırı
 #[derive(Clone, Copy)]
-struct In<'a> { parent: Option<&'a str>, layer: &'a str }
+struct In<'a> { parent: Option<&'a str>, layer: &'a str, scope: Option<(&'a str, &'a str)> }
 
 fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
     let parent = at.parent;
@@ -1192,31 +1430,84 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let i = ident(rule);
             let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
+            if name == "property" {
+                if q.starts_with("--") && out.props.len() < 5000 {
+                    let l = declarations(body);
+                    let get = |k: &str| l.iter().rev().find(|d| &*d.0 == k).map(|d| d.1.trim());
+                    // "*" dışındaki türlerde ilk değer şarttır; yoksa kural geçersizdir
+                    if let (Some(i @ ("true" | "false")), Some(t)) = (get("inherits"), get("syntax")) {
+                        let first = get("initial-value");
+                        if first.is_some() || t.trim_matches(['"', '\'']).trim() == "*" { out.props.push((q.into(), i == "true", first.map(Arc::from))) }
+                    }
+                }
+                continue
+            }
             let go = match name.as_str() {
                 "media" => media(q, m),
                 "supports" => supports(q),
-                // Kapsayıcı sorgusu pencere genişliğine göre yanıtlanır (yaklaşık)
-                "container" => q.find('(').is_some_and(|i| !q.contains("style(") && media(&q[i..], m)),
+                "container" => !q.contains("scroll-state("),
                 "layer" | "scope" => true,
                 _ => false,
             };
             if go {
+                let (asked, scoped) = (name == "container", name == "scope");
+                if asked {
+                    let i = if q.starts_with('(') || q.starts_with("style(") || q.starts_with("not") && !q[3..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { 0 } else { ident(q) };
+                    out.asks.push((q[..i].to_string(), {
+                        let t = q[i..].trim();
+                        // Değişkenlerin adında ve değerinde büyük küçük harf ayrıdır
+                        if t.contains("style(") { t.to_string() } else { t.to_ascii_lowercase() }.replace("inline-size", "width").replace("block-size", "height")
+                    }));
+                }
                 let name = if name == "layer" { sublayer(at.layer, &if q.is_empty() { nameless() } else { q.to_string() }) } else { at.layer.into() };
                 if name != at.layer { layer(out, name.clone()); }
                 match parent {
                     Some(p) => nested(p, body, m, out, &name, depth),
-                    None => inner(body, m, out, In { parent: None, layer: &name }, depth + 1),
+                    None => inner(body, m, out, In { parent: None, layer: &name, scope: if scoped { limits(q).or(at.scope) } else { at.scope } }, depth + 1),
                 }
+                if asked { out.asks.pop(); }
             }
             continue;
         }
         let full = match parent {
             Some(p) if head.contains('&') => head.replace('&', &format!(":is({p})")),
             Some(p) => commas(head).iter().map(|h| format!(":is({p}) {h}")).collect::<Vec<_>>().join(","),
-            None => head.to_string(),
+            None => match at.scope { Some(s) => within(head, s), None => head.to_string() },
         };
         nested(&full, body, m, out, at.layer, depth);
     }
+}
+/// `@scope (kök) to (sınır)`
+fn limits(q: &str) -> Option<(&str, &str)> {
+    let q = q.strip_prefix('(')?;
+    let root = &q[..closing(q)];
+    let rest = q[(root.len() + 1).min(q.len())..].trim_start();
+    let edge = rest.strip_prefix("to").map(str::trim_start).and_then(|r| r.strip_prefix('(')).map_or("", |r| &r[..closing(r)]);
+    (!root.trim().is_empty()).then_some((root.trim(), edge.trim()))
+}
+/// Açılmış ayracın kapandığı yer
+fn closing(s: &str) -> usize {
+    let mut deep = 0;
+    s.char_indices().find(|(_, c)| match c { '(' => { deep += 1; false } ')' if deep == 0 => true, ')' => { deep -= 1; false } _ => false }).map_or(s.len(), |x| x.0)
+}
+/// `@scope` içindeki seçici, aynı anlama gelen sıradan seçici olarak
+fn within(head: &str, (root, edge): (&str, &str)) -> String {
+    let short = root.strip_prefix('.').is_some_and(|r| r.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')));
+    // `:scope` bir sınıf kadar ağırdır, kökün kendi seçicisi ağırlık katmaz
+    let own = if short { root.to_string() } else { format!(":where({root}):nth-child(n)") };
+    let every = |s: &str, tail: &str| commas(s).iter().map(|r| format!("{}{tail}", r.trim())).collect::<Vec<_>>().join(",");
+    let edge = if edge.is_empty() { String::new() } else {
+        let l = if edge.contains(":scope") { edge.replace(":scope", &format!(":where({root})")) } else { commas(edge).iter().map(|e| format!(":where({root}) {e}")).collect::<Vec<_>>().join(",") };
+        format!(":not(:where({l},{}))", every(&l, " *"))
+    };
+    commas(head).iter().map(|h| {
+        let h = h.trim();
+        let free = !h.contains(":scope") && !h.contains('&');
+        let h = h.replace(":scope", &own).replace('&', &format!(":where({root})"));
+        let last = h.rfind(|c: char| c.is_whitespace() || matches!(c, '>' | '+' | '~')).map_or(0, |i| i + 1);
+        let at = h[last..].find("::").or_else(|| h[last..].find(":before")).or_else(|| h[last..].find(":after")).map_or(h.len(), |i| last + i);
+        format!("{}{}{edge}{}", &h[..at], if free { format!(":where({root},{})", every(root, " *")) } else { String::new() }, &h[at..])
+    }).collect::<Vec<_>>().join(",")
 }
 /// Katmanın sayfadaki numarası
 fn layer(out: &mut Sheet, name: String) -> u32 {
@@ -1226,10 +1517,10 @@ fn layer(out: &mut Sheet, name: String) -> u32 {
 }
 /// @font-face
 fn face(body: &str) -> Option<crate::text::FaceRule> {
-    let mut f = crate::text::FaceRule { family: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
+    let mut f = crate::text::FaceRule { family: String::new(), name: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
     for (k, v, _) in declarations(body) {
         match &*k {
-            "font-family" => f.family = unesc(v.trim().trim_matches(['"', '\''])).to_lowercase(),
+            "font-family" => { f.name = unesc(v.trim().trim_matches(['"', '\''])); f.family = f.name.to_lowercase() }
             "font-style" => f.italic = v.trim_start().starts_with("italic") || v.trim_start().starts_with("oblique"),
             "font-weight" => {
                 let n: Vec<u16> = v.split_whitespace().filter_map(|w| match w { "normal" => Some(400), "bold" => Some(700), w => w.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n as u16) }).collect();
@@ -1263,11 +1554,12 @@ fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u3
     if !d.is_empty() {
         if let Some(l) = selectors(sel, 0) {
             let (d, n) = (Arc::new(d), layer(out, lay.into()));
-            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n }));
+            let asks = (!out.asks.is_empty()).then(|| Arc::new(out.asks.clone()));
+            out.rules.extend(l.into_iter().map(|sel| Arc::new(Rule { key: sel.key(), needs: sel.needs(), never: sel.never(), sel, decls: d.clone(), layer: n, asks: asks.clone() })));
         }
     }
     if body.contains('{') {
-        inner_nested(body, m, out, In { parent: Some(sel), layer: lay }, depth + 1);
+        inner_nested(body, m, out, In { parent: Some(sel), layer: lay, scope: None }, depth + 1);
     }
 }
 fn inner_nested(body: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
@@ -1292,35 +1584,117 @@ pub fn url_of(s: &str) -> String {
     unesc(s.trim_matches(['"', '\'']))
 }
 
-/// `var(--x, yedek)` yerine değeri koyar. Uzunluk sınırı, katlanarak büyüyen tanımları durdurur.
-pub fn vars(v: &str, get: &HashMap<Arc<str>, Arc<str>>, depth: u32) -> Option<String> {
-    let Some(i) = v.find("var(") else { return Some(v.into()) };
-    if depth > 16 {
-        return None;
+/// `var(--x, yedek)` yerine değeri koyar. Öğelerin değişkenleri `settle` ile çözülmüş durur
+pub fn vars(v: &str, get: &Vars) -> Option<String> { fill(v, &mut |k| get.get(k).cloned(), 0) }
+/// Uzunluk ve derinlik sınırları, katlanarak büyüyen tanımları durdurur.
+fn fill(v: &str, get: &mut dyn FnMut(&str) -> Option<Arc<str>>, depth: u32) -> Option<String> {
+    let (mut out, mut r) = (String::new(), v);
+    while let Some(i) = r.find("var(") {
+        out.push_str(&r[..i]);
+        // "--my-var(" gibi başka bir adın sonu
+        if r[..i].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { out.push_str("var("); r = &r[i + 4..]; continue }
+        r = &r[i + 4..];
+        let mut d = 1;
+        let e = r.char_indices().find(|(_, c)| { d += match c { '(' => 1, ')' => -1, _ => 0 }; d == 0 })?.0;
+        let (name, alt) = r[..e].split_once(',').map_or((r[..e].trim(), None), |(a, b)| (a.trim(), Some(b)));
+        match get(name) {
+            Some(x) => out.push_str(x.trim()),
+            None if depth < 32 => out.push_str(fill(alt?, get, depth + 1)?.trim()),
+            None => return None,
+        }
+        r = &r[e + 1..];
+        if out.len() > 40_000 { return None }
     }
-    let r = &v[i + 4..];
-    let mut d = 1;
-    let e = r.char_indices().find(|(_, c)| { d += match c { '(' => 1, ')' => -1, _ => 0 }; d == 0 })?.0;
-    let (name, alt) = r[..e].split_once(',').map_or((r[..e].trim(), None), |(a, b)| (a.trim(), Some(b)));
-    // "initial" değeri değişkenin hiç tanımlanmamış sayılması demektir
-    let val = match get.get(name).filter(|x| x.trim() != "initial") {
-        Some(x) => vars(x, get, depth + 1).or_else(|| vars(alt?, get, depth + 1))?,
-        None => vars(alt?, get, depth + 1)?,
+    out.push_str(r);
+    Some(out)
+}
+/// Öğenin değişkenleri
+pub type Vars = HashMap<Arc<str>, Arc<str>>;
+/// Öğenin kendi tanımları (sonraki öncekini yener) ve üstünün değişkenlerinden öğenin değişkenleri.
+/// `props`: @property kuralları; `loose`: üstte içeri geçmeyen bir değer var. Hiçbir şey değişmiyorsa üstünki paylaşılır.
+pub fn settle<'a>(own: impl Iterator<Item = (&'a Arc<str>, &'a Arc<str>)>, up: &Arc<Vars>, props: &HashMap<Arc<str>, (bool, Option<Arc<str>>)>, loose: &mut bool) -> Arc<Vars> {
+    struct Work<'a, 'b> { own: HashMap<&'a str, (&'a Arc<str>, &'a Arc<str>)>, up: &'b Vars, props: &'b HashMap<Arc<str>, (bool, Option<Arc<str>>)>, done: HashMap<&'a str, Option<Arc<str>>>, path: Vec<(&'a str, bool)>, left: usize }
+    impl<'a> Work<'a, '_> {
+        fn first(&self, k: &str) -> Option<Arc<str>> { self.props.get(k)?.1.clone() }
+        /// Tanımı olmayan ya da "unset" yazılan değişken
+        fn plain(&self, k: &str) -> Option<Arc<str>> { if self.props.get(k).is_some_and(|p| !p.0) { self.first(k) } else { self.up.get(k).cloned() } }
+        fn get(&mut self, k: &str) -> Option<Arc<str>> {
+            let Some(&(name, v)) = self.own.get(k) else { return self.plain(k) };
+            if let Some(x) = self.done.get(k) { return x.clone() }
+            // Birbirini çağıran tanımların hepsi geçersizdir
+            if let Some(i) = self.path.iter().position(|p| p.0 == k) { self.path[i..].iter_mut().for_each(|p| p.1 = true); return None }
+            if self.path.len() > 100 { return None }
+            let t = v.trim();
+            let x = match t {
+                "initial" => self.first(k),
+                "inherit" => self.up.get(k).cloned(),
+                "unset" | "revert" | "revert-layer" => self.plain(k),
+                _ if !t.contains("var(") => Some(v.clone()),
+                _ => {
+                    self.path.push((name, false));
+                    let r = fill(t, &mut |k| self.get(k), 0);
+                    let ring = self.path.pop().is_some_and(|p| p.1);
+                    let r = r.filter(|r| !ring && r.len() <= self.left);
+                    if let Some(r) = &r { self.left -= r.len() }
+                    r.map(Arc::from).or_else(|| self.first(k))
+                }
+            };
+            self.done.insert(name, x.clone());
+            x
+        }
+    }
+    let mut w = Work { own: own.take(20_000).map(|(k, v)| (&**k, (k, v))).collect(), up, props, done: HashMap::new(), path: vec![], left: 4_000_000 };
+    let fresh = up.is_empty() && !props.is_empty();
+    if w.own.is_empty() && !fresh && !*loose { return up.clone() }
+    let mut new: Option<Vars> = None;
+    let mut put = |k: &Arc<str>, v: Option<Arc<str>>| if up.get(k) != v.as_ref() {
+        let m = new.get_or_insert_with(|| (**up).clone());
+        match v { Some(v) if m.len() < 5000 || m.contains_key(k) => { m.insert(k.clone(), v); } Some(_) => {} None => { m.remove(k); } }
     };
-    let out = format!("{}{}{}", &v[..i], val.trim(), &r[e + 1..]);
-    if out.len() > 40_000 { None } else { vars(&out, get, depth + 1) }
+    if fresh || *loose { for (k, p) in props { if (fresh || !p.0) && !w.own.contains_key(&**k) { put(k, p.1.clone()) } } }
+    *loose = false;
+    let names: Vec<&Arc<str>> = w.own.values().map(|v| v.0).collect();
+    for k in names {
+        let v = w.get(k);
+        *loose |= props.get(k).is_some_and(|p| !p.0 && p.1 != v);
+        put(k, v);
+    }
+    new.map_or_else(|| up.clone(), Arc::new)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settled_vars() {
+        let l = |t: &str| declarations(t);
+        let go = |own: &str, up: &Arc<Vars>, props: &HashMap<_, _>, loose: &mut bool| { let d = l(own); settle(d.iter().map(|x| (&x.0, &x.1)), up, props, loose) };
+        let (none, mut loose) = (HashMap::new(), false);
+        let up = go("--a:var(--b);--b:red;--c:var(--yok);--d:var(--yok, teal);--x:var(--x,1);--y:var(--z);--z:var(--y)", &Arc::default(), &none, &mut loose);
+        let get = |m: &Vars, k: &str| m.get(k).map(|v| v.trim().to_string());
+        assert_eq!((get(&up, "--a"), get(&up, "--c"), get(&up, "--d"), get(&up, "--x"), get(&up, "--y")), (Some("red".into()), None, Some("teal".into()), None, None));
+        // Üstteki değer kendi yerinde hesaplanmıştır; aynı değerler üsttekiyle ortaktır
+        assert_eq!(get(&go("--b:blue", &up, &none, &mut loose), "--a"), Some("red".into()));
+        assert!(Arc::ptr_eq(&go("--b:red;--d:inherit", &up, &none, &mut loose), &up));
+        assert_eq!(get(&go("--b:initial", &up, &none, &mut loose), "--b"), None);
+        // İçeri geçmeyen kayıtlı değişken
+        let props = HashMap::from([(Arc::from("--s"), (false, Some(Arc::from("solid"))))]);
+        let top = go("", &Arc::default(), &props, &mut loose);
+        let mid = go("--s:dashed", &top, &props, &mut loose);
+        assert_eq!((get(&top, "--s"), get(&mid, "--s"), loose), (Some("solid".into()), Some("dashed".into()), true));
+        assert_eq!((get(&go("", &mid, &props, &mut loose), "--s"), loose), (Some("solid".into()), false));
+        // Katlanarak büyüyen tanımlar bitmek zorundadır
+        let bomb = (0..60).map(|i| format!("--k{}:var(--k{i})var(--k{i})var(--k{i});", i + 1)).collect::<String>() + "--k0:xxxxxxxxxx";
+        assert!(go(&bomb, &Arc::default(), &none, &mut loose).len() < 60);
+    }
     const M: Media = Media { w: 1000.0, h: 700.0, dark: false };
     fn px(s: &str) -> Option<f32> {
-        len(s)?.px(10.0, Some(200.0), Env { rem: 16.0, vw: 1000.0, vh: 700.0 })
+        len(s)?.px(10.0, Some(200.0), Env { rem: 16.0, vw: 1000.0, vh: 700.0, ch: 0.5 })
     }
     #[test]
     fn values() {
-        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0), ("3.40282e38px", 3e7), ("1.5E+1px", 15.0), ("2e-1em", 2.0)] {
+        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0), ("3.40282e38px", 3e7), ("1.5E+1px", 15.0), ("2e-1em", 2.0),
+            ("calc(calc(max(0, 1 - (5 - 5) * (5 - 5)))*48px + calc(max(0, 1 - (5 - 3) * (5 - 3)))*9px)", 48.0)] {
             assert_eq!(px(s), Some(v), "{s}");
         }
         assert_eq!((px("auto"), px("12"), len("foo")), (None, None, None));
@@ -1335,6 +1709,11 @@ mod tests {
         assert_eq!(color("color-mix(in oklab, red 40%, transparent)"), Some(Rgba(255, 0, 0, 102)));
         assert_eq!(color("oklch(from #ff0000 l c h / 0.5)"), Some(Rgba(255, 0, 0, 128)));
         assert_eq!(color("oklch(62.8% 0.2577 29.23)"), Some(Rgba(255, 0, 0, 255)));
+        // Hesaplı ve göreli bileşenler (Bulma, shadcn)
+        for (c, w) in [("hsl(221,14%,calc(90% + 0%))", Rgba(226, 228, 233, 255)), ("hsla(200,100%,65%,calc(1 - .5))", Rgba(77, 196, 255, 128)), ("rgb(calc(1 + 2),4,5)", Rgba(3, 4, 5, 255)),
+            ("rgb(0 0 0 / calc(1 / 4))", Rgba(0, 0, 0, 64)), ("hsl(0.5turn 50% 50%)", Rgba(64, 191, 191, 255)), ("hsl(from red h s calc(l - 20))", Rgba(153, 0, 0, 255)), ("rgb(from #11223344 r g b)", Rgba(17, 34, 51, 68)), ("hwb(from #336699 h w b)", Rgba(51, 102, 153, 255))] {
+            assert_eq!(color(c), Some(w), "{c}");
+        }
         assert_eq!(color("color-mix(in srgb, red)"), None);
     }
     #[test]
@@ -1375,18 +1754,31 @@ mod tests {
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
         assert_eq!(s.imports, [Import { url: "a.css".into(), layer: String::new(), before: vec![] }]);
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
+        // Yazının ve tırnaksız adresin içindeki yorum başı, ayraç ve tırnak kuralı bozmaz
+        for t in ["a[b=\"image/*\"]{x:y}", "a{b:url(data:x,<svg a='>)}", "a{b:url(//x/*.png)}", "a{b:c)}", "a{b:url( \"x)y\" )}/* ' */", "a{b:\"}\\\"\"}"] {
+            let mut o = Sheet::default();
+            sheet(&format!("{t}@media (max-width:1px){{p{{c:d}}}}q{{e:f}}/*son*/"), Media { w: 9.0, h: 9.0, dark: false }, &mut o);
+            assert_eq!(o.rules.len(), 2, "{t}");
+        }
+        // Sayfaya gömülü uzun yazı tipi atılmaz, adı yazıldığı gibi de saklanır
+        let mut t = Sheet::default();
+        sheet(&format!("@font-face{{font-family:'Ab C';src:url(data:font/ttf;base64,{})}}", "A".repeat(90_000)), Media { w: 9.0, h: 9.0, dark: false }, &mut t);
+        assert_eq!((t.faces[0].name.as_str(), t.faces[0].family.as_str(), t.faces[0].urls[0].len()), ("Ab C", "ab c", 90_021));
         assert_eq!(&*s.rules[0].decls[1].1, "url('x;y}')");
         assert!(s.rules[6].decls[0].2 && &*s.rules[6].decls[0].0 == "--A");
         for (q, r) in [("screen", true), ("print", false), ("not print", true), ("(prefers-color-scheme: dark)", false), ("(400px <= width <= 1000px)", true), ("print, (min-width:1px)", true), ("(min-aspect-ratio: 4/3)", true), ("(max-aspect-ratio: 1/1)", false), ("(min-resolution: 2dppx)", false), ("(min-resolution: 192dpi)", false), ("(min-resolution: 96dpi)", true), ("(max-resolution: 1.5x)", true), ("(forced-colors: active)", false), ("(prefers-contrast: no-preference)", true), ("(display-mode: standalone)", false), ("only screen and (max-width:999px)", false)] {
             assert_eq!(media(q, M), r, "{q}");
         }
         let v: HashMap<Arc<str>, Arc<str>> = [("--a", "1px"), ("--b", "var(--a) var(--yok, 2px)"), ("--d", "var(--d)")].map(|(a, b)| (a.into(), b.into())).into();
-        assert_eq!(vars("x var(--b) y", &v, 0).as_deref(), Some("x 1px 2px y"));
-        assert!(vars("var(--d)", &v, 0).is_none() && vars("var(--yok)", &v, 0).is_none());
+        let settled = |v: &Vars| settle(v.iter(), &Arc::default(), &HashMap::new(), &mut false);
+        let v = settled(&v);
+        assert_eq!(vars("x var(--b) y", &v).as_deref(), Some("x 1px 2px y"));
+        assert!(vars("var(--d)", &v).is_none() && vars("var(--yok)", &v).is_none());
         let mut s = Sheet::default();
         sheet(".a{--acik:initial;--koyu: ;--b:var(--acik,#fff)var(--koyu,#000)}", M, &mut s);
         let v: HashMap<Arc<str>, Arc<str>> = s.rules[0].decls.iter().map(|d| (d.0.clone(), d.1.clone())).collect();
-        assert_eq!(vars("var(--b)", &v, 0).as_deref(), Some("#fff"));
+        let v = settled(&v);
+        assert_eq!(vars("var(--b)", &v).as_deref(), Some("#fff"));
         for x in ["a{", "}", "{", "a{b", "@media{", "a{b:'", "@import", "&", "a{&{&{&{"] {
             sheet(x, M, &mut Sheet::default());
         }

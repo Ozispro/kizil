@@ -322,9 +322,10 @@ impl Jar {
     pub fn set(&mut self, u: &Url, line: &str) {
         let Some(host) = u.host_str().map(|h| h.to_ascii_lowercase()) else { return };
         let mut it = line.split(';');
-        let Some((n, v)) = it.next().and_then(|p| p.split_once('=')) else { return };
+        // Adsız çerez: `document.cookie = "deneme"`. Adlı bir çerez gibi görünemez
+        let (n, v) = it.next().map_or(("", ""), |p| p.split_once('=').unwrap_or(("", p)));
         let (n, v) = (n.trim(), v.trim());
-        if n.is_empty() || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
+        if n.is_empty() && (v.is_empty() || v.contains('=') || v.starts_with("__")) || n.len() + v.len() > 4096 || line.len() > 8192 || line.bytes().any(|b| b < 32 && b != b'\t') {
             return;
         }
         let dir = u.path().rsplit_once('/').map_or("/", |x| if x.0.is_empty() { "/" } else { x.0 });
@@ -391,7 +392,7 @@ impl Jar {
         self.list(u, false, false, true)
     }
     pub fn from_script(&mut self, u: &Url, line: &str) {
-        let n = line.split(['=', ';']).next().unwrap_or("").trim();
+        let n = line.split(';').next().and_then(|p| p.split_once('=')).map_or("", |p| p.0.trim());
         let own = u.host_str().is_some_and(|h| self.0.get(&site(h)).into_iter().flatten().any(|c| c.hidden && c.name == n));
         // Betik HttpOnly çerezin üstüne yazamaz, böyle bir çerez de oluşturamaz
         if !own && !line.split(';').skip(1).any(|a| a.trim().eq_ignore_ascii_case("httponly")) { self.set(u, line) }
@@ -412,7 +413,7 @@ impl Jar {
                 && !(cross && (c.same == 2 || c.same == 1 && post))
         }).collect();
         v.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
-        v.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+        v.iter().map(|c| if c.name.is_empty() { c.value.clone() } else { format!("{}={}", c.name, c.value) }).collect::<Vec<_>>().join("; ")
     }
     pub fn clear(&mut self) {
         self.0.clear();
@@ -490,6 +491,13 @@ impl Req {
         Self { url, kind, body: None, from, extra: None, within: Within::default() }
     }
 }
+/// Sayfanın geldiği adres: aynı siteye sorgusuyla, başkasına yalnız kökü söylenir; https'ten http'ye hiçbir şey söylenmez
+pub fn referrer(from: &Url, to: &Url) -> Option<String> {
+    if !from.scheme().starts_with("http") || from.scheme() == "https" && to.scheme() != "https" { return None }
+    Some(if from.origin() == to.origin() { from[..url::Position::AfterQuery].to_string() } else { format!("{}/", from.origin().ascii_serialization()) })
+}
+/// Yanıta bizim yazdığımız: `document.referrer`
+pub const CAME: &str = "kizil-gelinen";
 #[derive(Debug)]
 pub struct Resp {
     pub url: Url,
@@ -883,9 +891,7 @@ impl Net {
             if !sub && !r.within.frame { h += "Sec-Fetch-User: ?1\r\n" }
         }
         // Başka siteye yalnızca kök adres gider; https'ten http'ye hiçbir şey gitmez
-        if let Some(f) = r.from.as_ref().filter(|f| f.scheme().starts_with("http") && (tls || f.scheme() == "http")) {
-            h += &format!("Referer: {}\r\n", if same { f[..url::Position::AfterPath].to_string() } else { format!("{}/", f.origin().ascii_serialization()) });
-        }
+        if let Some(f) = r.from.as_ref().and_then(|f| referrer(f, u)) { h += &format!("Referer: {f}\r\n") }
         // Üçüncü taraf istekler çerez gönderemez
         // Başka kaynağa giden betik istekleri de kimlik bilgisi taşımaz
         if !(sub && cross || fetch && !same) {
@@ -1403,6 +1409,20 @@ fn as_file(h: &HashMap<String, String>) -> bool {
 }
 
 /// Güvenli dosya adı: klasör ayırıcı, denetim karakteri, Windows'un ayırdığı adlar ve sondaki nokta temizlenir
+/// Dosyanın adından türü; bilinmiyorsa boş
+pub fn type_of(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).as_deref().unwrap_or("") {
+        "jpg" | "jpeg" | "jfif" => "image/jpeg", "png" => "image/png", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "bmp" => "image/bmp", "avif" => "image/avif", "heic" => "image/heic", "ico" => "image/x-icon", "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac", "aac" => "audio/aac",
+        "txt" => "text/plain", "csv" => "text/csv", "html" | "htm" => "text/html", "css" => "text/css", "js" | "mjs" => "text/javascript", "json" => "application/json", "xml" => "text/xml", "md" => "text/markdown", "rtf" => "application/rtf",
+        "pdf" => "application/pdf", "zip" => "application/zip", "rar" => "application/vnd.rar", "7z" => "application/x-7z-compressed", "gz" => "application/gzip", "epub" => "application/epub+zip",
+        "doc" => "application/msword", "xls" => "application/vnd.ms-excel", "ppt" => "application/vnd.ms-powerpoint",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text", "ods" => "application/vnd.oasis.opendocument.spreadsheet", "odp" => "application/vnd.oasis.opendocument.presentation",
+        _ => "",
+    }
+}
 pub fn file_name(h: &HashMap<String, String>, u: &Url) -> String {
     let d = h.get("content-disposition").map(String::as_str).unwrap_or("");
     let pick = |k: &str| d.split(';').find_map(|p| p.trim().strip_prefix(k).map(|v| v.trim().trim_matches('"').to_string()));
@@ -1697,6 +1717,11 @@ mod tests {
         assert!(j.get(&s, false, false).contains("g=1"));
         j.set(&s, "a=; Domain=ornek.com.tr; Path=/; Max-Age=0");
         assert!(!j.get(&s, false, false).contains("a="));
+        let t = u("https://deneme.test/");
+        j.from_script(&t, "test");
+        j.from_script(&t, "=a=1");
+        j.from_script(&t, "; Path=/");
+        assert_eq!(j.script(&t), "test");
     }
 
     /// Uzun adı geri çeviren siteye bir kez de yalnızca kendi adımızla sorulur; ad o sitede öyle kalır

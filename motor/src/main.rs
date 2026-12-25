@@ -23,6 +23,7 @@ mod page;
 mod paint;
 mod store;
 mod style;
+mod secici;
 mod sound;
 mod surum;
 mod svg;
@@ -45,11 +46,18 @@ pub const ENGINE: &str = "2.3.3 +Fire";
 /// 2 verilirse +Fire sayfalarının yerleşimi de yazılır
 pub fn chatty() -> u8 {
     static N: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| if v == "2" { 2 } else { 1 }))
+    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| match v.as_str() { "2" => 2, "3" => 3, _ => 1 }))
 }
 pub fn noisy() -> bool { chatty() > 0 }
 
+/// Program nereden dönerse dönsün, sayfaların 3B çizimi kapanıştan önce durur
+struct End;
+impl Drop for End {
+    fn drop(&mut self) { gl::close() }
+}
 fn main() {
+    kutu::thrift();
+    let _end = End;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
     #[cfg(feature = "cek")]
@@ -86,7 +94,7 @@ fn shot(a: &[String]) {
     p.send(page::Cmd::Size(w, h, 1.0)).unwrap();
     p.send(page::Cmd::Go(net::Req::new(url::Url::parse(&a[0]).unwrap(), net::Kind::Page, None))).unwrap();
     let (mut last, mut done) = (None, None);
-    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "^" Esc'e basar
+    // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "@x,y" fareyi oraya götürür, "^" Esc'e basar
     let mut todo: std::collections::VecDeque<String> = std::env::var("TIKLA").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(String::from).collect();
     let calm_ms: u64 = std::env::var("BEKLE").ok().and_then(|b| b.parse().ok()).unwrap_or(1600);
     let mut end = Instant::now() + Duration::from_secs(25);
@@ -106,12 +114,19 @@ fn shot(a: &[String]) {
             Err(_) => match (todo.pop_front(), &last) {
                 (Some(c), Some(s)) => {
                     end = Instant::now() + Duration::from_secs(3);
-                    if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
+                    if let Some(x) = c.strip_prefix('?') {
+                        // ?dosya: dosyadaki kodu sayfada çalıştırır, console.log yazdıkları görünür
+                        p.send(page::Cmd::Text(format!("\u{1}{}", std::fs::read_to_string(x).unwrap()))).unwrap()
+                    } else if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
                         // ~x,y,uzaklık: noktanın altındaki alanı kaydırır
                         let v: Vec<f32> = x.split(',').map(|v| v.parse().unwrap()).collect();
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);
                         eprintln!("kaydır {:?}", a.map(|a| (a.node, a.at, a.max)));
                         if let Some(a) = a { p.send(page::Cmd::Roll(a.node, a.at.0, a.at.1 + v[2])).unwrap() }
+                    } else if let Some((x, y)) = c.strip_prefix('@').and_then(|c| c.split_once(',')) {
+                        // @x,y: fare noktanın üstüne gelir
+                        let (x, y) = (x.parse().unwrap(), y.parse().unwrap());
+                        p.send(if s.raw { page::Cmd::Mouse(page::Mouse { kind: page::Act::Move, x, y, button: 0, held: 0, mods: 0, by: (0.0, 0.0), finger: 0 }) } else { page::Cmd::Hover(x, y) }).unwrap()
                     } else if let Some((a, b)) = c.split_once('>') {
                         // x,y>x,y: fareyle sürükler (Scene::raw sayfalarda)
                         let at = |v: &str| v.split_once(',').map(|(x, y)| (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap())).unwrap();
