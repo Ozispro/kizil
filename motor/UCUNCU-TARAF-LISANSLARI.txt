@@ -18,6 +18,9 @@ VERİLER
   (kaynak dosya: https://publicsuffix.org/list/public_suffix_list.dat)
 - Mozilla kök sertifikaları (webpki-roots), CDLA-Permissive-2.0
 - HTML karakter adları, WHATWG HTML Standard, https://html.spec.whatwg.org/
+- Akıcı videonun ağı Kızıl'ındır; YouTube UGC Dataset'in CC BY 4.0 lisanslı
+  99 videosundan öğrenildi. Videolar programda yoktur. Adları ve sahipleri:
+  kaynakta motor/ara/egitim/KAYNAKLAR.txt
 
 DERLEYİCİ ÇALIŞMA PARÇALARI
 - Rust standart kütüphanesi, MIT / Apache-2.0, The Rust Project contributors

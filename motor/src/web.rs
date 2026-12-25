@@ -29,6 +29,8 @@ pub enum WebEv {
     Up(String),
     Full(bool),
     Sound(bool),
+    /// Akıcı video açık ve bir video oynuyor: ara kareleri üreten betik yüklensin. `false`: bilgisayar yetişemedi, betik durdu
+    Fluid(bool),
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -179,6 +181,18 @@ fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// Akıcı videonun ağı ve ekran kartında çalışan betiği (motor/ara ile aynı ağ)
+pub fn akis() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| format!("{}(\"{}\",window[Symbol.for('kizil.akis')]?.n??0,{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), crate::noisy()))
+}
+fn base64(d: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    d.chunks(3).flat_map(|c| {
+        let v = c.iter().fold(0u32, |a, b| a << 8 | *b as u32) << (8 * (3 - c.len()));
+        (0..4).map(move |i| if i > c.len() { '=' } else { A[(v >> (18 - 6 * i) & 63) as usize] as char })
+    }).collect()
+}
 impl Shared {
     /// `port`: şifreli DNS aktarıcısının kapısı (0: kullanma)
     pub fn new(port: u16, quiet: bool) -> Self {
@@ -188,7 +202,7 @@ impl Shared {
     }
 
     pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
-        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows))});
+        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "fps": crate::film::SMOOTH.load(std::sync::atomic::Ordering::Relaxed)});
         let script = include_str!("../assets/web.js").replace("__AYAR__", &cfg.to_string());
         let (r, q) = bounds(s.at);
         #[cfg(target_os = "linux")]
@@ -248,6 +262,8 @@ impl Shared {
                     Some("simge") => f7(WebEv::Icon(text("u"))),
                     Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
+                    Some("akis") => f7(WebEv::Fluid(true)),
+                    Some("akis-yavas") => f7(WebEv::Fluid(false)),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
                 }
@@ -327,6 +343,10 @@ impl View {
     }
     pub fn run(&self, js: &str) {
         let _ = self.v.evaluate_script(js);
+    }
+    /// Akıcı video ayarı değişti
+    pub fn fluid(&self, n: u32) {
+        self.run(&format!("window[Symbol.for('kizil.akis')]?.({n})"));
     }
     pub fn hop(&self, d: i32) {
         self.run(&format!("history.go({d})"));

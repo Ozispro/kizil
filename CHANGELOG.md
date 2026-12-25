@@ -2,6 +2,12 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.7
+
+**Yeni**
+
+- **Akıcı video:** Menüdeki **Akıcı video**'dan 45 ya da 60 FPS seçince yapay zekâ, 30 karelik videoların arasına yeni kareler üretir. Ağı ve onu çalıştıran kodu sıfırdan biz yazdık; bilgisayarında çalışır, internete bir şey göndermez. İki motorda da vardır: KızılFire'da işlemci, öteki motorda ekran kartı kullanılır. Bilgisayar yetişemezse kendiliğinden durur ve video olduğu gibi oynar. Başta kapalıdır.
+
 ## Kizil V.0.4.6
 
 KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır, sayfalar daha hızlı çizilir.
