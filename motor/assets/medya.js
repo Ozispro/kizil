@@ -196,6 +196,8 @@
   // Sunuların onlarca ses dosyası olur: en eskiden çalınıp duranın oynatıcısı kapatılır, yeniden istenirse kaldığı yerden açılır
   const spare = () => { let o = null; for (const [k, e] of alive) { const m = reel(e); if (m.on && m.paused && !m.ms && m.net === 1 && e.localName === 'audio' && !m.look.w && (!o || m.used < o[2].used)) o = [k, e, m]; } if (!o) return false; const [k, e, m] = o, l = peek(e, m); m.start = l.ended ? 0 : l.time; m.on = false; m.flow = 0; m.gen++; m.look = NONE; m.loaded = false; m.seeking = false; alive.delete(k); N.film('shut', k); return true; };
   const turnOn = (e, m) => { m.used = N.now(); if (!m.on) { if (alive.size >= 12) spare(); if (!N.film('open', e.$kz)) return false; m.on = true; alive.set(e.$kz, e); } level(e, m); N.film('set', e.$kz, 'rate', m.rate); N.film('set', e.$kz, 'play', m.paused ? 0 : 1); return true; };
+  // Kimse sayfaya dokunmadan ses dosyası çalmaz
+  const hush = (e, m) => e.localName === 'audio' && !acted && !mute(e, m);
   const failed = (e, m, code, why) => { m.err = new MediaError(code, why || ''); m.net = code === 4 ? 3 : 1; settle2(m, new DOMException(why || 'Oynatılamıyor', 'NotSupportedError')); say(e, 'error'); };
   const film = (e) => {
     const m = reel(e), o = m.look, l = m.look = peek(e, m), g = m.gen, go = (...t) => { for (const x of t) { if (m.gen !== g) return false; say(e, x); } return m.gen === g; };
@@ -205,7 +207,7 @@
     if (m.seeking && !l.seeking) { m.seeking = false; if (!go('timeupdate', 'seeked')) return; }
     if (l.ready >= 2 && !m.loaded) { m.loaded = true; if (!go('loadeddata')) return; }
     if (l.ready >= 3 && o.ready < 3) { if (!go('canplay')) return; if (!m.paused) { settle2(m); if (!go('playing')) return; } }
-    if (l.ready >= 4 && o.ready < 4) { if (!go('canplaythrough')) return; if (m.auto && m.paused && e.autoplay) { m.auto = false; m.paused = false; N.film('set', e.$kz, 'play', 1); if (!go('play', 'playing')) return; } }
+    if (l.ready >= 4 && o.ready < 4) { if (!go('canplaythrough')) return; if (m.auto && m.paused && e.autoplay && !hush(e, m)) { m.auto = false; m.paused = false; N.film('set', e.$kz, 'play', 1); if (!go('play', 'playing')) return; } }
     if (l.ended && !o.ended) { if (e.loop) { e.currentTime = 0; return; } if (!go('timeupdate')) return; if (!m.paused) { m.paused = true; N.film('set', e.$kz, 'play', 0); if (!go('pause')) return; } go('ended'); return; }
     if (l.ready < 3 && o.ready >= 3 && !m.paused && !l.ended && !l.seeking) { if (!go('timeupdate', 'waiting')) return; }
     const t = N.now(); if (!m.paused && l.time !== o.time && t - m.tick > 200) { m.tick = t; go('timeupdate'); }
@@ -229,7 +231,7 @@
   tell(M, {
     load() { open(this); }, canPlayType(t) { return plays(t); }, addTextTrack(k, l, g) { const t = new TextTrack(k, l, g); this.textTracks.$add(t); return t; }, setMediaKeys: () => Promise.reject(new DOMException('Şifreli yayın desteklenmiyor', 'NotSupportedError')), setSinkId: () => Promise.resolve(),
     play() {
-      const m = reel(this); if (m.err && m.err.code === 4) return Promise.reject(new DOMException('Kaynak oynatılamıyor', 'NotSupportedError')); if (m.net === 0) open(this); else if (!m.ms && !m.flow && m.src) pull(this, near(m.src)); m.auto = false;
+      const m = reel(this); if (m.err && m.err.code === 4) return Promise.reject(new DOMException('Kaynak oynatılamıyor', 'NotSupportedError')); if (hush(this, m)) { if (m.net === 0) open(this); return Promise.reject(new DOMException('Ses, sayfaya dokunulunca çalar', 'NotAllowedError')); } if (m.net === 0) open(this); else if (!m.ms && !m.flow && m.src) pull(this, near(m.src)); m.auto = false;
       const l = m.look = peek(this, m); if (l.ended) this.currentTime = 0;
       if (m.paused) { m.paused = false; if (m.on) N.film('set', this.$kz, 'play', 1); later(this, 'play', l.ready >= 3 && !l.ended ? 'playing' : 'waiting'); }
       return new Promise((ok, no) => { m.wait.push([ok, no]); if (l.ready >= 3 && !l.ended) setTimeout(() => settle2(m), 0); });

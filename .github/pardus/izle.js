@@ -24,6 +24,8 @@
   // Sonda: en çok yinelenen zamanlayıcılar ve oynatıcı kodunun yükleme bölümleri
   later(async () => {
     n = 0; w('kurulan', JSON.stringify(seen)); [...polls].sort((a, b) => b[1] - a[1]).slice(0, 14).forEach(([s, c]) => w('zamanlayıcı', c + '×', s));
+    [...document.querySelectorAll('svg')].filter((e) => e.getBoundingClientRect().width).slice(0, 4).forEach((e) => { const k = e.querySelector('path,use,circle,rect') || e, c = getComputedStyle(k); w('svg', e.outerHTML.replace(/\s+/g, ' ').slice(0, 420), 'fill=' + c.fill, 'stroke=' + c.stroke, 'color=' + c.color, 'opacity=' + c.opacity); });
+    [...document.querySelectorAll('video')].slice(0, 3).forEach((e) => w('video', e.currentSrc.slice(-90), e.readyState, 'hata=' + e.error?.message, e.videoWidth, e.paused, [...e.querySelectorAll('source')].map((s) => s.type + ' ' + s.src.slice(-60)).join('|')));
     const s = [...document.scripts].find((x) => /player\.js/.test(x.src)); if (!s) return;
     const t = await (await fetch(s.src)).text();
     for (const k of ['.fonts', 'FontFace', 'cssRules', 'styleSheets', 'readyState', 'offsetWidth!=', 'stylesheet', 'preloader', 'launch-screen', 'getBBox', 'MutationObserver', 'IntersectionObserver', 'ResizeObserver', 'fontFamily', 'slide1', '.css"', 'canPlayType']) { let i = -1, c = 0; while ((i = t.indexOf(k, i + 1)) >= 0 && c++ < 4) w('kod', k, '«' + t.slice(Math.max(0, i - 260), i + 260).replace(/\s+/g, ' ') + '»'); }

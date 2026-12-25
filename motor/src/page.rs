@@ -4551,6 +4551,31 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(t.contains("yazılan içteki ardındaki true true bir iki1 bitti"), "{t}");
     }
 
+    /// Sunulardaki gibi: sayfada onlarca MP3 var, hepsi sırayla baştan sona çalınır; ilki sonradan yeniden çalınabilir.
+    /// Dokunulmadan çalmaz
+    #[test]
+    fn many_mp3() {
+        let b: Vec<String> = include_bytes!("../assets/deneme/ton.mp3").iter().map(|b| b.to_string()).collect();
+        let h = format!("<p id=o>dur</p><button id=d>bas</button><script>const u=URL.createObjectURL(new Blob([new Uint8Array([{}])],{{type:'audio/mpeg'}}));\
+            const l=Array.from({{length:28}},()=>{{const a=document.createElement('audio');a.preload='none';a.src=u;document.body.append(a);return a}});\
+            const cal=(a)=>new Promise((ok,no)=>{{a.onended=()=>ok(a.duration);a.onerror=()=>no(Error('hata '+a.error.message));a.playbackRate=8;a.play().catch(no)}});\
+            d.onclick=async()=>{{try{{let n=0;for(const a of [...l,l[0]])if(Math.abs(await cal(a)-1.5)<.05)n++;l[1].src='/yok.ogg';const e=await cal(l[1]).catch(()=>'ogg yok');o.textContent=[n,e,l[2].canPlayType('audio/mpeg'),MediaSource.isTypeSupported('audio/mpeg')].join('|')+' '+once+' bitti'}}catch(e){{o.textContent=e+' bitti'}}}};let once;l[3].play().catch(e=>{{once=e.name}})</script>", b.join(","));
+        let (t, _) = play("https://www.youtube.com/", &[], &h, &["bas"], "bitti", 60);
+        assert!(t.contains("29|ogg yok|probably|false NotAllowedError bitti"), "{t}");
+    }
+
+    /// Belgeye boş eklenip adresi ya da yazısı sonradan verilen betik de çalışır, ama bir kez
+    #[test]
+    fn late_scripts() {
+        let (p, _) = serve(move |q| if q == "/" { Default::default() } else { ("Content-Type: text/javascript\r\n".into(), format!("y('{}')", &q[1..2])) });
+        let h = "<p id=o></p><script id=ilk>var n=0;const y=t=>{o.textContent+=t;if(++n==5)setTimeout(()=>{o.textContent=[...o.textContent].sort().join('')+' '+gelen+' bitti'},300)};let gelen=0;\
+            const mk=()=>{const s=document.createElement('script');s.onload=()=>gelen++;document.body.appendChild(s);return s};\
+            const a=mk();a.src='/a.js';a.src='/x.js';const b=mk();b.setAttribute('src','/b.js');mk().textContent=\"y('c')\";mk().append(\"y('d')\");\
+            const t=mk();t.type='text/sablon';t.src='/z.js';const e=mk();e.async=false;e.src='/e.js';ilk.src='/i.js';document.body.insertAdjacentHTML('beforeend','<script id=hic><\\/script>');hic.src='/h.js'</script>";
+        let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 12);
+        assert!(t.contains("abcde 3 bitti"), "{t}");
+    }
+
     /// Parça parça yazılan belge tek belge gibi okunur; <head> içinde yazılan gövde öğesi görünür
     #[test]
     fn written_in_pieces() {

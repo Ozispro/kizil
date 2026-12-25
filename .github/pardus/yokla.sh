@@ -67,3 +67,4 @@ one() {
 }
 export -f one izle takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}
+(cd "$(dirname "$Y")" && timeout 90 node gez.cjs) # geçici
