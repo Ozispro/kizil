@@ -4016,6 +4016,15 @@ pub(crate) mod tests {
         for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] { let (t, l) = play(u, &[], html, &[], "Kenar", 10); assert!(t.contains("Kenar 18 18 block true normal"), "{u}: {t} {l:?}") }
     }
 
+    #[test]
+    fn inline_style_cache() {
+        // Stil nesnesi çözümlenmiş halini saklar; öznitelik başka yoldan değişince yeniden okumalı
+        let html = "<div id=a></div><p id=o></p><script>const s=a.style,L=[];s.color='red';s.width=' 5px ';L.push(s.color,s.width);a.setAttribute('style','color: blue');L.push(s.color,s.width||'yok');s.margin='1px; padding: 2px';L.push(s.padding);s.color='';let n=0;for(const k of s){n++;const v=s.getPropertyValue(k);s.removeProperty(k);s.setProperty(k,v);if(n>9)break}L.push(n);o.textContent=L.join(',')+'|'+a.getAttribute('style')</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "|", 10);
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(t.contains("red,5px,blue,yok,2px,2|margin: 1px; padding: 2px;"), "{t} {l:?}");
+    }
+
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
     #[test]
     fn site_habits() {

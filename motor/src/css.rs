@@ -774,8 +774,47 @@ impl Ctx<'_> {
     fn put(&self, n: Option<Id>, own: u8) { if let (Some(m), Some(n)) = (self.marks, n) { m.put(n, if self.over { own << 1 } else { own }) } }
 }
 
+type Places = HashMap<(Id, bool, bool), i32>;
+thread_local! {
+    /// Kardeş sıraları. Yalnızca belge değişmezken (`Steady` yaşarken) tutulur.
+    static PLACES: std::cell::RefCell<Option<Places>> = const { std::cell::RefCell::new(None) };
+}
+/// Yaşadığı sürece belge değişmeyecek demektir: `:nth-child` sıraları bir kez sayılır.
+/// Bu olmadan uzun listelerde her öğe için bütün kardeşler baştan sayılır.
+pub struct Steady(());
+impl Steady {
+    pub fn new() -> Self {
+        PLACES.with(|p| *p.borrow_mut() = Some(HashMap::new()));
+        Steady(())
+    }
+}
+impl Drop for Steady {
+    fn drop(&mut self) {
+        PLACES.with(|p| *p.borrow_mut() = None);
+    }
+}
+
 fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let Some(p) = d.nodes[n].parent else { return 1 };
+    let cached = PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        if let Some(i) = m.get(&(n, same, last)) {
+            return Some(*i);
+        }
+        // Bir kardeş sorulunca hepsi birden sayılır
+        let mut seen: HashMap<&str, i32> = HashMap::new();
+        let mut put = |k: Id| {
+            let c = seen.entry(if same { d.tag(k) } else { "" }).or_insert(0);
+            *c += 1;
+            m.insert((k, same, last), *c);
+        };
+        if last { d.elem_kids(p).rev().for_each(&mut put) } else { d.elem_kids(p).for_each(&mut put) }
+        m.get(&(n, same, last)).copied()
+    });
+    if let Some(i) = cached {
+        return i;
+    }
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
     let c = if last { d.elem_kids(p).rev().filter(ok).position(|k| k == n) } else { d.elem_kids(p).filter(ok).position(|k| k == n) };
     c.map_or(1, |x| x as i32 + 1)
@@ -1746,6 +1785,18 @@ mod tests {
         assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0], "2xl:a");
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
         assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
+    }
+    /// Sıra önbelleği sonucu değiştirmemeli
+    #[test]
+    fn steady_order() {
+        let d = crate::html::parse("<div><p>a</p><b>b</b><p>c</p><i>d</i><p>e</p></div><ul><li>a<li>b<li>c</ul>", false);
+        for s in ["p:nth-child(odd)", "p:nth-of-type(2)", "p:nth-last-of-type(1)", "li:nth-last-child(2n)", ":only-of-type", "b:first-of-type", "li:last-child"] {
+            let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
+            let all = || (0..d.nodes.len()).filter(|n| d.is_elem(*n) && l[0].matches(&d, *n)).collect::<Vec<_>>();
+            let slow = all();
+            let _steady = Steady::new();
+            assert_eq!((all(), all()), (slow.clone(), slow), "{s}");
+        }
     }
     #[test]
     fn select_forms_and_language() {
