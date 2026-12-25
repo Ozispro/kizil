@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! Ekran dışı OpenGL ES 3 bağlamı. Linux'ta Mesa'nın ya da ekran kartının EGL'si, Windows'ta programın içindeki ANGLE (Direct3D 11) kullanılır.
 //! Ekran kartı sınama çiziminden geçemezse aynı kitaplığın işlemciyle çizen sürücüsüne geçilir.
-use std::{cell::Cell, ffi::{c_char, c_void, CStr, CString}, path::PathBuf, ptr::null, sync::{Mutex, OnceLock}};
+use std::{cell::Cell, ffi::{c_char, c_void, CStr, CString}, path::PathBuf, ptr::null, sync::{atomic::{AtomicPtr, Ordering::Relaxed}, Mutex, OnceLock}};
 
 type P = *const c_void;
 type Get = unsafe extern "system" fn(*const c_char) -> P;
@@ -38,6 +38,8 @@ unsafe impl Sync for Screen {}
 
 pub struct Context { c: P, s: P }
 thread_local!(static NOW: Cell<P> = const { Cell::new(null()) });
+/// Son çizen bağlam, bütün iş parçacıkları içinde
+static LAST: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 const NONE: i32 = 0x3038;
 /// İşareti duran dosya: ekran kartının sürücüsü önceki çalışmada programı düşürdü
@@ -141,7 +143,9 @@ impl Screen {
         }
     }
     fn enter(&self, x: &Context) -> bool {
-        if NOW.get() == x.c { return true }
+        if LAST.swap(x.c as _, Relaxed) == x.c as _ && NOW.get() == x.c { return true }
+        // Arada başka sayfa çizdiyse ANGLE ortak aygıtın ayarlarını ancak bağlam yeniden bağlanınca tazeler
+        if NOW.get() == x.c { self.leave() }
         let ok = unsafe { (self.e.eglBindAPI)(0x30A0) != 0 && (self.e.eglMakeCurrent)(self.d, x.s, x.s, x.c) != 0 };
         NOW.set(if ok { x.c } else { null() });
         ok

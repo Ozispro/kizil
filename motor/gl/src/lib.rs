@@ -6,7 +6,7 @@
 mod egl;
 pub use egl::mark;
 use serde_json::{json, Value};
-use std::{collections::HashMap, ffi::{c_char, c_void, CString}, ptr::null, sync::{atomic::{AtomicBool, Ordering::Relaxed}, RwLock, RwLockReadGuard}, time::{Duration, Instant}};
+use std::{collections::HashMap, ffi::{c_char, c_void, CString}, ptr::null, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, MutexGuard}, time::{Duration, Instant}};
 
 type P = *const c_void;
 pub enum Reply { Json(Value), Bytes(Vec<u8>) }
@@ -967,15 +967,16 @@ pub(crate) fn trial(get: &dyn Fn(&str) -> P) -> bool {
     }
 }
 
-static GATE: RwLock<()> = RwLock::new(());
-/// Çizim yapacak her iş bunu elinde tutar; program kapanırken verilmez, iş parçacığı burada kalır
-pub fn gate() -> RwLockReadGuard<'static, ()> { GATE.read().unwrap_or_else(|e| e.into_inner()) }
+static GATE: Mutex<()> = Mutex::new(());
+/// Çizim yapacak her iş bunu elinde tutar: ANGLE'nin Direct3D aygıtı bütün sayfalar için tektir ve aynı anda tek iş
+/// parçacığından kullanılabilir. Program kapanırken verilmez, iş parçacığı burada kalır
+pub fn gate() -> MutexGuard<'static, ()> { GATE.lock().unwrap_or_else(|e| e.into_inner()) }
 /// Program kapanıyor: süren çizimin bitmesi beklenir, yenisi başlatılmaz. Yoksa sürücü kendini toplarken başka iş
 /// parçacığı çizmeyi sürdürür ve program çökerek kapanır. Takılan bir sürücü kapanışı uzun süre tutamaz
 pub fn close() {
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
-        if let Ok(g) = GATE.try_write() { std::mem::forget(g); return }
+        if let Ok(g) = GATE.try_lock() { std::mem::forget(g); return }
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -1010,6 +1011,7 @@ mod tests {
 
     #[test]
     fn draws_and_refuses() {
+        let _open = gate();
         let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false }, 8, 8).expect("EGL yok");
         eprintln!("### WebGL açıldı, işlemciyle mi: {}, sürücü {}", Gl::soft(), ask(&mut g, &[3, 0x1F01, 3, 1]));
         let mut l = List::default();
@@ -1066,8 +1068,35 @@ mod tests {
         assert_eq!(g.show(true).unwrap().2.len(), 800);
     }
     /// Çizilmeyen alan küçülür, yeniden çizilince eski boyunda ve boş açılır; yumuşatma bırakılınca da çizim sürer
+    /// İki sayfa kendi iş parçacığında sırayla çizer; ikisi de öbürünün rengini ve ayarını görmemeli
+    #[test]
+    fn two_pages() {
+        let op = |n: &str| TABLE.split(';').position(|r| r.split(':').next() == Some(n)).unwrap() as u32;
+        let (clear, fill, one) = (op("ClearColor"), op("Clear"), 1f32.to_bits());
+        let page = move |blue: bool| {
+            let want = Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false };
+            let mut g = { let _open = gate(); Gl::new(want, 8, 8).expect("EGL yok") };
+            let (r, b, px) = if blue { (0, one, [0, 0, 255, 255]) } else { (one, 0, [255, 0, 0, 255]) };
+            // Renk bir kez verilir: sonraki karelerde bağlamın kendi ayarı geçerli kalmalı
+            let set: Vec<u8> = [clear, 4, r, 0, b, one].iter().flat_map(|v| v.to_le_bytes()).collect();
+            let draw: Vec<u8> = [fill, 1, 0x4100].iter().flat_map(|v| v.to_le_bytes()).collect();
+            { let _open = gate(); g.run(&set); }
+            for _ in 0..200 {
+                { let _open = gate(); g.run(&draw); }
+                std::thread::yield_now();
+                let _open = gate();
+                assert_eq!(g.show(true), Some((8, 8, px.repeat(64))));
+            }
+            let _open = gate();
+            drop(g);
+        };
+        let two = std::thread::spawn(move || page(true));
+        page(false);
+        two.join().unwrap();
+    }
     #[test]
     fn rests_and_wakes() {
+        let _open = gate();
         let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: true, premultiplied: true, keep: false }, 8, 8).expect("EGL yok");
         let op = |n: &str| TABLE.split(';').position(|r| r.split(':').next() == Some(n)).unwrap() as u32;
         let one = 1f32.to_bits();
