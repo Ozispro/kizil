@@ -18,6 +18,18 @@ function agac(css, krom) {
   for (const [k] of yok.slice(0, 6)) console.log('kurallar eksik ' + kir(k));
   for (const [k] of cok.slice(0, 6)) console.log('kurallar fazla ' + kir(k));
 }
+// Kuralların uygulanışı: tek sınıflı seçicilerden seçilenler birer öğeye takılır, birkaç özellik Chrome'un bulduğuyla karşılaştırılır
+function uygula(css, krom) {
+  const s = document.createElement('style'); s.textContent = css; document.head.append(s);
+  let l = [...css.matchAll(/\}\.([a-zA-Z][\w-]*)\{/g)].map((m) => [m[1], m.index]); const seen = new Set(); l = l.filter((x) => !seen.has(x[0]) && seen.add(x[0]));
+  const adim = Math.max(1, Math.ceil(l.length / 1500)); l = l.filter((_, i) => i % adim === 0);
+  const k = document.createElement('div'); document.body.append(k); k.innerHTML = l.map((x) => `<div class="${x[0]}"></div>`).join('');
+  const P = ['position', 'display', 'fontSize', 'textAlign', 'color', 'backgroundColor', 'zIndex'], o = [...k.children].map((e) => { const c = getComputedStyle(e); return P.map((p) => c[p]).join('|'); });
+  if (!krom) return o;
+  const kotu = l.map((x, i) => [x, i]).filter(([, i]) => o[i] !== krom[i]);
+  console.log(`kurallar uygulanan ${l.length} sınıfta ayrı ${kotu.length}`);
+  for (const [x, i] of kotu.filter((_, i) => i < 6 || i % 40 === 0).slice(0, 16)) { const a = o[i].split('|'), b = krom[i].split('|'); console.log(`kurallar sınıf ${x[0]} yeri ${x[1]}: ${P.map((p, j) => a[j] === b[j] ? '' : `${p} ${a[j]} | ${b[j]}`).filter(Boolean).join('; ')}`); }
+}
 (async () => {
   const b = await chromium.launch({ channel: process.env.KROM ? undefined : 'chrome', executablePath: process.env.KROM }), c = await b.newContext({ viewport: { width: 1240, height: 786 }, locale: 'tr-TR' }), p = await c.newPage(), l = [];
   p.on('response', async (r) => { if (r.request().resourceType() === 'stylesheet') try { l.push([r.url(), await r.text()]); } catch { } });
@@ -27,10 +39,10 @@ function agac(css, krom) {
   const q = await c.newPage(); await q.goto('about:blank');
   l.sort((a, b) => b[1].length - a[1].length);
   for (const [u, css] of l.slice(0, 12)) {
-    const krom = await q.evaluate(`(${agac})(${JSON.stringify(css)})`), veri = JSON.stringify([css, krom]).replace(/</g, '\\u003c');
-    const s = http.createServer((_, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(`<!doctype html><p>x</p><script>const v=${veri};(${agac})(v[0],v[1])</script>`); });
+    const krom = await q.evaluate(`(${agac})(${JSON.stringify(css)})`), u2 = await (async () => { const t = await c.newPage(); await t.setContent('<!doctype html><p>x</p>'); const r = await t.evaluate(`(${uygula})(${JSON.stringify(css)})`); await t.close(); return r; })(), veri = JSON.stringify([css, krom, u2]).replace(/</g, '\\u003c');
+    const s = http.createServer((_, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(`<!doctype html><p>x</p><script>const v=${veri};(${agac})(v[0],v[1]);(${uygula})(v[0],v[2])</script>`); });
     await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
-    const cikti = await new Promise((ok) => execFile(process.argv[3], ['--cek', `http://127.0.0.1:${s.address().port}/`, '/tmp/kurallar.png', '400', '300'], { env: { ...process.env, KIZIL_GUNLUK: '1', BEKLE: '1500' }, timeout: 40000 }, (e, a, h) => ok(a + h)));
+    const cikti = await new Promise((ok) => execFile(process.argv[3], ['--cek', `http://127.0.0.1:${s.address().port}/`, '/tmp/kurallar.png', '1240', '786'], { env: { ...process.env, KIZIL_GUNLUK: '1', BEKLE: '3000' }, timeout: 40000 }, (e, a, h) => ok(a + h)));
     s.close(); console.log('stil ' + u.slice(0, 120));
     for (const x of cikti.split('\n')) if (x.startsWith('konsol: kurallar')) console.log(x.slice(8, 700));
   }
