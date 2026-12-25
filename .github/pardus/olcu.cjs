@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // olcu.cjs adres bizim-çıktı.txt [resim.jpg]: aynı sayfayı Chrome'da ölçer, ayrılan yerlerin kökünü basar
+// olcu.cjs --kural istek.json bizim-çıktı.txt: aynı öğelere bizde uygulanan kuralları Chrome'unkilerle karşılaştırır
 const { chromium } = require(process.env.OYUN || 'playwright-core'), fs = require('fs');
 const read = (l) => { try { const p = JSON.parse(l.filter((x) => /^@.*@$/s.test(x)).map((x) => x.slice(1, -1)).join('')); return [p.slice(0, 5), new Map(p[5].map((r) => [r[0], r]))]; } catch (_) { return [null, new Map()]; } };
+const keep = /^(display|position|float|clear|box-sizing|width|height|(min|max)-(width|height)|flex.*|grid.*|align-.*|justify-.*|place-.*|order|(row-|column-)?gap|margin.*|padding.*|top|right|bottom|left|inset.*|aspect-ratio|object-.*|overflow.*|white-space|word-.*|text-(wrap|indent|align|transform)|line-height|font.*|letter-spacing|vertical-align|columns?|column-.*|contain.*|content|transform|translate|zoom|visibility|writing-mode|direction|-webkit-(box|line).*)$/;
+const plain = (s) => s.replace(/!important/g, '').replace(/^-webkit-/, '').replace(/\s+/g, '').replace(/"/g, "'").toLowerCase();
+if (process.argv[2] === '--kural') {
+  const ask = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')), ours = new Map();
+  for (const l of fs.readFileSync(process.argv[4], 'utf8').split('\n')) { const m = l.match(/^kural (\/\S*) (.*)$/); if (m) (ours.get(m[1]) || ours.set(m[1], []).get(m[1])).push(m[2]); }
+  let n = 0; for (const { k, t, l } of ask) {
+    const o = ours.get(k); if (!o || n > 24) continue;
+    const has = new Set(o.flatMap((r) => r.split(';').map(plain))), all = new Set(l.flatMap((r) => r.d.map(plain))), cut = (s) => s.slice(0, 260);
+    const no = l.map((r) => [r.s, r.d.filter((x) => !has.has(plain(x)))]).filter((r) => r[1].length).map(([s, d]) => `${s}{${d.join(';')}}`), more = o.filter((r) => !r.split(';').some((x) => all.has(plain(x))) && r.split(';').some((x) => keep.test(x.split(':')[0]))).map((r) => `{${r.slice(0, 120)}}`);
+    if (no.length) { n++; console.log(`kural eksik ${t}: ${cut(no.join(' '))}`); } if (more.length) { n++; console.log(`kural fazla ${t}: ${cut(more.join(' '))}`); }
+  }
+  process.exit(0);
+}
 (async () => {
   const [, , url, file, pic] = process.argv, L = [];
   const b = await chromium.launch(process.env.OYUN ? {} : { channel: 'chrome' }), p = await b.newPage({ viewport: { width: 1240, height: 786 }, locale: 'tr-TR' });
@@ -30,19 +44,21 @@ const read = (l) => { try { const p = JSON.parse(l.filter((x) => /^@.*@$/s.test(
   const D = {}; for (const [k, c] of H) { const a = B.get(k); if (a) P.forEach((p, i) => { if (a[6][i] !== c[6][i] && !(parseFloat(a[6][i]) && Math.abs(parseFloat(a[6][i]) - parseFloat(c[6][i])) < 1.5)) { const d = D[p] = D[p] || [0, {}]; d[0]++; const g = a[6][i] + ' | ' + c[6][i]; (d[1][g] = d[1][g] || [0, c[1]])[0]++; } }); }
   for (const [p, d] of Object.entries(D).sort((a, b) => b[1][0] - a[1][0]).slice(0, 26)) console.log(`biçim ${p} ${d[0]}: ` + Object.entries(d[1]).sort((a, b) => b[1][0] - a[1][0]).slice(0, 3).map(([g, v]) => `${v[0]}× ${g} (${v[1]})`).join(' ; '));
   // Ayrılan öğelere ve üstlerine Chrome'da uygulanan yerleşim kuralları
-  const cdp = await p.context().newCDPSession(p), keep = /^(display|position|float|clear|box-sizing|width|height|(min|max)-(width|height)|flex.*|grid.*|align-.*|justify-.*|place-.*|order|(row-|column-)?gap|margin.*|padding.*|top|right|bottom|left|inset.*|aspect-ratio|object-.*|overflow.*|white-space|word-.*|text-(wrap|indent|align|transform)|line-height|font.*|letter-spacing|vertical-align|columns?|column-.*|contain.*|content|transform|translate|zoom|visibility|writing-mode|direction|-webkit-(box|line).*)$/, told = new Set();
+  const cdp = await p.context().newCDPSession(p), told = new Set(), told2 = [];
   try {
     await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('DOM.getDocument');
     const rules = async (k) => {
-      const r = await cdp.send('Runtime.evaluate', { expression: `(() => { let e = document.body; for (const q of ${JSON.stringify(k)}.split('/').filter(Boolean)) { const m = q.match(/^(.*?)(\\d+)$/); let n = +m[2]; e = [...(e.shadowRoot || e).children].find((c) => c.localName === m[1] && !--n); if (!e) return null } return e })()` });
+      const r = await cdp.send('Runtime.evaluate', { expression: `(() => { let e = document.body; for (const q of ${JSON.stringify(k)}.split('/').filter(Boolean)) { const m = q.match(/^(.*):(\\d+)$/); let n = +m[2]; e = [...(e.shadowRoot || e).children].find((c) => c.localName === m[1] && !--n); if (!e) return null } return e })()` });
       if (!r.result.objectId) return '';
       const { nodeId } = await cdp.send('DOM.requestNode', { objectId: r.result.objectId }), m = await cdp.send('CSS.getMatchedStylesForNode', { nodeId });
       const put = (st) => st.cssProperties.filter((x) => x.text && !x.disabled && keep.test(x.name)).map((x) => `${x.name}:${x.value}`).join(';');
+      told2.push({ k, t: (H.get(k) || [])[1], l: (m.matchedCSSRules || []).filter((x) => x.rule.origin === 'regular').map(({ rule: q }) => ({ s: q.selectorList.text.slice(0, 80), d: q.style.cssProperties.filter((x) => x.text && !x.disabled && keep.test(x.name)).map((x) => `${x.name}:${x.value}`) })) });
       const l = (m.matchedCSSRules || []).filter((x) => x.rule.origin === 'regular').map(({ rule: q }) => { const t = put(q.style); return t && [...(q.media || []).filter((x) => x.source !== 'linkedSheet').map((x) => '@' + x.text), ...(q.containerQueries || []).map((x) => '@kap ' + x.text), q.selectorList.text.slice(0, 60)].join(' ') + '{' + t + '}'; });
       if (m.inlineStyle) l.push('style{' + put(m.inlineStyle) + '}');
       return l.filter((x) => x && !x.endsWith('{}')).join(' ');
     };
     for (const [k, t] of [...ask].slice(0, 26)) for (const q of [up(k), k]) if (q && !told.has(q)) { told.add(q); const l = await rules(q); if (l) console.log(`kural ${q === k ? '' : 'üst '}${q === k ? t : (H.get(q) || [])[1]}: ${l.slice(-900)}`); }
+    if (process.env.ISTEK) { fs.writeFileSync(process.env.ISTEK + '.json', JSON.stringify(told2)); fs.writeFileSync(process.env.ISTEK + '.js', told2.map((x) => `console.log(${JSON.stringify('?kural ' + x.k)});`).join('\n')); }
   } catch (e) { console.log('kural okunamadı', String(e).slice(0, 160)); }
   process.exit(0);
 })();

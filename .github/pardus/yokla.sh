@@ -20,7 +20,12 @@ adres() { case $1 in */*|*\?*) echo "https://$1";; *) echo "https://$1/";; esac;
 fark() {
   local s=${1#=} d; d=$(mktemp -d); local K; K=$(dirname "$Y")
   KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$K/olcu.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  { echo "### $s"; timeout 90 node "$K/olcu.cjs" "$(adres "$s")" "$d/p.txt" "$d/k.jpg" 2>&1 | cut -c1-900; grep -aE '^(betik|motor değişiyor|yüklendi|alınamadı)' "$d/p.txt" | cut -c1-200 | head -12
+  { echo "### $s"; ISTEK=$d/istek timeout 90 node "$K/olcu.cjs" "$(adres "$s")" "$d/p.txt" "$d/k.jpg" 2>&1 | cut -c1-900; grep -aE '^(betik|motor değişiyor|yüklendi|alınamadı)' "$d/p.txt" | cut -c1-200 | head -12
+    # Ayrılan öğelerde hangi kural bizde eksik ya da fazla?
+    if [ -s "$d/istek.js" ]; then
+      KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$d/istek.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p2.png" 1240 786 >"$d/p2.txt" 2>&1
+      node "$K/olcu.cjs" --kural "$d/istek.json" "$d/p2.txt" 2>&1 | cut -c1-400
+    fi
     convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 55 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {

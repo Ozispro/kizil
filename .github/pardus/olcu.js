@@ -8,7 +8,7 @@
     for (const c of (e.shadowRoot || e).children) {
       const t = c.localName, i = n[t] = (n[t] || 0) + 1; if (/^(script|style|noscript|template|link|meta|br|option)$/.test(t) && !c.getBoundingClientRect().height || out.length > 5000) continue;
       const r = c.getBoundingClientRect(), y = r.y + scrollY; if (y > 5000 && getComputedStyle(c).position !== 'fixed') continue;
-      const q = k + '/' + t + i, s = getComputedStyle(c); if (s.display === 'none') continue;
+      const q = k + '/' + t + ':' + i, s = getComputedStyle(c); if (s.display === 'none') continue;
       out.push([q, name(c), Math.round(r.x), Math.round(y), Math.round(r.width), Math.round(r.height), P.map((p) => String(s[p]).slice(0, 60)), (c.currentSrc || (t === 'img' && c.src) || '').slice(0, 80), [...c.childNodes].some((x) => x.nodeType === 3 && x.data.trim()) ? 1 : 0]);
       if (c.namespaceURI !== 'http://www.w3.org/2000/svg') walk(c, q);
     }

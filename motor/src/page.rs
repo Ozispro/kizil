@@ -2758,6 +2758,19 @@ impl Page {
         self.stock.insert(k, p.clone());
         Some((p, far))
     }
+    /// Geliştirici günlüğü: `/div2/p1` yolundaki öğeye uygulanan site kuralları (bkz. .github/pardus/olcu.cjs)
+    pub fn rules_at(&mut self, at: &str) {
+        let Some(mut n) = self.d().find("body") else { return };
+        for q in at.split('/').filter(|q| !q.is_empty()) {
+            let Some((tag, i)) = q.rsplit_once(':') else { return };
+            let d = self.d();
+            let own = &d.nodes[d.shades.get(&n).copied().unwrap_or(n)].kids;
+            let Some(k) = own.iter().copied().filter(|k| d.tag(*k) == tag).nth(i.parse::<usize>().unwrap_or(1).max(1) - 1) else { return };
+            n = k;
+        }
+        let (Some(d), Some(css)) = (&self.dom, &self.cascade) else { return };
+        for r in css.told(d, n) { eprintln!("kural {at} {}", r.chars().take(600).collect::<String>()) }
+    }
     /// getComputedStyle
     fn look(&mut self, n: Id, k: &str) -> Option<String> {
         if !self.has(n) || !self.d().is_elem(n) { return None }

@@ -875,6 +875,10 @@ impl Cascade {
         l.extend(all(urgent.as_ref().unwrap_or(&m), true));
         l
     }
+    /// Geliştirici günlüğü: siteden gelen, uyan kuralların bildirimleri
+    pub fn told(&self, d: &Dom, n: Id) -> Vec<String> {
+        self.hits(&self.matched(d, n)).iter().filter(|r| r.0 > 0 && r.2.sel.el == El::None).map(|r| r.2.decls.iter().map(|d| format!("{}:{}", d.0, d.1)).collect::<Vec<_>>().join(";")).collect()
+    }
     fn view(&self) -> crate::css::Media { crate::css::Media { w: self.env.vw, h: self.env.vh, dark: self.dark } }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
         self.work(d, n, parent, &self.hits(&self.matched(d, n)), &hints(d, n, self.view()), &d.attr(n, "style").map(declarations).unwrap_or_default())
