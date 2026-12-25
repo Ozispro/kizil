@@ -819,7 +819,8 @@ impl Page {
         if crate::noisy() && self.phase == 1 && !self.late && now > self.css_until + Duration::from_secs(4) {
             self.late = true;
             let l: Vec<String> = self.asked.iter().filter(|k| !self.sizes.contains_key(*k)).take(12).map(|k| k.chars().take(150).collect()).collect();
-            eprintln!("yükleme sürüyor: {} istek, {} stil, {} betik, çerçeve {}; bekleyen resimler: {}", self.busy, self.sheets_left, self.loose.len() + self.chain.len(), self.framed(), l.join(" "));
+            let framed = self.framed();
+            eprintln!("yükleme sürüyor: {} istek, {} stil, {} betik, çerçeveler hazır {framed}; bekleyen resimler: {}", self.busy, self.sheets_left, self.loose.len() + self.chain.len(), l.join(" "));
         }
         if self.jobs.is_empty() && self.next().is_some_and(|t| t <= now) {
             self.beat = false;
