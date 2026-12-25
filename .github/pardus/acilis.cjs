@@ -3,7 +3,7 @@
 // Bir sitenin açılış süresi, KızılFire ile Chrome yan yana: acilis.cjs ADRES KIZIL-MOTOR
 // belge: sayfa indi; ilk: ekranda ilk içerik; yük: her şey yüklendi (ms). "ilk açılış" boş, "ikinci" dolu önbellekle
 const { chromium } = require('playwright-core'), { spawnSync } = require('child_process'), fs = require('fs'), os = require('os');
-const [, , url, bin] = process.argv, mid = (l) => l.sort((a, b) => a - b)[l.length >> 1];
+const [, , url, bin] = process.argv, mid = (l) => l.filter((x) => x === x).sort((a, b) => a - b)[(l.length - 1) >> 1];
 const tmp = () => fs.mkdtempSync(os.tmpdir() + '/acilis-');
 const ms = (t) => { const m = /([\d.]+)(ms|µs|s)$/.exec(t); return m ? Math.round(m[1] * { ms: 1, 'µs': 0.001, s: 1000 }[m[2]]) : NaN; };
 function kizil(dir, env) {
@@ -21,12 +21,18 @@ async function krom(dir) {
 }
 (async () => {
   const all = { eski: [], 'yeni ilk': [], 'yeni ikinci': [], 'krom ilk': [], 'krom ikinci': [] };
-  for (let i = 0; i < 3; i++) {
+  // Bazı siteler art arda gelen bağlantıları bekletir: sıra her turda değişir, arada durulur
+  const calm = () => new Promise((r) => setTimeout(r, 4000));
+  for (let i = 0; i < 4; i++) {
     const a = tmp(), k = tmp();
-    all.eski.push(kizil(tmp(), { ONCUSUZ: '1' }));
-    for (const n of ['yeni ilk', 'yeni ikinci']) all[n].push(kizil(a, { ONBELLEK: a + '/onbellek' }));
-    for (const n of ['krom ilk', 'krom ikinci']) all[n].push(await krom(k));
+    const turns = [
+      () => all.eski.push(kizil(tmp(), { ONCUSUZ: '1' })),
+      async () => { for (const n of ['yeni ilk', 'yeni ikinci']) { all[n].push(kizil(a, { ONBELLEK: a + '/onbellek' })); await calm(); } },
+      async () => { for (const n of ['krom ilk', 'krom ikinci']) { all[n].push(await krom(k)); await calm(); } },
+    ];
+    for (let j = 0; j < 3; j++) { await turns[(i + j) % 3](); await calm(); }
   }
   console.log('açılış ' + url + ' (belge ilk yük): ' + Object.entries(all).map(([n, l]) => n + ' ' + [0, 1, 2].map((i) => mid(l.map((x) => x[i]))).join(' ')).join(' | '));
+  console.log('turlar ' + JSON.stringify(all));
   process.exit(0);
 })();
