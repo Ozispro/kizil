@@ -4682,6 +4682,23 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(none == 0 && sharp > 300 && soft > sharp * 2, "{none} {sharp} {soft}");
         assert_eq!(red("text-shadow:1px 1px red;text-shadow:none"), 0);
     }
+    /// Katmanları birbirinden çıkarılan maske: yalnız kenarı görünen renkli çerçeve, altındaki simgeyi örtmez
+    #[test]
+    fn mask_layers() {
+        let at = |css: &str| {
+            let s = open(&format!("<body style='margin:0'><div style='width:60px;height:40px;box-sizing:border-box;border:4px solid transparent;background:linear-gradient(red,red) border-box;background-origin:border-box;{css}'></div>"), 400.0).0.unwrap();
+            let mut c = paint::Canvas::new(80, 60);
+            c.draw(&s.list.items, &mut Shaper::new(ctx().0.fonts.clone()), &s.pics, 1.0, 0.0, 0.0);
+            [(1, 20), (30, 20), (58, 20)].map(|(x, y): (usize, usize)| c.px[y * 80 + x] & 255 < 40)
+        };
+        assert_eq!(at(""), [true; 3]);
+        let two = "-webkit-mask:linear-gradient(#fff 0 0) border-box,linear-gradient(#fff 0 0) padding-box;mask:linear-gradient(#fff 0 0) border-box,linear-gradient(#fff 0 0) padding-box;";
+        assert_eq!(at(two), [true; 3]);
+        assert_eq!(at(&format!("{two}-webkit-mask-composite:xor;mask-composite:exclude")), [true, false, true]);
+        assert_eq!(at(&format!("{two}mask-composite:subtract")), [true, false, true]);
+        assert_eq!(at(&format!("{two}mask-composite:intersect")), [false, true, false]);
+        assert_eq!(at("mask-image:linear-gradient(#fff 0 0);mask-clip:padding-box"), [false, true, false]);
+    }
     #[test]
     fn crash_is_contained() {
         let (tx, rx) = channel();

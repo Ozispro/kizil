@@ -796,6 +796,20 @@ impl Shaper {
 mod tests {
     use super::*;
 
+    /// Emoji kendi renkleriyle basılır; yazının rakamı ve harfi emoji yazı tipinden alınmaz
+    #[test]
+    fn colour_emoji() {
+        let fonts = Fonts::load();
+        if fonts.colored('📱').is_none() { return }
+        let mut sh = Shaper::new(fonts);
+        let f = sh.pick(&"Arial".into(), 700, false);
+        let g = sh.glyph(f, '🍎');
+        assert!(g.id != 0 && g.adv > 0.5);
+        let b = sh.bitmap(g, 20.0, 0);
+        let red = (0..b.a.len()).filter(|i| b.a[*i] > 200 && b.tint[*i][0] as i32 - b.tint[*i][2] as i32 > 80).count();
+        assert!(b.tint.len() == b.w * b.h && red > 40, "{red}");
+        for c in ['1', 'a', '©'] { let g = sh.glyph(f, c); assert!(sh.bitmap(g, 20.0, 0).tint.is_empty(), "{c}") }
+    }
     /// Harf çiftlerinin aralığı ölçüye ve satır bölmeye aynı girer; boşluğun iki yanı da sayılır
     #[test]
     fn letter_pairs() {
