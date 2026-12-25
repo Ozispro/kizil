@@ -58,6 +58,8 @@ pub struct Bx {
     pub mark: Option<(Option<String>, Arc<str>)>,
     /// `subgrid`: üst ızgaranın bu öğeye düşen sütunları ve satırları, aralarındaki boşluklarla
     cut: Option<Box<(Option<Cut>, Option<Cut>)>>,
+    /// `subgrid`: içindekilerin satırlardan istedikleri; üst ızgara satırlarını bunlara göre ölçer
+    asks: Vec<Need>,
     pub span: (usize, usize),
     /// Tablonun `<col>` öğelerinde yazılı genişlikler
     posts: Vec<Len>,
@@ -116,7 +118,7 @@ impl Bx {
         self.kids.iter().find_map(|k| k.of(n, on))
     }
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, span: (1, 1), posts: vec![], label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, asks: vec![], span: (1, 1), posts: vec![], label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -2033,7 +2035,16 @@ impl Layouter<'_> {
                 // Boyu kaba göre gerilen kutunun eni oranından çıkar
                 if let (Some(a), Some(h), true, false) = (ks.aspect, ih, stretch(k) && matches!(ks.h, Len::Auto), s.wrap) { ma = (h - m[0] - m[2]).max(0.0) * a + m[1] + m[3] }
                 let mm = m[1] + m[3];
-                (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)) })
+                // Resim, yazılı eninden küçük olan kendi enine kadar daralabilir
+                let own = if matches!(k.k, Kind::Image(_)) && set.is_some() && matches!(lo, Len::Auto) && !self.loose(k) {
+                    let mut t = (*ks).clone();
+                    (t.w, t.maxw) = (Len::Auto, Len::Auto);
+                    let old = std::mem::replace(&mut k.s, t.into());
+                    let (w, _) = self.natural(k, Some(iw), ih);
+                    k.s = old;
+                    if w > 0.0 { w + pm } else { f32::INFINITY }
+                } else { f32::INFINITY };
+                (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)).min(own) })
             };
             // Kendiliğinden en az boy, yazılmış en çok boyu geçemez (`max-width: 70%` sütunun içi geniş olsa da)
             let cap = self.px(&ks, hi, main).map_or(f32::INFINITY, side);
@@ -2495,12 +2506,13 @@ impl Layouter<'_> {
             self.item(k, w, None, fw, None);
             if share {
                 let e = self.edges(&ks, w);
-                let l = k.lines.as_ref().map(|l| l.1.clone()).unwrap_or_default();
-                let n = l.len();
-                for (j, h) in l.into_iter().enumerate() {
-                    let h = h + if j == 0 { m[0] + e[0] } else { 0.0 } + if j + 1 == n { m[2] + e[2] } else { 0.0 };
-                    tall.push(Need { at: p.1 + j.min(p.3.max(1) - 1), n: 1, least: h, lo: h, hi: h });
+                for q in &k.asks {
+                    let at = q.at.min(p.3.max(1) - 1);
+                    let n = q.n.min(p.3.max(1) - at);
+                    let more = if at == 0 { m[0] + e[0] } else { 0.0 } + if at + n == p.3 { m[2] + e[2] } else { 0.0 };
+                    tall.push(Need { at: p.1 + at, n, least: q.least + more, lo: q.lo + more, hi: q.hi + more });
                 }
+                if k.asks.is_empty() { let h = m[0] + e[0] + m[2] + e[2]; tall.push(Need { at: p.1, n: p.3, least: h, lo: h, hi: h }) }
                 continue;
             }
             let h = k.h + m[0] + m[2];
@@ -2516,6 +2528,7 @@ impl Layouter<'_> {
             };
             tall.push(Need { at: p.1, n: p.3, least, lo: h, hi: h });
         }
+        if b.cut.as_ref().and_then(|c| c.1.as_ref()).is_some_and(|l| l.0.first().is_some_and(|v| *v < 0.0)) { b.asks = tall.clone() }
         let rh = self.tracks(&s, &rows, &tall, ih.map_or(Room::Free, Room::Px), rg, matches!(s.content, Align::Auto | Align::Stretch));
         let mut ys = offsets(&rh, rg);
         let tall = (ys.last().copied().unwrap_or(0.0) - rg).max(0.0);
@@ -3074,6 +3087,7 @@ fn blockify(b: &mut Bx) {
 /// Izgarada bir öğenin yeri: (sütun, satır, sütun sayısı, satır sayısı)
 type Cell = (usize, usize, usize, usize);
 /// Bir öğenin yayıldığı sütunlardan (`at`, `n`) istediği: en az, en dar ve en geniş hâli
+#[derive(Debug, Clone)]
 struct Need { at: usize, n: usize, least: f32, lo: f32, hi: f32 }
 /// Izgaraya ayrılan yer: belli ya da içeriğe göre (en dar, en geniş)
 #[derive(Clone, Copy, PartialEq)]
