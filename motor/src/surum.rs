@@ -104,6 +104,41 @@ pub fn turn(n: u64) -> String {
     let l: Vec<&Value> = notes(v).filter(|n| crate::guide::TOPICS.iter().any(|t| n["id"] == t.id)).collect();
     if l.is_empty() { String::new() } else { format!("<div style=\"padding:0 24px\">{}</div>", corners(v, l[(n % l.len() as u64) as usize])) }
 }
+/// Kısayolların altındaki ek köşeler. İçerik programla gelir, başlıkların önündeki ad özel bölümden: eski bölümlü kurulum da güncellenince görür
+pub fn more(n: u64) -> String {
+    let Some(v) = skin() else { return String::new() };
+    // Türkiye saati
+    let days = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| (t.as_secs() + 3 * 3600) / 86400);
+    let s = |k: &str| e(v[k].as_str().unwrap_or_default());
+    format!("<div style=\"padding:0 24px\">{}</div>", extra(&s("kose1"), &s("kose2"), n, days))
+}
+const POOL: &str = include_str!("../assets/koseler.txt");
+fn pool(kind: &str) -> Vec<Vec<&'static str>> {
+    POOL.lines().filter_map(|l| l.split_once('|')).filter(|(k, _)| *k == kind).map(|(_, r)| r.split('|').collect()).collect()
+}
+/// 1 Ocak 1970'ten bu yana geçen günün ayı ve günü
+fn month_day(days: u64) -> (u64, u64) {
+    let doe = (days + 719_468) % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let m = (5 * doy + 2) / 153;
+    (if m < 10 { m + 3 } else { m - 9 }, doy - (153 * m + 2) / 5 + 1)
+}
+fn extra(left: &str, right: &str, n: u64, days: u64) -> String {
+    const MONTHS: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+    let pick = |k: &str| { let l = pool(k); l[(n % l.len() as u64) as usize].iter().map(|t| e(t)).collect::<Vec<_>>() };
+    let (m, d) = month_day(days);
+    let today = format!("{m:02}-{d:02}");
+    // Bugünün olayı yoksa en son geçen; yılın başında aralığa döner
+    let l = pool("T");
+    let t = l.iter().filter(|t| t[0] <= &today[..]).max_by_key(|t| t[0]).or(l.iter().max_by_key(|t| t[0])).unwrap();
+    let month = t[0][..2].parse::<usize>().map_or("", |m| MONTHS[m - 1]);
+    let (q, idiom, say) = (pick("S"), pick("D"), pick("C"));
+    let open = |ask: &str, text: &str, a: &str| format!("<details><summary style=\"color:#ff7a90;font-size:14px;cursor:pointer\">{ask}: {text}</summary><p><b>{a}</b></p></details>");
+    format!("{CSS}<div class=\"kose\"><div><h2>{left}: {}</h2><p><b>{} {month} {}, {}</b></p><p>{}</p>{}</div><div><h2>{right}: deyim</h2><p><b>{}</b>: {}</p><p>{}</p>{}</div></div>",
+        if t[0] == today { "tarihte bugün" } else { "tarihte bu günlerde" }, t[0][3..].trim_start_matches('0'), t[1], e(t[2]), e(t[3]), open("Bil bakalım", &q[0], &q[1]),
+        idiom[0], idiom[1], idiom[2], open("İngilizcesi ne", &say[0], &say[1]))
+}
 /// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
 pub fn make(a: &[String]) -> io::Result<()> {
     let [json, from, to] = a else { return Err(io::Error::other("--ozel bolum.json program cikti")) };
@@ -161,5 +196,21 @@ mod tests {
         assert!(tail(&new).unwrap().is_none());
         assert!(!special() && turn(0).is_empty());
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn corner_pool() {
+        assert_eq!([0, 59, 20_812, 11_016].map(month_day), [(1, 1), (3, 1), (12, 25), (2, 29)]);
+        for (k, n) in [("T", 4), ("S", 2), ("D", 3), ("C", 2)] {
+            assert!(pool(k).len() > 9 && pool(k).iter().all(|l| l.len() == n && l.iter().all(|t| !t.is_empty())), "{k}");
+        }
+        assert!(pool("T").windows(2).all(|w| w[0][0] < w[1][0]) && pool("T").iter().all(|t| t[0].len() == 5));
+        assert!(POOL.lines().all(|l| l.starts_with('#') || ["T|", "S|", "D|", "C|"].iter().any(|k| l.starts_with(k))));
+        let h = extra("Sol", "Sağ", 0, 20_812);
+        assert!(h.contains("Sol: tarihte bugün") && h.contains("25 Aralık 1921"));
+        assert!(extra("", "", 0, 20_813).contains("tarihte bu günlerde"));
+        // Her gün ve her açılışta bir köşe çıkar
+        for n in 0..400 { extra("", "", n, 20_812 + n); }
+        assert!(more(0).is_empty());
     }
 }

@@ -4160,6 +4160,15 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(stopped && t.contains("yerinde") && !t.contains("gizli"), "{stopped} {t}");
     }
 
+    /// Betiksiz sayfada da başlığa basınca altı açılır, bir daha basınca kapanır
+    #[test]
+    fn details_without_script() {
+        let html = "<p>son</p><details><summary>Aa</summary><p>aiçi</p></details>";
+        assert!(!play("https://deneme.test/", &[], html, &[], "son", 5).0.contains("aiçi"));
+        assert!(play("https://deneme.test/", &[], html, &["Aa"], "aiçi", 5).0.contains("aiçi"));
+        assert!(!play("https://deneme.test/", &[], html, &["Aa", "Aa", "son"], "", 4).0.contains("aiçi"));
+    }
+
     /// Açılır parçalar ve kipli pencereler: kapalıyken görünmez, açılınca her şeyin üstünde durur, arkasını örter
     #[test]
     fn dialogs_and_popovers() {
