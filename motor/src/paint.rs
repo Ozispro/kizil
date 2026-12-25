@@ -664,7 +664,7 @@ impl<'a> Builder<'a> {
                 if let Some(r) = self.seen(r).filter(|_| !s.ghost) { self.list.hits.push((r, t, fixed, self.stick)) }
             }
         }
-        let shade = |inset: bool| s.shadow.iter().flat_map(|l| l.iter().rev()).filter(move |x| x.inset == inset).map(move |x| It::Shadow(r, rad, Arc::new(Shadow { color: fade(x.color, s.opacity), ..x.clone() })));
+        let shade = |inset: bool| s.shadow.iter().flat_map(|l| l.iter().rev()).filter(move |x| x.inset == inset && x.color.3 > 0 && [x.x, x.y, x.blur, x.spread].iter().any(|v| *v != 0.0)).map(move |x| It::Shadow(r, rad, Arc::new(Shadow { color: fade(x.color, s.opacity), ..x.clone() })));
         out.extend(shade(false));
         let root = b.node.is_some_and(|n| matches!(self.dom.tag(n), "html" | "body")) && self.list.canvas == Some(s.bg);
         if s.frost > 0.5 && !root { out.push(It::Frost(r, rad, s.frost)) }
@@ -1142,7 +1142,8 @@ pub struct Canvas {
     pub px: Vec<u32>,
     clip: Vec<(R, Rad)>,
     /// İçteki sayfa çizilirken onun görünen aralığı: yapışkan öğeler buna yapışır
-    span: Option<(f32, f32)>,
+    /// Sayfanın göründüğü üst ve alt sınır; yalnızca bir parça çizilirken yapışkan öğeler buna göre durur
+    pub span: Option<(f32, f32)>,
     /// Canlı SVG'lerin çizildiği geçici alan
     spare: Vec<u8>,
     /// Kaç kat ayrı çizimin içinde
@@ -1316,6 +1317,15 @@ impl Canvas {
     }
     pub fn pop(&mut self) {
         self.clip.pop();
+    }
+    /// Verilen yerdeki görüntüyü `d` piksel aşağı (eksiyse yukarı) taşır; açılan yer eskisi gibi kalır
+    pub fn slide(&mut self, r: R, d: isize) {
+        let (x0, x1) = ((r.x.max(0.0) as usize).min(self.w), ((r.x + r.w).max(0.0) as usize).min(self.w));
+        let (y0, y1) = ((r.y.max(0.0) as usize).min(self.h), ((r.y + r.h).max(0.0) as usize).min(self.h));
+        let n = d.unsigned_abs();
+        if x0 >= x1 || y0 + n >= y1 { return }
+        let mut row = |from: usize, to: usize| self.px.copy_within(from * self.w + x0..from * self.w + x1, to * self.w + x0);
+        if d > 0 { for y in (y0..y1 - n).rev() { row(y, y + n) } } else { for y in y0 + n..y1 { row(y, y - n) } }
     }
     pub fn rect(&mut self, r: R, c: Rgba, rad: Rad) {
         if c.3 == 0 || r.w <= 0.0 || r.h <= 0.0 {
@@ -1525,12 +1535,27 @@ impl Canvas {
         let big = R::new(q.x - b, q.y - b, q.w + 2.0 * b, q.h + 2.0 * b);
         let round = deep(&r, &own) + 1.0;
         let Some((x0, y0, x1, y1)) = self.bounds(&big) else { return };
+        // Köşelerden uzakta gölge yalnızca tek yönde değişir: her satırın ortası tek renk, ortadaki satırlar birbirinin aynıdır
+        let m = b.max(0.5) + round + rad.iter().fold(0f32, |a, v| a.max(v.abs())) + 2.0;
+        let plain = !s.under && own.iter().chain(&rad).all(|v| *v >= 0.0) && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let mid = |a: f32, l: f32, a2: f32, l2: f32| { let (p, q) = (a.max(a2) + m, (a + l).min(a2 + l2) - m); if p + 4.0 < q { (p.max(0.0).ceil() as usize, q.max(0.0).floor() as usize) } else { (0, 0) } };
+        let (across, down) = if plain { (mid(q.x, q.w, r.x, r.w), mid(q.y, q.h, r.y, r.h)) } else { ((0, 0), (0, 0)) };
+        let across = (across.0.clamp(x0, x1), across.1.clamp(x0, x1));
+        let mut same: Option<Vec<u32>> = None;
         for y in y0..y1 {
             // Kutunun altı görünmez; bulanık zeminde (`under`) içi de boyanır
             let (i0, i1) = if s.under { (0, 0) } else { core(&r, round, &[0.0; 4], y) };
             let (i0, i1) = (i0.clamp(x0, x1), i1.clamp(x0, x1));
             let edge = if i0 < i1 { (x0..i0).chain(i1..x1) } else { (x0..x1).chain(0..0) };
+            let copied = y >= down.0 && y < down.1;
+            if let Some(l) = same.as_ref().filter(|_| copied) {
+                for (x, k) in edge.zip(l) { mix(&mut self.px[y * self.w + x], s.color, *k) }
+                continue;
+            }
+            let mut keep: Vec<u32> = vec![];
+            let mut middle: Option<u32> = None;
             for x in edge {
+                if x >= across.0 && x < across.1 { if let Some(k) = middle { mix(&mut self.px[y * self.w + x], s.color, k); if copied { keep.push(k) } continue } }
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let soft = |d: f32| { let t = (0.5 - d / (2.0 * b.max(0.5))).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
                 let a = if s.under && rad[0].abs() < q.w.min(q.h) * 0.3 {
@@ -1542,7 +1567,10 @@ impl Canvas {
                 };
                 let k = (a * self.cover(x, y) as f32) as u32;
                 mix(&mut self.px[y * self.w + x], s.color, k);
+                if x >= across.0 && x < across.1 { middle = Some(k) }
+                if copied { keep.push(k) }
             }
+            if copied { same = Some(keep) }
         }
     }
     #[inline(never)]
@@ -1611,7 +1639,11 @@ impl Canvas {
         let at = |t: f32| at(if rep { from + t * span } else { t });
         let lut: Vec<Rgba> = (0..=N).map(|i| at(i as f32 / N as f32)).collect();
         let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
-        let flat = plain && rep2.is_none() && !g.radial && !g.conic && lut.iter().all(|c| c.3 == 255);
+        let line = rep2.is_none() && !g.radial && !g.conic;
+        let full = lut.iter().all(|c| c.3 == 255);
+        let flat = plain && line && full;
+        // Yuvarlak köşeli kutunun içinde köşe hesabı gerekmez
+        let inner = (line && !rep && full && self.clip.last().is_none_or(|c| c.1 == [0.0; 4])).then(|| deep(&r, &rad) + 1.0);
         let solid: Vec<u32> = lut.iter().map(|c| (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32).collect();
         for y in y0..y1 {
             let mut fy = y as f32 + 0.5 - q.y;
@@ -1631,7 +1663,13 @@ impl Canvas {
                 for (i, d) in self.px[y * self.w + x0..y * self.w + x1].iter_mut().enumerate() { *d = solid[(start + i as f32 * step).clamp(0.0, N as f32) as usize] }
                 continue;
             }
-            for x in x0..x1 {
+            let (i0, i1) = inner.map_or((0, 0), |m| core(&r, m, &[0.0; 4], y));
+            let (i0, i1) = (i0.clamp(x0, x1), i1.clamp(x0, x1));
+            if i0 < i1 {
+                let (step, start) = (dx / len * N as f32, ((i0 as f32 + 0.5 - r.x - r.w / 2.0) * dx / len + row) * N as f32);
+                for (i, d) in self.px[y * self.w + i0..y * self.w + i1].iter_mut().enumerate() { *d = solid[(start + i as f32 * step).clamp(0.0, N as f32) as usize] }
+            }
+            for x in if i0 < i1 { (x0..i0).chain(i1..x1) } else { (x0..x1).chain(0..0) } {
                 let mut fx = x as f32 + 0.5 - q.x;
                 match rep2 { Some((true, _)) => fx = fx.rem_euclid(q.w), Some(_) if !(0.0..q.w).contains(&fx) => continue, _ => {} }
                 fx -= q.w / 2.0;
@@ -2174,6 +2212,44 @@ pub fn changed(old: (&Arc<List>, &Pics), new: (&Arc<List>, &Pics)) -> Option<Vec
     out.retain(|r| r.0.w > 0.0 && r.0.h > 0.0);
     Some(out)
 }
+/// Sayfa `was`tan `now`a kayınca (pencere pikseli) onunla birlikte kaymayan yerler: sabit ve yapışkan öğeler ile
+/// arkasını bulanıklaştıranlar. Yer değiştiren öğenin kaydırılan görüntüde kalan izi de listeye girer
+pub fn moored(l: &List, k: f32, dx: f32, (was, now): (f32, f32), view: &R) -> Vec<R> {
+    let mut out: Vec<R> = vec![];
+    let d = now - was;
+    // (kırpma, eski ve yeni ek kayma, içi tek parça mı, kayan alanın içinde mi)
+    type Open = (R, f32, f32, bool, bool);
+    let mut add = |r: R| {
+        let r = R::new(r.x.floor() - 1.0, r.y.floor() - 1.0, r.w.ceil() + 3.0, r.h.ceil() + 3.0).and(view);
+        if r.w > 0.0 && r.h > 0.0 { out.push(r) }
+    };
+    for (items, fixed) in [(&l.items, false), (&l.fixed, true)] {
+        let mut open: Vec<Open> = vec![];
+        let all = (R::new(-1e6, -1e6, 2e7, 2e7), 0.0, 0.0, false, false);
+        for i in items {
+            let o = open.last().copied().unwrap_or(all);
+            let r = match i {
+                It::Unclip | It::Unstick | It::Unwarp | It::Ungroup => { open.pop(); continue }
+                It::Clip(r, _) => { open.push((if o.3 { o.0 } else { o.0.and(r) }, o.1, o.2, o.3, o.4)); continue }
+                It::Roll(a) => { if let Some(o) = open.last_mut() { (o.3, o.4) = (true, true) } Some(a.vis) }
+                It::Stick(s) => {
+                    let at = |y: f32, e: f32| if o.4 { e } else { e + s.shift(s.y * k + y + e, k, view.y, view.y + view.h).round() };
+                    open.push((o.0, at(was, o.1), at(now, o.2), o.3, o.4));
+                    continue;
+                }
+                It::Warp(r, ..) => { open.push((o.0, o.1, o.2, true, o.4)); Some(*r) }
+                It::Group(r, g) => { open.push((o.0, o.1, o.2, true, o.4)); Some(spread(r, g)) }
+                It::Masked => None,
+                _ => inked(i),
+            };
+            let Some(r) = r.filter(|_| !o.3) else { continue };
+            let r = o.0.and(&r);
+            let at = |y: f32| R::new(r.x * k + if fixed { view.x } else { dx }, r.y * k + y, r.w * k, r.h * k);
+            if fixed { add(at(view.y)); add(at(view.y + d)) } else if o.1 != o.2 { add(at(now + o.2)); add(at(now + o.1)) } else if matches!(i, It::Frost(..)) { add(at(now + o.2)) }
+        }
+    }
+    out
+}
 /// Üst üste gelen ya da birleşince az büyüyen yerleri birleştirir
 pub fn merged(l: impl IntoIterator<Item = R>, most: usize) -> Vec<R> {
     let mut v: Vec<R> = vec![];
@@ -2260,6 +2336,42 @@ mod tests {
             c.grad(all, &Grad { angle, stops: stops.clone(), repeat: true, ..Default::default() }, [0.0; 4], 1.0);
             let at = |i: usize| if angle == 90.0 { dark(&c, i, 40) } else { dark(&c, 40, i) };
             assert_eq!([5, 15, 25, 35, 65, 75].map(at), [true, false, true, false, true, false], "{angle}");
+        }
+    }
+    /// Kayan görüntüyü taşıyıp yalnızca gereken yerleri çizmek, bütününü baştan çizmekle aynı sonucu verir
+    #[test]
+    fn sliding() {
+        let mut sh = Shaper::new(crate::text::Fonts::load());
+        let hue = |i: usize| Rgba((i * 37 % 256) as u8, (i * 91 % 256) as u8, (i * 53 % 256) as u8, 255);
+        let drop: Arc<Shadow> = Shadow { x: 0.0, y: 4.0, blur: 9.0, spread: 1.0, color: Rgba(0, 0, 0, 90), inset: false, under: false }.into();
+        let mut items = vec![It::Rect(R::new(0.0, 0.0, 200.0, 2000.0), Rgba(240, 240, 250, 255), [0.0; 4])];
+        for i in 0..40 {
+            let r = R::new(10.0 + (i % 3) as f32 * 55.0, 20.0 + i as f32 * 47.0, 90.0, 40.0);
+            items.extend([It::Shadow(r, [8.0; 4], drop.clone()), It::Rect(r, hue(i), [8.0; 4])]);
+        }
+        let head = R::new(0.0, 60.0, 200.0, 24.0);
+        items.extend([It::Stick(Stick { y: 60.0, h: 24.0, top: Some(5.0), bottom: None, up: 0.0, down: 900.0, area: None }), It::Shadow(head, [0.0; 4], drop.clone()), It::Rect(head, Rgba(250, 10, 10, 200), [0.0; 4]), It::Frost(head, [0.0; 4], 3.0), It::Unstick]);
+        let l = List { items, fixed: vec![It::Rect(R::new(150.0, 100.0, 30.0, 30.0), Rgba(0, 200, 0, 128), [15.0; 4])], ..List::default() };
+        let view = R::new(0.0, 10.0, 200.0, 170.0);
+        let mut draw = |c: &mut Canvas, y: f32, clip: R| {
+            c.push(clip, [0.0; 4]);
+            c.push(view, [0.0; 4]);
+            for (l, y) in [(&l.items, y), (&l.fixed, view.y)] { c.span = Some((view.y, view.y + view.h)); c.draw(l, &mut sh, &Pics::default(), 1.0, 0.0, y) }
+            (c.pop(), c.pop());
+        };
+        let (mut a, mut y) = (Canvas::new(200, 200), 10.0);
+        draw(&mut a, y, view);
+        for d in [-7.0, -60.0, -120.0, -31.0, 44.0, -300.0f32, 90.0, 384.0] {
+            a.slide(view, d as isize);
+            let mut hurt = moored(&l, 1.0, 0.0, (y, y + d), &view);
+            hurt.push(if d < 0.0 { R::new(0.0, view.y + view.h + d, 200.0, -d) } else { R::new(0.0, view.y, 200.0, d) }.and(&view));
+            y += d;
+            if d.abs() >= view.h { hurt = vec![view] }
+            for r in merged(hurt, 6) { draw(&mut a, y, r) }
+            let mut b = Canvas::new(200, 200);
+            draw(&mut b, y, view);
+            let far = a.px.iter().zip(&b.px).map(|(p, q)| [16, 8, 0].into_iter().map(|s| (p >> s & 255).abs_diff(q >> s & 255)).max().unwrap_or(0)).filter(|d| *d > 2).count();
+            assert_eq!(far, 0, "{d} kayınca");
         }
     }
     #[test]

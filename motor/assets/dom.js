@@ -749,18 +749,42 @@
   class KeyframeEffect {
     constructor(t, k, o) { this.target = t; this.pseudoElement = null; this.composite = 'replace'; Object.defineProperties(this, { $k: { value: k, writable: true }, $o: { value: typeof o === 'number' ? { duration: o } : { ...(o || {}) } } }); }
     getTiming() { return { delay: 0, endDelay: 0, duration: 'auto', iterations: 1, iterationStart: 0, direction: 'normal', easing: 'linear', fill: 'auto', ...this.$o }; } updateTiming(o) { Object.assign(this.$o, o); }
-    getComputedTiming() { const t = this.getTiming(), d = +t.duration || 0, a = d ? d * t.iterations : 0; return { ...t, duration: d, activeDuration: a, endTime: Math.max(0, t.delay + a + t.endDelay), progress: null, currentIteration: null, localTime: null }; }
+    getComputedTiming() { const t = this.getTiming(), d = +t.duration || 0, a = d ? d * t.iterations : 0, now = this.$a && this.$a.currentTime; let p = null, i = null; if (now != null) { const l = now - t.delay, before = l < 0, after = l >= a; if (!(before && !/backwards|both/.test(t.fill)) && !(after && !/forwards|both/.test(t.fill))) { const x = before ? 0 : after ? t.iterations : l / d; i = after && x % 1 === 0 && x > 0 ? x - 1 : Math.floor(x); p = x - i; if (t.direction === 'reverse' || t.direction === 'alternate' && i % 2 || t.direction === 'alternate-reverse' && !(i % 2)) p = 1 - p; } } return { ...t, duration: d, activeDuration: a, endTime: Math.max(0, t.delay + a + t.endDelay), progress: p, currentIteration: i, localTime: now ?? null }; }
     getKeyframes() { const k = this.$k; if (!k) return []; if (typeof k[Symbol.iterator] === 'function') return [...k].map((f) => ({ ...f })); const l = []; for (const [p, v] of Object.entries(k)) (Array.isArray(v) ? v : [v]).forEach((x, i) => { (l[i] ||= {})[p] = x; }); return l; } setKeyframes(k) { this.$k = k; }
+    // Karelerin CSS'teki yazılışı; her özelliğin değerleri kendi içinde eşit aralıklıdır
+    $css() {
+      const k = this.$k || {}, l = [], name = (p) => p === 'cssFloat' ? 'float' : p === 'cssOffset' ? 'offset' : p.startsWith('--') ? p : p.replace(/^(webkit|moz|ms)(?=[A-Z])/, '-$1').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()), put = (at, body, e) => { if (!/[{}]/.test(body + (e || ''))) l.push(`${+(at * 100).toFixed(4)}%{${body}${e && e !== 'linear' ? `;animation-timing-function:${e}` : ''}}`); };
+      if (typeof k[Symbol.iterator] === 'function') {
+        const f = [...k].filter((x) => x && typeof x === 'object'), at = f.map((x) => x.offset == null ? null : +x.offset), n = f.length - 1; if (n >= 0) { at[n] ??= 1; if (n) at[0] ??= 0; }
+        for (let i = 1; i < n; i++) if (at[i] == null) { let j = i; while (at[j] == null) j++; const a = at[i - 1], d = (at[j] - a) / (j - i + 1); for (let q = i; q < j; q++) at[q] = a + d * (q - i + 1); }
+        f.forEach((x, i) => put(at[i], Object.entries(x).filter(([p, v]) => !['offset', 'easing', 'composite', 'computedOffset'].includes(p) && v != null).map(([p, v]) => `${name(p)}:${v}`).join(';'), x.easing));
+      } else for (const [p, v] of Object.entries(k)) if (!['offset', 'easing', 'composite'].includes(p)) { const f = Array.isArray(v) ? v : [v], e = [].concat(k.easing || []), o = [].concat(k.offset ?? []); f.forEach((x, i) => put(o[i] ?? (f.length > 1 ? i / (f.length - 1) : 1), `${name(p)}:${x}`, e.length ? e[i % e.length] : '')); }
+      return l.join('');
+    }
     $last() { const o = {}, k = this.$k || {}; if (typeof k[Symbol.iterator] === 'function') Object.assign(o, [...k].pop()); else for (const [p, v] of Object.entries(k)) o[p] = Array.isArray(v) ? v[v.length - 1] : v; for (const p of ['offset', 'easing', 'composite', 'computedOffset']) delete o[p]; return o; }
   }
+  let movers = 0;
   class Animation extends EventTarget {
-    constructor(e = null, t) { super(); Object.assign(this, { effect: e, timeline: t === undefined ? document.timeline : t, id: '', playbackRate: 1, playState: 'idle', startTime: null, currentTime: null, pending: false, replaceState: 'active', onfinish: null, oncancel: null, onremove: null }); this.$new(); }
+    constructor(e = null, t) { super(); Object.assign(this, { effect: e, timeline: t === undefined ? document.timeline : t, id: '', playState: 'idle', pending: false, replaceState: 'active', onfinish: null, oncancel: null, onremove: null }); Object.defineProperties(this, { $i: { value: ++movers }, $r: { value: 1, writable: true }, $z: { value: 0, writable: true }, $c: { value: null, writable: true } }); if (e) Object.defineProperty(e, '$a', { value: this, configurable: true }); this.$new(); }
     $new() { this.finished = new Promise((y, n) => { Object.defineProperties(this, { $y: { value: y, configurable: true }, $n: { value: n, configurable: true } }); }); this.finished.catch(() => {}); this.ready = Promise.resolve(this); }
     $end() { return this.effect ? this.effect.getComputedTiming().endTime : 0; }
-    play() { if (this.playState === 'running') return; if (this.playState === 'finished') this.$new(); this.playState = 'running'; this.startTime = this.currentTime = 0; moving.add(this); const t = this.$end(); if (isFinite(t)) this.$t = setTimeout(() => this.finish(), t / (Math.abs(this.playbackRate) || 1)); }
-    pause() { clear(this.$t); this.playState = 'paused'; } reverse() { this.playbackRate = -this.playbackRate; this.playState = 'idle'; this.play(); } updatePlaybackRate(r) { this.playbackRate = r; } persist() {} commitStyles() { const e = this.effect; if (e && e.target) for (const [k, v] of Object.entries(e.$last())) e.target.style[k] = v; }
-    finish() { clear(this.$t); if (this.playState === 'finished') return; this.playState = 'finished'; this.currentTime = this.$end(); moving.delete(this); if (this.effect && this.playbackRate > 0 && /forwards|both/.test(this.effect.$o.fill)) this.commitStyles(); this.$y(this); Promise.resolve().then(() => dispatch(this, new Event('finish'))); }
-    cancel() { clear(this.$t); moving.delete(this); if (this.playState === 'idle') return; this.playState = 'idle'; this.currentTime = this.startTime = null; this.$n(new DOMException('Canlandırma iptal edildi', 'AbortError')); this.$new(); dispatch(this, new Event('cancel')); }
+    get currentTime() { return this.playState === 'running' ? this.$c + (performance.now() - this.$z) * this.$r : this.$c; }
+    set currentTime(v) { if (v == null) return; this.$c = +v; this.$z = performance.now(); if (this.playState === 'idle') this.playState = 'paused'; if (this.playState === 'finished') { this.$new(); this.playState = 'running'; } this.$go(); }
+    get startTime() { return this.playState === 'running' ? this.$z - this.$c / (this.$r || 1) : null; } set startTime(v) { if (v != null) this.currentTime = (performance.now() - v) * this.$r; }
+    get playbackRate() { return this.$r; } set playbackRate(r) { this.$c = this.currentTime; this.$z = performance.now(); this.$r = +r; if (this.playState === 'running') this.$go(); }
+    // Çizimi motora bırakır, bitişini bekler
+    $go() {
+      clear(this.$t); const e = this.effect, run = this.playState === 'running', now = this.$c; if (run) moving.add(this);
+      if (e && e.target && e.target.$kz != null && !e.pseudoElement) { const t = e.getTiming(), r = Math.abs(this.$r) || 1, d = +t.duration || 0, back = this.$r < 0, turn = { normal: 'reverse', reverse: 'normal', alternate: 'alternate-reverse', 'alternate-reverse': 'alternate' }; N.move(this.$i, e.target.$kz, e.$css(), d / r / 1000, (back ? t.endDelay : t.delay) / r / 1000, t.iterations === Infinity ? -1 : t.iterations, (back ? this.$end() - now : now) / r / 1000, String(back ? turn[t.direction] : t.direction), String(t.fill === 'auto' ? 'none' : t.fill), String(t.easing), !run || !this.$r); }
+      if (run && this.$r) { const left = (this.$r > 0 ? this.$end() - now : now) / Math.abs(this.$r); if (isFinite(left)) this.$t = setTimeout(() => this.finish(), Math.max(0, left)); }
+    }
+    $off() { const e = this.effect; if (e && e.target && e.target.$kz != null) N.unmove(this.$i, e.target.$kz); }
+    play() { if (this.playState === 'running') return; if (this.playState === 'finished') this.$new(); const end = this.$end(), c = this.$c; this.$c = c == null || this.$r > 0 && c >= end || this.$r < 0 && c <= 0 ? this.$r < 0 ? end : 0 : c; this.$z = performance.now(); this.playState = 'running'; this.$go(); }
+    pause() { if (this.playState === 'paused') return; this.$c = this.currentTime ?? 0; this.playState = 'paused'; this.$go(); }
+    reverse() { this.$c = this.currentTime; this.$r = -this.$r; this.playState = 'idle'; this.play(); } updatePlaybackRate(r) { this.playbackRate = r; } persist() {}
+    commitStyles() { const e = this.effect; if (e && e.target) for (const [k, v] of Object.entries(e.$last())) e.target.style[k] = v; }
+    finish() { clear(this.$t); if (this.playState === 'finished') return; this.$c = this.$r < 0 ? 0 : this.$end(); this.playState = 'finished'; moving.delete(this); const f = this.effect && this.effect.$o.fill; if (this.$r > 0 ? /forwards|both/.test(f) : /backwards|both/.test(f)) this.$go(); else this.$off(); this.$y(this); Promise.resolve().then(() => dispatch(this, new Event('finish'))); }
+    cancel() { clear(this.$t); moving.delete(this); if (this.playState === 'idle') return; this.playState = 'idle'; this.$c = null; this.$off(); this.$n(new DOMException('Canlandırma iptal edildi', 'AbortError')); this.$new(); dispatch(this, new Event('cancel')); }
   }
   const every = (d, q) => { d.$_ev ||= new Map(); if (!d.$_ev.has(q)) d.$_ev.set(q, live(() => [...d.querySelectorAll(q)])); return d.$_ev.get(q); };
   // Sayfada görünmeyen ikinci belge (DOMParser, createHTMLDocument)
@@ -1127,6 +1151,7 @@
     if (op === 'konsol') { try { Object.assign(window.console, plainLog); } catch {} return; }
     if (op === 'script') { cur = a < 0 ? null : wrap(a); if (cur && !lent) lend(cur); return; }
     if (op === 'loaded') { const e = wrap(a); if (e) dispatch(e, new Event(b)); return; }
+    if (op === 'moved') { const e = wrap(a), [t, name, elapsedTime, pseudoElement] = b, o = { bubbles: true, cancelable: true, elapsedTime, pseudoElement }; if (e) dispatch(e, t[0] === 't' ? new TransitionEvent(t, { ...o, propertyName: name }) : new AnimationEvent(t, { ...o, animationName: name })); return; }
     if (op === 'ready') { lend(); state = 'interactive'; dispatch(document, new Event('readystatechange')); dispatch(document, new Event('DOMContentLoaded', { bubbles: true })); return; }
     if (op === 'load') { state = 'complete'; dispatch(document, new Event('readystatechange')); dispatch(G, new Event('load')); dispatch(G, new Event('pageshow')); return; }
     if (op === 'fetch') { const f = F.get(a); F.delete(a); if (f) try { f(b, c[0], c[1], d); } catch (e) { report(e); } return; }
