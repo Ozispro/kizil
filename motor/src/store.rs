@@ -10,7 +10,11 @@ const OPEN: &str = "acik.txt";
 pub struct Store {
     dir: PathBuf,
     pub v: Value,
+    /// Varsayılan arama motoru bu açılışta değişti; kullanıcıya bir kez söylenir
+    pub moved: bool,
 }
+/// Varsayılan arama motoru. DuckDuckGo okul ağlarında engellendiği için Google
+pub const SEARCH: &str = "google";
 pub fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
 }
@@ -110,9 +114,10 @@ impl Store {
         let dir = data();
         let _ = fs::create_dir_all(&dir);
         let v = fs::read(dir.join("kizil.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-        let mut s = Self { dir, v };
+        let mut s = Self { dir, v, moved: false };
         // İlk açılışta öteki Kızıl'ın hızlı erişimi ve yer imleri alınır
-        if s.v.get("marks").is_none() {
+        let fresh = s.v.get("marks").is_none();
+        if fresh {
             let lib: Value = fs::read(base().join("Kizil").join("bookmarks.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
             let mut out = vec![];
             fn walk(v: &Value, out: &mut Vec<Value>) {
@@ -128,11 +133,12 @@ impl Store {
             walk(&lib["dial"], &mut out);
             walk(&lib["marks"], &mut out);
             if out.is_empty() {
-out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://phet.colorado.edu/tr/", "PhET"], ["https://html.duckduckgo.com/html/", "DuckDuckGo"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
+out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Google"], ["https://mail.google.com/", "Gmail"], ["https://web.whatsapp.com/", "WhatsApp"], ["https://www.instagram.com/", "Instagram"], ["https://tr.wikipedia.org/wiki/Anasayfa", "Vikipedi"], ["https://phet.colorado.edu/tr/", "PhET"], ["https://github.com/Ozispro/kizil", "Kızıl"]].iter().map(|x| json!(x)).collect();
             }
             s.v["marks"] = json!(out);
         }
         s.renew();
+        s.moved = s.settle() && !fresh;
         s
     }
     pub fn save(&self) {
@@ -176,6 +182,16 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         if let Some(m) = self.v["sites"].as_object_mut() { m.retain(|_, v| v != "web") }
         self.v["motor_kaydi"] = json!(2);
     }
+    pub fn search(&self) -> String { self.str("search", SEARCH) }
+    /// 0.4.6'ya kadar varsayılan DuckDuckGo'ydu ve Ayarlar'da ne değiştirilirse değiştirilsin o da seçilmiş gibi yazılıyordu.
+    /// O kayıt bir kez silinir; başka bir arama motoru seçilmişse dokunulmaz. Varsayılan değiştiyse true
+    fn settle(&mut self) -> bool {
+        if self.v["arama_kaydi"] == 1 { return false }
+        self.v["arama_kaydi"] = json!(1);
+        if !matches!(self.v["search"].as_str(), None | Some("ddg")) { return false }
+        if let Some(m) = self.v.as_object_mut() { m.remove("search"); }
+        true
+    }
     /// (adres, ad)
     pub fn list(&self, k: &str) -> Vec<(String, String)> {
         self.v[k].as_array().into_iter().flatten().filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_str().unwrap_or("").to_string()))).collect()
@@ -212,6 +228,23 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             l.retain(|x| x[0] != u);
             l.insert(0, json!([u, name]));
             l.truncate(1500);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eski varsayılan bir kez değişir; seçilmiş motor ve sonradan yeniden seçilen DuckDuckGo korunur
+    #[test]
+    fn search_default() {
+        let at = |v: Value| Store { dir: PathBuf::new(), v, moved: false };
+        for (v, w, told) in [(json!({}), "google", true), (json!({"search": "ddg"}), "google", true), (json!({"search": "mojeek"}), "mojeek", false), (json!({"search": "google"}), "google", false)] {
+            let mut s = at(v);
+            assert_eq!((s.settle(), s.search().as_str()), (told, w));
+            s.v["search"] = json!("ddg");
+            assert_eq!((s.settle(), s.search().as_str()), (false, "ddg"));
         }
     }
 }

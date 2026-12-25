@@ -407,6 +407,14 @@ pub fn heavy(u: &url::Url) -> bool {
     SITES.contains(&format!(" {s} ")) || SITES.contains(&format!(" {} ", h.trim_start_matches("www.")))
 }
 
+/// Google robot denetimine kendi motorumuzda düştüyse istenen asıl adres. Sistem motorunun kendi çerezleri var:
+/// denetim sayfası değil asıl sayfa ona sorulur, denetim gerekiyorsa Google orada yine gösterir
+pub fn asked(u: &url::Url) -> url::Url {
+    let own = |x: &url::Url| x.scheme() == "https" && x.host_str().is_some_and(|h| net::site(h).starts_with("google."));
+    if !own(u) || !u.path().starts_with("/sorry/") { return u.clone() }
+    u.query_pairs().find(|q| q.0 == "continue").and_then(|q| url::Url::parse(&q.1).ok()).filter(|x| own(x) && !x.path().starts_with("/sorry/")).unwrap_or_else(|| u.clone())
+}
+
 const PHET: &str = "phet.colorado.edu";
 fn phet(h: &str) -> bool {
     h == PHET || cfg!(feature = "cek") && std::env::var("PHET").is_ok_and(|x| x == h)
@@ -446,6 +454,12 @@ mod tests {
         for s in ["https://www.akbank.com/", "https://trello.com/", "https://www.canva.com/tr_tr/", "https://www.notion.com/", "https://telegram.org/", "https://store.steampowered.com/", "https://www.n11.com/", "https://tr.wikipedia.org/", "https://old.reddit.com/", "https://youtube.com.kotu.net/", "https://sozluk.gov.tr/", "https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html"] { assert!(!heavy(&u(s)), "{s}") }
         assert_eq!(key(&u("https://phet.colorado.edu/sims/html/ph-scale/latest/ph-scale_tr.html")), "phet.colorado.edu/ph-scale");
         assert_eq!(key(&u("https://phet.colorado.edu/tr/simulations/ph-scale")), "colorado.edu");
+    }
+    #[test]
+    fn robot_check() {
+        let ask = |s: &str| asked(&url::Url::parse(s).unwrap()).to_string();
+        assert_eq!(ask("https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dkedi&q=EgS"), "https://www.google.com/search?q=kedi");
+        for s in ["https://www.google.com/sorry/index?continue=https://kotu.com/&q=E", "https://www.google.com/sorry/index?continue=javascript:1", "https://www.google.com/search?q=a&continue=https://www.google.com/x", "https://kotu.com/sorry/index?continue=https://www.google.com/"] { assert_eq!(ask(s), s) }
     }
     #[test]
     fn blocker_files() {
