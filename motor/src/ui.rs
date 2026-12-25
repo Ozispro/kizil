@@ -485,7 +485,7 @@ pub fn run(first: Option<String>) {
     let s = Store::open();
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(4).enable_all().build() else { return };
     crate::film::SMOOTH.store(s.str("fps", "0").parse().unwrap_or(0), Relaxed);
-    let net = Net::new(&s.str("dns", "cloudflare"));
+    let net = Net::new(&s.dns());
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
     // Dosya listesi pencereyi bekletmeden okunur
@@ -494,7 +494,7 @@ pub fn run(first: Option<String>) {
     let fonts = Fonts::load();
     let ctx = Arc::new(page::Ctx { net: net.clone(), fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
     let logins = hatir::Keep::start(store::data().join("oturumlar"), ctx.clone(), s.on("logins", true));
-    let qnet = net.quiet(&s.str("dns", "cloudflare"));
+    let qnet = net.quiet(&s.dns());
     qnet.adblock.store(s.on("adblock", true), Relaxed);
     qnet.https_only.store(s.on("https", false), Relaxed);
     let qctx = Arc::new(page::Ctx { net: qnet, fonts: fonts.clone(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(s.on("js", true)), shelf: Default::default(), kutu: uzak::able() });
@@ -863,7 +863,7 @@ impl App {
         }
         if !quiet && self.web.is_none() {
             // Bağlantılar şifreli DNS aktarıcısından geçer
-            let port = if self.s.str("dns", "cloudflare") == "system" && !cfg!(target_os = "linux") || cfg!(target_os = "macos") { 0 } else { self.ctx.net.relay(&self.ctx.rt, self.s.v["port"].as_u64().unwrap_or(0) as u16).unwrap_or(0) };
+            let port = if self.s.dns() == "system" && !cfg!(target_os = "linux") || cfg!(target_os = "macos") { 0 } else { self.ctx.net.relay(&self.ctx.rt, self.s.v["port"].as_u64().unwrap_or(0) as u16).unwrap_or(0) };
             if port != 0 && self.s.v["port"] != json!(port) { self.s.v["port"] = json!(port); self.s.save() }
             let mut sh = Shared::new(port, false);
             sh.wipe = self.s.on("wipe", false);
@@ -1207,14 +1207,15 @@ impl App {
                     self.tell("Çerezler ve site verileri silindi; açık oturumlar kapandı.")
                 }
                 if u.path() == "kaydet" {
-                    // Değişmeyen arama motoru seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
+                    // Değişmeyen arama motoru ve DNS seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
                     if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
-                    for k in ["dns", "engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
+                    if let Some(v) = q.get("dns").filter(|v| **v != self.s.dns()) { self.s.v["dns"] = json!(v) }
+                    for k in ["engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
                         let n = &c.net;
-                        n.set_dns(&self.s.str("dns", "cloudflare"));
+                        n.set_dns(&self.s.dns());
                         n.adblock.store(self.s.on("adblock", true), Relaxed);
                         n.https_only.store(self.s.on("https", false), Relaxed);
                         c.js.store(self.s.on("js", true), Relaxed);
@@ -2349,9 +2350,8 @@ impl App {
             }
         }
         // Açılış animasyonu bitince söylenir
-        if self.s.moved && self.intro.is_none() {
-            self.s.moved = false;
-            self.say = Some(("Arama motoru artık Google. Ayarlar'dan değiştirebilirsin".into(), Instant::now()));
+        if let Some(m) = self.s.moved.take_if(|_| self.intro.is_none()) {
+            self.say = Some((m.into(), Instant::now()));
             self.live = true;
         }
         if let Some((t, at)) = self.say.clone() {

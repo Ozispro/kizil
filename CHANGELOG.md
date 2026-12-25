@@ -2,6 +2,13 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+**Değişen**
+
+- **Robot denetiminde KızılFire'da kalınır:** Site robot denetimi yapınca Kızıl artık kendiliğinden öteki motora geçmez. Altta bir öneri çıkar; geçip geçmemek sana kalır.
+- **Şifreli DNS kapalı gelir:** Siteler bilgisayarın kendi DNS'iyle açılır. Quad9, AdGuard ya da Google DNS'i seçtiysen seçimin değişmez; şifreli DNS'i Ayarlar'dan yeniden açabilirsin.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.

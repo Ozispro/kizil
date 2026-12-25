@@ -34,7 +34,7 @@ Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi 
 - KızılFire'da geçersiz sertifika hiçbir koşulda kabul edilmez. Önce HTTPS denenir; güvenli sayfa içinden şifresiz istek ya da form gönderilmez.
 - Üçüncü taraf çerezi gönderilmez. KızılFire'ın çerezleri diske yazılmaz.
 - İnternetteki bir sayfa bilgisayarındaki dosyalara, modeme ya da ev ağındaki cihazlara istek gönderemez.
-- Site adları şifreli DNS ile sorulur; Windows ve Linux'ta sistem motoru da aynı DNS'i kullanır. 103 bin reklam ve izleme sunucusu engellenir. Windows'ta sistem motoruna ayrıca 21 bin reklam kuralı yüklenir.
+- Şifreli DNS Ayarlar'dan açılır, kapalı gelir; açıkken Windows ve Linux'ta sistem motoru da aynı DNS'i kullanır. 103 bin reklam ve izleme sunucusu engellenir. Windows'ta sistem motoruna ayrıca 21 bin reklam kuralı yüklenir.
 - Linux'ta WebKit'in site süreçleri `bubblewrap` ile yalıtılır (sistem kullanıcı ad alanlarına izin veriyorsa).
 - Program açıkken gelen bağlantılar yalnızca bu bilgisayardan ve `acik.txt` dosyasındaki, her açılışta değişen anahtarla kabul edilir.
 - Sistem motorundaki sayfa programa yalnızca sınırlı birkaç ileti gönderebilir (adres, simge, kısayol, tam ekran, ses).
