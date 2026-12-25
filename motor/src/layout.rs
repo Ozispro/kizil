@@ -39,6 +39,8 @@ pub enum Frag {
     Box { x: f32, y: f32, w: f32, h: f32, s: Arc<Style>, node: Id, first: bool, last: bool },
 }
 
+/// Üst ızgaradan alınan bölümler (eksi: boyu daha belli değil), aralarındaki boşluk, çizgilerin adları
+type Cut = (Vec<f32>, f32, Vec<(usize, String)>);
 #[derive(Debug, Clone)]
 pub struct Bx {
     pub node: Option<Id>,
@@ -55,7 +57,7 @@ pub struct Bx {
     pub base: Option<(f32, f32)>,
     pub mark: Option<(Option<String>, Arc<str>)>,
     /// `subgrid`: üst ızgaranın bu öğeye düşen sütunları ve satırları, aralarındaki boşluklarla
-    cut: Option<Box<(Option<(Vec<f32>, f32)>, Option<(Vec<f32>, f32)>)>>,
+    cut: Option<Box<(Option<Cut>, Option<Cut>)>>,
     pub span: (usize, usize),
     /// Tablonun `<col>` öğelerinde yazılı genişlikler
     posts: Vec<Len>,
@@ -2256,6 +2258,21 @@ impl Layouter<'_> {
     }
 
     /// Izgaranın sütunları, satırları ve her öğenin yeri: (sütun, satır, sütun sayısı, satır sayısı). `kids` sıraya dizilmiş olmalı
+    /// `subgrid` öğeye düşen çizgilerin adları; `axis`: 0 sütun, 1 satır
+    fn marks_of(&self, s: &Style, axis: usize, room: Option<f32>, gap: f32, at: usize, n: usize) -> Vec<(usize, String)> {
+        let (_, l) = self.unroll(s, if axis == 0 { &s.cols } else { &s.rows }, room, gap, 0);
+        let mut out: Vec<(usize, String)> = l.into_iter().map(|x| (x.0, x.1.to_string())).collect();
+        // Adlı alanlar da çizgi adı verir: "a" → "a-start", "a-end"
+        let mut seen: HashMap<&str, (usize, usize)> = HashMap::new();
+        for (r, row) in s.areas.iter().flat_map(|a| a.iter().enumerate()) {
+            for (c, a) in row.iter().enumerate().filter(|x| x.1 != ".") { let v = if axis == 0 { c } else { r }; let e = seen.entry(a).or_insert((v, v + 1)); *e = (e.0.min(v), e.1.max(v + 1)); }
+        }
+        for (a, (x, y)) in seen { out.push((x, format!("{a}-start"))); out.push((y, format!("{a}-end"))) }
+        out.retain(|x| (at..=at + n).contains(&x.0));
+        out.iter_mut().for_each(|x| x.0 -= at);
+        out.sort();
+        out
+    }
     fn cells(&self, s: &Style, kids: &[Bx], iw: Option<f32>, ih: Option<f32>, (rg, cg): (f32, f32)) -> (Vec<Track>, Vec<Track>, Vec<Option<Cell>>) {
         let count = kids.iter().filter(|k| !k.out()).map(|k| if k.s.gc.1.at == Some(0) { k.s.gc.1.span } else { k.s.gc.0.span }.max(1) as usize).sum();
         let (mut cols, cname) = self.unroll(s, &s.cols, iw, cg, count);
@@ -2422,12 +2439,16 @@ impl Layouter<'_> {
         let mut s = b.s.clone();
         if let Some(c) = &b.cut {
             let m = Arc::make_mut(&mut s);
-            let fix = |(l, g): &(Vec<f32>, f32), a: f32, z: f32| {
+            // Çizgilerin hem üstteki hem bu ızgaradaki adları geçer
+            let fix = |(l, g, names): &Cut, own: &Tracks, a: f32, z: f32| {
                 let n = l.len();
-                (Arc::new(Tracks { list: l.iter().enumerate().map(|(i, v)| Track::Len(Len::Px((v - if i == 0 { a } else { 0.0 } - if i + 1 == n { z } else { 0.0 }).max(0.0)))).collect(), ..Default::default() }), Len::Px(*g))
+                let list = l.iter().enumerate().map(|(i, v)| Track::Len(if *v < 0.0 { Len::Auto } else { Len::Px((v - if i == 0 { a } else { 0.0 } - if i + 1 == n { z } else { 0.0 }).max(0.0)) })).collect();
+                let mut names: Vec<_> = names.iter().map(|x| (x.0, false, x.1.clone())).chain(own.names.iter().filter(|x| x.0 <= n).cloned()).collect();
+                names.sort_by_key(|x| x.0);
+                (Arc::new(Tracks { list, names, ..Default::default() }), Len::Px(*g))
             };
-            if let Some(l) = &c.0 { (m.cols, m.gap.1) = fix(l, e[3], e[1]) }
-            if let Some(l) = &c.1 { if l.0.is_empty() { m.gap.0 = Len::Px(l.1) } else { (m.rows, m.gap.0) = fix(l, e[0], e[2]) } }
+            if let Some(l) = &c.0 { (m.cols, m.gap.1) = fix(l, &m.cols, e[3], e[1]) }
+            if let Some(l) = &c.1 { (m.rows, m.gap.0) = fix(l, &m.rows, e[0], e[2]) }
         }
         let (rg, cg) = (self.or0(&s, &s.gap.0, ih.unwrap_or(0.0)).max(0.0), self.or0(&s, &s.gap.1, iw).max(0.0));
         let light = std::mem::replace(&mut self.light, true);
@@ -2468,7 +2489,7 @@ impl Layouter<'_> {
             let fw = if fill { Some((w - m[1] - m[3]).min(mx).max(0.0)) } else if matches!(ks.w, Len::Auto) && !matches!(k.k, Kind::Image(_) | Kind::Control) { let (lo, hi) = self.intrinsic(k); Some((hi - m[1] - m[3]).min((w - m[1] - m[3]).max(lo - m[1] - m[3])).min(mx)) } else { None };
             let share = k.k == Kind::Grid && ks.rows.sub;
             if share || k.k == Kind::Grid && ks.cols.sub {
-                let cut = (ks.cols.sub.then(|| (cw[p.0.min(cw.len())..(p.0 + p.2).min(cw.len())].to_vec(), cg + ax)), share.then(|| (vec![], rg)));
+                let cut = (ks.cols.sub.then(|| (cw[p.0.min(cw.len())..(p.0 + p.2).min(cw.len())].to_vec(), cg + ax, self.marks_of(&s, 0, Some(iw), cg, p.0, p.2))), share.then(|| (vec![-1.0; p.3], rg, self.marks_of(&s, 1, ih, rg, p.1, p.3))));
                 if k.cut.as_deref() != Some(&cut) { (k.cut, k.placed) = (Some(cut.into()), false); k.renew() }
             } else if k.cut.is_some() { k.cut = None; k.renew() }
             self.item(k, w, None, fw, None);
@@ -2509,7 +2530,7 @@ impl Layouter<'_> {
             let m = margins[i];
             let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
             if k.k == Kind::Grid && ks.rows.sub {
-                let cut = (k.cut.take().and_then(|c| c.0), Some((rh[p.1.min(rh.len())..(p.1 + p.3).min(rh.len())].to_vec(), rg)));
+                let cut = (k.cut.take().and_then(|c| c.0), Some((rh[p.1.min(rh.len())..(p.1 + p.3).min(rh.len())].to_vec(), rg, self.marks_of(&s, 1, ih, rg, p.1, p.3))));
                 (k.cut, k.placed) = (Some(cut.into()), false);
                 k.renew();
                 let kw = k.w;

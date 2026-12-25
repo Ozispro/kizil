@@ -341,7 +341,11 @@ fn tracks(s: &str) -> Option<Tracks> {
     if s == "none" {
         return Some(t);
     }
-    if s.starts_with("subgrid") { t.sub = true; return Some(t) }
+    if let Some(r) = s.strip_prefix("subgrid") {
+        t.sub = true;
+        for (i, w) in words(r).into_iter().filter(|w| w.starts_with('[')).enumerate().take(500) { t.names.extend(w.trim_matches(['[', ']']).split_ascii_whitespace().map(|n| (i, false, n.to_string()))) }
+        return Some(t);
+    }
     fn name(t: &mut Tracks, w: &str) {
         let at = (t.list.len(), t.auto.is_some());
         t.names.extend(w.trim_matches(['[', ']']).split_ascii_whitespace().map(|n| (at.0, at.1, n.to_string())));

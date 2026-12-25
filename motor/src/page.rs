@@ -3761,6 +3761,33 @@ document.getElementById('n').style.width='300px';L.push(r(n).height);o.textConte
         }
     }
 
+    /// Değişkenler öğenin kendi yerinde hesaplanır, `@property`, değeri bulunamayan `var()`, `subgrid` içinde adlı çizgiler.
+    /// Beklenenler Chrome'un verdikleridir
+    #[test]
+    fn vars_and_subgrids() {
+        let vars = r#"<!doctype html><style>:root{--b:red;--a:var(--b);--c:var(--yok);--d:var(--yok,teal);--n:10px;--m:calc(var(--n)*2);--x:var(--x);--y:var(--z);--z:var(--y);--boş:;--bg:var(--c) navy}
+div{--b:blue;--n:50px;color:var(--a)}p{--b:green;--a:var(--b);color:var(--a)}i{color:var(--c,olive)}b{color:var(--d)}u{width:var(--m);display:block}s{color:orange;color:var(--x)}s i{color:var(--y,purple)}q{--b:inherit;color:var(--b)}q::before{content:var(--t,'t');color:var(--a)}h1{--b:initial;color:var(--b,lime)}h2{--k:var(--b);--b:pink;color:var(--k)}</style>
+<div id=a>a<p id=p>b</p><i id=i>c</i><b id=b>d</b><u id=u>e</u><s id=s>f<i id=si>g</i></s><q id=q>h</q><h1 id=h>i</h1><h2 id=h2><b id=hb>x</b></h2></div>
+<script>const g=e=>getComputedStyle(e),L=[a,p,i,b,s,si,q,h,h2].map(e=>g(e).color.slice(4,-1).replace(/ /g,''));L.push(g(u).width,g(a).getPropertyValue('--a'),g(a).getPropertyValue('--m'),'['+g(a).getPropertyValue('--c')+']',g(p).getPropertyValue('--a'),'['+g(a).getPropertyValue('--bg')+']');document.body.append('Değ '+L.join(' '))</script>"#;
+        let props = r#"<!doctype html><style>@property --s{syntax:"*";inherits:false;initial-value:solid}@property --w{syntax:"<length>";inherits:false;initial-value:3px}@property --k{syntax:"<color>";inherits:true;initial-value:rgb(1,2,3)}@property --z{syntax:"*";inherits:false}
+.b{border-style:var(--s);border-width:var(--w)}.d{--s:dashed;--w:5px;--k:rgb(9,8,7);--z:0 0 4px red}.c{color:var(--k)}.h{box-shadow:var(--z,0 0 #0000)}.my{--w:initial}
+.t{margin:9px;margin:var(--no);background:red;background:var(--no);display:flex;display:var(--no)}</style>
+<div id=a class="b c h">a<p id=b class="b c d h">b<i id=c class="b c h">c</i></p></div><p id=e class="b d my">e</p><div id=t class=t>t</div>
+<script>const g=e=>getComputedStyle(e),L=[a,b,c,e].map(e=>{const s=g(e);return s.borderStyle+','+s.borderTopWidth+','+s.color.replace(/ /g,'')+','+(s.boxShadow=='none'||/0\)/.test(s.boxShadow)&&!/255/.test(s.boxShadow)?0:1)});L.push(g(c).getPropertyValue('--s'),'['+g(c).getPropertyValue('--z')+']',g(t).margin,g(t).backgroundColor,g(t).display);document.body.append('Kay '+L.join(' '))</script>"#;
+        let grid = r#"<!doctype html><style>body{margin:0;font:16px/20px serif}.g{display:grid;width:600px;grid-template-columns:[full-start] 50px [content-start] 1fr [content-end] 70px [full-end];gap:0 10px}.s{grid-column:full;display:grid;grid-template-columns:subgrid;grid-template-rows:30px auto}.c{grid-column:content}.n{grid-column:1/-1;display:grid;grid-template-columns:subgrid [x] [y z] [w]}.y{grid-column:y/w}.f{grid-column:full}
+.a{display:grid;grid-template-areas:"p q q" "r q q";grid-template-columns:40px 60px 80px;grid-auto-rows:25px}.as{grid-column:1/-1;grid-row:1/-1;display:grid;grid-template:subgrid/subgrid}.q{grid-area:q}.r{grid-column:r;grid-row:r}</style>
+<div class=g><div class=s><b class=c>bir</b><i class=f>iki</i><div class="s f"><u class=c>üç</u></div></div><div class=n><s class=y>dört</s></div></div>
+<div class=a><div class=as><b class=q>q</b><i class=r>r</i></div></div><script>document.body.append('Alt '+[...document.querySelectorAll('.g b,.g i,.g u,.g s,.a b,.a i')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].join(',')}).join(' '))</script>"#;
+        for (h, w, tag) in [
+            (vars, "255,0,0 0,128,0 128,128,0 0,128,128 255,0,0 128,0,128 0,0,255 0,255,0 255,192,203 20px red calc(10px*2) [] green []", "Değ"),
+            (props, "solid,3px,rgb(1,2,3),0 dashed,5px,rgb(9,8,7),1 solid,3px,rgb(9,8,7),0 dashed,3px,rgb(0,0,0),0 solid [] 0px rgba(0, 0, 0, 0) inline", "Kay"),
+            (grid, "60,0,460,30 0,30,600,20 60,50,460,30 60,80,460,20 40,100,140,50 0,125,40,25", "Alt"),
+        ] {
+            let (t, l) = play("https://deneme.test/", &[], h, &[], tag, 10);
+            assert!(t.contains(w), "{t} {l:?}");
+        }
+    }
+
     /// Sabit sütunlu ve yazılı boylu tablolar, matematik işlevleri, `@scope`, sözde öğelerin hesaplanmış biçimi. Sayılar Chrome'la aynı
     #[test]
     fn tables_and_math() {
