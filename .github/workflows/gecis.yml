@@ -16,7 +16,7 @@ jobs:
       matrix:
         eski: ['0.4.5', '0.4.4']
     env:
-      UST: ''
+      UST: '86'
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
