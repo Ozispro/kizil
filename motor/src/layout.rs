@@ -543,6 +543,7 @@ impl Layouter<'_> {
                 Data::Elem { tag, .. } => {
                     let tag = tag.clone();
                     if tag == "br" {
+                        if self.looks.get(self.css, self.dom, k, s).s.display == Display::None { continue }
                         out.push(Node::Br(s.clone()));
                         continue;
                     }
@@ -605,7 +606,11 @@ impl Layouter<'_> {
                                 a.inl.push(t);
                                 b.kids.insert(0, a);
                             } else { b.inl.insert(0, t) }
-                        } else if let Some(m) = mark { b.mark = Some((m, st.list.clone())) }
+                        } else if let Some(m) = mark {
+                            b.mark = Some((m, st.list.clone()));
+                            // Boş maddenin de imi kadar satırı vardır
+                            if b.kids.is_empty() && b.inl.is_empty() { b.inl.push(Inl::Text("\u{200b}".into(), st.clone(), k)) }
+                        }
                         b.inner = inner;
                     }
                 }
@@ -1269,22 +1274,38 @@ impl Layouter<'_> {
     fn stamp(&self, b: &mut Bx) { if b.gen != self.gen { b.gen = self.gen; b.renew() } }
 
     fn mtop(&self, b: &Bx, cw: f32) -> f32 {
-        let m = self.or0(&b.s, &b.s.m[0], cw);
+        let mut m = self.or0(&b.s, &b.s.m[0], cw);
         if self.edges(&b.s, cw)[0] == 0.0 && !b.root() && b.inl.is_empty() {
-            if let Some(k) = b.kids.iter().find(|k| k.flow()) {
-                return join(m, self.mtop(k, cw));
+            for (i, k) in b.kids.iter().enumerate().filter(|(_, k)| k.flow()) {
+                if Self::parted(&b.kids, i) { break }
+                m = join(m, self.mtop(k, cw));
+                if !self.hollow(&b.kids, i, cw) { break }
+                m = join(m, self.mbot(k, cw));
             }
         }
         m
     }
     fn mbot(&self, b: &Bx, cw: f32) -> f32 {
-        let m = self.or0(&b.s, &b.s.m[2], cw);
+        let mut m = self.or0(&b.s, &b.s.m[2], cw);
         if self.edges(&b.s, cw)[2] == 0.0 && !b.root() && b.inl.is_empty() && matches!(b.s.h, Len::Auto) && matches!(b.s.minh, Len::Auto) {
-            if let Some(k) = b.kids.iter().rev().find(|k| k.flow()) {
-                return join(m, self.mbot(k, cw));
+            for (i, k) in b.kids.iter().enumerate().rev().filter(|(_, k)| k.flow()) {
+                m = join(m, self.mbot(k, cw));
+                if !self.hollow(&b.kids, i, cw) { break }
+                m = join(m, self.mtop(k, cw));
             }
         }
         m
+    }
+    /// `clear` ile yanındaki float'ın altına inen kutu boşlukları ayırır
+    fn parted(l: &[Bx], i: usize) -> bool { l[i].s.clear != 0 && l[..i].iter().any(|k| k.s.float != 0 && !k.out()) }
+    /// İçinden boşluk geçen kutu mu: boyu yok, yazısı yok; üstündeki, altındaki ve kendi boşlukları birleşir
+    fn hollow(&self, l: &[Bx], i: usize, cw: f32) -> bool {
+        let b = &l[i];
+        let none = |h: &Len| matches!(h, Len::Auto) || self.px(&b.s, h, None) == Some(0.0);
+        if b.k != Kind::Block || b.root() || !b.inl.is_empty() || !none(&b.s.h) || !none(&b.s.minh) || b.s.aspect.is_some() { return false }
+        if Self::parted(l, i) { return false }
+        let e = self.edges(&b.s, cw);
+        e[0] == 0.0 && e[2] == 0.0 && (0..b.kids.len()).all(|i| !b.kids[i].flow() || self.hollow(&b.kids, i, cw))
     }
 
     pub fn page(&mut self, b: &mut Bx) -> f32 {
@@ -1505,7 +1526,9 @@ impl Layouter<'_> {
         let _ = cw;
         let (mut y, mut pend, mut first) = (0f32, 0f32, true);
         let mut kids = std::mem::take(&mut b.kids);
-        let last = kids.iter().rposition(|k| k.flow());
+        let bare: Vec<bool> = (0..kids.len()).map(|i| kids[i].flow() && self.hollow(&kids, i, iw)).collect();
+        let cut: Vec<bool> = (0..kids.len()).map(|i| Self::parted(&kids, i)).collect();
+        let last = (0..kids.len()).rev().find(|i| kids[*i].flow() && !bare[*i]);
         for (i, c) in kids.iter_mut().enumerate() {
             let s = c.s.clone();
             if c.out() {
@@ -1516,8 +1539,9 @@ impl Layouter<'_> {
                 self.float(c, iw, ih, fl, ox, oy + y + pend.max(0.0), e, oy);
                 continue;
             }
-            let mt = if first && open_t { 0.0 } else { self.mtop(c, iw) };
-            let mb = if Some(i) == last && open_b { 0.0 } else { self.mbot(c, iw) };
+            let over = first && open_t && !cut[i];
+            let mt = if over || open_b && last.is_none_or(|l| i > l) { 0.0 } else { self.mtop(c, iw) };
+            let mb = if over && bare[i] || open_b && last.is_none_or(|l| i >= l) { 0.0 } else { self.mbot(c, iw) };
             let mut top = y + join(pend, mt);
             if first {
                 top = y + pend + mt;
@@ -1558,7 +1582,7 @@ impl Layouter<'_> {
             } else if let (Some(a), Some(l)) = (b.base.as_mut(), c.base) {
                 a.1 = l.1 + c.y;
             }
-            if c.h == 0.0 && c.k != Kind::Table && c.kids.is_empty() && c.inl.is_empty() {
+            if c.h == 0.0 && bare[i] {
                 pend = join(pend, join(mt, mb));
             } else {
                 y = top + c.h;

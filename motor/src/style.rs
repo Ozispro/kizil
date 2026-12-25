@@ -1159,6 +1159,8 @@ impl Cascade {
             "font" => {
                 let w = words(v0);
                 let Some(i) = w.iter().position(|x| x.starts_with(|c: char| c.is_ascii_digit() || c == '.') && !x.chars().all(|c| c.is_ascii_digit()) || ["calc(", "clamp(", "min(", "max(", "round("].iter().any(|f| x.starts_with(f)) || matches!(*x, "xx-small" | "x-small" | "xx-large" | "small" | "medium" | "large" | "x-large" | "smaller" | "larger")) else { return };
+                // `font: 12px inherit` geçersizdir
+                if w.len() > 1 && w.iter().any(|x| matches!(*x, "inherit" | "initial" | "unset" | "revert")) { return }
                 (s.weight, s.italic, s.lh, s.axes) = (400, false, LineH::Normal, None);
                 for x in &w[..i] {
                     match *x { "italic" | "oblique" => s.italic = true, "bold" => s.weight = 700, "bolder" => s.weight = 700, n => if let Ok(n) = n.parse() { s.weight = n } }
@@ -1699,7 +1701,12 @@ fn sieve(v: &str) -> Option<[f32; 12]> {
 /// getComputedStyle: betiklerin en çok sorduğu özellikler
 pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<String> {
     let px = |v: f32| { let v = (v * 1000.0).round() / 1000.0; format!("{v}px") };
-    let col = |c: Rgba| if c.3 == 255 { format!("rgb({}, {}, {})", c.0, c.1, c.2) } else { format!("rgba({}, {}, {}, {})", c.0, c.1, c.2, (c.3 as f32 / 2.55).round() / 100.0) };
+    let col = |c: Rgba| if c.3 == 255 { format!("rgb({}, {}, {})", c.0, c.1, c.2) } else {
+        // İki basamak aynı saydamlığı geri veriyorsa yeter, yoksa üç basamak
+        let a = c.3 as f32 / 255.0;
+        let two = (a * 100.0).round() / 100.0;
+        format!("rgba({}, {}, {}, {})", c.0, c.1, c.2, if (two * 255.0).round() as u8 == c.3 { two } else { (a * 1000.0).round() / 1000.0 })
+    };
     let base = size.map(|z| z.0);
     let len = |l: &Len, auto: &str| l.px(s.size, base, env).map_or(auto.to_string(), px);
     // Yüzdeyle yazılan sınır yüzde kalır
@@ -1757,7 +1764,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
     if let Some(i) = k.strip_prefix("border-").and_then(|k| k.strip_suffix("-radius")).and_then(|k| ["top-left", "top-right", "bottom-right", "bottom-left"].iter().position(|x| k == *x)) { return Some(len(&s.radius[i], "0px")) }
     if let Some(i) = side(k) { return Some(len(&s.inset[i], "auto")) }
     Some(match k {
-        "display" => match s.display { Display::None => "none", _ if s.boxy => "-webkit-box", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
+        "display" => match s.display { Display::None => "none", _ if s.boxy && s.clamp == 0 => "-webkit-box", Display::Block => "block", Display::Inline => "inline", Display::InlineBlock => "inline-block", Display::Flex => "flex", Display::InlineFlex => "inline-flex", Display::Grid => "grid", Display::InlineGrid => "inline-grid", Display::ListItem => "list-item", Display::Table => "table", Display::RowGroup => "table-row-group", Display::Row => "table-row", Display::Cell => "table-cell", Display::Caption => "table-caption", Display::Contents => "contents", Display::FlowRoot => "flow-root" }.into(),
         "position" => match s.pos { Pos::Static => "static", Pos::Relative => "relative", Pos::Absolute => "absolute", Pos::Fixed => "fixed", Pos::Sticky => "sticky" }.into(),
         "visibility" => if s.visible { "visible" } else { "hidden" }.into(),
         "opacity" => format!("{}", (s.opacity * 1000.0).round() / 1000.0),
