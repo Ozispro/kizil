@@ -424,10 +424,10 @@ pub fn go_to(t: &str, engine: &str) -> String {
     }
     let q: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
     match engine {
-        "google" => format!("https://www.google.com/search?q={q}"),
+        "ddg" => format!("https://html.duckduckgo.com/html/?q={q}"),
         "mojeek" => format!("https://www.mojeek.com/search?q={q}"),
         "wiki" => format!("https://tr.wikipedia.org/w/index.php?search={q}"),
-        _ => format!("https://html.duckduckgo.com/html/?q={q}"),
+        _ => format!("https://www.google.com/search?q={q}"),
     }
 }
 
@@ -894,6 +894,7 @@ impl App {
         let Ok(u) = Url::parse(&self.tabs[c].url) else { return };
         if !u.scheme().starts_with("http") { return }
         let to = !self.tabs[c].eng;
+        let u = if to { web::asked(&u) } else { u };
         let site = web::key(&u);
         self.learn(c, &site, to);
         self.tabs[c].nav = Nav::Same;
@@ -1090,7 +1091,7 @@ impl App {
         self.paint();
     }
     fn go(&mut self, t: &str) {
-        let e = self.s.str("search", "ddg");
+        let e = self.s.search();
         let u = go_to(t, &e);
         self.addr = None;
         let c = self.cur;
@@ -1146,7 +1147,7 @@ impl App {
             "ara" => {
                 let t = q.get("q").cloned().unwrap_or_default();
                 if !t.trim().is_empty() {
-                    let e = self.s.str("search", "ddg");
+                    let e = self.s.search();
                     self.tabs[i].nav = Nav::New;
                     self.load(i, &go_to(&t, &e));
                 }
@@ -1179,7 +1180,9 @@ impl App {
                     self.tell("Çerezler ve site verileri silindi; açık oturumlar kapandı.")
                 }
                 if u.path() == "kaydet" {
-                    for k in ["search", "dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
+                    // Değişmeyen arama motoru seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
+                    if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
+                    for k in ["dns", "engine"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
@@ -1336,6 +1339,7 @@ impl App {
             Ev::Need(..) if self.tabs[i].eng => {}
             Ev::Need(why, must) => {
                 let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
+                let u = web::asked(&u);
                 let site = web::key(&u);
                 let quiet = self.tabs[i].quiet;
                 // YouTube gibi sitelerde KızılFire düğmeyle denenir; yürümezse seçim de geri alınır
@@ -2257,6 +2261,12 @@ impl App {
                 self.label(R::new(q.x + 12.0, q.y, q.w - 20.0, q.h), t, 13.5, 400, INK, false);
             }
         }
+        // Açılış animasyonu bitince söylenir
+        if self.s.moved && self.intro.is_none() {
+            self.s.moved = false;
+            self.say = Some(("Arama motoru artık Google. Ayarlar'dan değiştirebilirsin".into(), Instant::now()));
+            self.live = true;
+        }
         if let Some((t, at)) = self.say.clone() {
             let a = at.elapsed().as_secs_f32();
             if a > 3.4 { self.say = None } else {
@@ -2468,7 +2478,7 @@ impl App {
         if self.tabs[c].sel.is_some() {
             items.push(("Kopyala".into(), Do::CopySel));
             let q = self.selected();
-            if q.chars().count() < 200 { let e = self.s.str("search", "ddg"); items.push(("Seçileni ara".into(), Do::Open(go_to(&format!("{q} "), &e), true))) }
+            if q.chars().count() < 200 { let e = self.s.search(); items.push(("Seçileni ara".into(), Do::Open(go_to(&format!("{q} "), &e), true))) }
         }
         items.extend([("Geri".into(), Do::Act(Act::Back)), ("Yenile".into(), Do::Act(Act::Reload)), ("Sayfada bul".into(), Do::Find), (format!("{} ile aç", web::NAME), Do::Act(Act::Engine))]);
         self.menu = Some(Menu { at: (x, y), w: 230.0, items, top: 0, tall: false });
@@ -3251,7 +3261,7 @@ impl ApplicationHandler<Msg> for App {
             self.s.save();
         }
         self.cur = usize::MAX;
-        let e = self.s.str("search", "ddg");
+        let e = self.s.search();
         let first = self.first.take().filter(|u| u.starts_with("http")).map_or(HOME.to_string(), |u| go_to(&u, &e));
         self.open(&first, true, None);
     }
@@ -3293,7 +3303,7 @@ impl ApplicationHandler<Msg> for App {
                 if let Some(t) = t { self.tell(t) }
             }
             Msg::Again(u) => {
-                if u.starts_with("http") { let u = go_to(&u, "ddg"); self.open(&u, true, None) }
+                if u.starts_with("http") { let u = go_to(&u, store::SEARCH); self.open(&u, true, None) }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
             }
         }
@@ -3430,9 +3440,10 @@ mod tests {
 
     #[test]
     fn address() {
-        for (t, w) in [("ornek.com", "https://ornek.com/"), ("ornek.com/a b", "https://html.duckduckgo.com/html/?q=ornek.com%2Fa+b"), ("192.168.1.1", "http://192.168.1.1/"), ("localhost:8080/x", "http://localhost:8080/x"), ("kedi", "https://html.duckduckgo.com/html/?q=kedi"), ("javascript:alert(1)", "https://html.duckduckgo.com/html/?q=javascript%3Aalert%281%29"), ("file:///etc/passwd", "https://html.duckduckgo.com/html/?q=file%3A%2F%2F%2Fetc%2Fpasswd"), ("3.14", "https://html.duckduckgo.com/html/?q=3.14"), ("http://a.com", "http://a.com/"), ("a@b.com", "https://html.duckduckgo.com/html/?q=a%40b.com")] {
-            assert_eq!(go_to(t, ""), w, "{t}");
+        for (t, w) in [("ornek.com", "https://ornek.com/"), ("ornek.com/a b", "https://www.google.com/search?q=ornek.com%2Fa+b"), ("192.168.1.1", "http://192.168.1.1/"), ("localhost:8080/x", "http://localhost:8080/x"), ("kedi", "https://www.google.com/search?q=kedi"), ("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29"), ("file:///etc/passwd", "https://www.google.com/search?q=file%3A%2F%2F%2Fetc%2Fpasswd"), ("3.14", "https://www.google.com/search?q=3.14"), ("http://a.com", "http://a.com/"), ("a@b.com", "https://www.google.com/search?q=a%40b.com")] {
+            assert_eq!(go_to(t, store::SEARCH), w, "{t}");
         }
+        assert_eq!(go_to("kedi", "ddg"), "https://html.duckduckgo.com/html/?q=kedi");
         assert!(risky("a.EXE") && !risky("a.pdf"));
     }
     #[test]

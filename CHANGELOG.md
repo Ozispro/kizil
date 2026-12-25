@@ -8,18 +8,25 @@ KızılFire v2.3.4 +Fire.
 
 **Yeni**
 
-- **Daha geniş HTML desteği:** HTML okuyucumuz tarayıcı standardına göre baştan yazıldı. Hatalı yazılmış sayfalar da Chrome'daki gibi açılır; rastgele bozulmuş 3.000 sayfanın hepsinde aynı sonucu verdi.
+- **Varsayılan arama motoru Google:** DuckDuckGo okul ağlarında açılmadığı için. Ayarlar'da Google, Mojeek ya da Vikipedi seçtiysen seçimin değişmez; DuckDuckGo'yu Ayarlar'dan yeniden seçebilirsin.
+- **Daha geniş HTML desteği:** HTML okuyucumuz tarayıcı standardına göre baştan yazıldı. Hatalı yazılmış sayfalar da Chrome'daki gibi açılır; rastgele bozulmuş 3.000 HTML parçasının hepsinde aynı sonucu verdi.
 - **Listeler ve formlar:** Çok seçenekli listeler, gruplu ve kapalı seçenekler, tablonun içine sıkışmış formlar çalışır. Tarih, saat, sayı ve renk kutuları yanlış değeri kabul etmez.
 - **Eski sayfalar:** Çerçeveli sayfalar (`frameset`) açılır, soldaki menü yandaki çerçeveyi değiştirir. Eski sayfaların yazı boyu, renk, çizgi, liste ve tablo ayarları uygulanır.
 - **Sağdan sola yazılar:** Arapça, Farsça ve İbranice sayfalar sağdan sola dizilir, Arap harfleri birbirine bağlanır.
 - **XML ve matematik öğeleri:** Betikler XML belgelerini okuyabilir; SVG ve MathML öğeleri kendi türünde tanınır.
+- **Ders sunuları:** Slaytlarını sonradan yükleyen İngilizce ders sunuları açılır, MP3 sesleri çalar, emojiler renkli görünür.
 
 **Hız ve bellek**
 
 - Betiklerin sayfaya HTML eklemesi deneme sayfasında yaklaşık 1,7 kat hızlandı.
+- Engin'in (z00mggwp) hızlandırmaları eklendi: betiklerin öğe biçimlerini yazıp okuması, eksik harfler, gölgeler ve uzun listeler daha hızlı.
 
 **Düzeltilen**
 
+- **Google'ın robot kontrolü daha az çıkmalı:** Şifreli DNS açıkken Kızıl sitelere yalnızca IPv4 ile bağlanıyordu. Birçok internet sağlayıcısında bu adresi çok sayıda abone paylaşır, Google da kalabalık adreslere robot kontrolü gösterebilir. Artık bağlantında IPv6 varsa öteki tarayıcılardaki gibi önce o kullanılır ve bir sitenin gördüğü adres istekten isteğe değişmez.
+- KızılFire'dan öteki motora geçerken Google'ın robot kontrolü sayfası değil, istediğin arama sayfası açılır.
+- Bağlanılamayan sunucu adresi hata verir vermez sıradaki adres denenir.
+- Windows'ta güncellemeden sonra yeniden başlayan pencere öteki programların arkasında kalabiliyordu; artık öne gelir.
 - Tablo başlığı tablonun çerçevesinin içinde kalıyordu; artık dışında durur, istenirse altta yer alır.
 
 ## Kizil V.0.4.6

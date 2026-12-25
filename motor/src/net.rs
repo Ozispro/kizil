@@ -146,22 +146,42 @@ pub async fn either<T>(a: impl std::future::Future<Output = T>, b: impl std::fut
     let (mut a, mut b) = (std::pin::pin!(a), std::pin::pin!(b));
     std::future::poll_fn(|cx| match a.as_mut().poll(cx) { std::task::Poll::Pending => b.as_mut().poll(cx), x => x }).await
 }
-/// Adresleri 250 ms arayla dener, ilk bağlananı kullanır.
-async fn race(ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
-    let mut set = tokio::task::JoinSet::new();
-    for (n, ip) in ips.into_iter().take(4).enumerate() {
-        set.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250 * n as u64)).await;
-            timeout(Duration::from_secs(8), TcpStream::connect(SocketAddr::new(ip, port))).await.ok()?.ok()
-        });
+/// Bu bilgisayarın internete açılan bir IPv6 yolu var mı? Yalnızca yol tablosuna bakılır, hiçbir şey gönderilmez
+fn six() -> bool {
+    std::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).is_ok_and(|s| {
+        s.connect((Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888), 443)).is_ok()
+            // Windows'un eski IPv6 tüneli (Teredo) yavaştır, sayılmaz
+            && s.local_addr().is_ok_and(|a| matches!(a.ip(), IpAddr::V6(i) if !private(&a.ip()) && i.segments()[..2] != [0x2001, 0]))
+    })
+}
+/// Adreslerin deneneceği sıra (RFC 8305): iki tür dönüşümlü dizilir. `six`: IPv6 yolu var, `four`: önce IPv4 denensin
+fn arrange(v: Vec<IpAddr>, six: bool, four: bool) -> Vec<IpAddr> {
+    let (a, mut b): (Vec<IpAddr>, Vec<IpAddr>) = v.into_iter().partition(|i| i.is_ipv4() == four);
+    let mut a = a;
+    // Yolu olmayan IPv6 adresleri boşuna denenmez
+    if !six && a.iter().chain(&b).any(IpAddr::is_ipv4) { a.retain(IpAddr::is_ipv4); b.retain(IpAddr::is_ipv4) }
+    let (mut a, mut b, mut out) = (a.into_iter(), b.into_iter(), vec![]);
+    loop {
+        let (x, y) = (a.next(), b.next());
+        if x.is_none() && y.is_none() { return out }
+        out.extend(x.into_iter().chain(y));
     }
-    while let Some(r) = set.join_next().await {
-        if let Ok(Some(s)) = r {
+}
+/// Adresleri sırayla dener, ilk bağlananı kullanır. Sıradaki, önceki 250 ms içinde bağlanmazsa ya da hata verir vermez başlar.
+async fn race(ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
+    let (mut set, mut left) = (tokio::task::JoinSet::new(), ips.into_iter().take(4));
+    loop {
+        match left.next() {
+            Some(ip) => drop(set.spawn(async move { timeout(Duration::from_secs(8), TcpStream::connect(SocketAddr::new(ip, port))).await.ok()?.ok() })),
+            None if set.is_empty() => return None,
+            None => {}
+        }
+        let r = if left.len() > 0 { timeout(Duration::from_millis(250), set.join_next()).await.ok().flatten() } else { set.join_next().await };
+        if let Some(Ok(Some(s))) = r {
             let _ = s.set_nodelay(true);
             return Some(s);
         }
     }
-    None
 }
 
 /// Yalnızca geliştirme derlemesinde: VEKIL=ip:kapı verilirse bağlantılar o HTTP vekilinden geçer. Yayınlanan programda yoktur.
@@ -522,6 +542,8 @@ impl Resp {
 pub struct Net {
     server: RwLock<Option<Server>>,
     cache: Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>,
+    /// IPv6'sı geciken siteler: bu ana dek önce IPv4 denenir
+    four: Mutex<HashMap<String, Instant>>,
     /// Şifreli DNS'e art arda kaç kez ulaşılamadı, ne zamana kadar denenmeyecek
     down: Mutex<(u32, Option<Instant>)>,
     tls: TlsConnector,
@@ -630,6 +652,7 @@ impl Net {
     pub fn forget(&self) {
         self.clear_cookies();
         self.cache.lock().unwrap().clear();
+        self.four.lock().unwrap().clear();
         self.idle.lock().unwrap().clear();
         self.many.lock().unwrap().clear();
         self.single.lock().unwrap().clear();
@@ -651,6 +674,7 @@ impl Net {
         Arc::new(Self {
             server: RwLock::new(server(dns)),
             cache: Mutex::default(),
+            four: Mutex::default(),
             down: Mutex::default(),
             tls: TlsConnector::from(Arc::new(cfg)),
             tls2: TlsConnector::from(Arc::new(cfg2)),
@@ -717,12 +741,33 @@ impl Net {
         timeout(Duration::from_secs(4), work).await.map_err(|_| err("DNS yanıt vermedi"))?
     }
 
+    /// IPv4 ve IPv6 adreslerini birlikte sorar. Yalnızca IPv4 kullanmak, onu yüzlerce aboneyle paylaşan internet
+    /// bağlantılarında sitelere kalabalık bir adresten gelmek olurdu; Google böyle adreslere robot denetimi gösterebiliyor
+    async fn both(&self, sv: &Server, name: &str) -> R<(Vec<IpAddr>, u32)> {
+        let (mut a, mut b) = (std::pin::pin!(self.doh(sv, name, 1)), std::pin::pin!(self.doh(sv, name, 28)));
+        let (a, early) = match either(async { (true, a.as_mut().await) }, async { (false, b.as_mut().await) }).await {
+            (true, r) => (r, None),
+            (false, r) => (a.await, Some(r)),
+        };
+        let b = match early {
+            Some(r) => Some(r),
+            // IPv4 geldiyse öteki uzun beklenmez
+            None => timeout(Duration::from_millis(if a.as_ref().is_ok_and(|a| !a.0.is_empty()) { 300 } else { 4000 }), b).await.ok(),
+        };
+        match (a, b) {
+            (Ok((mut v, t)), Some(Ok((w, u)))) => { v.extend(w); Ok((v, t.min(u))) }
+            (Err(_), Some(Ok(b))) if !b.0.is_empty() => Ok(b),
+            (a, _) => a,
+        }
+    }
+
     /// Şifreli DNS'in yanıtı; ulaşılamıyorsa None. Okul ağı onu hep engelliyorsa gittikçe seyrek ve kısa süre denenir:
     /// yoksa her dakika bir sayfa dört saniye beklerdi
     async fn hidden(&self, sv: &Server, name: &str) -> Option<(Vec<IpAddr>, u32)> {
         let (n, until) = *self.down.lock().unwrap();
         if until.is_some_and(|t| t > Instant::now()) { return None }
         let ask = async {
+            if six() { return self.both(sv, name).await }
             match self.doh(sv, name, 1).await {
                 Ok(a) if a.0.is_empty() => self.doh(sv, name, 28).await,
                 r => r,
@@ -737,14 +782,28 @@ impl Net {
         r.ok()
     }
 
+    /// Adreslere bağlanır. IPv6'sı geciken site bir süre hep IPv4'le açılır: adresimiz istekten isteğe değişirse
+    /// site geçilmiş robot denetimini tanımaz, yeniden sorar
+    async fn connect(&self, host: &str, ips: Vec<IpAddr>, port: u16) -> Option<TcpStream> {
+        let first = ips.first().is_some_and(IpAddr::is_ipv6);
+        let s = race(ips, port).await?;
+        if first && s.peer_addr().is_ok_and(|a| a.is_ipv4()) {
+            let mut m = self.four.lock().unwrap();
+            m.retain(|_, t| *t > Instant::now());
+            m.insert(site(&host.to_ascii_lowercase()), Instant::now() + Duration::from_secs(1800));
+        }
+        Some(s)
+    }
+
     /// `tls`: bağlantı sertifikayla doğrulanacak
     async fn resolve(&self, name: &str, tls: bool) -> R<Vec<IpAddr>> {
         if let Ok(ip) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
         let name = name.to_ascii_lowercase();
+        let four = self.four.lock().unwrap().get(&site(&name)).is_some_and(|t| *t > Instant::now());
         let sv = self.server.read().unwrap().clone();
-        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return system(&name).await };
+        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return Ok(arrange(system(&name).await?, six(), four)) };
         let known = self.cache.lock().unwrap().get(&name).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
         let mut v = if let Some(v) = known { v } else {
             // Şifreli DNS'e ulaşılamıyorsa internetsiz bırakma
@@ -765,7 +824,7 @@ impl Net {
                 return Err(err("Bu ad yerel ağınızdaki bir cihaza yönlendiriyor; güvenlik için engellendi."));
             }
         }
-        Ok(v)
+        Ok(arrange(v, six(), four))
     }
 
     /// `public`: isteği internetteki bir sayfa yapıyor; yerel ağdaki cihaza açılmış bağlantı ona verilmez
@@ -840,7 +899,7 @@ impl Net {
             if ips.is_empty() {
                 return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
             }
-            let s = match tunnel { Some(s) => s, None => race(ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
+            let s = match tunnel { Some(s) => s, None => self.connect(host, ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
             if !tls { return Ok((Line::One(Box::new(s)), near)) }
             use io::ErrorKind::*;
             let key = place(u);
@@ -1293,6 +1352,7 @@ impl Net {
             _ => { let mut b = vec![0; c.read_u8().await? as usize]; c.read_exact(&mut b).await?; Err(String::from_utf8_lossy(&b).to_ascii_lowercase()) }
         };
         let port = c.read_u16().await?;
+        let name = to.as_ref().err().cloned().unwrap_or_default();
         let ips = match to {
             Ok(ip) => Ok(vec![ip]),
             // Windows'ta kuralları eklenti uygular; WebKitGTK'de eklenti olmadığı için reklam sunucularına burada bağlanılmaz
@@ -1302,7 +1362,7 @@ impl Net {
             }
             Err(n) => self.resolve(&n, port == 443).await,
         };
-        let s = match ips { Ok(v) if !v.is_empty() => race(v, port).await, _ => { return c.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await } };
+        let s = match ips { Ok(v) if !v.is_empty() => self.connect(&name, v, port).await, _ => { return c.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await } };
         let Some(mut s) = s else { return c.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await };
         let _ = s.set_nodelay(true);
         c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
@@ -1318,7 +1378,7 @@ impl Net {
                 let u2 = up;
                 let host = u2.host_str().ok_or_else(|| err("Adres geçersiz."))?.to_string();
                 let port = u2.port_or_known_default().unwrap_or(443);
-                let s = race(self.resolve(&host, u2.scheme() == "https").await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
+                let s = self.connect(&host, self.resolve(&host, u2.scheme() == "https").await?, port).await.ok_or_else(|| err("bağlanılamadı"))?;
                 let mut s: Stream = if u2.scheme() == "https" { Box::new(self.secure_tls(&host, s, 10).await.map_err(tls_error)?) } else { Box::new(s) };
                 let c = self.jar.lock().unwrap().get(&u2, false, false);
                 let hp = if u2.port().is_some() { format!("{host}:{port}") } else { host.clone() };
@@ -1882,6 +1942,69 @@ mod tests {
         assert_eq!(rt.block_on(n.resolve("okul.example.com", true)).unwrap(), [IpAddr::from([10, 1, 2, 3])]);
         assert!(rt.block_on(n.resolve("okul.example.com", false)).unwrap_err().to_string().contains("yerel ağ"));
         assert!(rt.block_on(n.resolve("tuzak.example.com", true)).is_err());
+    }
+
+    /// IPv6 varsa önce o denenir ve adres türü istekten isteğe değişmez; bağlanamayan adres beklenmeden geçilir
+    #[test]
+    fn two_families() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let (a, b, c, d) = (ip("1.1.1.1"), ip("1.1.1.2"), ip("2600::1"), ip("2600::2"));
+        assert_eq!(arrange(vec![a, b, c, d], true, false), [c, a, d, b]);
+        assert_eq!(arrange(vec![c, d, a, b], true, false), [c, a, d, b], "sistem DNS'inin sırası da aynı yere çıkar");
+        assert_eq!(arrange(vec![c, a, b], true, true), [a, c, b]);
+        assert_eq!(arrange(vec![a, c, b], false, false), [a, b]);
+        assert_eq!(arrange(vec![c], false, false), [c]);
+        assert!(arrange(vec![], true, false).is_empty());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let n = Net::new("system");
+        // Kimsenin dinlemediği IPv6 adresi hemen hata verir. Windows geri çevrilen bağlantıyı kendisi birkaç kez yeniden
+        // dener, hatayı geç bildirir; orada adres başına 250 ms geçer
+        let at = Instant::now();
+        assert!(rt.block_on(n.connect("www.Ornek.com.tr", vec![ip("::1"), ip("::1"), ip("127.0.0.1")], port)).is_some());
+        assert!(at.elapsed() < Duration::from_millis(if cfg!(windows) { 900 } else { 200 }), "{:?}", at.elapsed());
+        assert!(n.four.lock().unwrap().contains_key("ornek.com.tr"), "site bir süre IPv4'te kalır");
+        drop(l);
+        assert!(rt.block_on(n.connect("b.com", vec![ip("127.0.0.1"), ip("::1")], port)).is_none());
+        assert_eq!(n.four.lock().unwrap().len(), 1);
+    }
+
+    /// Şifreli DNS'e iki tür birlikte sorulur; biri gecikir ya da hata verirse öteki yeter
+    #[test]
+    fn asks_both() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // (hata kodu, gecikme) sırasıyla IPv4 ve IPv6 sorusu için
+        let ask = |four: (u8, u64), six: (u8, u64)| rt.block_on(async {
+            let n = Net::new("cloudflare");
+            let sv = n.server.read().unwrap().clone().unwrap();
+            for _ in 0..2 {
+                let (mine, mut far) = tokio::io::duplex(4096);
+                n.keep(format!("dns {}", sv.host), Box::new(mine), false);
+                tokio::spawn(async move {
+                    let (mut b, mut t) = (vec![], [0; 1024]);
+                    let q = loop {
+                        let k = far.read(&mut t).await.unwrap();
+                        if k == 0 { return }
+                        b.extend_from_slice(&t[..k]);
+                        if let Some(i) = b.windows(4).position(|w| w == b"\r\n\r\n").filter(|i| b.len() >= i + 4 + 113) { break b.split_off(i + 4) }
+                    };
+                    // Ad "a.test": türü 21. bayttadır
+                    let ((code, wait), ip) = if q[21] == 1 { (four, vec![1, 1, 1, 1]) } else { (six, [vec![0x26, 0], vec![0; 13], vec![1]].concat()) };
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    let r = [vec![0, 0, 0x81, 0x80 | code, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, q[21], 0, 1, 0, 0, 0, 60, 0, ip.len() as u8], ip].concat();
+                    let _ = far.write_all(&[format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", r.len()).into_bytes(), r].concat()).await;
+                });
+            }
+            let at = Instant::now();
+            (n.both(&sv, "a.test").await.map(|r| r.0).unwrap_or_default().iter().map(|i| i.is_ipv4()).collect::<Vec<_>>(), at.elapsed() < Duration::from_millis(900))
+        });
+        assert_eq!(ask((0, 0), (0, 40)), (vec![true, false], true));
+        assert_eq!(ask((0, 40), (0, 0)), (vec![true, false], true));
+        assert_eq!(ask((0, 0), (0, 2500)), (vec![true], true), "geciken IPv6 sayfayı bekletmez");
+        assert_eq!(ask((0, 0), (2, 0)), (vec![true], true));
+        assert_eq!(ask((2, 0), (0, 40)), (vec![false], true));
+        assert_eq!(ask((2, 0), (2, 0)), (vec![], true));
     }
 
     /// Kalabalık site aynı anda gelen bağlantıların ancak ikisine yanıt verir, birini keser, gerisini bekletir. Dosyaların hepsi yine
