@@ -61,9 +61,12 @@ x11rb = "0.13"
 keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
+# Dosya seçme penceresi (Linux'ta GTK'nin kendisi kullanılır)
+rfd = { version = "0.15", default-features = false }
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.15", default-features = false }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [dev-dependencies]

@@ -76,6 +76,37 @@ pub struct Press {
     pub text: Option<String>,
 }
 
+/// Dosya kutusuna bir seferde en çok bu kadar bayt (kutuya giden iletinin sınırı 100 MB)
+pub const HEFTY: usize = 80 << 20;
+/// Kullanıcının bir dosya kutusu için seçtiği dosya
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doc { pub name: String, pub kind: String, /** son değişiklik, ms */ pub time: f64, pub data: Vec<u8> }
+
+/// Dosyalı formun gövdesi ve türü. `sent`: dosya kutularının `q` içindeki yeri ve dosyaları
+fn multipart(q: &[(String, String)], sent: &[(usize, &[Doc])]) -> (Vec<u8>, String) {
+    // Adlardaki tırnak ve satır sonu kaçırılır, yoksa bir dosya adı forma sahte alan ekleyebilirdi
+    let safe = |t: &str| t.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+    let mut r = [0u8; 16];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut r);
+    let edge = format!("----Kizil{}", r.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let mut o = vec![];
+    for (i, (k, v)) in q.iter().enumerate() {
+        let none = [Doc { name: String::new(), kind: "application/octet-stream".into(), time: 0.0, data: vec![] }];
+        let Some((_, l)) = sent.iter().find(|s| s.0 == i) else {
+            let v = v.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
+            o.extend(format!("--{edge}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{v}\r\n", safe(k)).into_bytes());
+            continue;
+        };
+        for d in if l.is_empty() { &none } else { *l } {
+            o.extend(format!("--{edge}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", safe(k), safe(&d.name), if d.kind.is_empty() { "application/octet-stream" } else { &d.kind }).into_bytes());
+            o.extend_from_slice(&d.data);
+            o.extend_from_slice(b"\r\n");
+        }
+    }
+    o.extend(format!("--{edge}--\r\n").into_bytes());
+    (o, format!("multipart/form-data; boundary={edge}"))
+}
+
 pub enum Cmd {
     Go(Req),
     /// Programın kendi sayfası
@@ -103,6 +134,8 @@ pub enum Cmd {
     Key(Key),
     Text(String),
     Choose(Id, String),
+    /// Dosya kutusu için kullanıcının seçtikleri
+    Files(Id, Vec<Doc>),
     /// Kayıtlı girişi sayfadaki kutulara yazar
     Fill(Box<crate::vault::Login>),
     Dark(bool),
@@ -170,6 +203,8 @@ pub enum Ev {
     /// Sayfanın kendi hazırladığı dosya (blob: bağlantısı)
     Keep { name: String, data: Vec<u8> },
     Menu { node: Id, at: R, opts: Vec<(String, String)> },
+    /// Dosya kutusuna basıldı: seçme penceresi açılsın. Sayfa yalnızca kullanıcının orada seçtiklerini görür
+    Pick { node: Id, accept: String, multi: bool },
     Open(Req, bool),
     /// kizil: adresi
     Own(Url, bool),
@@ -475,6 +510,9 @@ struct Page {
     eyes: Vec<(Id, Arc<str>)>,
     decoding: HashSet<(Arc<str>, u32, u32)>,
     values: Noted<Id, String>,
+    pub docs: HashMap<Id, Vec<Doc>>,
+    /// Dosya kutusunun kaç kez değiştiği: betik, listeyi yalnızca değişince yeniden okur
+    pub marks: HashMap<Id, u32>,
     focus: Option<(Id, usize)>,
     vw: f32,
     vh: f32,
@@ -541,6 +579,8 @@ struct Page {
     hints: Vec<Id>,
     /// 0 betikler sırada, 1 belge hazır, 2 her şey yüklendi
     phase: u8,
+    /// Yüklemenin uzadığı günlüğe yazıldı
+    late: bool,
     /// WebGL istenen çizim alanları
     solid: HashSet<Id>,
     timers: Vec<(Instant, u32, Option<Duration>)>,
@@ -732,7 +772,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), boards: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), ids: None, rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, sound: Sound::default(), vector: HashSet::new(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -775,6 +815,11 @@ impl Page {
             self.phase = 2;
             if crate::noisy() { eprintln!("yüklendi: {:.1} sn, {}", self.born.elapsed().as_secs_f32(), if self.boxed { "kutuda V8" } else if self.fire { "V8" } else { "Boa" }) }
             self.jobs.push_back(Job::Load);
+        }
+        if crate::noisy() && self.phase == 1 && !self.late && now > self.css_until + Duration::from_secs(4) {
+            self.late = true;
+            let l: Vec<String> = self.asked.iter().filter(|k| !self.sizes.contains_key(*k)).take(12).map(|k| k.chars().take(150).collect()).collect();
+            eprintln!("yükleme sürüyor: {} istek, {} stil, {} betik, çerçeve {}; bekleyen resimler: {}", self.busy, self.sheets_left, self.loose.len() + self.chain.len(), self.framed(), l.join(" "));
         }
         if self.jobs.is_empty() && self.next().is_some_and(|t| t <= now) {
             self.beat = false;
@@ -1060,6 +1105,10 @@ impl Page {
                 self.soon(0);
                 self.changed(n);
             }
+            Cmd::Files(n, l) => if self.has(n) && self.kind(n) == "file" && !l.is_empty() {
+                self.put_files(n, l);
+                self.changed(n);
+            },
             #[cfg(test)]
             Cmd::Boom => panic!("deneme"),
             Cmd::Net(_, w @ What::Crew(0, _)) => self.got(w),
@@ -1500,6 +1549,7 @@ impl Page {
         self.ads = HashSet::new();
         self.decoding = HashSet::new();
         self.values = Noted::default();
+        (self.docs, self.marks) = Default::default();
         self.css = vec![];
         self.sprites = HashMap::new();
         self.rolls = HashMap::new();
@@ -2347,7 +2397,16 @@ impl Page {
         if !self.scripting { self.flip(None) }
         if let Some(o) = self.focus.take() { self.soon(0); self.moved(Some(o.0)) }
     }
+    /// Dosya kutusunun içindekiler; boş liste kutuyu boşaltır
+    pub fn put_files(&mut self, n: Id, l: Vec<Doc>) {
+        *self.marks.entry(n).or_default() += 1;
+        let t = match l.as_slice() { [] => String::new(), [d] => d.name.clone(), l => format!("{} dosya", l.len()) };
+        if l.is_empty() { self.values.remove(&n); self.docs.remove(&n); } else { self.values.insert(n, t); self.docs.insert(n, l); }
+        self.soon(0);
+    }
     fn value(&self, n: Id) -> String {
+        // Dosyanın bilgisayardaki yeri sayfaya söylenmez; bütün tarayıcılar bu uydurma klasörü yazar
+        if self.tag(n) == "input" && self.kind(n) == "file" { return self.docs.get(&n).and_then(|l| l.first()).map_or_else(String::new, |d| format!("C:\\fakepath\\{}", d.name)) }
         self.values.get(&n).cloned().or_else(|| if self.tag(n) == "textarea" { self.dom.as_ref().map(|d| d.text(n)) } else { self.attr(n, "value").or_else(|| match self.kind(n).as_str() { "range" => { let (_, lo, hi, _) = paint::slide(self.d(), n, None); Some(((lo + hi) / 2.0).to_string()) } "color" => Some("#000000".into()), _ => None }) }).unwrap_or_default()
     }
     fn follow(&mut self, h: &str, new: bool) {
@@ -2452,8 +2511,8 @@ impl Page {
                 let k = self.kind(n);
                 match k.as_str() {
                     "checkbox" | "radio" => drop(self.toggle(n)),
-                    "file" => self.needs("Dosya yükleme"),
-                    "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.values.remove(&v); } self.soon(0) }
+                    "file" => if self.touched() || !self.scripting { (self.out)(Ev::Pick { node: n, accept: self.attr(n, "accept").unwrap_or_default(), multi: self.attr(n, "multiple").is_some() }) },
+                    "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.values.remove(&v); if self.docs.contains_key(&v) { self.put_files(v, vec![]) } } self.soon(0) }
                     _ if self.editable(n) => {
                         let v = self.value(n);
                         // Tıklanan harfin yanına imleç koy
@@ -2494,7 +2553,8 @@ impl Page {
     }
     fn send_form(&mut self, by: Option<Id>, form: Id) {
         let Some(d) = self.dom.as_ref() else { return };
-        let mut q = url::form_urlencoded::Serializer::new(String::new());
+        let mut q: Vec<(String, String)> = vec![];
+        let mut sent: Vec<(usize, &[Doc])> = vec![];
         let mut list = vec![];
         d.walk(0, &mut |d, n| { if matches!(d.tag(n), "input" | "select" | "textarea" | "button") { list.push(n) } true });
         for n in list {
@@ -2504,22 +2564,24 @@ impl Page {
             let Some(name) = d.attr(n, "name").filter(|n| !n.is_empty()) else { continue };
             let k = self.kind(n);
             match (d.tag(n), k.as_str()) {
-                ("button", _) | ("input", "submit" | "image" | "button" | "reset") => if by == Some(n) { q.append_pair(name, &self.value(n)); },
-                ("input", "file") => {}
+                ("button", _) | ("input", "submit" | "image" | "button" | "reset") => if by == Some(n) { q.push((name.into(), self.value(n))); },
+                ("input", "file") => { sent.push((q.len(), self.docs.get(&n).map_or(&[], Vec::as_slice))); q.push((name.into(), self.docs.get(&n).and_then(|l| l.first()).map_or_else(String::new, |d| d.name.clone()))) }
                 ("input", "checkbox" | "radio") => {
                     if self.values.get(&n).map_or(d.attr(n, "checked").is_some(), |v| v == "1") {
-                        q.append_pair(name, d.attr(n, "value").unwrap_or("on"));
+                        q.push((name.into(), d.attr(n, "value").unwrap_or("on").into()));
                     }
                 }
                 ("select", _) => {
                     let mut o = vec![];
                     d.walk(n, &mut |d, x| { if d.tag(x) == "option" { o.push(x) } true });
-                    if !o.is_empty() { q.append_pair(name, &self.current(n)); }
+                    if !o.is_empty() { q.push((name.into(), self.current(n))); }
                 }
-                _ => { q.append_pair(name, &self.value(n)); }
+                _ => { q.push((name.into(), self.value(n))); }
             }
         }
-        let q = q.finish();
+        let multi = by.and_then(|b| d.attr(b, "formenctype")).or_else(|| d.attr(form, "enctype")).is_some_and(|m| m.eq_ignore_ascii_case("multipart/form-data"));
+        let parts = multi.then(|| multipart(&q, &sent));
+        let q = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&q).finish();
         let act = by.and_then(|b| d.attr(b, "formaction")).or_else(|| d.attr(form, "action")).unwrap_or("").to_string();
         let post = by.and_then(|b| d.attr(b, "formmethod")).or_else(|| d.attr(form, "method")).is_some_and(|m| m.eq_ignore_ascii_case("post"));
         let Some(mut u) = (if act.is_empty() { Some(self.url.clone()) } else { self.resolve(&act) }) else {
@@ -2539,7 +2601,8 @@ impl Page {
             return;
         }
         self.aim = by.and_then(|b| self.attr(b, "formtarget")).or_else(|| self.attr(form, "target"));
-        let r = Req { body: post.then(|| q.into_bytes()), ..Req::new(u, Kind::Page, (!self.own).then(|| self.url.clone())) };
+        let (body, extra) = match parts.filter(|_| post) { Some((b, t)) => (Some(b), Some(Box::new(net::Extra { method: "POST".into(), ctype: t, ..Default::default() }))), None => (post.then(|| q.into_bytes()), None) };
+        let r = Req { body, extra, ..Req::new(u, Kind::Page, (!self.own).then(|| self.url.clone())) };
         self.go(r, self.aim.as_deref() == Some("_blank"));
     }
 
@@ -3001,6 +3064,7 @@ impl Page {
         (self.types, self.kept, self.ran) = (HashSet::new(), HashSet::new(), HashSet::new());
         (self.ids, self.judge, self.over, self.typed, self.restyle) = (None, None, None, false, false);
         (self.glance, self.glanced, self.leaving) = (None, false, false);
+        self.late = false;
         (self.phase, self.heavy, self.files, self.faults, self.coming, self.says, self.first) = (0, 0, 0, 0, 0, 0, 0);
         if self.boss.is_none() { self.blobs = Blobs::default() }
         (self.brought, self.bases, self.atlas, self.pass) = (HashSet::new(), vec![], vec![], String::new());
@@ -3577,6 +3641,42 @@ pub(crate) mod tests {
         });
         (p, log)
     }
+    /// Dosya kutusu: seçilenler betiğe ve forma ulaşır, kutu boşaltılabilir, betik kendi dosyasını koyabilir
+    #[test]
+    fn uploads() {
+        let page = r#"<form id=f enctype=multipart/form-data method=post><input name=ad value=ali><input type=file id=d name=d accept=".txt,image/*" multiple></form><p id=o></p><script>
+            const d = document.getElementById('d'), o = document.getElementById('o'), say = (t) => { o.textContent += t + ' '; };
+            say([d.files.length, d.value === '', d.files instanceof FileList, Array.isArray(d.files)].join());
+            let n = 0;
+            d.addEventListener('input', () => n++);
+            d.onchange = async () => {
+                const l = d.files, x = l[0];
+                say([n, l.length, l === d.files, x.name, x.type, x.size, x.lastModified, x instanceof File, l.item(1).name, d.value].join());
+                say(await x.text());
+                const f = new FormData(document.getElementById('f'));
+                say([f.getAll('d').length, f.get('d') instanceof File, f.get('ad')].join());
+                f.append('e', new Blob(['zz']), 'ek.bin'); say(f.get('e').name + f.get('e').size);
+                d.value = ''; say([d.files.length, d.value === ''].join());
+                const t = new DataTransfer(); t.items.add(new File(['abc'], 'k.txt')); d.files = t.files; say([d.files.length, d.files[0].name, d.value].join());
+                say('bitti');
+            };
+        </script>"#;
+        let (t, o) = play("https://a.test/", &[], page, &["Dosyaları seç"], "bitti", 20);
+        assert!(o.contains(&"seç .txt,image/* true".to_string()), "{t} {o:?}");
+        for w in ["0,true,true,false", "1,2,true,a.txt,text/plain,7,5,true,b.txt,C:\\fakepath\\a.txt", "merhaba 2,true,ali ek.bin2 0,true 1,k.txt,C:\\fakepath\\k.txt bitti"] { assert!(t.contains(w), "{w}\n{t}") }
+        assert!(t.contains("k.txt") && !o.iter().any(|x| x.starts_with("gerek")), "{t} {o:?}");
+    }
+    #[test]
+    fn multipart_body() {
+        let d = [Doc { name: "a\"\r\nx.txt".into(), kind: String::new(), time: 0.0, data: vec![0, 255] }];
+        let q = [("ad".to_string(), "a\nb".to_string()), ("d".into(), String::new()), ("e".into(), String::new())];
+        let (b, t) = multipart(&q, &[(1, &d), (2, &[])]);
+        let e = t.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let mut w = format!("--{e}\r\nContent-Disposition: form-data; name=\"ad\"\r\n\r\na\r\nb\r\n--{e}\r\nContent-Disposition: form-data; name=\"d\"; filename=\"a%22%0D%0Ax.txt\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+        w.extend([0, 255]);
+        w.extend(format!("\r\n--{e}\r\nContent-Disposition: form-data; name=\"e\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--{e}--\r\n").into_bytes());
+        assert_eq!(b, w, "{}", String::from_utf8_lossy(&b));
+    }
     /// Sayfayı betikleriyle açar; `until` görünene ya da süre dolana kadar bekler. (son sahnenin metni, öteki olaylar)
     fn play(addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) { play_in(ctx().0, addr, head, html, clicks, until, secs) }
     pub fn play_in(ctx: Arc<Ctx>, addr: &str, head: &[(&str, &str)], html: &str, clicks: &[&str], until: &str, secs: u64) -> (String, Vec<String>) {
@@ -3612,6 +3712,11 @@ pub(crate) mod tests {
                 Ev::Title(t) => other.push(format!("başlık {t}")),
                 Ev::Say(t) => other.push(format!("ileti {t}")),
                 Ev::Keep { name, data } => other.push(format!("dosya {name} {data:?}")),
+                Ev::Pick { node, accept, multi } => {
+                    other.push(format!("seç {accept} {multi}"));
+                    let d = |n: &str| Doc { name: n.into(), kind: "text/plain".into(), time: 5.0, data: b"merhaba".to_vec() };
+                    p.send(Cmd::Files(node, vec![d("a.txt"), d("b.txt")])).unwrap();
+                }
                 Ev::Crash => { other.push("ÇÖKTÜ".into()); break }
                 _ => {}
             }

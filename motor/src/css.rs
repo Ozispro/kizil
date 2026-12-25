@@ -481,7 +481,7 @@ fn ident(s: &str) -> usize {
     }
     s.len()
 }
-fn unesc(s: &str) -> String {
+pub fn unesc(s: &str) -> String {
     if !s.contains('\\') {
         return s.into();
     }
@@ -953,11 +953,10 @@ impl Selector {
         let (c, x) = (&self.parts[0].0, Ctx::default());
         c.slotted.iter().any(|s| s.matches(d, n)) && c.bare(d, slot, x) && self.rest(d, slot, 0, None, x)
     }
-    /// `::part`: `host` öğesinin gölgesindeki `n`
-    pub fn parts_of(&self, d: &Dom, host: Id, n: Id) -> bool {
+    /// `::part`: `host` öğesinin gölgesinde bu adları taşıyan parça
+    pub fn parts_of(&self, d: &Dom, host: Id, names: &[&str]) -> bool {
         let (c, z) = (&self.parts[0].0, Ctx::default());
-        let l = d.attr(n, "part").unwrap_or("");
-        c.part.iter().all(|p| l.split_ascii_whitespace().any(|x| x == p)) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
+        c.part.iter().all(|p| names.contains(&p.as_str())) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
     }
     /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
     fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {

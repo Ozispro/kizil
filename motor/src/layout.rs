@@ -872,7 +872,7 @@ impl Layouter<'_> {
                     "submit" => control(v.unwrap_or("Gönder".into()), false),
                     "reset" => control(v.unwrap_or("Sıfırla".into()), false),
                     "button" => control(v.unwrap_or_default(), false),
-                    "file" => control("Dosya seçilemez".into(), false),
+                    "file" => control(self.values.get(&n).cloned().unwrap_or_else(|| if d.attr(n, "multiple").is_some() { "Dosyaları seç" } else { "Dosya seç" }.into()), false),
                     "checkbox" | "radio" | "range" | "color" => control(String::new(), false),
                     "image" => image(self, &d.attr(n, "src").unwrap_or("").to_string()),
                     "password" if v.as_ref().is_some_and(|v| !v.is_empty()) => control("•".repeat(v.unwrap_or_default().chars().count()), false),

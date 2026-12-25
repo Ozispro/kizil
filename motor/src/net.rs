@@ -1404,6 +1404,20 @@ fn as_file(h: &HashMap<String, String>) -> bool {
 }
 
 /// Güvenli dosya adı: klasör ayırıcı, denetim karakteri, Windows'un ayırdığı adlar ve sondaki nokta temizlenir
+/// Dosyanın adından türü; bilinmiyorsa boş
+pub fn type_of(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).as_deref().unwrap_or("") {
+        "jpg" | "jpeg" | "jfif" => "image/jpeg", "png" => "image/png", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "bmp" => "image/bmp", "avif" => "image/avif", "heic" => "image/heic", "ico" => "image/x-icon", "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac", "aac" => "audio/aac",
+        "txt" => "text/plain", "csv" => "text/csv", "html" | "htm" => "text/html", "css" => "text/css", "js" | "mjs" => "text/javascript", "json" => "application/json", "xml" => "text/xml", "md" => "text/markdown", "rtf" => "application/rtf",
+        "pdf" => "application/pdf", "zip" => "application/zip", "rar" => "application/vnd.rar", "7z" => "application/x-7z-compressed", "gz" => "application/gzip", "epub" => "application/epub+zip",
+        "doc" => "application/msword", "xls" => "application/vnd.ms-excel", "ppt" => "application/vnd.ms-powerpoint",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text", "ods" => "application/vnd.oasis.opendocument.spreadsheet", "odp" => "application/vnd.oasis.opendocument.presentation",
+        _ => "",
+    }
+}
 pub fn file_name(h: &HashMap<String, String>, u: &Url) -> String {
     let d = h.get("content-disposition").map(String::as_str).unwrap_or("");
     let pick = |k: &str| d.split(';').find_map(|p| p.trim().strip_prefix(k).map(|v| v.trim().trim_matches('"').to_string()));

@@ -523,7 +523,14 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("longs", |_| Ok(s(style::longs()))),
     ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.values.insert(i, v); p.touch(false) })?; ok!(true) }),
+    ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
+    ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
+    ("putfile", |a| {
+        let (i, d) = (id(a, 0), crate::page::Doc { name: text(a, 1)?, kind: text(a, 2)?, time: num(a, 3), data: a.bytes(4).unwrap_or_default() });
+        page(|p| if p.has(i) && p.kind(i) == "file" { let mut l = p.docs.remove(&i).unwrap_or_default(); if l.iter().map(|d| d.data.len()).sum::<usize>() + d.data.len() <= crate::page::HEFTY { l.push(d) } p.put_files(i, l) })?;
+        ok!(true)
+    }),
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
     ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.values.insert(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
     ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } })?; ok!(true) }),

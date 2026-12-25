@@ -879,15 +879,30 @@ impl Cascade {
             if let Some(c) = self.shades.get(s) { m.extend(of(*c, *s, false)) }
         }
         let some = |m: &mut Vec<At>, s: u32, l: &[u32], f: &dyn Fn(&Rule) -> bool| m.extend(l.iter().filter(|i| f(&self.sets[s as usize].rules[**i as usize].2)).map(|i| (s, *i)));
-        if let Some(sl) = d.slot_of(n) {
+        // Yuva da başka bir gölgenin yuvasına konmuş olabilir; en içtekinin kuralı en zayıfıdır
+        let mut chain = vec![];
+        let mut at = n;
+        while let Some(sl) = d.slot_of(at).filter(|_| chain.len() < 32) { chain.push(sl); at = sl }
+        for sl in chain.into_iter().rev() {
             if let Some(c) = d.scope(sl).and_then(|s| self.shades.get(&s)) { some(&mut m, *c, &self.sets[*c as usize].slotted, &|r| r.sel.slots(d, sl, n)) }
         }
         m.append(&mut own);
         if let Some(s) = scope {
-            if let Some(c) = self.shades.get(&s) { m.extend(of(*c, n, false)) }
-            if let Some(h) = d.nodes[s].parent.filter(|_| d.attr(n, "part").is_some()) {
-                let c = match d.scope(h) { None => Some(&0), Some(o) => self.shades.get(&o) };
-                if let Some(c) = c { some(&mut m, *c, &self.sets[*c as usize].part, &|r| r.sel.parts_of(d, h, n)) }
+            let names: Vec<&str> = d.attr(n, "part").map_or(vec![], |p| p.split_ascii_whitespace().collect());
+            if let Some(c) = self.shades.get(&s) {
+                m.extend(of(*c, n, false));
+                // `:host::part(…)`: bileşenin kendi parçalarına yazdığı kural
+                if !names.is_empty() { some(&mut m, *c, &self.sets[*c as usize].part, &|r| r.sel.parts_of(d, s, &names)) }
+            }
+            // Ev sahibi parçayı `exportparts` ile kendi dışına da açabilir ("a, b: dıştaki-ad")
+            let (mut names, mut s, mut deep) = (names, s, 0);
+            while let Some(h) = d.nodes[s].parent.filter(|_| !names.is_empty() && deep < 32) {
+                let o = d.scope(h);
+                let c = match o { None => Some(&0), Some(o) => self.shades.get(&o) };
+                if let Some(c) = c { some(&mut m, *c, &self.sets[*c as usize].part, &|r| r.sel.parts_of(d, h, &names)) }
+                let (Some(o), Some(x)) = (o, d.attr(h, "exportparts")) else { break };
+                names = x.split(',').filter_map(|p| { let (a, b) = p.split_once(':').unwrap_or((p, p)); names.contains(&a.trim()).then(|| b.trim()) }).collect();
+                (s, deep) = (o, deep + 1);
             }
         }
         m
@@ -1084,7 +1099,7 @@ impl Cascade {
                 s.fixed = match v { "smaller" | "larger" => parent.fixed, _ if v.ends_with('%') || v.ends_with("em") && !v.ends_with("rem") => parent.fixed, _ => v.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+')) || v.contains('(') };
                 s.size = n.clamp(0.0, 400.0);
             }
-            "font-family" => s.family = v0.into(),
+            "font-family" => s.family = if v0.contains('\\') { crate::css::unesc(v0).into() } else { v0.into() },
             "font-weight" => s.weight = match v { "normal" => 400, "bold" => 700, "bolder" => (parent.weight + 300).min(900), "lighter" => 300, n => match n.parse::<f32>() { Ok(n) => n.clamp(1.0, 1000.0) as u16, _ => return } },
             "font-style" => s.italic = v.starts_with("italic") || v.starts_with("oblique"),
             "font" => {
@@ -1110,7 +1125,7 @@ impl Cascade {
                     self.set(s, parent, "line-height", &lh);
                 }
                 if j < w.len() {
-                    s.family = w[j..].join(" ").into();
+                    self.set(s, parent, "font-family", &w[j..].join(" "));
                 }
             }
             "line-height" => s.lh = match number(v) { Some(n) => LineH::Num(n.max(0.0)), _ if v == "normal" => LineH::Normal, _ => match len(v).and_then(|l| l.px(em, Some(em), e)) { Some(p) => LineH::Px(p.max(0.0)), None => return } },

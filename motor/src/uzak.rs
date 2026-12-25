@@ -59,6 +59,13 @@ const SCENE: u8 = 10;
 const LOG: u8 = 11;
 const PUSH: u8 = 12;
 
+/// Kutudan gelen sayfa isteğinde yalnızca dosyalı formun türü geçerlidir; başlıkları ve yöntemi sayfa seçemez
+fn parts(r: &Req) -> Option<Box<net::Extra>> {
+    let t = &r.extra.as_ref().filter(|_| r.body.is_some())?.ctype;
+    let b = t.strip_prefix("multipart/form-data; boundary=")?;
+    (b.len() < 71 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')).then(|| Box::new(net::Extra { method: "POST".into(), ctype: t.clone(), ..Default::default() }))
+}
+
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn frame(kind: u8, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut o = vec![0, 0, 0, 0, kind];
@@ -154,7 +161,7 @@ impl Kutu {
     /// Kutu bu adresin sitesine mi ayrılmış? Bir süreçte yalnızca tek sitenin sayfaları açılır
     pub fn holds(&self, u: &Url) -> bool { self.site.as_ref() == Some(&site(u)) }
     pub fn send(&self, c: &Cmd) {
-        if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
+        if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..) | Cmd::Files(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
     }
     /// Sayfayı kutuya verir
@@ -244,24 +251,24 @@ impl Gate {
         let e = match e {
             Ev::Commit { swap, .. } => { self.view = View::default(); Ev::Commit { url, own: false, swap } }
             Ev::Moved(u, new) => { if u.origin() != url.origin() { return None } hold(&self.seat).url = Some(u.clone()); Ev::Moved(u, new) }
-            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, new) }
-            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, swap, n))); } return Some(()) }
+            Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, new) }
+            Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, swap, n))); } return Some(()) }
             Ev::Nest(n, x) => {
                 let x = match x {
                     Nest::Open { req, html, lone, name, sandbox, size } => {
                         if req.as_ref().is_some_and(|r| !web(&r.url)) || !(size.0.is_finite() && size.1.is_finite()) { return Some(()) }
-                        Nest::Open { req: req.map(|r| Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }), html, lone, name, sandbox, size: (size.0.clamp(1.0, 2e4), size.1.clamp(1.0, 2e4)) }
+                        Nest::Open { req: req.map(|r| Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }), html, lone, name, sandbox, size: (size.0.clamp(1.0, 2e4), size.1.clamp(1.0, 2e4)) }
                     }
                     Nest::Size(w, h) if !(w.is_finite() && h.is_finite()) => return Some(()),
                     x => x,
                 };
                 Ev::Nest(n, x)
             }
-            Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: None, within: Within::default(), ..r }, top)) }
+            Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, top)) }
             Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } self.view.shots.insert(k, Arc::new(p)); return Some(()) }
             Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
-            Ev::Copy(_) | Ev::Keep { .. } if !touched => return Some(()),
+            Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
             Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) => return Some(()),

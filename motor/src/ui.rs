@@ -11,6 +11,7 @@ use crate::{
     import, own, uzak,
     page::{self, Cmd, Ev, Key, Press, Scene},
     paint::{self, Canvas, It, R},
+    secici,
     store::{self, Store},
     surum,
     text::{Fonts, Shaper},
@@ -83,6 +84,9 @@ pub enum Msg {
     /// Aktarılabilecek tarayıcılar bulundu
     Found(Vec<import::Profile>),
     Took(Box<import::Taken>),
+    /// Sayfanın dosya kutusu için seçilenler
+    Picked(u64, usize, Vec<PathBuf>),
+    Read(u64, usize, Vec<page::Doc>, bool),
     /// Güncelleme haberi ve kullanıcının isteyip istemediği
     News(News, bool),
 }
@@ -1411,6 +1415,10 @@ impl App {
                 let y = r.y + (at.y + at.h - self.tabs[i].y) * z;
                 self.menu = Some(Menu { at: (r.x + (at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, Do::Choose(node, v))).collect(), top: 0, tall: false });
             }
+            Ev::Pick { node, accept, multi } => if here {
+                let (p, id) = (self.proxy.clone(), self.tabs[i].id);
+                if let Some(w) = &self.win { secici::pick(w, &accept, multi, move |l| drop(p.send_event(Msg::Picked(id, node, l)))) }
+            },
             Ev::Open(r, true) => { let (u, quiet) = (r.url.to_string(), self.tabs[i].quiet); self.open_as(&u, false, Some(r), quiet) }
             Ev::Open(r, false) => {
                 let t = &mut self.tabs[i];
@@ -3248,6 +3256,11 @@ impl ApplicationHandler<Msg> for App {
             Msg::Vault(v) => if self.vault.names.is_empty() { self.vault = *v; self.paint() },
             Msg::Found(l) => { self.found = Some(l); self.refresh("kizil:aktar") }
             Msg::Took(t) => self.took(*t),
+            Msg::Picked(id, n, l) => { let p = self.proxy.clone(); std::thread::spawn(move || { let (l, big) = secici::read(&l); drop(p.send_event(Msg::Read(id, n, l, big))) }); }
+            Msg::Read(id, n, l, big) => {
+                if big { self.tell("Seçilen dosyalar çok büyük: bir seferde en çok 80 MB yüklenebilir") } else if l.is_empty() { self.tell("Dosya okunamadı") }
+                if let Some(i) = self.index(id).filter(|_| !l.is_empty()) { self.send(i, Cmd::Files(n, l)) }
+            }
             Msg::News(n, asked) => {
                 let t = match &n {
                     News::Latest => Some(format!("En yeni sürümü kullanıyorsun: {}", surum::version())),
@@ -3362,7 +3375,7 @@ impl ApplicationHandler<Msg> for App {
         }
         self.hold();
         web::pump();
-        if cfg!(target_os = "linux") && self.tabs.iter().any(|t| t.web.is_some()) {
+        if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
             if self.live || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }

@@ -23,6 +23,7 @@ mod page;
 mod paint;
 mod store;
 mod style;
+mod secici;
 mod sound;
 mod surum;
 mod svg;
