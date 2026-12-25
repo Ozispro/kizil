@@ -45,10 +45,12 @@ pub enum BgSize { Auto, Cover, Contain, Fixed(Len, Len) }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shadow { pub x: f32, pub y: f32, pub blur: f32, pub spread: f32, pub color: Rgba, pub inset: bool, /** Kutunun altı da boyansın mı */ pub under: bool }
 #[derive(Debug, Clone, PartialEq)]
-pub enum Track { Len(Len), MinMax(Len, Len) }
+pub enum Track { Len(Len), MinMax(Len, Len), /** fit-content(…) */ Fit(Len) }
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …)
-    pub auto: Option<Vec<Track>>, pub fit: bool }
+pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …) ve listedeki yeri
+    pub auto: Option<Vec<Track>>, pub fit: bool, pub auto_at: usize,
+    /// Çizgi adları: (kaçıncı çizgi, kendini çoğaltan bölümden sonra mı, ad)
+    pub names: Vec<(usize, bool, String)> }
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line { pub at: Option<i32>, pub span: i32, pub name: Option<String> }
 
@@ -145,7 +147,7 @@ pub struct Style {
     pub cols: Arc<Tracks>, pub rows: Arc<Tracks>, pub auto_rows: Option<Track>, pub auto_cols: Option<Track>,
     pub areas: Option<Arc<Vec<Vec<String>>>>,
     pub gc: (Line, Line), pub gr: (Line, Line),
-    pub flow_col: bool,
+    pub flow_col: bool, pub dense: bool,
     pub content_str: Option<Arc<str>>,
     /// Sayaçlar: (ad, değer, sıfırla mı)
     pub counts: Option<Arc<Vec<(String, i32, bool)>>>,
@@ -179,7 +181,7 @@ impl Style {
             bg: CLEAR, back: None, mask: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
             shift: None, stretch: None, turn: None, flip: false, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
-            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
+            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
     }
     pub fn child(&self) -> Self {
@@ -273,8 +275,8 @@ fn track(s: &str) -> Option<Track> {
         let v = commas(a);
         return Some(Track::MinMax(len(v.first()?)?, len(v.get(1)?)?));
     }
-    if let Some(("fit-content", _)) = func(s) {
-        return Some(Track::Len(Len::Auto));
+    if let Some(("fit-content", a)) = func(s) {
+        return len(a.trim()).map(Track::Fit);
     }
     len(s).map(Track::Len)
 }
@@ -283,39 +285,52 @@ fn tracks(s: &str) -> Option<Tracks> {
     if s == "none" {
         return Some(t);
     }
+    fn name(t: &mut Tracks, w: &str) {
+        let at = (t.list.len(), t.auto.is_some());
+        t.names.extend(w.trim_matches(['[', ']']).split_ascii_whitespace().map(|n| (at.0, at.1, n.to_string())));
+    }
     for w in words(s) {
         if w.starts_with('[') {
-            continue;
-        }
-        if let Some(("repeat", a)) = func(w) {
+            name(&mut t, w);
+        } else if let Some(("repeat", a)) = func(w) {
             let (n, r) = a.split_once(',')?;
-            let r: Vec<Track> = words(r).into_iter().filter(|w| !w.starts_with('[')).map(track).collect::<Option<_>>()?;
+            let r = words(r);
             match n.trim() {
                 "auto-fill" | "auto-fit" => {
                     t.fit = n.trim() == "auto-fit";
-                    t.auto = Some(r);
+                    t.auto_at = t.list.len();
+                    t.auto = Some(r.into_iter().filter(|w| !w.starts_with('[')).map(track).collect::<Option<_>>()?);
                 }
-                n => (0..n.parse::<usize>().ok()?.min(200)).for_each(|_| t.list.extend(r.iter().cloned())),
+                n => for _ in 0..n.parse::<usize>().ok()?.min(200) {
+                    for w in &r {
+                        if w.starts_with('[') { name(&mut t, w) } else { t.list.push(track(w)?) }
+                    }
+                }
             }
         } else {
             t.list.push(track(w)?);
         }
     }
     t.list.truncate(500);
+    t.names.truncate(1000);
     Some(t)
 }
+/// `grid-column-start` ve benzerleri: `at` çizgi numarası, 0 ise `span`
 fn line(s: &str) -> Line {
     let mut l = Line { at: None, span: 1, name: None };
     let w = words(s);
-    if w.first() == Some(&"span") {
-        l.span = w.get(1).and_then(|n| n.parse().ok()).unwrap_or(1).clamp(1, 500);
+    let span = w.contains(&"span");
+    let n = w.iter().find_map(|n| n.parse::<i32>().ok());
+    if span {
+        l.span = n.unwrap_or(1).clamp(1, 500);
         l.at = Some(0);
-    } else if let Some(n) = w.first().and_then(|n| n.parse::<i32>().ok()) {
+        return l;
+    }
+    if let Some(n) = n.filter(|n| *n != 0) {
         l.at = Some(n.clamp(-500, 500));
         l.span = 0;
-    } else if let Some(n) = w.first().filter(|n| **n != "auto") {
-        l.name = Some(n.trim_end_matches("-start").trim_end_matches("-end").into());
     }
+    l.name = w.iter().find(|n| **n != "auto" && n.parse::<i32>().is_err()).map(|n| n.to_string());
     l
 }
 /// Sayı ya da yüzde
@@ -1014,7 +1029,17 @@ impl Cascade {
             "border-style" => if let Some(x) = four(words(v).into_iter().map(is_style).collect()) { s.bs = x; s.bk = four(words(v).into_iter().map(line_kind).collect()).unwrap_or_default() },
             "border-color" => if let Some(x) = four(words(v).into_iter().map(color).collect()) { s.bc = x },
             "border-radius" => if let Some(x) = words(v.split('/').next().unwrap_or("")).into_iter().map(len).collect::<Option<Vec<_>>>().and_then(four) { s.radius = x },
+            "border-start-start-radius" => l!(s.radius[0]), "border-start-end-radius" => l!(s.radius[1]), "border-end-end-radius" => l!(s.radius[2]), "border-end-start-radius" => l!(s.radius[3]),
             "border-top-left-radius" => l!(s.radius[0]), "border-top-right-radius" => l!(s.radius[1]), "border-bottom-right-radius" => l!(s.radius[2]), "border-bottom-left-radius" => l!(s.radius[3]),
+            _ if k.starts_with("border-inline-") || k.starts_with("border-block-") => {
+                let p: Vec<&str> = k.split('-').skip(1).collect();
+                let on: &[usize] = match p[..] { ["inline", "start", _] => &[3], ["inline", "end", _] => &[1], ["block", "start", _] => &[0], ["block", "end", _] => &[2], ["inline", _] => &[3, 1], ["block", _] => &[0, 2], _ => return };
+                let l = words(v);
+                for (n, i) in on.iter().enumerate() {
+                    let Some(v) = l.get(n).or(l.first()) else { return };
+                    match p[p.len() - 1] { "width" => if let Some(x) = px(v) { s.bw[*i] = x.max(0.0) }, "style" => (s.bs[*i], s.bk[*i]) = (is_style(v), line_kind(v)), "color" => s.bc[*i] = color(v), _ => {} }
+                }
+            }
             _ if k.starts_with("border-") && k.matches('-').count() == 2 => {
                 let mut p = k.split('-').skip(1);
                 if let (Some(i), Some(w)) = (p.next().and_then(side), p.next()) {
@@ -1192,7 +1217,7 @@ impl Cascade {
             "grid-template-rows" => if let Some(t) = tracks(v) { s.rows = Arc::new(t) },
             "grid-auto-rows" => s.auto_rows = words(v).first().and_then(|x| track(x)),
             "grid-auto-columns" => s.auto_cols = words(v).first().and_then(|x| track(x)),
-            "grid-auto-flow" => s.flow_col = v.starts_with("column"),
+            "grid-auto-flow" => (s.flow_col, s.dense) = (v.contains("column"), v.contains("dense")),
             "grid-template-areas" => s.areas = areas(v0),
             "grid-template" => {
                 if let Some(a) = areas(v0) {
@@ -1211,14 +1236,13 @@ impl Cascade {
             }
             "grid-area" => {
                 let p: Vec<Line> = v0.split('/').map(|x| line(x.trim())).collect();
-                let g = |i: usize, j: usize| p.get(i).or_else(|| p.get(j).filter(|l| l.name.is_some())).cloned().unwrap_or(Line { at: None, span: 1, name: None });
-                (s.gr.0, s.gc.0, s.gr.1, s.gc.1) = (g(0, 0), g(1, 0), g(2, 0), g(3, 1));
-                if p.len() == 1 { s.gc.1 = g(9, 0) }
+                let g = |i: usize, j: usize| p.get(i).or_else(|| p.get(j).filter(|l| l.name.is_some() && l.at.is_none())).cloned().unwrap_or(Line { at: None, span: 1, name: None });
+                (s.gr.0, s.gc.0, s.gr.1, s.gc.1) = (g(0, 0), g(1, 0), g(2, 0), g(3, if p.len() == 1 { 0 } else { 1 }));
             }
             "grid-column" | "grid-row" => {
                 let p: Vec<Line> = v0.split('/').map(|x| line(x.trim())).collect();
                 let a = p[0].clone();
-                let b = p.get(1).cloned().unwrap_or(if a.name.is_some() { a.clone() } else { Line { at: None, span: 1, name: None } });
+                let b = p.get(1).cloned().unwrap_or(if a.name.is_some() && a.at.is_none() { a.clone() } else { Line { at: None, span: 1, name: None } });
                 if k == "grid-column" { s.gc = (a, b) } else { s.gr = (a, b) }
             }
             "grid-column-start" => s.gc.0 = line(v0), "grid-column-end" => s.gc.1 = line(v0), "grid-row-start" => s.gr.0 = line(v0), "grid-row-end" => s.gr.1 = line(v0),

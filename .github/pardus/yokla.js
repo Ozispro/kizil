@@ -47,5 +47,17 @@
     const walk = (r, m) => { for (const x of r || []) { if (x.selectorText?.split(',').some((q) => q.trim().endsWith('.' + c))) w('kural', m, x.selectorText.slice(0, 60), x.style.cssText.slice(0, 120)); if (x.cssRules) walk(x.cssRules, m + ' ' + (x.conditionText || x.media?.mediaText || x.name || '')); } };
     for (const s of document.styleSheets) { let r; try { r = s.cssRules; } catch (_) {} w('css', String(s.href).split('?')[0].slice(-50), s.media?.mediaText, s.disabled, r ? r.length : 'kapalı'); walk(r, ''); }
   });
+  T('yazı', () => {
+    // Yeri olduğu hâlde görünmeyen başlıklar: yazının kendisi basılmaz
+    const l = [...document.querySelectorAll('h1,h2,h3,h4,p,a')].filter((e) => e.textContent.trim() && e.getBoundingClientRect().top + scrollY < 3000 && e.offsetParent !== undefined);
+    const why = (e) => { for (let k = e; k && k !== H; k = k.parentElement) { const c = getComputedStyle(k); if (c.display === 'none' || +c.opacity < 0.1 || c.visibility === 'hidden' || /inset\((100|50)%/.test(c.clipPath)) return [k, `display=${c.display} opacity=${c.opacity} visibility=${c.visibility} clipPath=${c.clipPath}`]; } };
+    const bad = l.map((e) => [e, why(e)]).filter((x) => x[1]); w('yazı', l.length, 'görünmeyen', bad.length);
+    const by = new Map(); for (const [e, [k, t]] of bad) by.has(k) ? by.get(k).n++ : by.set(k, { n: 1, t, e });
+    [...by].sort((a, b) => b[1].n - a[1].n).slice(0, 8).forEach(([k, v]) => w('görünmeyen', v.n, name(k), rect(k), v.t, 'örnek', name(v.e), css(k, 'position', 'transition', 'animationName')));
+    [...document.querySelectorAll('h1,h2')].filter((e) => e.textContent.trim()).slice(0, 6).forEach((e) => w('başlık', name(e), rect(e), css(e, 'color', 'fontSize', 'zIndex', 'position'), 'üstteki', name(document.elementFromPoint(e.getBoundingClientRect().x + 5, e.getBoundingClientRect().y + 5))));
+  });
+  T('şekil', () => [...document.querySelectorAll('img,svg,canvas,video,iframe')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 24 && r.top + scrollY < 1200; }).slice(0, 14).forEach((e) => w('şekil', name(e), rect(e), css(e, 'width', 'height', 'maxWidth', 'maxHeight', 'objectFit', 'position', 'color'), e.naturalWidth || e.getAttribute('viewBox'), 'üst', name(e.parentElement), rect(e.parentElement), css(e.parentElement, 'display', 'height', 'maxHeight'))));
+  // Tarayıcı eski sanıldıysa hangi yoklamadan kaldığı
+  T('destek', () => { if (!/unsupported|not-supported/.test(location.href)) return; const x = new XMLHttpRequest(); x.open('GET', '/', false); x.send(); const t = x.responseText, i = t.search(/unsupported|not-supported/); w('destek', x.status, t.length, i, i < 0 ? '' : t.slice(Math.max(0, i - 420), i + 40).replace(/\s+/g, ' ')); });
   T('özel', () => { const d = [...new Set([...document.querySelectorAll('*')].map((e) => e.localName).filter((n) => n.includes('-')))]; if (d.length) w('özel öğe', d.length, 'tanımsız', d.filter((n) => !customElements.get(n)).slice(0, 14).join(' ')); });
 })();
