@@ -112,6 +112,8 @@ pub fn more(n: u64) -> String {
     let s = |k: &str| e(v[k].as_str().unwrap_or_default());
     format!("<div style=\"padding:0 24px\">{}</div>", extra(&s("kose1"), &s("kose2"), n, days))
 }
+/// İki kapılı uzun bir araba, yandan
+const CAR: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"60\" viewBox=\"0 0 200 60\" style=\"float:right;margin:4px 0 0 14px\"><path d=\"M6 43C4 36 7 31 14 29L62 24C76 13 92 8 112 8C132 8 148 14 162 23L188 27C194 29 196 34 195 43L190 46H10Z\" fill=\"#2f7fd6\"/><path d=\"M72 24C83 16 94 12 109 12V25ZM114 12C129 12 141 16 152 24L114 25Z\" fill=\"#0d1a22\"/><path d=\"M111 26V44M20 36H180\" fill=\"none\" stroke=\"#1d5596\" stroke-width=\"1.4\"/><path d=\"M9 33L20 31V35L8 36ZM186 30H194V34H187Z\" fill=\"#ffe9a8\"/><circle cx=\"42\" cy=\"45\" r=\"12\" fill=\"#0b0b10\"/><circle cx=\"42\" cy=\"45\" r=\"7\" fill=\"#aeb8c4\"/><circle cx=\"158\" cy=\"45\" r=\"12\" fill=\"#0b0b10\"/><circle cx=\"158\" cy=\"45\" r=\"7\" fill=\"#aeb8c4\"/></svg>";
 const POOL: &str = include_str!("../assets/koseler.txt");
 fn pool(kind: &str) -> Vec<Vec<&'static str>> {
     POOL.lines().filter_map(|l| l.split_once('|')).filter(|(k, _)| *k == kind).map(|(_, r)| r.split('|').collect()).collect()
@@ -133,11 +135,12 @@ fn extra(left: &str, right: &str, n: u64, days: u64) -> String {
     let l = pool("T");
     let t = l.iter().filter(|t| t[0] <= &today[..]).max_by_key(|t| t[0]).or(l.iter().max_by_key(|t| t[0])).unwrap();
     let month = t[0][..2].parse::<usize>().map_or("", |m| MONTHS[m - 1]);
-    let (q, idiom, say) = (pick("S"), pick("D"), pick("C"));
-    let open = |ask: &str, text: &str, a: &str| format!("<details><summary style=\"color:#ff7a90;font-size:14px;cursor:pointer\">{ask}: {text}</summary><p><b>{a}</b></p></details>");
-    format!("{CSS}<div class=\"kose\"><div><h2>{left}: {}</h2><p><b>{} {month} {}, {}</b></p><p>{}</p>{}</div><div><h2>{right}: deyim</h2><p><b>{}</b>: {}</p><p>{}</p>{}</div></div>",
+    let (q, idiom, say, car) = (pick("S"), pick("D"), pick("C"), pick("A"));
+    let open = |ask: &str, text: &str, a: &str| format!("<details><summary style=\"color:#ff7a90;font-size:14px;cursor:pointer\">{ask}{} {text}</summary><p><b>{a}</b></p></details>", if text.is_empty() { "?" } else { ":" });
+    format!("{CSS}<div class=\"kose\"><div><h2>{left}: {}</h2><p><b>{} {month} {}, {}</b></p><p>{}</p>{}</div><div><h2>{right}: deyim</h2><p><b>{}</b>: {}</p><p>{}</p>{}</div></div><div class=\"kose\"><div>{CAR}<h2>{right}: 8'li BMW'ler</h2><p><b>{}</b></p><p><b>{}</b>: {}</p>{}</div></div>",
         if t[0] == today { "tarihte bugün" } else { "tarihte bu günlerde" }, t[0][3..].trim_start_matches('0'), t[1], e(t[2]), e(t[3]), open("Bil bakalım", &q[0], &q[1]),
-        idiom[0], idiom[1], idiom[2], open("İngilizcesi ne", &say[0], &say[1]))
+        idiom[0], idiom[1], idiom[2], open("İngilizcesi ne", &say[0], &say[1]),
+        car[0], car[2], car[3], open("Türkçesi ne", "", &car[1]))
 }
 /// Özel sürüm hazırlama aracı: `--ozel bolum.json program cikti`
 pub fn make(a: &[String]) -> io::Result<()> {
@@ -201,11 +204,11 @@ mod tests {
     #[test]
     fn corner_pool() {
         assert_eq!([0, 59, 20_812, 11_016].map(month_day), [(1, 1), (3, 1), (12, 25), (2, 29)]);
-        for (k, n) in [("T", 4), ("S", 2), ("D", 3), ("C", 2)] {
+        for (k, n) in [("T", 4), ("S", 2), ("D", 3), ("C", 2), ("A", 4)] {
             assert!(pool(k).len() > 9 && pool(k).iter().all(|l| l.len() == n && l.iter().all(|t| !t.is_empty())), "{k}");
         }
         assert!(pool("T").windows(2).all(|w| w[0][0] < w[1][0]) && pool("T").iter().all(|t| t[0].len() == 5));
-        assert!(POOL.lines().all(|l| l.starts_with('#') || ["T|", "S|", "D|", "C|"].iter().any(|k| l.starts_with(k))));
+        assert!(POOL.lines().all(|l| l.starts_with('#') || ["T|", "S|", "D|", "C|", "A|"].iter().any(|k| l.starts_with(k))));
         let h = extra("Sol", "Sağ", 0, 20_812);
         assert!(h.contains("Sol: tarihte bugün") && h.contains("25 Aralık 1921"));
         assert!(extra("", "", 0, 20_813).contains("tarihte bu günlerde"));

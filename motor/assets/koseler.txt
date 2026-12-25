@@ -1,5 +1,5 @@
 # Özel sürümlerin başlangıç sayfasındaki ek köşeler. Sıradan Kızıl bunları göstermez
-# T|ay-gün|yıl|başlık|bilgi     S|soru|yanıt     D|deyim|Türkçesi|örnek cümle     C|Türkçe cümle|İngilizcesi
+# T|ay-gün|yıl|başlık|bilgi     S|soru|yanıt     D|deyim|Türkçesi|örnek cümle     C|Türkçe cümle|İngilizcesi     A|araba cümlesi|Türkçesi|sözcük|anlamı
 T|01-01|1926|Miladi takvim|Türkiye'de miladi takvim kullanılmaya başlandı.
 T|01-10|1921|Birinci İnönü|Düzenli ordu, Birinci İnönü Muharebesi'nde Yunan ilerleyişini durdurdu.
 T|01-20|1921|İlk anayasa|Büyük Millet Meclisi, Teşkilat-ı Esasiye Kanunu'nu kabul etti.
@@ -99,3 +99,14 @@ C|Eskiden burada yaşardım.|I used to live here.
 C|Bu köprü 1973'te yapıldı.|This bridge was built in 1973.
 C|Ödevini bitirdin mi?|Have you finished your homework?
 C|Seninle tanıştığıma memnun oldum.|Nice to meet you.
+A|The first BMW 8 Series had its debut in Frankfurt in 1989.|İlk BMW 8 Serisi 1989'da Frankfurt'ta tanıtıldı.|debut|ilk tanıtım, ilk çıkış
+A|The 850i has a V12 engine under the bonnet.|850i'nin kaputunun altında V12 motor var.|bonnet|motor kaputu
+A|Only about 30,600 cars of the first 8 Series were built.|İlk 8 Serisi'nden yalnızca 30.600 kadar üretildi.|were built|üretildi (edilgen)
+A|The 8 Series came back in 2018, after almost twenty years.|8 Serisi neredeyse yirmi yıl sonra, 2018'de geri döndü.|come back|geri dönmek
+A|The new 8 Series was unveiled at the Le Mans 24-hour race.|Yeni 8 Serisi, Le Mans 24 saat yarışında tanıtıldı.|unveil|örtüsünü açmak, tanıtmak
+A|The Gran Coupé has four doors, but the Coupé has only two.|Gran Coupé'nin dört kapısı var, Coupé'nin yalnızca iki.|door|kapı
+A|You can fold the roof of the convertible.|Üstü açılır modelin tavanını katlayabilirsin.|convertible|üstü açılır araba
+A|The M8 Competition has 625 horsepower.|M8 Competition 625 beygir gücünde.|horsepower|beygir gücü
+A|The BMW i8 is a plug-in hybrid, so you can charge it at home.|BMW i8 fişe takılan bir hibrit, yani evde şarj edebilirsin.|charge|şarj etmek
+A|The doors of the i8 open upwards like wings.|i8'in kapıları kanat gibi yukarı açılır.|upwards|yukarı doğru
+A|If I had an M8, I would drive it every day.|Bir M8'im olsaydı her gün sürerdim.|if I had|olsaydı (2. tip koşul)
