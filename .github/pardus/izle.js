@@ -31,6 +31,6 @@
     [...document.querySelectorAll('video')].slice(0, 3).forEach((e) => w('video', e.currentSrc.slice(-90), e.readyState, 'hata=' + e.error?.message, e.videoWidth, e.paused, [...e.querySelectorAll('source')].map((s) => s.type + ' ' + s.src.slice(-60)).join('|')));
     const s = [...document.scripts].find((x) => /player\.js/.test(x.src)); if (!s) return;
     const t = await (await fetch(s.src)).text();
-    for (const k of ['about:blank', '.play()', '"abort"', '"emptied"', '.pause()', 'removeAttribute("src")', '.load()', '"waiting"', 'networkState']) { let i = -1, c = 0; while ((i = t.indexOf(k, i + 1)) >= 0 && c++ < 9) w('kod', k, '«' + t.slice(Math.max(0, i - 420), i + 420).replace(/\s+/g, ' ') + '»'); }
+    for (const k of ['.fonts', 'FontFace', 'cssRules', 'styleSheets', 'readyState', 'offsetWidth!=', 'stylesheet', 'preloader', 'launch-screen', 'getBBox', 'MutationObserver', 'IntersectionObserver', 'ResizeObserver', 'fontFamily', 'slide1', '.css"', 'canPlayType']) { let i = -1, c = 0; while ((i = t.indexOf(k, i + 1)) >= 0 && c++ < 4) w('kod', k, '«' + t.slice(Math.max(0, i - 260), i + 260).replace(/\s+/g, ' ') + '»'); }
   }, 8000);
 })();

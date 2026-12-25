@@ -196,7 +196,8 @@
   // Sunuların onlarca ses dosyası olur: en eskiden çalınıp duranın oynatıcısı kapatılır, yeniden istenirse kaldığı yerden açılır
   const spare = () => { let o = null; for (const [k, e] of alive) { const m = reel(e); if (m.on && m.paused && !m.ms && m.net === 1 && e.localName === 'audio' && !m.look.w && (!o || m.used < o[2].used)) o = [k, e, m]; } if (!o) return false; const [k, e, m] = o, l = peek(e, m); m.start = l.ended ? 0 : l.time; m.on = false; m.flow = 0; m.gen++; m.look = NONE; m.loaded = false; m.seeking = false; alive.delete(k); N.film('shut', k); return true; };
   const turnOn = (e, m) => { m.used = N.now(); if (!m.on) { if (alive.size >= 12) spare(); if (!N.film('open', e.$kz)) return false; m.on = true; alive.set(e.$kz, e); } level(e, m); N.film('set', e.$kz, 'rate', m.rate); N.film('set', e.$kz, 'play', m.paused ? 0 : 1); return true; };
-  // Kimse sayfaya dokunmadan ses dosyası çalmaz
+  // Kimse sayfaya dokunmadan ses dosyası çalmaz. iSpring sunuları başlat düğmesini, hatanın içinde Chrome'un bu cümlesini
+  // arayıp gösterir: cümle değişmemeli
   const hush = (e, m) => e.localName === 'audio' && acted < 0 && !mute(e, m);
   const failed = (e, m, code, why) => { m.err = new MediaError(code, why || ''); m.net = code === 4 ? 3 : 1; settle2(m, new DOMException(why || 'Oynatılamıyor', 'NotSupportedError')); say(e, 'error'); };
   const film = (e) => {
@@ -231,7 +232,7 @@
   tell(M, {
     load() { open(this); }, canPlayType(t) { return plays(t); }, addTextTrack(k, l, g) { const t = new TextTrack(k, l, g); this.textTracks.$add(t); return t; }, setMediaKeys: () => Promise.reject(new DOMException('Şifreli yayın desteklenmiyor', 'NotSupportedError')), setSinkId: () => Promise.resolve(),
     play() {
-      const m = reel(this); if (m.err && m.err.code === 4) return Promise.reject(new DOMException('Kaynak oynatılamıyor', 'NotSupportedError')); if (hush(this, m)) { if (m.net === 0) open(this); return Promise.reject(new DOMException('Ses, sayfaya dokunulunca çalar', 'NotAllowedError')); } if (m.net === 0) open(this); else if (!m.ms && !m.flow && m.src) pull(this, near(m.src)); m.auto = false;
+      const m = reel(this); if (m.err && m.err.code === 4) return Promise.reject(new DOMException('Kaynak oynatılamıyor', 'NotSupportedError')); if (hush(this, m)) { if (m.net === 0) open(this); return Promise.reject(new DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError')); } if (m.net === 0) open(this); else if (!m.ms && !m.flow && m.src) pull(this, near(m.src)); m.auto = false;
       const l = m.look = peek(this, m); if (l.ended) this.currentTime = 0;
       if (m.paused) { m.paused = false; if (m.on) N.film('set', this.$kz, 'play', 1); later(this, 'play', l.ready >= 3 && !l.ended ? 'playing' : 'waiting'); }
       return new Promise((ok, no) => { m.wait.push([ok, no]); if (l.ready >= 3 && !l.ended) setTimeout(() => settle2(m), 0); });
