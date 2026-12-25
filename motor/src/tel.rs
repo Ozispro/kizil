@@ -4,7 +4,7 @@
 //! Okuyan taraf gelen hiçbir şeye güvenmez: eksik ya da bozuk ileti `None` olur, uzunluklar eldeki bayta göre sınırlanır.
 use crate::{
     cerceve::{Down, Nest, Perch, Up},
-    css::{Len, Rgba, Unit},
+    css::{Fun, Len, Rgba, Unit},
     net::{Extra, Flow, Kind, Req, Resp, Within},
     page::{Act, Cmd, Ev, Key, Mouse, Press, CURSORS},
     paint::{Area, Group, It, List, Stick, R},
@@ -151,7 +151,8 @@ impl Tel for Rgba {
 
 tel!(struct R { x, y, w, h });
 tel!(enum Unit { 0 Em, 1 Rem, 2 Vw, 3 Vh, 4 Vmin, 5 Vmax, 6 Ch });
-tel!(enum Len { 0 Auto, 1 Px(a), 2 Pct(a), 3 U(a, b), 4 Sum(a), 5 Mul(a, b), 6 Min(a), 7 Max(a), 8 MinC, 9 MaxC, 10 Fit, 11 Fr(a) });
+tel!(enum Fun { 0 Near, 1 Up, 2 Down, 3 Zero, 4 Mod, 5 Rem, 6 Abs, 7 Hypot, 8 Sign, 9 Sqrt, 10 Pow, 11 Exp, 12 Log, 13 Sin, 14 Cos, 15 Tan });
+tel!(enum Len { 0 Auto, 1 Px(a), 2 Pct(a), 3 U(a, b), 4 Sum(a), 5 Mul(a, b), 6 Min(a), 7 Max(a), 8 MinC, 9 MaxC, 10 Fit, 11 Fr(a), 12 Fun(a, b) });
 tel!(struct Grad { angle, stops, radial, conic, repeat, at, circle, reach, wide, tile });
 tel!(struct Shadow { x, y, blur, spread, color, inset, under });
 tel!(struct Area { node, r, vis, fixed, at, max, user, bare, seq });

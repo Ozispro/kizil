@@ -15,6 +15,42 @@ pub const BLACK: Rgba = Rgba(0, 0, 0, 255);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unit { Em, Rem, Vw, Vh, Vmin, Vmax, Ch }
 
+/// Sayılara ve uzunluklara uygulanan CSS işlevleri
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fun { Near, Up, Down, Zero, Mod, Rem, Abs, Hypot, Sign, Sqrt, Pow, Exp, Log, Sin, Cos, Tan }
+impl Fun {
+    fn named(s: &str) -> Option<Fun> {
+        Some(match s {
+            "round" => Fun::Near, "mod" => Fun::Mod, "rem" => Fun::Rem, "abs" => Fun::Abs, "hypot" => Fun::Hypot, "sign" => Fun::Sign, "sqrt" => Fun::Sqrt,
+            "pow" => Fun::Pow, "exp" => Fun::Exp, "log" => Fun::Log, "sin" => Fun::Sin, "cos" => Fun::Cos, "tan" => Fun::Tan,
+            _ => return None,
+        })
+    }
+    fn of(self, v: &[f32]) -> Option<f32> {
+        let (a, b) = (*v.first()?, v.get(1).copied());
+        let step = b.unwrap_or(1.0);
+        let r = match self {
+            Fun::Near => (a / step + 0.5).floor() * step,
+            Fun::Up => (a / step).ceil() * step,
+            Fun::Down => (a / step).floor() * step,
+            Fun::Zero => (a / step).trunc() * step,
+            Fun::Mod => a - (a / b?).floor() * b?,
+            Fun::Rem => a % b?,
+            Fun::Abs => a.abs(),
+            Fun::Hypot => v.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            Fun::Sign => if a == 0.0 { 0.0 } else { a.signum() },
+            Fun::Sqrt => a.sqrt(),
+            Fun::Pow => a.powf(b?),
+            Fun::Exp => a.exp(),
+            Fun::Log => b.map_or(a.ln(), |b| a.log(b)),
+            Fun::Sin => a.sin(),
+            Fun::Cos => a.cos(),
+            Fun::Tan => a.tan(),
+        };
+        r.is_finite().then_some(r)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Len {
     #[default]
@@ -26,6 +62,8 @@ pub enum Len {
     Mul(f32, Box<Len>),
     Min(Vec<Len>),
     Max(Vec<Len>),
+    /// `round()`, `mod()`, `rem()`, `abs()`, `hypot()`
+    Fun(Fun, Vec<Len>),
     MinC,
     MaxC,
     Fit,
@@ -58,12 +96,13 @@ impl Len {
             Len::Mul(k, l) => k * f(l)?,
             Len::Min(v) => v.iter().map(f).collect::<Option<Vec<_>>>()?.into_iter().fold(f32::INFINITY, f32::min),
             Len::Max(v) => v.iter().map(f).collect::<Option<Vec<_>>>()?.into_iter().fold(f32::NEG_INFINITY, f32::max),
+            Len::Fun(k, v) => k.of(&v.iter().map(f).collect::<Option<Vec<_>>>()?)?,
             _ => return None,
         })
     }
     /// `0` harfinin enine bağlı mı?
     pub fn zero(&self) -> bool {
-        match self { Len::U(_, Unit::Ch) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) => v.iter().any(Len::zero), Len::Mul(_, l) => l.zero(), _ => false }
+        match self { Len::U(_, Unit::Ch) => true, Len::Sum(v) | Len::Min(v) | Len::Max(v) | Len::Fun(_, v) => v.iter().any(Len::zero), Len::Mul(_, l) => l.zero(), _ => false }
     }
 }
 
@@ -126,7 +165,7 @@ pub fn len(s: &str) -> Option<Len> {
             }
             "fit-content" => Some(Len::Fit),
             "env" => Some(ZERO),
-            _ => None,
+            _ => apply(f, a, 0).map(|v| v.0),
         };
     }
     let mut i = low.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))?;
@@ -165,6 +204,30 @@ pub fn number(s: &str) -> Option<f32> {
     s.parse().ok().or_else(|| match func(s) { Some(("calc", a)) => match calc(a, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }, _ => None })
 }
 /// (uzunluk, birimsiz mi). Birimsiz sayı Px içinde taşınır.
+/// Matematik işlevleri. Girdilerin hepsi sayıysa sonuç da sayıdır
+fn apply(f: &str, a: &str, depth: u32) -> Option<(Len, bool)> {
+    let mut l = commas(a);
+    let mut k = Fun::named(f);
+    if k == Some(Fun::Near) {
+        k = match l.first()?.trim() { "nearest" => Some(Fun::Near), "up" => Some(Fun::Up), "down" => Some(Fun::Down), "to-zero" => Some(Fun::Zero), _ => None };
+        if k.is_some() { l.remove(0); } else { k = Some(Fun::Near) }
+    }
+    // Açılar radyana çevrilir
+    let turn = |x: &str| { let x = x.trim(); [("deg", 180.0), ("grad", 200.0), ("rad", std::f32::consts::PI), ("turn", 0.5)].iter().find_map(|(u, n)| Some((Len::Px(x.strip_suffix(u)?.parse::<f32>().ok()? * std::f32::consts::PI / n), true))) };
+    let angle = matches!(k, Some(Fun::Sin | Fun::Cos | Fun::Tan));
+    let v = l.into_iter().map(|x| if angle { turn(x) } else { None }.or_else(|| calc(x, depth + 1))).collect::<Option<Vec<_>>>()?;
+    let plain = v.iter().all(|x| x.1);
+    let l: Vec<Len> = v.into_iter().map(|x| x.0).collect();
+    let n: Option<Vec<f32>> = l.iter().map(|x| if let Len::Px(v) = x { Some(*v) } else { None }).collect();
+    let edge = |v: &[Len]| Len::Max(vec![v[0].clone(), Len::Min(vec![v[1].clone(), v[2].clone()])]);
+    if f == "clamp" && l.len() != 3 { return None }
+    if let Some(n) = n.filter(|n| !n.is_empty()) {
+        let r = match f { "min" => n.iter().copied().fold(f32::INFINITY, f32::min), "max" => n.iter().copied().fold(f32::NEG_INFINITY, f32::max), "clamp" => n[1].min(n[2]).max(n[0]), _ => k?.of(&n)? };
+        return Some((Len::Px(r), plain || f == "sign"));
+    }
+    Some((match f { "min" => Len::Min(l), "max" => Len::Max(l), "clamp" => edge(&l), _ => Len::Fun(k?, l) }, false))
+}
+
 fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if depth > 24 {
         return None;
@@ -204,6 +267,8 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Some(x) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         return calc(x, depth + 1);
     }
+    if let Some((f, a)) = func(s).filter(|(f, _)| matches!(*f, "min" | "max" | "clamp") || Fun::named(f).is_some()) { return apply(f, a, depth + 1) }
+    match s { "pi" => return Some((Len::Px(std::f32::consts::PI), true)), "e" => return Some((Len::Px(std::f32::consts::E), true)), _ => {} }
     // Tailwind yuvarlak köşeyi `calc(infinity * 1px)` diye yazar
     if let "infinity" | "-infinity" = s { return Some((Len::Px(if s.starts_with('-') { -1e6 } else { 1e6 }), true)) }
     if let Ok(v) = s.parse::<f32>() {
@@ -1176,11 +1241,11 @@ pub const MAX_RULES: usize = 60_000;
 
 pub fn sheet(src: &str, m: Media, out: &mut Sheet) {
     let s = strip_comments(src);
-    inner(&s, m, out, In { parent: None, layer: "" }, 0);
+    inner(&s, m, out, In { parent: None, layer: "", scope: None }, 0);
 }
-/// Kuralın içinde bulunduğu yer: üst kuralın seçicisi ve katmanın adı
+/// Kuralın içinde bulunduğu yer: üst kuralın seçicisi, katmanın adı, `@scope` kökü ve sınırı
 #[derive(Clone, Copy)]
-struct In<'a> { parent: Option<&'a str>, layer: &'a str }
+struct In<'a> { parent: Option<&'a str>, layer: &'a str, scope: Option<(&'a str, &'a str)> }
 
 fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
     let parent = at.parent;
@@ -1224,7 +1289,7 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
                 _ => false,
             };
             if go {
-                let asked = name == "container";
+                let (asked, scoped) = (name == "container", name == "scope");
                 if asked {
                     let i = if q.starts_with('(') || q.starts_with("not") && !q[3..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) { 0 } else { ident(q) };
                     out.asks.push((q[..i].to_string(), q[i..].trim().to_ascii_lowercase().replace("inline-size", "width").replace("block-size", "height")));
@@ -1233,7 +1298,7 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
                 if name != at.layer { layer(out, name.clone()); }
                 match parent {
                     Some(p) => nested(p, body, m, out, &name, depth),
-                    None => inner(body, m, out, In { parent: None, layer: &name }, depth + 1),
+                    None => inner(body, m, out, In { parent: None, layer: &name, scope: if scoped { limits(q).or(at.scope) } else { at.scope } }, depth + 1),
                 }
                 if asked { out.asks.pop(); }
             }
@@ -1242,10 +1307,42 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
         let full = match parent {
             Some(p) if head.contains('&') => head.replace('&', &format!(":is({p})")),
             Some(p) => commas(head).iter().map(|h| format!(":is({p}) {h}")).collect::<Vec<_>>().join(","),
-            None => head.to_string(),
+            None => match at.scope { Some(s) => within(head, s), None => head.to_string() },
         };
         nested(&full, body, m, out, at.layer, depth);
     }
+}
+/// `@scope (kök) to (sınır)`
+fn limits(q: &str) -> Option<(&str, &str)> {
+    let q = q.strip_prefix('(')?;
+    let root = &q[..closing(q)];
+    let rest = q[(root.len() + 1).min(q.len())..].trim_start();
+    let edge = rest.strip_prefix("to").map(str::trim_start).and_then(|r| r.strip_prefix('(')).map_or("", |r| &r[..closing(r)]);
+    (!root.trim().is_empty()).then_some((root.trim(), edge.trim()))
+}
+/// Açılmış ayracın kapandığı yer
+fn closing(s: &str) -> usize {
+    let mut deep = 0;
+    s.char_indices().find(|(_, c)| match c { '(' => { deep += 1; false } ')' if deep == 0 => true, ')' => { deep -= 1; false } _ => false }).map_or(s.len(), |x| x.0)
+}
+/// `@scope` içindeki seçici, aynı anlama gelen sıradan seçici olarak
+fn within(head: &str, (root, edge): (&str, &str)) -> String {
+    let short = root.strip_prefix('.').is_some_and(|r| r.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')));
+    // `:scope` bir sınıf kadar ağırdır, kökün kendi seçicisi ağırlık katmaz
+    let own = if short { root.to_string() } else { format!(":where({root}):nth-child(n)") };
+    let every = |s: &str, tail: &str| commas(s).iter().map(|r| format!("{}{tail}", r.trim())).collect::<Vec<_>>().join(",");
+    let edge = if edge.is_empty() { String::new() } else {
+        let l = if edge.contains(":scope") { edge.replace(":scope", &format!(":where({root})")) } else { commas(edge).iter().map(|e| format!(":where({root}) {e}")).collect::<Vec<_>>().join(",") };
+        format!(":not(:where({l},{}))", every(&l, " *"))
+    };
+    commas(head).iter().map(|h| {
+        let h = h.trim();
+        let free = !h.contains(":scope") && !h.contains('&');
+        let h = h.replace(":scope", &own).replace('&', &format!(":where({root})"));
+        let last = h.rfind(|c: char| c.is_whitespace() || matches!(c, '>' | '+' | '~')).map_or(0, |i| i + 1);
+        let at = h[last..].find("::").or_else(|| h[last..].find(":before")).or_else(|| h[last..].find(":after")).map_or(h.len(), |i| last + i);
+        format!("{}{}{edge}{}", &h[..at], if free { format!(":where({root},{})", every(root, " *")) } else { String::new() }, &h[at..])
+    }).collect::<Vec<_>>().join(",")
 }
 /// Katmanın sayfadaki numarası
 fn layer(out: &mut Sheet, name: String) -> u32 {
@@ -1297,7 +1394,7 @@ fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u3
         }
     }
     if body.contains('{') {
-        inner_nested(body, m, out, In { parent: Some(sel), layer: lay }, depth + 1);
+        inner_nested(body, m, out, In { parent: Some(sel), layer: lay, scope: None }, depth + 1);
     }
 }
 fn inner_nested(body: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {

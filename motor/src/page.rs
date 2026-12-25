@@ -2761,6 +2761,14 @@ impl Page {
     /// getComputedStyle
     fn look(&mut self, n: Id, k: &str) -> Option<String> {
         if !self.has(n) || !self.d().is_elem(n) { return None }
+        // `getComputedStyle(öğe, '::before')`
+        if let Some((part, k)) = k.strip_prefix("::").and_then(|k| k.split_once('/')) {
+            if self.unread { self.catch_up(false) }
+            let l = self.dress(n)?.0;
+            let s = match if part == "before" { &l.before } else { &l.after } { Some(s) => s.clone(), None => Arc::new(l.own.child()) };
+            let env = Env { rem: self.rem, vw: self.vw, vh: self.vh, ch: 0.5 };
+            return style::text(&s, k, None, env).or_else(|| style::plain(&s, k, env, |_, _| None));
+        }
         let big = style::sized(k);
         if big { self.fresh() } else if self.unread { self.catch_up(false) }
         let s = self.worn(n)?;
@@ -2812,22 +2820,28 @@ impl Page {
     }
     /// Öğenin hesaplanmış biçemi
     fn worn(&mut self, n: Id) -> Option<Arc<style::Style>> {
+        let (l, item) = self.dress(n)?;
+        let s = l.own.clone();
+        // Esnek kutunun çocuğu, yüzen ve yeri verilmiş öğe satır içi kalmaz
+        let to = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, Display::InlineGrid => Display::Grid, d => d };
+        if to != s.display && (item || s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed)) { let mut b = (*s).clone(); b.display = to; return Some(b.into()) }
+        Some(s)
+    }
+    /// Öğenin `::before` ve `::after` ile birlikte biçimleri; üstü esnek kutu mu
+    fn dress(&mut self, n: Id) -> Option<(Arc<style::Look>, bool)> {
         let night = self.tree.as_ref().is_some_and(|t| t.2);
         let (dom, css) = (self.dom.as_ref()?, self.cascade.as_ref()?);
         let mut up = vec![n];
         while let Some(p) = dom.over(up[up.len() - 1]).filter(|p| dom.is_elem(*p)) { up.push(p) }
         let mut s = self.looks.root(night);
-        let (mut own, mut item) = (s.clone(), false);
+        let (mut last, mut item) = (None, false);
         for x in up.into_iter().rev() {
             item = matches!(s.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid);
             let l = self.looks.get(css, dom, x, &s);
-            (own, s) = (l.own.clone(), l.s.clone());
+            s = l.s.clone();
+            last = Some(l);
         }
-        let mut s = own;
-        // Esnek kutunun çocuğu, yüzen ve yeri verilmiş öğe satır içi kalmaz
-        let to = match s.display { Display::Inline | Display::InlineBlock => Display::Block, Display::InlineFlex => Display::Flex, Display::InlineGrid => Display::Grid, d => d };
-        if to != s.display && (item || s.float != 0 || matches!(s.pos, Pos::Absolute | Pos::Fixed)) { let mut b = (*s).clone(); b.display = to; s = b.into() }
-        Some(s)
+        Some((last?, item))
     }
     fn fetch(&mut self, i: u32, method: String, u: String, heads: String, ctype: String, body: Option<String>) {
         let url = self.url.join(&u).map_err(|_| "adres geçersiz".to_string());
@@ -3726,6 +3740,24 @@ document.getElementById('n').style.width='300px';L.push(r(n).height);o.textConte
             assert!(t.contains("Kap 90 200 33 110 120 30 0 7 16 16 150 75 20 50 true true inline-size ad 0"), "{u}: {t} {l:?}");
             let (t, l) = play(u, &[], ratio, &[], "Oran", 10);
             for x in ["b:150x75", "e2:40x24", "g:300x150", "h:200x100", "j:267x133", "k:400x200", "l:0x0", "m:150x75", "n:88x31", "p:160x90", "q:50x50"] { assert!(t.contains(x), "{u}: {x} {t} {l:?}") }
+        }
+    }
+
+    /// Sabit sütunlu ve yazılı boylu tablolar, matematik işlevleri, `@scope`, sözde öğelerin hesaplanmış biçimi. Sayılar Chrome'la aynı
+    #[test]
+    fn tables_and_math() {
+        let html = r##"<!DOCTYPE html><style>body{margin:0;font:16px/20px serif;width:600px}td{padding:0}#f{table-layout:fixed;width:500px;border-spacing:4px}#h{width:400px;height:200px;border-collapse:collapse}#w{width:100px;border-spacing:0}#w i{display:block;width:180px}
+@scope(#q,.qq) to (:scope > .dur){i{color:rgb(1,2,3)}:scope>i::before{content:'a'}& u{color:rgb(4,5,6)}}h1{font:500 clamp(20px, 1px + 100vw, 40px)/calc(1em + 4px) serif}.g{height:1px}</style>
+<table id=f><colgroup><col style="width:120px"><col span=2></colgroup><tr><td id=f1 colspan=2>a<td id=f2><i style="display:inline-block;width:900px">x</i><tr><td id=f3>1<td>2<td>3</table>
+<table id=h><tr id=h1><td>a<tr id=h2 style="height:30px"><td>b<tr id=h3><td>c<br>c</table><table id=w><tr><td><i></i></table>
+<div id=q><i id=q1>a</i><u id=q2>b</u><div class=dur><i id=q3>d</i></div></div><h1 id=b>B</h1><p id=o></p><script>
+const r=e=>e.getBoundingClientRect(),L=[f1,f2,f3,h1,h2,h3,w].map((e,i)=>Math.round(i<3||i>5?r(e).width:r(e).height)),c=(e,p)=>getComputedStyle(e,p);
+L.push(...[q1,q2,q3].map(e=>c(e).color.slice(4,-1)),c(q1,'::before').content,c(q2,':before').content,c(b).fontSize,c(b).lineHeight);
+for(const v of ['calc(max(1,2)*10px)','round(up,1.06em,1px)','mod(18px,5px)','calc(sin(30deg)*100px)','calc(pow(2,3)*1px)','hypot(30px,40px)']){const d=document.createElement('div');d.className='g';d.style.width=v;document.body.append(d);L.push(r(d).width)}
+o.textContent='Tablo '+L.join(' ')</script>"##;
+        for u in ["https://phet.colorado.edu/deneme", "https://deneme.test/"] {
+            let (t, l) = play(u, &[], html, &[], "Tablo", 10);
+            assert!(t.contains(r#"Tablo 306 182 120 57 30 113 180 1, 2, 3 4, 5, 6 0, 0, 0 "a" none 40px 44px 20 17 3 50 8 50"#), "{u}: {t} {l:?}");
         }
     }
 

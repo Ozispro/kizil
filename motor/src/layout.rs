@@ -57,6 +57,8 @@ pub struct Bx {
     /// `subgrid`: üst ızgaranın bu öğeye düşen sütunları ve satırları, aralarındaki boşluklarla
     cut: Option<Box<(Option<(Vec<f32>, f32)>, Option<(Vec<f32>, f32)>)>>,
     pub span: (usize, usize),
+    /// Tablonun `<col>` öğelerinde yazılı genişlikler
+    posts: Vec<Len>,
     pub label: Option<(String, bool)>,
     pub hint: Option<Rgba>,
     /// Üst katmandaki öğenin örtüsü
@@ -112,7 +114,7 @@ impl Bx {
         self.kids.iter().find_map(|k| k.of(n, on))
     }
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, span: (1, 1), posts: vec![], label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -648,8 +650,24 @@ impl Layouter<'_> {
             let g = |a: &str| self.dom.attr(n, a).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 200);
             b.span = (g("colspan"), g("rowspan"));
         }
+        if b.k == Kind::Table { self.posts(&mut b, n) }
         self.fill(&mut b, kids);
         out.push(Node::Box(b));
+    }
+    /// `<col>` ve `<colgroup>` genişlikleri
+    fn posts(&mut self, b: &mut Bx, n: Id) {
+        let d = self.dom;
+        let many = |k: Id| d.attr(k, "span").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
+        for g in d.elem_kids(n).take_while(|k| matches!(d.tag(*k), "caption" | "col" | "colgroup")).filter(|k| d.tag(*k) != "caption") {
+            let gs = self.looks.get(self.css, d, g, &b.s).s.clone();
+            let own: Vec<Id> = d.elem_kids(g).filter(|k| d.tag(*k) == "col").collect();
+            if own.is_empty() { b.posts.extend(std::iter::repeat_n(gs.w.clone(), many(g))); }
+            for c in own {
+                let w = match &self.looks.get(self.css, d, c, &gs).s.w { Len::Auto => gs.w.clone(), w => w.clone() };
+                b.posts.extend(std::iter::repeat_n(w, many(c)));
+            }
+        }
+        b.posts.truncate(1000);
     }
 
     /// İçeriği kutuya yerleştirir; satır içi ve blok karışıksa adsız bloklar açar.
@@ -1023,6 +1041,11 @@ impl Layouter<'_> {
             }
             Kind::Table => {
                 let sp = if b.s.collapse { 0.0 } else { b.s.bspace };
+                if b.s.rigid && b.s.w != Len::Auto {
+                    let w = self.rigid(b, 0.0, sp);
+                    let lo = w.iter().sum::<f32>() + sp * (w.len() as f32 + 1.0);
+                    return (lo, lo);
+                }
                 let (mut c, want) = self.columns(b);
                 let n = c.len() as f32 + 1.0;
                 // Yüzdeli sütun, içeriği o orana sığacak kadar geniş bir tablo ister
@@ -1314,6 +1337,8 @@ impl Layouter<'_> {
         let button = b.node.is_some_and(|n| self.dom.tag(n) == "button");
         let mut w = match (fw, self.px(&s, &s.w, Some(cw))) {
             (Some(w), _) => w,
+            // Tablo yazılı genişliğinden taşan sütunlarla birlikte genişler
+            (_, Some(w)) if b.k == Kind::Table => side(w, px).max(self.content(b).0 + px),
             (_, Some(w)) => side(w, px),
             _ if b.k == Kind::Table || matches!(s.w, Len::Fit | Len::MaxC | Len::MinC) || matches!(s.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid) || s.float != 0 || b.out() || button => {
                 let was = std::mem::replace(&mut self.tall.0, ch.unwrap_or(-1.0));
@@ -1340,7 +1365,7 @@ impl Layouter<'_> {
         let inner = match b.k {
             Kind::Flex => self.flex(b, iw, ih, (minh - py).max(0.0), &e),
             Kind::Grid => self.grid(b, iw, ih, &e),
-            Kind::Table => self.table(b, iw, &e),
+            Kind::Table => self.table(b, iw, ih, &e),
             _ if root && s.multicol != (0, None) => self.multicol(b, iw, &e, cw),
             _ if root => {
                 let mut f = Floats::default();
@@ -2687,6 +2712,11 @@ impl Layouter<'_> {
             }
             busy.iter_mut().for_each(|x| *x = x.saturating_sub(1));
         }
+        for (i, l) in b.posts.iter().enumerate().take(cols.len()) {
+            if *l == Len::Auto || want[i].is_some() { continue }
+            if let Some(w) = self.px(&b.s, l, None) { cols[i].1 = cols[i].0.max(w) }
+            want[i] = Some(l.clone());
+        }
         for (c, n, lo, hi) in wide {
             let have = cols[c..c + n].iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));
             for x in &mut cols[c..c + n] {
@@ -2697,10 +2727,33 @@ impl Layouter<'_> {
         (cols, want)
     }
 
-    fn table(&mut self, b: &mut Bx, iw: f32, e: &[f32; 4]) -> f32 {
+    /// `table-layout: fixed`: sütunları `<col>` öğeleri ve ilk satır belirler, kalan yer eşit bölünür
+    fn rigid(&self, b: &Bx, iw: f32, sp: f32) -> Vec<f32> {
+        let rows: Vec<&Bx> = b.kids.iter().filter(|r| r.k == Kind::Row).collect();
+        let cells = |r: &Bx| r.kids.iter().filter(|k| k.k == Kind::Cell && !k.out()).map(|k| k.span.0).sum::<usize>();
+        let n = rows.iter().map(|r| cells(r)).max().unwrap_or(0).max(if rows.is_empty() { 0 } else { b.posts.len() }).min(1000);
+        let room = (iw - sp * (n as f32 + 1.0)).max(0.0);
+        let mut w: Vec<Option<f32>> = (0..n).map(|i| b.posts.get(i).and_then(|l| self.px(&b.s, l, Some(room)))).collect();
+        let mut c = 0;
+        for k in rows.first().into_iter().flat_map(|r| &r.kids).filter(|k| k.k == Kind::Cell && !k.out()) {
+            let m = k.span.0.min(n - c);
+            if let Some(v) = self.px(&k.s, &k.s.w, Some(room)) {
+                let e = self.edges(&k.s, room);
+                let v = if k.s.border_box || matches!(k.s.w, Len::Pct(_)) { v.max(e[1] + e[3]) } else { v + e[1] + e[3] };
+                for x in w[c..c + m].iter_mut().filter(|x| x.is_none()) { *x = Some((v - sp * (m as f32 - 1.0)).max(0.0) / m as f32) }
+            }
+            c += m;
+        }
+        let sum: f32 = w.iter().flatten().sum();
+        let open = w.iter().filter(|x| x.is_none()).count();
+        let grow = if open == 0 && sum > 0.0 { (room / sum).max(1.0) } else { 1.0 };
+        w.into_iter().map(|x| x.map_or((room - sum).max(0.0) / open.max(1) as f32, |x| x * grow)).collect()
+    }
+    fn table(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, e: &[f32; 4]) -> f32 {
         let s = b.s.clone();
         let sp = if s.collapse { 0.0 } else { s.bspace };
-        let (cols, want) = self.columns(b);
+        let firm = s.rigid && s.w != Len::Auto;
+        let (cols, want) = if firm { (vec![], vec![]) } else { self.columns(b) };
         let n = cols.len();
         let room = (iw - sp * (n as f32 + 1.0)).max(0.0);
         let mut w: Vec<f32> = cols.iter().zip(&want).map(|(c, l)| match l { Some(Len::Pct(p)) => (room * p / 100.0).max(c.0), _ => c.1 }).collect();
@@ -2720,6 +2773,8 @@ impl Layouter<'_> {
                 w[i] += (room - sum) * w[i].max(1.0) / base;
             }
         }
+        if firm { w = self.rigid(b, iw, sp) }
+        let n = w.len();
         let xs = offsets(&w, sp);
         let mut y = 0f32;
         let mut busy: Vec<(usize, f32)> = vec![(0, 0.0); n]; // (kalan satır, başlangıç y)
@@ -2729,6 +2784,7 @@ impl Layouter<'_> {
             (c.x, c.y) = (e[3], e[0] + y);
             y += c.h;
         }
+        let head = y;
         y += sp;
         let mut spans: Vec<(usize, usize, usize, f32)> = vec![];
         let ri: Vec<usize> = (0..kids.len()).filter(|i| kids[*i].k == Kind::Row).collect();
@@ -2783,6 +2839,25 @@ impl Layouter<'_> {
                 }
                 y += d;
             }
+        }
+        // Tablonun yazılı boyundan artan yer, boyu yazılmamış satırlara boylarınca dağılır
+        let more = ih.map_or(0.0, |h| h - (y - head));
+        if more > 0.0 && !tops.is_empty() {
+            let mut soft: Vec<usize> = (0..ri.len()).filter(|r| kids[ri[*r]].s.h == Len::Auto && kids[ri[*r]].kids.iter().all(|k| k.k != Kind::Cell || !matches!(k.s.h, Len::Px(_)))).collect();
+            if soft.is_empty() { soft = (0..ri.len()).collect() }
+            let sum: f32 = soft.iter().map(|r| tops[*r].1).sum();
+            let mut d = 0.0;
+            for r in 0..ri.len() {
+                tops[r].0 += d;
+                kids[ri[r]].y += d;
+                if soft.contains(&r) {
+                    let x = if sum > 0.0 { more * tops[r].1 / sum } else { more / soft.len() as f32 };
+                    tops[r].1 += x;
+                    kids[ri[r]].h += x;
+                    d += x;
+                }
+            }
+            y += more;
         }
         // Hücreler satır yüksekliğini doldurur, içerik dikey hizalanır
         for (rn, i) in ri.iter().enumerate() {

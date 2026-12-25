@@ -103,6 +103,8 @@ pub struct Style {
     pub indent: f32,
     pub collapse: bool,
     pub bspace: f32,
+    /// `table-layout: fixed`: sütunlar içeriğe bakmaz (miras alınmaz)
+    pub rigid: bool,
     pub glow: Option<Arc<Vec<Shadow>>>,
     pub breaks: bool,
     pub vars: Arc<HashMap<Arc<str>, Arc<str>>>,
@@ -221,7 +223,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
@@ -1061,18 +1063,22 @@ impl Cascade {
             "font-style" => s.italic = v.starts_with("italic") || v.starts_with("oblique"),
             "font" => {
                 let w = words(v0);
-                let Some(i) = w.iter().position(|x| x.starts_with(|c: char| c.is_ascii_digit() || c == '.') && !x.chars().all(|c| c.is_ascii_digit()) || x.starts_with("calc") || matches!(*x, "small" | "medium" | "large" | "x-large" | "smaller" | "larger")) else { return };
+                let Some(i) = w.iter().position(|x| x.starts_with(|c: char| c.is_ascii_digit() || c == '.') && !x.chars().all(|c| c.is_ascii_digit()) || ["calc(", "clamp(", "min(", "max(", "round("].iter().any(|f| x.starts_with(f)) || matches!(*x, "xx-small" | "x-small" | "xx-large" | "small" | "medium" | "large" | "x-large" | "smaller" | "larger")) else { return };
                 (s.weight, s.italic, s.lh) = (400, false, LineH::Normal);
                 for x in &w[..i] {
                     match *x { "italic" | "oblique" => s.italic = true, "bold" => s.weight = 700, "bolder" => s.weight = 700, n => if let Ok(n) = n.parse() { s.weight = n } }
                 }
-                let (a, b) = w[i].split_once('/').unwrap_or((w[i], ""));
+                // Ayraç içindeki bölme işareti satır boyunu başlatmaz
+                let (a, b) = match crate::css::split(w[i], |c| c == '/')[..] { [a, b] => (a, b), _ if w[i].ends_with('/') => (w[i].trim_end_matches('/'), ""), _ => (w[i], "") };
                 self.set(s, parent, "font-size", a);
                 let mut j = i + 1;
                 let mut lh = b.to_string();
                 if lh.is_empty() && w.get(j) == Some(&"/") {
                     lh = w.get(j + 1).unwrap_or(&"").to_string();
                     j += 2;
+                } else if lh.is_empty() && w[i].ends_with('/') {
+                    lh = w.get(j).unwrap_or(&"").to_string();
+                    j += 1;
                 }
                 if !lh.is_empty() {
                     self.set(s, parent, "line-height", &lh);
@@ -1096,6 +1102,7 @@ impl Cascade {
             "visibility" => s.visible = v == "visible",
             "pointer-events" => s.ghost = v == "none",
             "border-collapse" => s.collapse = v == "collapse",
+            "table-layout" => s.rigid = v == "fixed",
             "text-shadow" => {
                 let l: Vec<Shadow> = commas(v).into_iter().filter_map(|x| {
                     let w = words(x);
@@ -1676,6 +1683,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "text-transform" => ["none", "uppercase", "lowercase", "capitalize"][s.upper.min(3) as usize].into(),
         "text-overflow" => if s.ellipsis { "ellipsis" } else { "clip" }.into(),
         "vertical-align" => match &s.valign { VAlign::Base => "baseline".into(), VAlign::Top => "top".into(), VAlign::Middle => "middle".into(), VAlign::Bottom => "bottom".into(), VAlign::TextTop => "text-top".into(), VAlign::TextBottom => "text-bottom".into(), VAlign::Sub => "sub".into(), VAlign::Super => "super".into(), VAlign::Shift(l) => len(l, "baseline") },
+        "table-layout" => if s.rigid { "fixed" } else { "auto" }.into(),
         "border-collapse" => if s.collapse { "collapse" } else { "separate" }.into(),
         "list-style-type" => s.list.to_string(), "list-style-position" => if s.list_inside { "inside" } else { "outside" }.into(),
         "clear" => ["none", "left", "right", "both"][s.clear.min(3) as usize].into(),
@@ -1744,7 +1752,7 @@ pub fn plain(s: &Style, k: &str, env: Env, written: impl Fn(&str, bool) -> Optio
 /// Bu özelliğin hesaplanmış değeri öğenin sayfadaki boyuna bağlı olabilir mi? Değilse yerleşim beklenmez
 pub fn sized(k: &str) -> bool {
     !(["--", "font", "transition", "animation", "overflow", "text-", "list-style", "outline", "touch-", "scroll", "resize", "appearance", "contain", "isolation", "mix-", "backdrop", "caret", "accent", "clip-", "hyphens", "writing-", "image-", "counter-", "quotes", "unicode-", "word-", "tab-", "-webkit-", "grid-auto", "zoom", "flex-d", "flex-w", "flex-g", "flex-s", "align-", "justify-"].iter().any(|p| k.starts_with(p) && k != "text-indent")
-        || matches!(k, "display" | "position" | "visibility" | "opacity" | "color" | "background-color" | "line-height" | "z-index" | "float" | "css-float" | "box-sizing" | "order" | "letter-spacing" | "white-space" | "border-collapse" | "clear" | "object-fit" | "content" | "cursor" | "pointer-events" | "direction" | "user-select" | "will-change" | "filter"))
+        || matches!(k, "display" | "position" | "visibility" | "opacity" | "color" | "background-color" | "line-height" | "z-index" | "float" | "css-float" | "box-sizing" | "order" | "letter-spacing" | "white-space" | "border-collapse" | "table-layout" | "clear" | "object-fit" | "content" | "cursor" | "pointer-events" | "direction" | "user-select" | "will-change" | "filter"))
 }
 
 /// Öğenin hesaplanmış biçimleri
