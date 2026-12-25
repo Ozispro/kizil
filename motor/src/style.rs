@@ -867,8 +867,9 @@ impl Cascade {
         l.extend(all(urgent.as_ref().unwrap_or(&m), true));
         l
     }
+    fn view(&self) -> crate::css::Media { crate::css::Media { w: self.env.vw, h: self.env.vh, dark: self.dark } }
     pub fn style(&self, d: &Dom, n: Id, parent: &Style) -> (Style, Option<Style>, Option<Style>) {
-        self.work(d, n, parent, &self.hits(&self.matched(d, n)), &hints(d, n), &d.attr(n, "style").map(declarations).unwrap_or_default())
+        self.work(d, n, parent, &self.hits(&self.matched(d, n)), &hints(d, n, self.view()), &d.attr(n, "style").map(declarations).unwrap_or_default())
     }
     /// Uyan kurallardan öğenin ve `::before`, `::after` parçalarının biçimi
     fn work(&self, d: &Dom, n: Id, parent: &Style, m: &[Hit], hints: &[Decl], inline: &[Decl]) -> (Style, Option<Style>, Option<Style>) {
@@ -1464,7 +1465,7 @@ fn areas(v: &str) -> Option<Arc<Vec<Vec<String>>>> {
 }
 
 /// HTML'in eski görünüm öznitelikleri (`width=`, `bgcolor=` …)
-fn hints(d: &Dom, n: Id) -> Vec<Decl> {
+fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
     let Data::Elem { tag, attrs } = &d.nodes[n].data else { return vec![] };
     let mut out: Vec<Decl> = vec![];
     let mut put = |k: &str, v: String| out.push((k.into(), v.into(), false));
@@ -1481,8 +1482,12 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
             }
         }
     }
+    // `<picture>`: seçilen kaynağın ölçüleri resminkilerin yerine geçer
+    let from = (t == "img").then(|| crate::layout::sources(d, n, m).next()).flatten().filter(|s| d.attr(*s, "width").is_some() || d.attr(*s, "height").is_some());
+    if let Some(s) = from { for k in ["width", "height"] { if let Some(v) = d.attr(s, k) { put(k, size(v)) } } }
     for (k, v) in attrs {
         match k.as_str() {
+            "width" | "height" if from.is_some() => {}
             "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "iframe" | "hr" | "svg" | "embed" | "object" | "col") => put("width", size(v)),
             "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "iframe" | "svg" | "embed" | "object") => put("height", size(v)),
             "bgcolor" => put("background-color", if v.starts_with('#') || color(v).is_some() { v.clone() } else { format!("#{v}") }),
@@ -1800,7 +1805,7 @@ impl Looks {
     }
     fn make(&mut self, c: &Cascade, d: &Dom, n: Id, up: &Arc<Style>, old: Option<Box<Seen>>) -> Arc<Look> {
         let hits = match &old { Some(o) if o.stale & RULES == 0 => o.hits.clone(), _ => c.matched(d, n).into_boxed_slice() };
-        let (hints, inline) = (hints(d, n), d.attr(n, "style").map(declarations).unwrap_or_default());
+        let (hints, inline) = (hints(d, n, c.view()), d.attr(n, "style").map(declarations).unwrap_or_default());
         let kind = (d.tag(n) == "a" && d.attr(n, "href").is_some()) as u8 | (d.attr(n, "inert").is_some() as u8) << 1 | ((c.scripts && d.tag(n) == "noscript") as u8) << 2;
         let plain = hints.is_empty() && inline.is_empty() && !d.tops.iter().any(|t| t.0 == n);
         let key = hits.iter().fold(Arc::as_ptr(up) as usize as u64 ^ kind as u64, |h, a| (h.rotate_left(5) ^ ((a.0 as u64) << 32 | a.1 as u64)).wrapping_mul(0x517c_c1b7_2722_0a95));

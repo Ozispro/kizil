@@ -644,7 +644,9 @@ impl<'a> Builder<'a> {
         if let Some(id) = b.node.and_then(|n| self.dom.attr(n, "id").or_else(|| self.dom.attr(n, "name"))) {
             self.list.anchors.entry(id.into()).or_insert(y);
         }
-        let r = R::new(x, y, b.w, b.h);
+        // Tablo satırının iki ucundaki hücre aralığı satırdan sayılmaz
+        let sp = if b.k == Kind::Row && !s.collapse { s.bspace.min(b.w / 2.0) } else { 0.0 };
+        let r = R::new(x + sp, y, b.w - 2.0 * sp, b.h);
         if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost, s.content_str.is_some()) }
         if !s.visible || s.opacity <= 0.01 || self.only.is_some() {
             return;

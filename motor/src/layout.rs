@@ -330,19 +330,21 @@ fn fuse(b: &mut Bx) {
 #[derive(Clone, Copy)]
 pub struct View { pub env: Env, pub dark: bool, pub k: f32 }
 
+const KNOWN: &[&str] = &["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/apng", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"];
+fn known(t: &str) -> bool { let t = t.split(';').next().unwrap_or("").trim().to_ascii_lowercase(); t.is_empty() || KNOWN.contains(&&*t) }
+/// `<picture>` içindeki resmin koşulları tutan kaynakları, sırayla
+pub fn sources<'a>(d: &'a Dom, n: Id, m: crate::css::Media) -> impl Iterator<Item = Id> + 'a {
+    let p = d.nodes[n].parent.filter(|p| d.tag(*p) == "picture");
+    p.into_iter().flat_map(move |p| d.elem_kids(p).take_while(move |k| *k != n)).filter(move |s| d.tag(*s) == "source" && d.attr(*s, "srcset").is_some() && known(d.attr(*s, "type").unwrap_or("")) && d.attr(*s, "media").is_none_or(|q| crate::css::media(q, m)))
+}
 /// Resmin yükleneceği adres ve yoğunluğu: iki kat yoğun dosya yarı boyunda görünür. `<picture>`, `srcset` ve `sizes`
 /// arasından ekrana yeten en küçük dosya seçilir; hem görüntü doğru olur hem bellek boşa gitmez
 pub fn img_pick(d: &Dom, n: Id, v: View) -> Option<(String, f32)> {
     let mask = |s: &str| s.starts_with("data:") && s.len() < 200;
     let src = d.attr(n, "src").map(str::trim).filter(|s| !s.is_empty());
-    let known = |t: &str| { let t = t.split(';').next().unwrap_or("").trim().to_ascii_lowercase(); t.is_empty() || ["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/apng", "image/gif", "image/webp", "image/svg+xml", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"].contains(&&*t) };
     let m = crate::css::Media { w: v.env.vw, h: v.env.vh, dark: v.dark };
-    if let Some(p) = d.nodes[n].parent.filter(|p| d.tag(*p) == "picture") {
-        for s in d.elem_kids(p).take_while(|k| *k != n).filter(|k| d.tag(*k) == "source") {
-            let Some(set) = d.attr(s, "srcset") else { continue };
-            if !known(d.attr(s, "type").unwrap_or("")) || !d.attr(s, "media").is_none_or(|q| crate::css::media(q, m)) { continue }
-            if let Some(r) = from_set(set, d.attr(s, "sizes"), None, v).filter(|r| !mask(&r.0)) { return Some(r) }
-        }
+    for s in sources(d, n, m) {
+        if let Some(r) = d.attr(s, "srcset").and_then(|set| from_set(set, d.attr(s, "sizes"), None, v)).filter(|r| !mask(&r.0)) { return Some(r) }
     }
     if let Some(r) = d.attr(n, "srcset").and_then(|set| from_set(set, d.attr(n, "sizes"), src.filter(|s| !mask(s)), v)).filter(|r| !mask(&r.0)) { return Some(r) }
     // Tembel yüklenen resimler gerçek adresi başka öznitelikte taşır
@@ -568,15 +570,6 @@ impl Layouter<'_> {
                         if b.k == Kind::Control && b.label.as_ref().is_some_and(|l| l.1) {
                             b.hint = self.css.hint(self.dom, k, &st);
                         }
-                        // Yüklenemeyen resmin yerine açıklaması yazılır
-                        if let (Kind::Image(i), Some((t, _)), Len::Auto) = (&b.k, &b.label, &st.w) {
-                            if self.images.get(i).is_some_and(|n| n.w <= 0.0) {
-                                if !t.is_empty() {
-                                    out.push(Node::Text(t.clone(), st.clone(), k));
-                                }
-                                continue;
-                            }
-                        }
                         (b.made, b.tally) = (Some(look), self.tally != tally);
                         out.push(Node::Box(b));
                         continue;
@@ -795,9 +788,10 @@ impl Layouter<'_> {
         };
         Some(match tag {
             "img" => {
-                let (src, k) = img_pick(d, n, self.view())?;
+                // Adresi olmayan resim de yer tutar: sayfa ölçüyü yazmış, adresi sonra verecektir
+                let (src, k) = img_pick(d, n, self.view()).unwrap_or_default();
                 let mut b = image(self, &src);
-                b.dense = k;
+                b.dense = if k > 0.0 { k } else { 1.0 };
                 b.label = d.attr(n, "alt").map(|a| (a.to_string(), true));
                 b
             }
@@ -1151,6 +1145,8 @@ impl Layouter<'_> {
         let (nw, nh) = match &b.k {
             _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0, v.1)),
             Kind::Image(k) => match self.images.get(k) {
+                // Gelmeyen resmin yerine açıklaması yazılır
+                Some(n) if n.w <= 0.0 && b.label.as_ref().is_some_and(|l| !l.0.is_empty()) => { let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default(); (self.width(&s, &t) + 16.0, s.line_height()) }
                 Some(n) => (n.w / b.dense, n.h / b.dense),
                 None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
                 None => {
@@ -1190,6 +1186,12 @@ impl Layouter<'_> {
             }
         };
         let ratio = s.aspect.or((nw > 0.0 && nh > 0.0 && (vec.map_or(matches!(b.k, Kind::Image(_)), |v| v.2 > 0) || b.node.is_some_and(|n| self.dom.tag(n) == "video"))).then(|| nw / nh));
+        // Gelmeyen resmin oranı özniteliklerindedir: `<img width=200 height=100>` 150 pikselde 75 yer tutar
+        let ratio = ratio.or_else(|| {
+            let n = b.node.filter(|n| (nw <= 0.0 || matches!(&b.k, Kind::Image(k) if self.images.get(k).is_none_or(|n| n.w <= 0.0))) && matches!(b.k, Kind::Image(_)) && self.dom.tag(*n) == "img")?;
+            let g = |a: &str| self.dom.attr(n, a).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|v| *v > 0.0 && v.is_finite());
+            Some(g("width")? / g("height")?)
+        });
         if let Some(r) = ratio {
             if loose && w.is_none() && h.is_none() { w = Some(cw.map_or(300.0, |c| (c - px - self.or0(&s, &s.m[1], c) - self.or0(&s, &s.m[3], c)).max(0.0))) }
             match (w, h) {
@@ -1345,7 +1347,7 @@ impl Layouter<'_> {
         self.tall.0 = was;
         // aspect-ratio içerik daha uzunsa büyür
         b.h = match fixed {
-            Some(h) if fh.is_none() && s.aspect.is_some() && matches!(s.h, Len::Auto) => h.max(inner + py),
+            Some(h) if fh.is_none() && s.aspect.is_some() && matches!(s.h, Len::Auto) && !s.clip => h.max(inner + py),
             Some(h) => h,
             None => (inner + py).min(maxh).max(minh),
         };
@@ -1905,7 +1907,7 @@ impl Layouter<'_> {
             let f = self.sh.pick(&s.family, s.weight, s.italic);
             let fc = self.sh.face(f).clone();
             let ed = self.edges(&s, iw);
-            let (y0, y1) = (base - fc.asc * s.size - ed[0], base + fc.desc * s.size + ed[2]);
+            let (y0, y1) = (base - (fc.asc * s.size).round() - ed[0], base + (fc.desc * s.size).round() + ed[2]);
             b.frags.insert(marks, Frag::Box { x: x0, y: y0, w: x1 - x0, h: y1 - y0, s, node: n, first, last });
         }
         b.base = Some((b.base.map_or(base, |x| x.0), base));
@@ -1988,6 +1990,8 @@ impl Layouter<'_> {
                 self.grown = !col && !s.wrap && matches!(s.items, Align::Auto | Align::Stretch);
                 let (mi, mut ma) = self.intrinsic(k);
                 if self.vast(k) { ma = iw }
+                // Boyu kaba göre gerilen kutunun eni oranından çıkar
+                if let (Some(a), Some(h), true, false) = (ks.aspect, ih, stretch(k) && matches!(ks.h, Len::Auto), s.wrap) { ma = (h - m[0] - m[2]).max(0.0) * a + m[1] + m[3] }
                 let mm = m[1] + m[3];
                 (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)) })
             };

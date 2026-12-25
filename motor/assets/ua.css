@@ -24,7 +24,7 @@ button,input[type=submit],input[type=button],input[type=reset],input[type=file]{
 input[type=checkbox],input[type=radio]{width:13px;height:13px;padding:0;margin:3px 3px 3px 4px;border-width:1px;border-radius:2px}input[type=radio]{margin:3px 3px 0 5px;border-radius:50%}
 input[type=image]{width:auto;border:0;background:none;padding:0}progress,meter{display:inline-block;width:10em;height:1em;background:#d0d0d8;border-radius:.5em;vertical-align:-.2em}meter{width:5em}input[type=range]{width:129px;height:16px;margin:2px;padding:0;border:0;background:none}
 input[type=color]{width:50px;height:27px;padding:1px 2px;border-width:1px}button:disabled,input:disabled,select:disabled,textarea:disabled{color:#8a8a8a}
-fieldset{border:2px groove #c0c0c0;margin:0 2px;padding:.35em .75em .625em}legend{padding:0 2px}
+fieldset{border:2px groove #c0c0c0;margin:0 2px;padding:.35em .75em .625em}legend{padding:0 2px;width:fit-content}marquee{display:inline-block;width:100%;overflow:hidden;white-space:nowrap}audio[controls]{display:inline-block;width:300px;height:54px}input[type=date]{width:125px}input[type=file]{width:253px}
 details:not([open])>:not(summary){display:none}
 ruby,rt{display:inline}rt{font-size:.6em}
 q::before{content:open-quote}q::after{content:close-quote}
