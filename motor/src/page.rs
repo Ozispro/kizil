@@ -3488,7 +3488,7 @@ fn absolute(t: &str, base: &Url) -> String {
                     _ => { let e = t[a.min(t.len())..].find(')').map_or(b.len(), |e| a + e); (a, e, e) }
                 };
                 // Tırnaksız adreste ayraç olmaz: `url(var(--x))` geçersizdir, olduğu gibi kalır
-                if let Some(u) = t.get(from..e).filter(|u| from != a || !u.contains('(')).and_then(|u| full(u.trim())) { o += &t[kept..a]; o += &format!("\"{u}\""); kept = end.min(b.len()) }
+                if let Some(u) = t.get(from..e).filter(|u| from != a || !u.contains('(')).and_then(|u| full(u.trim())) { o += &t[kept..i + 4]; o += &format!("\"{u}\""); kept = end.min(b.len()); while b.get(kept).is_some_and(u8::is_ascii_whitespace) { kept += 1 } }
                 i = end;
             }
             _ => i += 1,
@@ -4718,7 +4718,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         // Gömülü resmin içindeki `url(%23a)` adres değildir; tırnağı kapatırsa arkasındaki kurallar kaybolur
         let kept = "a{b:url(\"data:image/svg+xml,<svg mask='url(%23m)'/>\")} i{b:url('data:x,\\'url(q)')} c{content:'url(x.png)'} /* url(y) */ d{e:url(var(--z))} f{g:url()}";
         assert_eq!(absolute(kept, &b), kept);
-        assert_eq!(absolute("a{b:URL(x.png),url( \"ü (1).png\" )}@import/**/url(k.css);", &b), "a{b:URL(\"https://a.com/css/x.png\"),url( \"https://a.com/css/%C3%BC%20(1).png\" )}@import/**/url(\"https://a.com/css/k.css\");");
+        assert_eq!(absolute("a{b:URL(x.png),url( \"ü (1).png\" )}@import/**/url(k.css);", &b), "a{b:URL(\"https://a.com/css/x.png\"),url(\"https://a.com/css/%C3%BC%20(1).png\")}@import/**/url(\"https://a.com/css/k.css\");");
         assert_eq!(absolute("@import \"y.css\";@import 'z.css' print;a{}", &b), "@import url(\"https://a.com/css/y.css\");@import url(\"https://a.com/css/z.css\") print;a{}");
         assert_eq!(decode_text(&[0xFE, 0xF0], "text/html; charset=windows-1254"), "şğ");
         assert_eq!(decode_text(b"<meta charset=\"iso-8859-9\">\xfe", ""), "<meta charset=\"iso-8859-9\">ş");

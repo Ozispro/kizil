@@ -418,12 +418,12 @@ pub fn color(s: &str) -> Option<Rgba> {
                 let a = s * l.min(1.0 - l);
                 let c = |n: f64| {
                     let k = (n + h) % 12.0;
-                    ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
+                    (((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255e6).round() / 1e6).round() as u8
                 };
                 Some(Rgba(c(0.0), c(8.0), c(4.0), al))
             }
             "hwb" => {
-                let (w, b) = (num(1, 1.0)?, num(2, 1.0)?);
+                let [w, b] = [num(1, 1.0)?, num(2, 1.0)?].map(|v| if v > 1.0 { v / 100.0 } else { v });
                 let (w, b) = if w + b > 1.0 { (w / (w + b), b / (w + b)) } else { (w, b) };
                 let c = color(&format!("hsl({} 100% 50%)", num(0, 360.0)?))?;
                 let k = |v: u8| (v as f32 * (1.0 - w - b) + w * 255.0).round() as u8;
