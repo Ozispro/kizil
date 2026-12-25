@@ -3115,6 +3115,7 @@ impl Page {
             "seek" => { f.seek(num(a, 2)); V::Undef }
             "set" => { f.set(&a.text(2)?, a.num(3).unwrap_or(f64::NAN)); V::Undef }
             "clear" => { f.clear(); V::Undef }
+            "shut" => { self.films.remove(&n); let key: Arc<str> = format!("{FILM}{n}").into(); self.reels.remove(&key); V::Undef }
             _ => V::Undef,
         })
     }
@@ -4561,6 +4562,31 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(t.contains("yazılan içteki ardındaki true true bir iki1 bitti"), "{t}");
     }
 
+    /// Sunulardaki gibi: sayfada onlarca MP3 var, hepsi sırayla baştan sona çalınır; ilki sonradan yeniden çalınabilir.
+    /// Dokunulmadan çalmaz
+    #[test]
+    fn many_mp3() {
+        let b: Vec<String> = include_bytes!("../assets/deneme/ton.mp3").iter().map(|b| b.to_string()).collect();
+        let h = format!("<p id=o>dur</p><button id=d>bas</button><script>const u=URL.createObjectURL(new Blob([new Uint8Array([{}])],{{type:'audio/mpeg'}}));\
+            const l=Array.from({{length:28}},()=>{{const a=document.createElement('audio');a.preload='none';a.src=u;document.body.append(a);return a}});\
+            const cal=(a)=>new Promise((ok,no)=>{{a.onended=()=>ok(a.duration);a.onerror=()=>no(Error('hata '+a.error.message));a.playbackRate=8;a.play().catch(no)}});\
+            d.onclick=async()=>{{try{{let n=0;for(const a of [...l,l[0]])if(Math.abs(await cal(a)-1.5)<.05)n++;l[1].src='/yok.ogg';const e=await cal(l[1]).catch(()=>'ogg yok');o.textContent=[n,e,l[2].canPlayType('audio/mpeg'),MediaSource.isTypeSupported('audio/mpeg')].join('|')+' '+once+' bitti'}}catch(e){{o.textContent=e+' bitti'}}}};let once;l[3].play().catch(e=>{{once=e.name+' '+/interact with the document first/.test(e)}})</script>", b.join(","));
+        let (t, _) = play("https://www.youtube.com/", &[], &h, &["bas"], "bitti", 60);
+        assert!(t.contains("29|ogg yok|probably|false NotAllowedError true bitti"), "{t}");
+    }
+
+    /// Belgeye boş eklenip adresi ya da yazısı sonradan verilen betik de çalışır, ama bir kez
+    #[test]
+    fn late_scripts() {
+        let (p, _) = serve(move |q| if q == "/" { Default::default() } else { ("Content-Type: text/javascript\r\n".into(), format!("y('{}')", &q[1..2])) });
+        let h = "<p id=o></p><script id=ilk>var n=0;const y=t=>{o.textContent+=t;if(++n==5)setTimeout(()=>{o.textContent=[...o.textContent].sort().join('')+' '+gelen+' bitti'},300)};let gelen=0;\
+            const mk=()=>{const s=document.createElement('script');s.onload=()=>gelen++;document.body.appendChild(s);return s};\
+            const a=mk();a.src='/a.js';a.src='/x.js';const b=mk();b.setAttribute('src','/b.js');mk().textContent=\"y('c')\";mk().append(\"y('d')\");\
+            const t=mk();t.type='text/sablon';t.src='/z.js';const e=mk();e.async=false;e.src='/e.js';ilk.src='/i.js';document.body.insertAdjacentHTML('beforeend','<script id=hic><\\/script>');hic.src='/h.js'</script>";
+        let (t, _) = play(&format!("http://127.0.0.1:{p}/"), &[], h, &[], "bitti", 12);
+        assert!(t.contains("abcde 3 bitti"), "{t}");
+    }
+
     /// Parça parça yazılan belge tek belge gibi okunur; <head> içinde yazılan gövde öğesi görünür
     #[test]
     fn written_in_pieces() {
@@ -4666,6 +4692,23 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         let (none, sharp, soft) = (red(""), red("text-shadow:2px 2px red"), red("text-shadow:0 0 8px red"));
         assert!(none == 0 && sharp > 300 && soft > sharp * 2, "{none} {sharp} {soft}");
         assert_eq!(red("text-shadow:1px 1px red;text-shadow:none"), 0);
+    }
+    /// Katmanları birbirinden çıkarılan maske: yalnız kenarı görünen renkli çerçeve, altındaki simgeyi örtmez
+    #[test]
+    fn mask_layers() {
+        let at = |css: &str| {
+            let s = open(&format!("<body style='margin:0'><div style='width:60px;height:40px;box-sizing:border-box;border:4px solid transparent;background:linear-gradient(red,red) border-box;background-origin:border-box;{css}'></div>"), 400.0).0.unwrap();
+            let mut c = paint::Canvas::new(80, 60);
+            c.draw(&s.list.items, &mut Shaper::new(ctx().0.fonts.clone()), &s.pics, 1.0, 0.0, 0.0);
+            [(1, 20), (30, 20), (58, 20)].map(|(x, y): (usize, usize)| c.px[y * 80 + x] & 255 < 40)
+        };
+        assert_eq!(at(""), [true; 3]);
+        let two = "-webkit-mask:linear-gradient(#fff 0 0) border-box,linear-gradient(#fff 0 0) padding-box;mask:linear-gradient(#fff 0 0) border-box,linear-gradient(#fff 0 0) padding-box;";
+        assert_eq!(at(two), [true; 3]);
+        assert_eq!(at(&format!("{two}-webkit-mask-composite:xor;mask-composite:exclude")), [true, false, true]);
+        assert_eq!(at(&format!("{two}mask-composite:subtract")), [true, false, true]);
+        assert_eq!(at(&format!("{two}mask-composite:intersect")), [false, true, false]);
+        assert_eq!(at("mask-image:linear-gradient(#fff 0 0);mask-clip:padding-box"), [false, true, false]);
     }
     #[test]
     fn crash_is_contained() {

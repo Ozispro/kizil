@@ -12,6 +12,8 @@ pub enum Conf {
     /// `head`: SPS ve PPS (Annex B), `nal`: uzunluk alanının boyu, `hd`: BT.709 renkleri
     Video { w: u32, h: u32, head: Vec<u8>, nal: usize, hd: bool, codec: String },
     Audio { asc: Vec<u8>, rate: u32, ch: u16 },
+    /// Düz MP3 dosyası (mp3.rs)
+    Mp3 { rate: u32, ch: u16 },
 }
 impl Conf {
     pub fn is_video(&self) -> bool { matches!(self, Conf::Video { .. }) }

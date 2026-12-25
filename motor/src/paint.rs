@@ -504,7 +504,8 @@ impl<'a> Builder<'a> {
         let simple = |b: &Bx| b.kids.is_empty() && b.inl.is_empty() && !b.s.pictured() && !matches!(b.k, Kind::Image(_) | Kind::Control);
         let mask = s.mask.as_ref().filter(|m| m.pics.iter().any(|p| *p != Pic::None) && (!simple(b) || m.url().is_none()));
         if s.path.is_none() && mask.is_none() && s.blend == 0 && s.drops.is_none() || self.only.is_some() { return self.strata(b, ox, oy, out, fixed) }
-        let em = |l: &Len, base: f32| l.px(s.size, Some(base), self.env).unwrap_or(0.0);
+        let env = self.env;
+        let em = |l: &Len, base: f32| l.px(s.size, Some(base), env).unwrap_or(0.0);
         let (dx, dy) = s.shift.as_ref().map_or((0.0, 0.0), |m| (em(&m.0, b.w), em(&m.1, b.h)));
         let at = R::new(ox + b.x + dx, oy + b.y + dy, b.w, b.h);
         // Dikdörtgen ve elips, sıradan kırpmadır
@@ -544,11 +545,25 @@ impl<'a> Builder<'a> {
             let mut veil = vec![];
             if let Some(m) = mask {
                 let plain = Style { opacity: 1.0, sieve: None, ..(*s).clone() };
+                let round = self.radius(b);
                 for i in (0..m.pics.len()).rev() {
+                    // Her katman kendi kutusunu doldurur: kenarlıkla, iç boşlukla ya da yalnız içerik kadar
+                    let d: [f32; 4] = std::array::from_fn(|j| match m.cut(i) { 0 => 0.0, c => s.border(j) + if c == 2 { em(&s.p[j], at.w) } else { 0.0 } });
+                    let to = R::new(at.x + d[3], at.y + d[0], (at.w - d[1] - d[3]).max(0.0), (at.h - d[0] - d[2]).max(0.0));
+                    let rad = if m.cut(i) == 0 { [0.0; 4] } else { std::array::from_fn(|j| less(round[j], d[j].max(d[(j + 3) % 4]))) };
+                    let from = veil.len();
                     match &m.pics[i] {
                         Pic::None => {}
-                        Pic::Grad(g) => { let mut g = g.clone(); Arc::make_mut(&mut g).stops.iter_mut().for_each(|x| x.0 = Rgba(255, 255, 255, x.0.3)); self.wash(&plain, &g, m.size(i), m.place(i), m.rep(i), at, [0.0; 4], &mut veil) }
-                        Pic::Url(u) => { let from = veil.len(); self.tiles(&plain, u, m.size(i), m.place(i), m.rep(i), at, [0.0; 4], &mut veil); for i in &mut veil[from..] { if let It::Img(_, k, ..) = i { *k = format!("{TINT}ffffff:{k}").into() } } }
+                        Pic::Grad(g) => { let mut g = g.clone(); Arc::make_mut(&mut g).stops.iter_mut().for_each(|x| x.0 = Rgba(255, 255, 255, x.0.3)); self.wash(&plain, &g, m.size(i), m.place(i), m.rep(i), to, rad, &mut veil) }
+                        Pic::Url(u) => { self.tiles(&plain, u, m.size(i), m.place(i), m.rep(i), to, rad, &mut veil); for i in &mut veil[from..] { if let It::Img(_, k, ..) = i { *k = format!("{TINT}ffffff:{k}").into() } } }
+                    }
+                    // Altındaki katmanlarla birleşme: pay beyazlıktır; dışarma `exclusion`, kesişme siyah zeminle `multiply`
+                    if i + 1 < m.pics.len() && m.mix(i) > 0 {
+                        let top = veil.split_off(from);
+                        let all = |c: u8| It::Rect(at, Rgba(c, c, c, 255), [0.0; 4]);
+                        let group = |blend, l: Vec<It>| std::iter::once(It::Group(at, Arc::new(Group { at, path: vec![], masked: false, blend, drops: vec![] }))).chain(l).chain([It::Ungroup]);
+                        if m.mix(i) == 1 { veil.extend(group(11, vec![all(255)])) }
+                        if m.mix(i) == 3 { veil.extend(group(11, top)) } else { veil.extend(group(1, std::iter::once(all(0)).chain(top).collect())) }
                     }
                 }
             }
@@ -1760,10 +1775,11 @@ impl Canvas {
                     }
                     for col in 0..b.w as i64 {
                         let xx = gx + col;
-                        let a = b.a[(row * b.w as i64 + col) as usize];
+                        let at = (row * b.w as i64 + col) as usize;
+                        let a = b.a[at];
                         if a > 0 && xx >= cx0 && xx < cx1 {
                             let k = if round { a as u32 * self.cover(xx as usize, y as usize) / 255 } else { a as u32 };
-                            mix(&mut self.px[y as usize * self.w + xx as usize], c, k);
+                            mix(&mut self.px[y as usize * self.w + xx as usize], b.ink(at, c), k);
                         }
                     }
                 }

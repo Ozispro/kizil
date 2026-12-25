@@ -316,6 +316,7 @@
     }
     if (op === 'heard') { const f = hears.get(a); hears.delete(a); return void (f && f(b)); }
     if (op === 'hushed') { const s = live.get(a); live.delete(a); if (s) dispatch(s, new Event('ended')); return; }
+    if (op === 'mouse') acted = N.now();
     if (op === 'mouse' && c.length === 1) { const e = wrap(a); if (!e) return true; const o = { ...last, button: 0, buttons: 0, detail: count.n, which: 1 }; outside(e, o); const ok = fire(e, PointerEvent, 'click', o); if (ok) does(e); if (count.n === 2) fire(e, MouseEvent, 'dblclick', o); return ok; }
     return SKIP;
   };
