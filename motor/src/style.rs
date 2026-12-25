@@ -45,10 +45,12 @@ pub enum BgSize { Auto, Cover, Contain, Fixed(Len, Len) }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shadow { pub x: f32, pub y: f32, pub blur: f32, pub spread: f32, pub color: Rgba, pub inset: bool, /** Kutunun altı da boyansın mı */ pub under: bool }
 #[derive(Debug, Clone, PartialEq)]
-pub enum Track { Len(Len), MinMax(Len, Len) }
+pub enum Track { Len(Len), MinMax(Len, Len), /** fit-content(…) */ Fit(Len) }
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …)
-    pub auto: Option<Vec<Track>>, pub fit: bool }
+pub struct Tracks { pub list: Vec<Track>, /// repeat(auto-fill|auto-fit, …) ve listedeki yeri
+    pub auto: Option<Vec<Track>>, pub fit: bool, pub auto_at: usize,
+    /// Çizgi adları: (kaçıncı çizgi, kendini çoğaltan bölümden sonra mı, ad)
+    pub names: Vec<(usize, bool, String)> }
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line { pub at: Option<i32>, pub span: i32, pub name: Option<String> }
 
@@ -103,8 +105,14 @@ pub struct Style {
     pub mask: Option<Arc<(Arc<str>, BgSize, (Len, Len))>>,
     /// İlk yazılan en üsttedir
     pub shadow: Option<Arc<[Shadow]>>,
+    /// outline: kalınlık, kutudan uzaklık, renk
+    pub ring: Option<(f32, f32, Rgba)>,
+    /// `field-sizing: content`: yazı kutusu içindeki kadar büyür
+    pub snug: bool,
     pub opacity: f32,
     pub clip: bool,
+    /// overflow'un yazılan değerleri (yatay, dikey): 0 visible, 1 hidden, 2 clip, 3 scroll, 4 auto
+    pub over: [u8; 2],
     /// overflow görünür değil
     pub scroll: bool,
     /// Yatay kaydırılan bir kutunun içinde: satırlar kesilmek yerine kırılır
@@ -119,6 +127,14 @@ pub struct Style {
     pub shift: Option<(Len, Len)>,
     /// `transform` büyütmesi ve sabit kalan noktası
     pub stretch: Option<(f32, f32)>,
+    /// Döndürme, eğme ve aynalama: sütunları (a, b) ve (c, d) olan dönüşüm. `stretch` ile birlikte olmaz
+    pub turn: Option<[f32; 4]>,
+    /// Üç boyutlu dönüşle arkası bize dönmüş
+    pub flip: bool,
+    /// `backface-visibility: hidden`
+    pub thin: bool,
+    /// Dönüşümün yazıldığı biçimi
+    pub tf: Option<Arc<Bend>>,
     pub pin: (Len, Len),
     pub ellipsis: bool,
     pub column: bool,
@@ -131,7 +147,7 @@ pub struct Style {
     pub cols: Arc<Tracks>, pub rows: Arc<Tracks>, pub auto_rows: Option<Track>, pub auto_cols: Option<Track>,
     pub areas: Option<Arc<Vec<Vec<String>>>>,
     pub gc: (Line, Line), pub gr: (Line, Line),
-    pub flow_col: bool,
+    pub flow_col: bool, pub dense: bool,
     pub content_str: Option<Arc<str>>,
     /// Sayaçlar: (ad, değer, sıfırla mı)
     pub counts: Option<Arc<Vec<(String, i32, bool)>>>,
@@ -162,10 +178,10 @@ impl Style {
             visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, glow: None, breaks: false, vars: Arc::default(),
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
-            bg: CLEAR, back: None, mask: None, shadow: None, opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
-            shift: None, stretch: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
+            bg: CLEAR, back: None, mask: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None,
+            shift: None, stretch: None, turn: None, flip: false, thin: false, tf: None, pin: (Len::Pct(50.0), Len::Pct(50.0)), ellipsis: false, column: false, reverse: false, wrap: false, grow: 0.0, shrink: 1.0, basis: Len::Auto, order: 0,
             justify: Align::Auto, items: Align::Stretch, content: Align::Stretch, selfa: Align::Auto, justify_items: Align::Stretch, justify_self: Align::Auto, gap: (ZERO, ZERO),
-            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
+            cols: Arc::default(), rows: Arc::default(), auto_rows: None, auto_cols: None, areas: None, gc: Default::default(), gr: Default::default(), flow_col: false, dense: false, content_str: None, counts: None, fill: None, cut: false, ink: None, blur: 0.0, fit: 0, multicol: 0, link: false, scheme: 0, svg: [None, None, None], tied: false,
         }
     }
     pub fn child(&self) -> Self {
@@ -259,8 +275,8 @@ fn track(s: &str) -> Option<Track> {
         let v = commas(a);
         return Some(Track::MinMax(len(v.first()?)?, len(v.get(1)?)?));
     }
-    if let Some(("fit-content", _)) = func(s) {
-        return Some(Track::Len(Len::Auto));
+    if let Some(("fit-content", a)) = func(s) {
+        return len(a.trim()).map(Track::Fit);
     }
     len(s).map(Track::Len)
 }
@@ -269,40 +285,87 @@ fn tracks(s: &str) -> Option<Tracks> {
     if s == "none" {
         return Some(t);
     }
+    fn name(t: &mut Tracks, w: &str) {
+        let at = (t.list.len(), t.auto.is_some());
+        t.names.extend(w.trim_matches(['[', ']']).split_ascii_whitespace().map(|n| (at.0, at.1, n.to_string())));
+    }
     for w in words(s) {
         if w.starts_with('[') {
-            continue;
-        }
-        if let Some(("repeat", a)) = func(w) {
+            name(&mut t, w);
+        } else if let Some(("repeat", a)) = func(w) {
             let (n, r) = a.split_once(',')?;
-            let r: Vec<Track> = words(r).into_iter().filter(|w| !w.starts_with('[')).map(track).collect::<Option<_>>()?;
+            let r = words(r);
             match n.trim() {
                 "auto-fill" | "auto-fit" => {
                     t.fit = n.trim() == "auto-fit";
-                    t.auto = Some(r);
+                    t.auto_at = t.list.len();
+                    t.auto = Some(r.into_iter().filter(|w| !w.starts_with('[')).map(track).collect::<Option<_>>()?);
                 }
-                n => (0..n.parse::<usize>().ok()?.min(200)).for_each(|_| t.list.extend(r.iter().cloned())),
+                n => for _ in 0..n.parse::<usize>().ok()?.min(200) {
+                    for w in &r {
+                        if w.starts_with('[') { name(&mut t, w) } else { t.list.push(track(w)?) }
+                    }
+                }
             }
         } else {
             t.list.push(track(w)?);
         }
     }
     t.list.truncate(500);
+    t.names.truncate(1000);
     Some(t)
 }
+/// `grid-column-start` ve benzerleri: `at` çizgi numarası, 0 ise `span`
 fn line(s: &str) -> Line {
     let mut l = Line { at: None, span: 1, name: None };
     let w = words(s);
-    if w.first() == Some(&"span") {
-        l.span = w.get(1).and_then(|n| n.parse().ok()).unwrap_or(1).clamp(1, 500);
+    let span = w.contains(&"span");
+    let n = w.iter().find_map(|n| n.parse::<i32>().ok());
+    if span {
+        l.span = n.unwrap_or(1).clamp(1, 500);
         l.at = Some(0);
-    } else if let Some(n) = w.first().and_then(|n| n.parse::<i32>().ok()) {
+        return l;
+    }
+    if let Some(n) = n.filter(|n| *n != 0) {
         l.at = Some(n.clamp(-500, 500));
         l.span = 0;
-    } else if let Some(n) = w.first().filter(|n| **n != "auto") {
-        l.name = Some(n.trim_end_matches("-start").trim_end_matches("-end").into());
     }
+    l.name = w.iter().find(|n| **n != "auto" && n.parse::<i32>().is_err()).map(|n| n.to_string());
     l
+}
+/// Sayı ya da yüzde
+fn ratio(a: &str) -> Option<f32> { a.strip_suffix('%').map_or_else(|| a.parse().ok(), |a| a.parse::<f32>().ok().map(|a| a / 100.0)) }
+/// Hesapta kalan küçük artık, tam değerine çekilir
+fn near(v: f32) -> f32 { let r = v.round(); if (v - r).abs() < 1e-5 { r } else { v } }
+fn spin(a: f32) -> [f32; 4] { let (s, c) = (near(a.sin()), near(a.cos())); [c, s, -s, c] }
+/// İki dönüşümün çarpımı; sütunlar (a, b) ve (c, d)
+fn onto(m: &[f32; 4], n: &[f32; 4]) -> [f32; 4] {
+    [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3]].map(near_zero)
+}
+fn near_zero(v: f32) -> f32 { if v.abs() < 1e-6 { 0.0 } else { v } }
+const ONE: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+/// `translate`, `rotate`, `scale` ve `transform`: hepsi bu sırayla uygulanır
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bend { go: (Len, Len), rot: f32, sc: (f32, f32), main: Option<(Len, Len, [f32; 4], bool)> }
+impl Style {
+    fn bend(&mut self, f: impl FnOnce(&mut Bend)) {
+        let mut t = self.tf.take().map_or(Bend { go: (ZERO, ZERO), rot: 0.0, sc: (1.0, 1.0), main: None }, |t| (*t).clone());
+        f(&mut t);
+        let own = onto(&spin(t.rot.to_radians()), &[t.sc.0, 0.0, 0.0, t.sc.1]);
+        let bare = t.main.is_none() && own == ONE && t.go == (ZERO, ZERO);
+        let (x, y, m, flip) = t.main.clone().unwrap_or((ZERO, ZERO, ONE, false));
+        let all = onto(&own, &m);
+        let add = |g: &Len, p: f32, q: f32| {
+            let mut l: Vec<Len> = [(g, 1.0), (&x, p), (&y, q)].into_iter().filter(|(a, z)| **a != ZERO && *z != 0.0).map(|(a, z)| if z == 1.0 { a.clone() } else { Len::Mul(z, a.clone().into()) }).collect();
+            match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) }
+        };
+        self.shift = (!bare).then(|| (add(&t.go.0, own[0], own[2]), add(&t.go.1, own[1], own[3])));
+        let plain = all[1] == 0.0 && all[2] == 0.0 && all[0] >= 0.0 && all[3] >= 0.0 || all[0] * all[3] == all[1] * all[2];
+        self.stretch = (plain && all != ONE).then_some(if all[0] * all[3] == all[1] * all[2] { (0.0, 0.0) } else { (all[0], all[3]) });
+        self.turn = (!plain).then_some(all);
+        self.flip = flip;
+        self.tf = (!bare).then(|| t.into());
+    }
 }
 /// Açı, derece olarak
 fn angle(s: &str) -> Option<f32> {
@@ -825,8 +888,8 @@ impl Cascade {
                 "color" => color; "font-size" => size; "font-family" => family; "font-weight" => weight; "font-style" => italic; "line-height" => lh; "text-align" => align, mid; "white-space" => white;
                 "letter-spacing" => spacing; "text-transform" => upper; "list-style" => list; "list-style-type" => list; "visibility" => visible; "pointer-events" => ghost; "font" => size, family, weight, italic, lh;
                 "background" => bg, back; "background-color" => bg; "background-image" => back; "display" => display; "position" => pos; "width" => w; "height" => h; "min-width" => minw; "min-height" => minh;
-                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip;
-                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch; "transform-origin" => pin;
+                "max-width" => maxw; "max-height" => maxh; "margin" => m; "padding" => p; "border" => bs, bk, bw, bc; "border-radius" => radius; "border-color" => bc; "text-decoration" => deco; "float" => float; "overflow" => clip, over;
+                "vertical-align" => valign; "opacity" => opacity; "box-shadow" => shadow; "text-shadow" => glow; "z-index" => z; "text-indent" => indent; "border-collapse" => collapse; "box-sizing" => border_box; "transform" => shift, stretch, turn, flip, tf; "transform-origin" => pin;
                 "flex-wrap" => wrap; "flex-direction" => column, reverse; "justify-content" => justify; "align-items" => items; "align-content" => content; "align-self" => selfa; "gap" => gap; "flex-grow" => grow; "flex-shrink" => shrink; "flex-basis" => basis; "order" => order;
                 "background-size" => back; "background-position" => back; "background-repeat" => back; "object-fit" => fit; "aspect-ratio" => aspect; "grid-template-columns" => cols; "grid-template-rows" => rows; "text-overflow" => ellipsis; "border-width" => bw; "border-style" => bs, bk;
             }
@@ -950,11 +1013,33 @@ impl Cascade {
                     (s.bw[*i], s.bs[*i], s.bk[*i], s.bc[*i]) = (w.max(0.0), st, kd, c);
                 }
             }
+            // Rengi yazılmamış ya da `auto` olan çizgi: tarayıcının odak çizgisi, onu biz çizmeyiz
+            "outline" => {
+                let (mut w, mut st, mut c) = (3.0, false, None);
+                for x in words(v) { if is_style(x) { st = true } else if matches!(x, "none" | "hidden" | "auto") { st = false } else if let Some(y) = color(x) { c = Some(y) } else if let Some(y) = px(x) { w = y } }
+                let gap = s.ring.map_or(0.0, |r| r.1);
+                s.ring = (st && w > 0.0).then_some((w, gap, c.unwrap_or(s.color)));
+            }
+            "outline-offset" => if let (Some(r), Some(x)) = (&mut s.ring, px(v)) { r.1 = x },
+            "outline-color" => if let (Some(r), Some(x)) = (&mut s.ring, color(v)) { r.2 = x },
+            "outline-width" => if let Some(x) = px(v) { if x <= 0.0 { s.ring = None } else if let Some(r) = &mut s.ring { r.0 = x } },
+            "outline-style" => if is_style(v) { s.ring.get_or_insert((3.0, 0.0, s.color)); } else { s.ring = None },
+            "field-sizing" => s.snug = v == "content",
             "border-width" => if let Some(x) = words(v).into_iter().map(px).collect::<Option<Vec<_>>>().and_then(four) { s.bw = x },
             "border-style" => if let Some(x) = four(words(v).into_iter().map(is_style).collect()) { s.bs = x; s.bk = four(words(v).into_iter().map(line_kind).collect()).unwrap_or_default() },
             "border-color" => if let Some(x) = four(words(v).into_iter().map(color).collect()) { s.bc = x },
             "border-radius" => if let Some(x) = words(v.split('/').next().unwrap_or("")).into_iter().map(len).collect::<Option<Vec<_>>>().and_then(four) { s.radius = x },
+            "border-start-start-radius" => l!(s.radius[0]), "border-start-end-radius" => l!(s.radius[1]), "border-end-end-radius" => l!(s.radius[2]), "border-end-start-radius" => l!(s.radius[3]),
             "border-top-left-radius" => l!(s.radius[0]), "border-top-right-radius" => l!(s.radius[1]), "border-bottom-right-radius" => l!(s.radius[2]), "border-bottom-left-radius" => l!(s.radius[3]),
+            _ if k.starts_with("border-inline-") || k.starts_with("border-block-") => {
+                let p: Vec<&str> = k.split('-').skip(1).collect();
+                let on: &[usize] = match p[..] { ["inline", "start", _] => &[3], ["inline", "end", _] => &[1], ["block", "start", _] => &[0], ["block", "end", _] => &[2], ["inline", _] => &[3, 1], ["block", _] => &[0, 2], _ => return };
+                let l = words(v);
+                for (n, i) in on.iter().enumerate() {
+                    let Some(v) = l.get(n).or(l.first()) else { return };
+                    match p[p.len() - 1] { "width" => if let Some(x) = px(v) { s.bw[*i] = x.max(0.0) }, "style" => (s.bs[*i], s.bk[*i]) = (is_style(v), line_kind(v)), "color" => s.bc[*i] = color(v), _ => {} }
+                }
+            }
             _ if k.starts_with("border-") && k.matches('-').count() == 2 => {
                 let mut p = k.split('-').skip(1);
                 if let (Some(i), Some(w)) = (p.next().and_then(side), p.next()) {
@@ -1029,8 +1114,14 @@ impl Cascade {
                 s.shadow = (!l.is_empty()).then(|| l.into());
             }
             "opacity" => s.opacity = v.strip_suffix('%').map_or_else(|| v.parse().ok(), |p| p.parse::<f32>().ok().map(|p| p / 100.0)).unwrap_or(1.0f32).clamp(0.0, 1.0),
-            "overflow" | "overflow-x" | "overflow-y" if { s.scroll = !matches!(v, "visible" | "unset"); let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
-            "overflow" | "overflow-x" | "overflow-y" => if matches!(v, "hidden" | "clip") { s.clip = true } else if k == "overflow" { s.clip = v.split(' ').any(|x| x == "hidden") },
+            "overflow" | "overflow-x" | "overflow-y" if {
+                let w = words(v);
+                let to = |i: usize| w.get(i).or(w.first()).map_or(0, |x| match *x { "hidden" => 1, "clip" => 2, "scroll" => 3, "auto" | "overlay" => 4, _ => 0 });
+                match k { "overflow" => s.over = [to(0), to(1)], "overflow-x" => s.over[0] = to(0), _ => s.over[1] = to(0) }
+                false
+            } => {}
+            "overflow" | "overflow-x" | "overflow-y" if { s.scroll = s.over != [0, 0]; let w = words(v); let on = |i: usize| w.get(i).or(w.first()).is_some_and(|x| matches!(*x, "auto" | "scroll" | "overlay")); match k { "overflow" => s.roll = (on(0), on(1)), "overflow-x" => s.roll.0 = on(0), _ => s.roll.1 = on(0) } if k != "overflow-y" && v.split(' ').any(|x| matches!(x, "auto" | "scroll")) { s.soft = true } false } => {}
+            "overflow" | "overflow-x" | "overflow-y" => s.clip = s.over.iter().any(|o| matches!(o, 1 | 2)),
             "scrollbar-width" => s.bare = v == "none",
             "clip" => if v0.contains("rect(0") || v0.contains("rect(1px") { s.clip = true },
             "z-index" => s.z = number(v).map(|n| n as i32),
@@ -1043,41 +1134,51 @@ impl Cascade {
             }
             "text-decoration-color" => s.deco_color = color(v),
             "text-overflow" => s.ellipsis = v == "ellipsis",
-            "translate" => { let w: Vec<_> = words(v).into_iter().filter_map(len).collect(); s.shift = w.first().map(|a| (a.clone(), w.get(1).cloned().unwrap_or(ZERO))) }
+            "translate" => { let w: Vec<_> = words(v).into_iter().filter_map(len).collect(); let to = w.first().map_or((ZERO, ZERO), |a| (a.clone(), w.get(1).cloned().unwrap_or(ZERO))); s.bend(|t| t.go = to) }
+            "rotate" => { let w = words(v); let a = w.last().and_then(|a| angle(a)).unwrap_or(0.0); if w.len() < 2 || w[0] == "z" { s.bend(|t| t.rot = a) } }
+            "scale" => { let w: Vec<f32> = words(v).into_iter().filter_map(ratio).collect(); let z = w.first().map_or((1.0, 1.0), |a| (*a, w.get(1).copied().unwrap_or(*a))); s.bend(|t| t.sc = z) }
             "transform" => {
-                // Kaydırma ve büyütme uygulanır; döndürme uygulanmaz
-                (s.shift, s.stretch) = (None, None);
-                let (mut x, mut y, mut z) = (vec![], vec![], (1.0f32, 1.0f32));
+                let (mut x, mut y, mut m, mut flip) = (vec![], vec![], ONE, false);
                 let mut any = false;
                 for f in words(v0) {
                     let Some((n, a)) = func(f) else { continue };
                     let a = commas(a);
                     let l: Vec<_> = a.iter().filter_map(|a| len(a)).collect();
-                    let v: Vec<f32> = a.iter().filter_map(|a| a.strip_suffix('%').map_or_else(|| a.parse().ok(), |a| a.parse::<f32>().ok().map(|a| a / 100.0))).collect();
+                    let v: Vec<f32> = a.iter().filter_map(|a| ratio(a)).collect();
                     let g = |i: usize| l.get(i).cloned().unwrap_or(ZERO);
-                    let mut mv = |a: Len, b: Len, z: (f32, f32)| for (l, a, z) in [(&mut x, a, z.0), (&mut y, b, z.1)] { if a != ZERO { l.push(if z == 1.0 { a } else { Len::Mul(z, a.into()) }) } };
+                    // Kaydırma, kendinden önce yazılmış döndürme ve büyütmenin yönünde olur
+                    let mut mv = |a: Len, b: Len, m: &[f32; 4]| for (l, p, q) in [(&mut x, m[0], m[2]), (&mut y, m[1], m[3])] { for (a, z) in [(&a, p), (&b, q)] { if *a != ZERO && z != 0.0 { l.push(if z == 1.0 { a.clone() } else { Len::Mul(z, a.clone().into()) }) } } };
                     let one = v.first().copied().unwrap_or(1.0);
+                    let turn = |i: usize| a.get(i).and_then(|a| angle(a)).unwrap_or(0.0).to_radians();
                     any = true;
                     match n.to_ascii_lowercase().as_str() {
-                        "translate" | "translate3d" => mv(g(0), g(1), z),
-                        "translatex" => mv(g(0), ZERO, z),
-                        "translatey" => mv(ZERO, g(0), z),
-                        "scale" | "scale3d" => z = (z.0 * one, z.1 * v.get(1).copied().unwrap_or(one)),
-                        "scalex" => z.0 *= one,
-                        "scaley" => z.1 *= one,
+                        "translate" | "translate3d" => mv(g(0), g(1), &m),
+                        "translatex" => mv(g(0), ZERO, &m),
+                        "translatey" => mv(ZERO, g(0), &m),
+                        "scale" | "scale3d" => m = onto(&m, &[one, 0.0, 0.0, v.get(1).copied().unwrap_or(one)]),
+                        "scalex" => m = onto(&m, &[one, 0.0, 0.0, 1.0]),
+                        "scaley" => m = onto(&m, &[1.0, 0.0, 0.0, one]),
+                        "rotate" | "rotatez" => m = onto(&m, &spin(turn(0))),
+                        "rotate3d" if v.len() >= 3 && v[0] == 0.0 && v[1] == 0.0 => m = onto(&m, &spin(turn(3) * v[2].signum())),
+                        // Sayfadan öne ya da arkaya dönen öğe yandan görünür: daralır, yarım dönünce arkası gelir
+                        "rotatey" => { let c = turn(0).cos(); flip ^= c < 0.0; m = onto(&m, &[near(c), 0.0, 0.0, 1.0]) }
+                        "rotatex" => { let c = turn(0).cos(); flip ^= c < 0.0; m = onto(&m, &[1.0, 0.0, 0.0, near(c)]) }
+                        "skew" => m = onto(&m, &[1.0, turn(1).tan(), turn(0).tan(), 1.0]),
+                        "skewx" => m = onto(&m, &[1.0, 0.0, turn(0).tan(), 1.0]),
+                        "skewy" => m = onto(&m, &[1.0, turn(0).tan(), 0.0, 1.0]),
                         "matrix" | "matrix3d" if v.len() == 6 || v.len() == 16 => {
-                            let (a, b, c, d, e, f) = if v.len() == 6 { (v[0], v[1], v[2], v[3], v[4], v[5]) } else { (v[0], v[1], v[4], v[5], v[12], v[13]) };
-                            mv(Len::Px(e), Len::Px(f), z);
-                            z = if b == 0.0 && c == 0.0 { (z.0 * a, z.1 * d) } else { (z.0 * a.hypot(b), z.1 * c.hypot(d)) };
+                            let (n, e, f) = if v.len() == 6 { ([v[0], v[1], v[2], v[3]], v[4], v[5]) } else { flip ^= v[10] < 0.0; ([v[0], v[1], v[4], v[5]], v[12], v[13]) };
+                            mv(Len::Px(e), Len::Px(f), &m);
+                            m = onto(&m, &n);
                         }
                         _ => any = !matches!(n, "none"),
                     }
                 }
-                if !any { return }
+                if !any || !m.iter().all(|v| v.is_finite()) { return s.bend(|t| t.main = None) }
                 let sum = |mut l: Vec<Len>| match l.len() { 0 => ZERO, 1 => l.remove(0), _ => Len::Sum(l) };
-                s.shift = Some((sum(x), sum(y)));
-                if z != (1.0, 1.0) && z.0.is_finite() && z.1.is_finite() { s.stretch = Some(z) }
+                s.bend(|t| t.main = Some((sum(x), sum(y), m, flip)));
             }
+            "backface-visibility" | "-webkit-backface-visibility" => s.thin = v == "hidden",
             "transform-origin" => {
                 let w = words(v);
                 let side = |w: &str| match w { "left" | "top" => Some(ZERO), "center" => Some(Len::Pct(50.0)), "right" | "bottom" => Some(Len::Pct(100.0)), w => len(w) };
@@ -1095,7 +1196,7 @@ impl Cascade {
                 for w in words(v) {
                     match w.parse::<f32>() { Ok(x) if n.len() < 2 => n.push(x), _ => b = len(w).or(if w == "content" { Some(Len::Auto) } else { None }) }
                 }
-                (s.grow, s.shrink, s.basis) = (n.first().copied().unwrap_or(1.0).max(0.0), n.get(1).copied().unwrap_or(1.0).max(0.0), b.unwrap_or(ZERO));
+                (s.grow, s.shrink, s.basis) = (n.first().copied().unwrap_or(1.0).max(0.0), n.get(1).copied().unwrap_or(1.0).max(0.0), b.unwrap_or(Len::Pct(0.0)));
             }
             "flex-grow" => s.grow = v.parse::<f32>().unwrap_or(0.0).max(0.0),
             "flex-shrink" => s.shrink = v.parse::<f32>().unwrap_or(1.0).max(0.0),
@@ -1116,7 +1217,7 @@ impl Cascade {
             "grid-template-rows" => if let Some(t) = tracks(v) { s.rows = Arc::new(t) },
             "grid-auto-rows" => s.auto_rows = words(v).first().and_then(|x| track(x)),
             "grid-auto-columns" => s.auto_cols = words(v).first().and_then(|x| track(x)),
-            "grid-auto-flow" => s.flow_col = v.starts_with("column"),
+            "grid-auto-flow" => (s.flow_col, s.dense) = (v.contains("column"), v.contains("dense")),
             "grid-template-areas" => s.areas = areas(v0),
             "grid-template" => {
                 if let Some(a) = areas(v0) {
@@ -1135,14 +1236,13 @@ impl Cascade {
             }
             "grid-area" => {
                 let p: Vec<Line> = v0.split('/').map(|x| line(x.trim())).collect();
-                let g = |i: usize, j: usize| p.get(i).or_else(|| p.get(j).filter(|l| l.name.is_some())).cloned().unwrap_or(Line { at: None, span: 1, name: None });
-                (s.gr.0, s.gc.0, s.gr.1, s.gc.1) = (g(0, 0), g(1, 0), g(2, 0), g(3, 1));
-                if p.len() == 1 { s.gc.1 = g(9, 0) }
+                let g = |i: usize, j: usize| p.get(i).or_else(|| p.get(j).filter(|l| l.name.is_some() && l.at.is_none())).cloned().unwrap_or(Line { at: None, span: 1, name: None });
+                (s.gr.0, s.gc.0, s.gr.1, s.gc.1) = (g(0, 0), g(1, 0), g(2, 0), g(3, if p.len() == 1 { 0 } else { 1 }));
             }
             "grid-column" | "grid-row" => {
                 let p: Vec<Line> = v0.split('/').map(|x| line(x.trim())).collect();
                 let a = p[0].clone();
-                let b = p.get(1).cloned().unwrap_or(if a.name.is_some() { a.clone() } else { Line { at: None, span: 1, name: None } });
+                let b = p.get(1).cloned().unwrap_or(if a.name.is_some() && a.at.is_none() { a.clone() } else { Line { at: None, span: 1, name: None } });
                 if k == "grid-column" { s.gc = (a, b) } else { s.gr = (a, b) }
             }
             "grid-column-start" => s.gc.0 = line(v0), "grid-column-end" => s.gc.1 = line(v0), "grid-row-start" => s.gr.0 = line(v0), "grid-row-end" => s.gr.1 = line(v0),
@@ -1234,8 +1334,6 @@ fn hints(d: &Dom, n: Id) -> Vec<Decl> {
             "hspace" => { put("margin-left", size(v)); put("margin-right", size(v)) }
             "vspace" => { put("margin-top", size(v)); put("margin-bottom", size(v)) }
             "type" if matches!(t, "ol" | "li") => put("list-style-type", match v.as_str() { "a" => "lower-alpha", "A" => "upper-alpha", "i" => "lower-roman", "I" => "upper-roman", _ => "decimal" }.into()),
-            "cols" if t == "textarea" => put("width", format!("{}ch", v.parse::<f32>().unwrap_or(20.0) * 1.2 + 2.0)),
-            "rows" if t == "textarea" => put("height", format!("{}em", v.parse::<f32>().unwrap_or(2.0) * 1.2 + 0.6)),
             "size" if t == "input" => put("width", format!("{}ch", v.parse::<f32>().unwrap_or(20.0).clamp(1.0, 300.0) * 1.1 + 1.5)),
             _ => {}
         }
@@ -1292,7 +1390,12 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "min-width" => len(&s.minw, "0px"), "min-height" => len(&s.minh, "0px"), "max-width" => len(&s.maxw, "none"), "max-height" => len(&s.maxh, "none"),
         "z-index" => s.z.map_or("auto".into(), |z| z.to_string()),
         "float" | "css-float" => match s.float { 0 => "none", x if x < 0 => "left", _ => "right" }.into(),
-        "overflow" | "overflow-x" | "overflow-y" => if s.scroll { "auto" } else if s.clip { "hidden" } else { "visible" }.into(),
+        "overflow" | "overflow-x" | "overflow-y" => {
+            // Bir yönü kesilen kutunun öteki yönü de görünür kalamaz
+            let cut = s.over.iter().any(|v| matches!(v, 1 | 3 | 4));
+            let name = |i: usize| match s.over[i] { 1 => "hidden", 2 if cut => "hidden", 2 => "clip", 3 => "scroll", 4 => "auto", _ if cut => "auto", _ => "visible" };
+            match k { "overflow-x" => name(0).into(), "overflow-y" => name(1).into(), _ if name(0) == name(1) => name(0).into(), _ => format!("{} {}", name(0), name(1)) }
+        }
         "box-sizing" => if s.border_box { "border-box" } else { "content-box" }.into(),
         "flex-direction" => format!("{}{}", if s.column { "column" } else { "row" }, if s.reverse { "-reverse" } else { "" }),
         "flex-wrap" => if s.wrap { "wrap" } else { "nowrap" }.into(),
@@ -1317,7 +1420,7 @@ pub fn text(s: &Style, k: &str, size: Option<(f32, f32)>, env: Env) -> Option<St
         "justify-content" => al(s.justify).into(), "align-items" => al(s.items).into(),
         "gap" | "column-gap" => len(&s.gap.1, "normal"), "row-gap" => len(&s.gap.0, "normal"),
         "content" => s.content_str.as_ref().map_or("none".into(), |c| format!("\"{c}\"")),
-        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, 0, 0, {}, {}, {})", s.stretch.map_or(1.0, |z| z.0), s.stretch.map_or(1.0, |z| z.1), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
+        "transform" => match &s.shift { Some((x, y)) => format!("matrix({}, {}, {}, {}, {}, {})", s.turn.map_or(s.stretch.map_or(1.0, |z| z.0), |t| t[0]), s.turn.map_or(0.0, |t| t[1]), s.turn.map_or(0.0, |t| t[2]), s.turn.map_or(s.stretch.map_or(1.0, |z| z.1), |t| t[3]), x.px(s.size, base, env).unwrap_or(0.0), y.px(s.size, size.map(|z| z.1), env).unwrap_or(0.0)), None => "none".into() },
         "transform-origin" | "perspective-origin" => { let o = |l: &Len, b: Option<f32>| l.px(s.size, b, env).map_or("50%".into(), px); format!("{} {}", o(&s.pin.0, base), o(&s.pin.1, size.map(|z| z.1))) }
         "transition-duration" | "transition-delay" | "animation-duration" | "animation-delay" => "0s".into(),
         "animation-name" | "filter" | "clip-path" | "will-change" => "none".into(),
@@ -1658,7 +1761,7 @@ mod tests {
         assert_eq!((s.size, s.weight, s.italic, s.lh, s.bs[0], s.bw[0], s.bg, s.back.as_ref().unwrap().size(0).clone(), s.back.as_ref().unwrap().rep(0)), (20.0, 700, true, LineH::Num(1.5), true, 3.0, Rgba(238, 238, 238, 255), BgSize::Cover, (false, false)));
         assert_eq!(s.back.unwrap().url().map(|u| &**u), Some("a.png"));
         let s = of("<div id=x>", ":root{--c:#123456;--p:calc(var(--q)*2);--q:5px} div{color:var(--c);width:var(--p);display:grid;grid-template-columns:repeat(2,1fr) minmax(0,3fr);flex:1;grid-area:2/1/3/span 2}", "x");
-        assert_eq!((s.color, s.cols.list.len(), s.grow, s.basis.clone()), (Rgba(0x12, 0x34, 0x56, 255), 3, 1.0, ZERO));
+        assert_eq!((s.color, s.cols.list.len(), s.grow, s.basis.clone()), (Rgba(0x12, 0x34, 0x56, 255), 3, 1.0, Len::Pct(0.0)));
         assert_eq!(s.w.px(16.0, None, Env { rem: 16.0, vw: 0.0, vh: 0.0 }), Some(10.0));
         assert_eq!((s.gr.0.at, s.gc.1.span), (Some(2), 2));
         assert_eq!(of("<div style='background:url(https://a.com/b.png?x=1) 10px 0'><b id=x>", "", "x").weight, 700);

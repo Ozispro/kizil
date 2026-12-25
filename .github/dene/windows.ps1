@@ -22,6 +22,8 @@ function Try-Page($name, $sec, $url) {
   Start-Sleep $sec
   $p.Refresh()
   $web = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count
+  $all = Get-Process $p.ProcessName -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum
+  "### ${name}: $($all.Count) Kızıl süreci, toplam $([int]($all.Sum / 1MB)) MB"
   "### ${name}: açık $(-not $p.HasExited), pencere '$($p.MainWindowTitle)', bellek $([int]($p.WorkingSet64 / 1MB)) MB, WebView2 süreci $web"
   if ($p.HasExited -or $p.MainWindowTitle -notmatch 'Kizil') { $script:bad++ }
   Shot $name

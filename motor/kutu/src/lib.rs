@@ -45,6 +45,9 @@ impl Kid {
     pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(Kid, File, File)> { os::open(args, env, loud).map(|(k, w, r)| (Kid(k), w, r)) }
     /// Dosyayı kutuya yalnızca okunur olarak verir; kutu, dönen adı `map` ile açar
     pub fn lend(&self, path: &str) -> String { self.0.lend(path) }
+    /// Süreç kapandıysa neyle kapandığı
+    #[cfg(windows)]
+    pub fn code(&self) -> Option<u32> { self.0.code() }
     /// Süreci bitirir, bittiğini beklemez
     pub fn stop(&mut self) { self.0.stop() }
     /// Süreci bitirir ve ondan kalanları toplar
@@ -61,6 +64,22 @@ pub fn quit(code: i32) -> ! { os::quit(code) }
 /// Kutuya girecek sürecin ilk işi: pencereden kalmış açık dosya ve bağlantıları bırakır.
 /// Süreç daha hiçbir dosya açmamışken çağrılmalıdır
 pub fn tidy() { os::tidy() }
+
+/// Belleği idareli kullanmaya ayarlar; sürecin ilk işlerindendir. Boşalan büyük parçalar hemen geri verilir,
+/// her iş parçacığı kendi bellek havuzunu açmaz
+pub fn thrift() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 4 << 20);
+    }
+}
+/// Boşalmış ama süreçte tutulan belleği bilgisayara geri verir
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::malloc_trim(0); }
+}
 
 /// Süreci kapatır; geri dönüşü yoktur, sonradan açılan iş parçacıkları da kapalı doğar
 pub fn lock() -> Result<(), String> { os::lock() }

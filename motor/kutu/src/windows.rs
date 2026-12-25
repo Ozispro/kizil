@@ -17,13 +17,13 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{DuplicateHandle, SetHandleInformation, DUPLICATE_SAME_ACCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE},
-    Graphics::Gdi::{BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, GetDC, SelectObject, SRCCOPY},
-    Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
+    Graphics::Gdi::SRCCOPY,
+    Security::{FreeSid, GetTokenInformation, Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile}, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_CAPABILITIES, TOKEN_GROUPS, TOKEN_QUERY},
     System::{
         Console::{GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
-        DataExchange::{CloseClipboard, OpenClipboard},
         Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX},
         JobObjects::*,
+        LibraryLoader::{GetProcAddress, LoadLibraryW},
         Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY},
         Pipes::CreatePipe,
         Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ},
@@ -53,6 +53,11 @@ fn sweep() {
 }
 impl Kid {
     pub fn stop(&mut self) { unsafe { TerminateProcess(self.process.as_raw_handle(), 1); } }
+    /// Süreç kapandıysa neyle kapandığı
+    pub fn code(&self) -> Option<u32> {
+        let mut c = 0;
+        unsafe { (WaitForSingleObject(self.process.as_raw_handle(), 2000) == 0 && GetExitCodeProcess(self.process.as_raw_handle(), &mut c) != 0).then_some(c) }
+    }
     pub fn end(&mut self) {
         self.stop();
         unsafe { WaitForSingleObject(self.process.as_raw_handle(), 5000); }
@@ -145,7 +150,6 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
     let mut vars: Vec<(&str, OsString)> = env.to_vec();
     vars.extend([("SystemRoot", system.clone()), (PARENT, std::process::id().to_string().into())]);
     // Sınama: kapsız ya da "Bütün uygulama kapları"na açık olarak da denenir
-    let probe = std::env::var("KUTU_DENE").unwrap_or_default();
     // Windows kabın klasörünü bunlardan bulur, yoksa süreci açmaz
     vars.extend(["LOCALAPPDATA", "TEMP", "TMP"].into_iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
     vars.sort_by_key(|v| v.0.to_uppercase());
@@ -169,18 +173,21 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         let mut sid = Sid(null_mut());
         let home = Home(wide(format!("{NAME}{}.{}", std::process::id(), LAST.fetch_add(1, Relaxed))));
         let name = &home.0;
-        let r = if probe.contains('x') { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid.0) } else { CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid.0) };
+        let r = CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid.0);
         if r < 0 { return Err(io::Error::from_raw_os_error(r)) }
         let caps = SECURITY_CAPABILITIES { AppContainerSid: sid.0, Capabilities: null_mut(), CapabilityCount: 0, Reserved: 0 };
         // Ayar listesi değerlerin kendisini değil yerlerini tutar
         let jobs = [job.as_raw_handle()];
-        let mut t = Traits::new(5)?;
+        let mut t = Traits::new(6)?;
+        // Pencere, ekran ve pano çağrıları süreç doğarken kapanır: kapta sonradan kapatmaya izin verilmiyor
+        let shut = 1u64 << 28; // PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON
+        t.put(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &shut)?;
         t.put(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps)?;
         t.put(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass.as_slice())?;
         t.put(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
         t.put(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &1u32)?; // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
         // "Bütün uygulama kapları"na açık olanlar da kapanır (LPAC): kullanıcının kayıt defteri, yazıcılar …
-        if !probe.contains('d') { t.put(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &1u32)?; } // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+        t.put(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &1u32)?; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         let mut si: STARTUPINFOEXW = zeroed();
         si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_FORCEOFFFEEDBACK;
@@ -188,7 +195,8 @@ pub fn open(args: &[&str], env: &[(&str, OsString)], loud: bool) -> io::Result<(
         si.StartupInfo.hStdError = pass.get(2).copied().unwrap_or(null_mut());
         si.lpAttributeList = t.list();
         let mut pi: PROCESS_INFORMATION = zeroed();
-        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW;
+        // Konsolsuz: gizli de olsa konsol ikinci bir süreç (conhost) ister, kutu onu açtırmaz ve süreç doğarken ölürdü
+        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
         ok(CreateProcessW(wide(&exe).as_ptr(), line.as_mut_ptr(), null(), null(), 1, flags, block.as_ptr().cast(), wide(&system).as_ptr(), &si.StartupInfo, &mut pi))?;
         drop(OwnedHandle::from_raw_handle(pi.hThread));
         Ok((Kid { process: OwnedHandle::from_raw_handle(pi.hProcess), _job: job, _home: home }, in_w.into(), out_r.into()))
@@ -223,10 +231,10 @@ pub fn lock() -> Result<(), String> {
         let mut caps = [0usize; 512];
         ok(GetTokenInformation(t.as_raw_handle(), TokenCapabilities, caps.as_mut_ptr().cast(), size_of_val(&caps) as u32, &mut n)).map_err(say)?;
         if (*(caps.as_ptr() as *const TOKEN_GROUPS)).GroupCount != 0 { return Err("kabın yetkileri var".into()) }
-        // Bundan sonra pencere, ekran ve pano çağrılarının hiçbiri çekirdeğe ulaşmaz
+        // Pencere, ekran ve pano çağrılarının hiçbiri çekirdeğe ulaşmaz (`open`)
         let mut gui: PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY = zeroed();
-        gui.Anonymous.Flags = 1; // DisallowWin32kSystemCalls
-        ok(SetProcessMitigationPolicy(ProcessSystemCallDisablePolicy, (&raw const gui).cast(), size_of_val(&gui))).map_err(|e| format!("win32k: {e}"))?;
+        ok(GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, (&raw mut gui).cast(), size_of_val(&gui))).map_err(|e| format!("win32k: {e}"))?;
+        if gui.Anonymous.Flags & 1 == 0 { return Err("pencere çağrıları açık".into()) } // DisallowWin32kSystemCalls
         // Kitaplıklar yalnızca sistem klasöründen yüklenir, tuş dinleyicileri sürece giremez
         let mut images: PROCESS_MITIGATION_IMAGE_LOAD_POLICY = zeroed();
         images.Anonymous.Flags = 0b111; // NoRemoteImages, NoLowMandatoryLabelImages, PreferSystem32Images
@@ -246,8 +254,10 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
     let local = net::Ipv4Addr::LOCALHOST;
     on("dosya okuma", std::env::current_exe().is_ok_and(|p| p.parent().is_some_and(|d| fs::read_dir(d).is_ok())));
     on("klasör okuma", own.iter().any(|d| fs::read_dir(d).is_ok()));
-    on("dosya yazma", own.iter().chain([&std::env::temp_dir()]).any(write));
-    on("ağ", net::UdpSocket::bind((local, 0)).is_ok_and(|s| s.send_to(b"x", (local, 9)).is_ok()) || net::TcpListener::bind((local, 0)).is_ok());
+    // Süreç kendi geçici klasörünü kabın içinde görür; orası kutuyla birlikte silinir
+    on("dosya yazma", own.iter().any(write));
+    // Ağ kitaplığı hiç açılamıyorsa standart kitaplık panikler: ağ yok demektir
+    on("ağ", std::panic::catch_unwind(|| net::UdpSocket::bind((local, 0)).is_ok_and(|s| s.send_to(b"x", (local, 9)).is_ok()) || net::TcpListener::bind((local, 0)).is_ok()).unwrap_or(false));
     on("program açma", Command::new(r"C:\Windows\System32\cmd.exe").args(["/c", "exit"]).spawn().is_ok());
     unsafe {
         let parent = std::env::var(PARENT).ok().and_then(|p| p.parse().ok()).unwrap_or(std::process::id());
@@ -255,10 +265,23 @@ pub fn leaks(own: &[PathBuf]) -> Vec<&'static str> {
         on("öteki süreçler", reach(PROCESS_QUERY_LIMITED_INFORMATION));
         on("bellek okuma", reach(PROCESS_VM_READ));
         on("kayıt defteri", { let mut k = null_mut(); let r = RegOpenKeyExW(HKEY_CURRENT_USER, wide("Software").as_ptr(), 0, KEY_READ, &mut k) == 0; if r { RegCloseKey(k); } r });
-        on("pano", { let r = OpenClipboard(null_mut()) != 0; if r { CloseClipboard(); } r });
+        // Pencere kitaplıkları elle yüklenir: kutuda yüklenememeleri beklenir (gec.rs)
+        let (user, gdi) = (LoadLibraryW(wide("user32.dll").as_ptr()), LoadLibraryW(wide("gdi32.dll").as_ptr()));
+        macro_rules! find { ($m:expr, $n:literal, $t:ty) => { (!$m.is_null()).then(|| GetProcAddress($m, $n.as_ptr().cast())).flatten().map(|f| std::mem::transmute::<_, $t>(f)) }; }
+        type P = *mut std::ffi::c_void;
+        on("pano", match (find!(user, c"OpenClipboard", extern "system" fn(P) -> i32), find!(user, c"CloseClipboard", extern "system" fn() -> i32)) {
+            (Some(open), Some(close)) => open(null_mut()) != 0 && { close(); true },
+            _ => false,
+        });
         on("ekran", {
-            let d = GetDC(null_mut());
-            !d.is_null() && { let (m, b) = (CreateCompatibleDC(d), CreateCompatibleBitmap(d, 1, 1)); SelectObject(m, b); BitBlt(m, 0, 0, 1, 1, d, 0, 0, SRCCOPY) != 0 }
+            match (find!(user, c"GetDC", extern "system" fn(P) -> P), find!(gdi, c"CreateCompatibleDC", extern "system" fn(P) -> P), find!(gdi, c"CreateCompatibleBitmap", extern "system" fn(P, i32, i32) -> P),
+                find!(gdi, c"SelectObject", extern "system" fn(P, P) -> P), find!(gdi, c"BitBlt", extern "system" fn(P, i32, i32, i32, i32, P, i32, i32, u32) -> i32)) {
+                (Some(get), Some(copy), Some(paper), Some(pick), Some(blt)) => {
+                    let d = get(null_mut());
+                    !d.is_null() && { let (m, b) = (copy(d), paper(d, 1, 1)); pick(m, b); blt(m, 0, 0, 1, 1, d, 0, 0, SRCCOPY) != 0 }
+                }
+                _ => false,
+            }
         });
     }
     l

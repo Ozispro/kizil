@@ -107,9 +107,8 @@ impl Drop for Kutu {
 
 /// Bu bilgisayarda kutu kapatılamıyor: sayfalar eskisi gibi pencerenin kendi sürecinde, Boa ile açılır
 static BAD: AtomicBool = AtomicBool::new(false);
-/// Bu işletim sisteminde kutu var mı. Windows'ta süreç doğar doğmaz kapanıyor, macOS'ta kaçış sınaması açık buluyor:
-/// düzelene kadar oralarda sayfalar pencerenin sürecinde, Boa ile açılır
-pub fn able() -> bool { cfg!(target_os = "linux") && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
+/// Bu işletim sisteminde kutu var mı. macOS'ta kaçış sınaması açık buluyor: düzelene kadar orada sayfalar pencerenin sürecinde, Boa ile açılır
+pub fn able() -> bool { cfg!(any(target_os = "linux", windows)) && !(cfg!(feature = "cek") && std::env::var_os("KUTUSUZ").is_some()) }
 pub fn usable(ctx: &Ctx) -> bool { ctx.kutu && !BAD.load(Relaxed) }
 pub fn give_up(why: &str) {
     if !BAD.swap(true, Relaxed) { crate::store::log(&format!("sayfa kutusu kullanılamıyor: {why}")) }
@@ -350,7 +349,8 @@ fn sound(l: &List) -> bool {
             It::Glow { x, base, size, spacing, blur, .. } => num(*x) && num(*base) && (0.0..1e5).contains(size) && num(*spacing) && (0.0..=1e4).contains(blur),
             It::Roll(a) => area(a),
             It::Stick(s) => stick(s),
-            It::Unclip | It::Unstick => true,
+            It::Warp(r, m, p) => rect(r) && edge(m) && num(p.0) && num(p.1),
+            It::Unclip | It::Unstick | It::Unwarp => true,
         })
 }
 
@@ -463,6 +463,7 @@ impl Export {
 /// `kizil-motor --kutu`: önce hazırlanır, sonra kendini kapatır, sayfayı ancak ondan sonra okur
 pub fn serve() -> ! {
     kutu::tidy();
+    kutu::thrift();
     let Some((mut rx, mut tx)) = kutu::pipes() else { kutu::quit(2) };
     if tx.write_all(MARK).is_err() { kutu::quit(0) }
     let mut b = vec![];
@@ -478,6 +479,7 @@ pub fn serve() -> ! {
     // Ağ pencerede olduğundan yalnızca saat gerekir
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build() { Ok(r) => r, Err(e) => fail(e.to_string()) };
     ates::prepare();
+    if crate::chatty() > 2 { ates::NOSY.store(true, Relaxed) }
     let ctx = Arc::new(Ctx { net: Net::far(link.clone()), fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
     let x = Arc::new(Mutex::new(Export { link: link.clone(), fonts, list: None, links: None, faces: HashMap::new(), files: vec![] }));
     let page = page::start(ctx, false, move |e| hold(&x).send(e));
@@ -525,7 +527,7 @@ mod tests {
     // Kutunun kapalı olduğu sistemlerde `able` düzelince denenir
     /// Arka plan işçileri: kopyalanan değerler, kapılar, içe aktarma, hata, durdurma. İşçide belge yoktur
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn workers() {
         let (p, _) = serve(move |q| (format!("Content-Type: text/{}\r\n", if q == "/yok" { "html" } else { "javascript" }), match q {
             "/w/a.js" => "importScripts('b.js');onmessage=async e=>{const d=e.data;d.p.postMessage([kat(d.n),d.m.get(1),d.self===d,await d.b.text(),typeof document,location.pathname].join())}",
@@ -548,7 +550,7 @@ mod tests {
     /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
     /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn frames() {
         let (p, log) = serve(|q| {
             let say = "<script>const say=t=>parent.postMessage(t,'*');document.cookie='ic=1';try{localStorage.k='v'}catch{}</script>";
@@ -602,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(target_os = "linux"), ignore = "kutu bu sistemde kapalı")]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
     fn boxed_page() {
         let (p, log) = serve(|q| match q {
             "/veri" => ("Content-Type: application/json\r\nSet-Cookie: gizli=1; HttpOnly\r\nSet-Cookie: acik=2\r\n".into(), "{\"a\":\"Ğ\"}".into()),

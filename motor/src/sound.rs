@@ -103,6 +103,7 @@ impl Drop for Sound {
 /// Bilgisayarda gerçekten açılabilen bir ses çıkışı var mı
 fn ready() -> bool {
     use cpal::traits::{DeviceTrait, HostTrait};
+    crate::film::hold_sound();
     cpal::default_host().default_output_device().is_some_and(|d| d.default_output_config().is_ok_and(|c| d.build_output_stream_raw(c.config(), c.sample_format(), |_, _| {}, |_| {}, None).is_ok()))
 }
 fn floats(b: &[u8]) -> Vec<f32> {

@@ -1121,6 +1121,16 @@ fn block(s: &str) -> usize {
     s.len()
 }
 
+/// `-webkit-` ile de yazılabilen, anlamı aynı özellikler
+const SAME: [&str; 60] = [
+    "transform", "transform-origin", "transform-style", "backface-visibility", "perspective", "perspective-origin", "transition", "transition-property", "transition-duration",
+    "transition-delay", "transition-timing-function", "animation", "animation-name", "animation-duration", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
+    "animation-play-state", "animation-timing-function", "box-sizing", "box-shadow", "border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+    "background-size", "background-origin", "background-clip", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat", "mask-origin",
+    "mask-clip", "mask-composite", "filter", "clip-path", "opacity", "order", "flex", "flex-basis", "flex-direction",
+    "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "align-content", "align-items", "align-self", "justify-content", "appearance",
+    "user-select", "column-count", "column-gap", "column-width", "columns", "shape-outside",
+];
 pub fn declarations(s: &str) -> Vec<Decl> {
     let mut out = vec![];
     let mut r = s;
@@ -1137,7 +1147,8 @@ pub fn declarations(s: &str) -> Vec<Decl> {
                 Some(i) if v[i + 1..].trim().eq_ignore_ascii_case("important") => (v[..i].trim(), true),
                 _ => (v.trim(), false),
             };
-            let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+            let mut k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+            if let Some(r) = k.strip_prefix("-webkit-").filter(|r| SAME.contains(r)) { k = r.to_string() }
             // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
             if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < 60_000 {
                 out.push((k.into(), v.into(), imp));

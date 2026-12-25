@@ -45,7 +45,7 @@ pub const ENGINE: &str = "2.3.3 +Fire";
 /// 2 verilirse +Fire sayfalarının yerleşimi de yazılır
 pub fn chatty() -> u8 {
     static N: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| if v == "2" { 2 } else { 1 }))
+    *N.get_or_init(|| std::env::var("KIZIL_GUNLUK").map_or(cfg!(feature = "cek") as u8, |v| match v.as_str() { "2" => 2, "3" => 3, _ => 1 }))
 }
 pub fn noisy() -> bool { chatty() > 0 }
 
@@ -55,6 +55,7 @@ impl Drop for End {
     fn drop(&mut self) { gl::close() }
 }
 fn main() {
+    kutu::thrift();
     let _end = End;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == uzak::ARG) { uzak::serve() }
@@ -112,7 +113,10 @@ fn shot(a: &[String]) {
             Err(_) => match (todo.pop_front(), &last) {
                 (Some(c), Some(s)) => {
                     end = Instant::now() + Duration::from_secs(3);
-                    if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
+                    if let Some(x) = c.strip_prefix('?') {
+                        // ?dosya: dosyadaki kodu sayfada çalıştırır, console.log yazdıkları görünür
+                        p.send(page::Cmd::Text(format!("\u{1}{}", std::fs::read_to_string(x).unwrap()))).unwrap()
+                    } else if let Some(x) = c.strip_prefix('=') { x.chars().for_each(|c| p.send(page::Cmd::Text(c.into())).unwrap()) } else if let Some(x) = c.strip_prefix('~') {
                         // ~x,y,uzaklık: noktanın altındaki alanı kaydırır
                         let v: Vec<f32> = x.split(',').map(|v| v.parse().unwrap()).collect();
                         let a = s.list.areas.iter().rev().find(|a| a.vis.has(v[0], v[1]) && a.max.1 > 0.0);

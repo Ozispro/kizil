@@ -290,10 +290,21 @@ pub fn parse(src: &str, scripts: bool) -> Dom {
 
 /// innerHTML için: `into` altına ekler.
 pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
-    // Tablonun içine yazılan satırlar da bir <tbody>'nin içinde durur
-    let table = dom.tag(into) == "table";
-    let frag = parse(&format!("<body>{}{src}", if table { "<table>" } else { "" }), true);
-    let body = frag.find(if table { "table" } else { "body" }).unwrap_or(0);
+    // Bu öğelerin içi işaretleme değildir
+    let tag = dom.tag(into);
+    if matches!(tag, "script" | "style" | "textarea" | "title" | "iframe" | "noembed" | "xmp" | "noframes" | "noscript") {
+        let t = if matches!(tag, "textarea" | "title") { unescape(src, false) } else { src.to_string() };
+        if !t.is_empty() {
+            let n = dom.make(Data::Text(t));
+            dom.append(into, n);
+        }
+        return;
+    }
+    // Tablonun içine yazılan satırlar da bir <tbody>'nin içinde durur; SVG'nin içinde `<path/>` kapanmış sayılır
+    let svg = tag != "foreignObject" && dom.up(into, |d, n| matches!(d.tag(n), "svg" | "foreignObject")).is_some_and(|n| dom.tag(n) == "svg");
+    let shell = if svg { "svg" } else if tag == "table" { "table" } else { "" };
+    let frag = parse(&format!("<body>{}{src}", if shell.is_empty() { String::new() } else { format!("<{shell}>") }), true);
+    let body = frag.find(if shell.is_empty() { "body" } else { shell }).unwrap_or(0);
     fn copy(from: &Dom, n: Id, to: &mut Dom, p: Id, depth: usize) {
         for k in &from.nodes[n].kids {
             if to.full() || depth > MAX_DEPTH {

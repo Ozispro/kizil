@@ -475,6 +475,27 @@ impl Shaper {
     pub fn width(&mut self, face: u16, size: f32, spacing: f32, s: &str) -> f32 {
         s.chars().map(|c| self.glyph(face, c).adv * size + spacing).sum()
     }
+    /// Yazı kutusundaki metnin satırları; `true` olanlar sığmadığı için bölünmüştür
+    pub fn rows<'t>(&mut self, face: u16, size: f32, spacing: f32, t: &'t str, w: f32) -> Vec<(&'t str, bool)> {
+        let mut o = vec![];
+        for l in t.split('\n') {
+            let (mut from, mut gap, mut x, mut since) = (0, 0, 0f32, 0f32);
+            for (i, c) in l.char_indices() {
+                let a = self.glyph(face, c).adv * size + spacing;
+                if c == ' ' || c == '\t' { (x, since, gap) = (x + a, 0.0, i + 1); continue }
+                if x + a > w && i > from {
+                    // Sığmayan sözcük alt satıra iner, tek başına sığmayan sözcük ortasından bölünür
+                    let (at, rest) = if gap > from { (gap, since) } else { (i, 0.0) };
+                    o.push((&l[from..at], true));
+                    (from, x) = (at, rest);
+                }
+                x += a;
+                since += a;
+            }
+            o.push((&l[from..], false));
+        }
+        o
+    }
     /// Yazının dış çizgisi (canvas için), taban çizgisi 0
     pub fn outline(&mut self, face: u16, px: f32, t: &str) -> Option<resvg::tiny_skia::Path> {
         use ab_glyph::OutlineCurve as C;

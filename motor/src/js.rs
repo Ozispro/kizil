@@ -71,6 +71,8 @@ pub enum Job {
     Win(&'static str),
     Hash(String, String),
     Pop,
+    /// Sayfa duruldu: kullanılmayan bellek geri verilir
+    Rest,
     Code(String),
 }
 impl Job {
@@ -80,7 +82,7 @@ impl Job {
         match self {
             Job::Script(i, s) => format!("betik {} KB {}", s.len() >> 10, tail(me.borrow().script_at(*i))),
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
-            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(),
+            Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
             _ => "olay".into(),
         }
@@ -184,6 +186,8 @@ trait Dil {
     fn graph(&mut self, m: usize) -> Done<Graph>;
     /// Çizgesi hazır modülü çalıştırır. `call`: sonucu bekleyen import() çağrısı
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()>;
+    fn slim(&mut self) {}
+    fn heap(&mut self) -> usize { 0 }
 }
 impl Dil for Vm {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>> { Vm::gate(self, a) }
@@ -193,6 +197,8 @@ impl Dil for Vm {
     fn known(&self, key: &str) -> Option<Option<usize>> { Vm::known(self, key) }
     fn graph(&mut self, m: usize) -> Done<Graph> { Ok(Vm::graph(self, m)) }
     fn launch(&mut self, m: usize, call: Option<u32>) -> Done<()> { Vm::launch(self, m, call) }
+    fn slim(&mut self) { Vm::slim(self) }
+    fn heap(&mut self) -> usize { Vm::heap(self) }
 }
 const HOOKS: ates::Hooks = ates::Hooks {
     locate: |name, by| page(|p| p.locate(name, by)).ok().flatten(),
@@ -361,6 +367,8 @@ impl Js {
                 if self.ask(v("keydown"))? { me.borrow_mut().edited(|p| p.key(k)) }
                 self.gate(v("keyup"))?;
             }
+            #[cfg(feature = "cek")]
+            Job::Text(t) if t.starts_with('\u{1}') => self.d.eval(&t[1..], "")?,
             Job::Text(t) => {
                 let one = t.chars().count() == 1;
                 let code = t.chars().next().map_or(0, |c| c.to_ascii_uppercase() as u32);
@@ -392,6 +400,13 @@ impl Js {
             Job::Keep(i) => drop(self.gate([s("keep"), n(Some(i))])?),
             Job::Hash(a, b) => drop(self.gate([s("hash"), s(&a), s(&b)])?),
             Job::Pop => drop(self.gate([s("pop")])?),
+            Job::Rest => {
+                let now = self.d.heap();
+                let mut p = me.borrow_mut();
+                // Az büyümüş belleği yeniden taramaya değmez
+                if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1) }
+                kutu::trim();
+            }
         }
         Ok(())
     }
@@ -585,6 +600,9 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),
     ("size", |_| { let v = page(|p| [p.vw, p.vh, p.k])?; list(v.map(|v| V::Num(v as f64))) }),
+    // Yazı kutusundaki metnin, kaydırmadan görünmesi için gereken boyu
+    ("depth", |a| { let i = id(a, 0); page(|p| { let r = p.rect(i)?; p.depth(i, r[2]) }).map(|v| v.map_or(V::Null, |v| V::Num(v as f64))) }),
+    ("span", |a| { let i = id(a, 0); match page(|p| p.span(i))? { Some((w, h)) => list([V::Num(w as f64), V::Num(h as f64)]), None => Ok(V::Null) } }),
     ("scroll", |a| { let all = yes(a, 0); let v = page(|p| [p.y, if all { p.tall() } else { 0.0 }])?; list(v.map(|v| V::Num(v as f64))) }),
     ("roll", |a| { let i = id(a, 0); match page(|p| { p.rect(i); let r = p.rolls.get(&i).copied().unwrap_or_default(); p.areas.get(&i).map(|a| [r.0.min(a.max.0), r.1.min(a.max.1), a.max.0, a.max.1, a.r.w, a.r.h]) })? { Some(v) => list(v.map(|v| V::Num(v as f64))), None => Ok(V::Null) } }),
     ("rollTo", |a| { let (i, x, y) = (id(a, 0), num(a, 1) as f32, num(a, 2) as f32); page(|p| { p.rect(i); if let Some((mx, my)) = p.areas.get(&i).map(|a| a.max) { let (x, y) = (x.clamp(0.0, mx), y.clamp(0.0, my)); let o = p.rolls.get(&i).copied().unwrap_or_default(); if (x - o.0).abs() + (y - o.1).abs() > 0.4 { p.rolls.insert(i, (x, y, o.2 + 1)); p.rolled(i) } } })?; ok!(true) }),
@@ -596,6 +614,16 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("rand", |a| { let mut b = vec![0u8; (num(a, 0) as usize).min(65536)]; ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Halt::Stop)?; Ok(V::Bytes(b)) }),
     ("timer", |a| { let (i, ms, rep) = (num(a, 0) as u32, num(a, 1).clamp(0.0, 2e9) as u64, yes(a, 2)); page(|p| if p.timers.len() < 5000 { let d = Duration::from_millis(ms.max(1)); p.timers.push((Instant::now() + d, i, rep.then_some(d))) })?; ok!(true) }),
     ("untimer", |a| { let i = num(a, 0) as u32; page(|p| p.timers.retain(|t| t.1 != i))?; ok!(true) }),
+    // Beklemeli istek (`open(…, false)`): yanıt gelene kadar sayfanın betikleri durur
+    ("await", |a| {
+        let (m, u, h, t) = (text(a, 0)?, text(a, 1)?, text(a, 2)?, text(a, 3)?);
+        let b = if a.none(4) { None } else { a.bytes(4) };
+        let f = page(|p| p.fetch_now(m, u, h, t, b))?;
+        match ates::waiting(f) {
+            Ok(r) => { let h: String = r.head.iter().filter(|h| !h.0.starts_with("set-cookie")).map(|h| format!("{}: {}\n", h.0, h.1)).collect(); Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&h), V::Bytes(r.body)])) }
+            Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli: {e}") } Ok(V::Null) }
+        }
+    }),
     ("send", |a| { let (i, m, u, h, t) = (num(a, 0) as u32, text(a, 1)?, text(a, 2)?, text(a, 3)?, text(a, 4)?); let b = if a.none(5) { None } else { a.bytes(5) }; page(|p| p.send_flow(i, m, u, h, t, b))?; ok!(true) }),
     ("cut", |a| { let i = num(a, 0) as u32; page(|p| { p.wires.remove(&i); if let Some(h) = p.flows.remove(&i) { h.abort() } })?; ok!(true) }),
     // Canlı bağlantıya ileti: tür, içerik
