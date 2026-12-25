@@ -1413,7 +1413,7 @@ impl App {
                 if !here { return }
                 let (z, r) = (self.tabs[i].zoom, self.pane(i));
                 let y = r.y + (at.y + at.h - self.tabs[i].y) * z;
-                self.menu = Some(Menu { at: (r.x + (at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, Do::Choose(node, v))).collect(), top: 0, tall: false });
+                self.menu = Some(Menu { at: (r.x + (at.x - self.tabs[i].x) * z, y), w: (at.w * z).max(160.0), items: opts.into_iter().map(|(v, n)| (n, if v.is_empty() { Do::None } else { Do::Choose(node, v) })).collect(), top: 0, tall: false });
             }
             Ev::Pick { node, accept, multi } => if here {
                 let (p, id) = (self.proxy.clone(), self.tabs[i].id);
@@ -2249,6 +2249,8 @@ impl App {
             self.rect(R::new(x, y, mw, mh), Rgba(27, 27, 37, 255), 10.0);
             for (i, (t, d)) in items.iter().enumerate() {
                 let q = R::new(x + 6.0, y + 6.0 + row * i as f32, mw - 12.0, row);
+                // Grup adı ya da kapalı seçenek
+                if matches!(d, Do::None) { self.label(R::new(q.x + 12.0, q.y, q.w - 20.0, q.h), t, 12.5, 700, DIM, false); continue }
                 self.hot.push((q, Act::Pick(top + i)));
                 if tall { self.draw_tray(q, top + i, t, d); continue }
                 if q.has(mx, my) { self.rect(q, RED, 7.0) }
@@ -2372,15 +2374,15 @@ impl App {
         let t = &self.tabs[self.cur];
         let (Some([a, b]), Some(s)) = (t.sel, &t.scene) else { return String::new() };
         let (a, b) = (a.min(b), a.max(b));
-        let (mut o, mut last): (String, Option<(f32, f32)>) = (String::new(), None);
+        let (mut o, mut last): (String, Option<(f32, f32, f32)>) = (String::new(), None);
         for i in a.0..=b.0.min(s.list.items.len().saturating_sub(1)) {
             let It::Text { x, base, w, text, size, .. } = &s.list.items[i] else { continue };
             let (p, q) = (if i == a.0 { a.1 } else { 0 }, if i == b.0 { b.1 } else { usize::MAX });
-            if let Some((lb, lx)) = last {
-                if (base - lb).abs() > size * 0.8 { o.push('\n') } else if x - lx > size * 0.15 && !o.ends_with(' ') { o.push(' ') }
+            if let Some((lb, left, lx)) = last {
+                if (base - lb).abs() > size * 0.8 { o.push('\n') } else if (x - lx > size * 0.15 || left - (x + w) > size * 0.15) && !o.ends_with(' ') { o.push(' ') }
             }
-            o.extend(text.chars().skip(p).take(q.saturating_sub(p)));
-            last = Some((*base, x + w));
+            o.push_str(&crate::yon::plain(&text.chars().skip(p).take(q.saturating_sub(p)).collect::<String>()));
+            last = Some((*base, *x, x + w));
         }
         o
     }
@@ -3180,7 +3182,7 @@ fn finds(s: &Scene, q: &str) -> Vec<(usize, usize, usize)> {
     if q.is_empty() { return o }
     for (i, it) in s.list.items.iter().enumerate() {
         let It::Text { text, .. } = it else { continue };
-        let t: Vec<char> = text.chars().map(low).collect();
+        let t: Vec<char> = crate::yon::plain(text).chars().map(low).collect();
         let mut a = 0;
         while a + q.len() <= t.len() {
             if t[a..a + q.len()] == q[..] { o.push((i, a, q.len())); a += q.len() } else { a += 1 }

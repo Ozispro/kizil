@@ -5,7 +5,7 @@
 //! buradaki yerel işlevler. Betik yalnızca kendi sekmesinin belgesine dokunabilir; her iş süre ve bellek sınırıyla çalışır.
 use super::*;
 use ates::{Args, Dead, Graph, Halt, Native, Vm, V};
-use crate::net::Flow;
+use crate::{dom::Ns, net::Flow};
 use std::rc::Weak;
 
 #[path = "boa.rs"]
@@ -15,7 +15,7 @@ mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/html.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -231,7 +231,7 @@ impl Js {
         #[cfg(not(feature = "cek"))]
         let own: Option<String> = None;
         #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("ek.js")? + &f("gl.js")? + &f("isci.js")?) });
+        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("html.js")? + &f("ek.js")? + &f("gl.js")? + &f("isci.js")?) });
         #[cfg(not(feature = "cek"))]
         let extra: Option<String> = None;
         let pre = own.as_deref().unwrap_or(PRELUDE);
@@ -489,7 +489,11 @@ macro_rules! ok { ($e:expr) => { Ok(V::from($e)) }; }
 pub const NATIVE: &[(&str, Native)] = &[
     ("kind", |a| { let i = id(a, 0); ok!(page(|p| { p.kept.insert(i); match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Doc) => 9, Some(Data::Text(_)) => 3, Some(Data::Elem { tag, .. }) if tag == FRAG => 11, Some(Data::Elem { tag, .. }) if tag == SHADE => 12, Some(Data::Comment(_)) => 8, _ => 1 } })?) }),
     ("tag", |a| { let i = id(a, 0); Ok(s(&page(|p| p.has(i).then(|| p.d().tag(i).to_string()).unwrap_or_default())?)) }),
-    ("svg", |a| { let i = id(a, 0); ok!(page(|p| p.vector.contains(&i) || p.has(i) && p.d().up(i, |d, x| d.tag(x) == "svg").is_some() || p.has(i) && matches!(p.d().tag(i), "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse" | "use" | "defs" | "tspan" | "linearGradient" | "stop"))?) }),
+    // Öğenin ad alanı: 0 HTML, 1 SVG, 2 MathML, 3 başka
+    ("space", |a| { let i = id(a, 0); Ok(V::Num(page(|p| p.d().nodes.get(i).map_or(0, |n| n.ns as u8))? as f64)) }),
+    // Ayrı belge okur: HTML'de [eski kurallar mı, tür adı, genel, sistem kimliği], XML'de bozuk olup olmadığı
+    ("read", |a| { let (i, t, x) = (id(a, 0), text(a, 1)?, yes(a, 2)); if x { return ok!(page(|p| p.has(i) && html::parse_xml(p.dm(), i, &t))?) } let (q, d) = page(|p| if p.has(i) { html::parse_page(p.dm(), i, &t) } else { (false, None) })?; let mut l = vec![V::from(q)]; l.extend(d.into_iter().flatten().map(|x| s(&x))); list(l) }),
+    ("kind_of_page", |_| { let (q, d) = page(|p| (p.d().quirks, p.d().doctype.clone()))?; let mut l = vec![V::from(q)]; l.extend(d.into_iter().flatten().map(|x| s(&x))); list(l) }),
     ("up", |a| { let i = id(a, 0); Ok(n(page(|p| p.d().nodes.get(i).and_then(|x| x.parent).filter(|x| p.d().tag(*x) != FRAG || p.kept.contains(x)))?)) }),
     ("kids", |a| { let i = id(a, 0); let l = page(|p| p.d().nodes.get(i).map(|x| x.kids.clone()).unwrap_or_default())?; list(l.into_iter().map(|k| n(Some(k)))) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
@@ -507,7 +511,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("fill", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.empty(i); if !t.is_empty() { let x = p.dm().make(Data::Text(t)); p.dm().insert(i, x, None); } let st = p.d().tag(i) == "style"; p.altered(i, st, None); if p.d().tag(i) == "title" { p.retitle() } })?; ok!(true) }),
     ("text", |a| { let t = text(a, 0)?; new_node(Data::Text(t)) }),
     ("remark", |a| { let t = text(a, 0)?; new_node(Data::Comment(t)) }),
-    ("make", |a| { let (t, svg) = (text(a, 0)?, yes(a, 1)); let r = new_node(Data::Elem { tag: t.chars().take(80).collect(), attrs: vec![] })?; if let (true, V::Num(i)) = (svg, &r) { let i = *i as Id; page(|p| p.vector.insert(i))?; } Ok(r) }),
+    ("make", |a| { let (t, ns) = (text(a, 0)?, id(a, 1)); let r = new_node(Data::Elem { tag: t.chars().take(80).collect(), attrs: vec![] })?; if let V::Num(i) = &r { let i = *i as Id; page(|p| p.dm().nodes[i].ns = [Ns::Html, Ns::Svg, Ns::Math, Ns::Other][ns.min(3)])?; } Ok(r) }),
     ("shade", |a| { let (i, make) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| { if !p.has(i) || !p.d().is_elem(i) { return None } if make && !p.d().full() { let s = p.dm().attach(i); p.touch(true); return Some(s) } p.d().shades.get(&i).copied() })?)) }),
     ("slot", |a| { let i = id(a, 0); Ok(n(page(|p| if p.has(i) && !p.d().shades.is_empty() { p.d().slot_of(i) } else { None })?)) }),
     ("assigned", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().assigned(i) } else { vec![] })?; list(l.into_iter().map(|k| n(Some(k)))) }),
@@ -536,7 +540,11 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("longs", |_| Ok(s(style::longs()))),
     ("knows", |a| { let k = text(a, 0)?; Ok(V::Num(if crate::css::knows(&k) { 2.0 } else { style::named(&k) as u8 as f64 })) }),
     ("val", |a| { let i = id(a, 0); Ok(s(&page(|p| if p.has(i) { p.current(i) } else { String::new() })?)) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } p.store(i, v); p.touch(false) })?; ok!(true) }),
+    ("owner", |a| { let i = id(a, 0); Ok(n(page(|p| if p.has(i) { p.d().owner(i) } else { None })?)) }),
+    ("members", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().members(i) } else { vec![] })?; list(l.into_iter().map(|x| n(Some(x)))) }),
+    ("picked", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().picked(i) } else { vec![] })?; list(l.into_iter().map(|x| n(Some(x)))) }),
+    ("pick", |a| { let (i, o, k) = (id(a, 0), id(a, 1), id(a, 2)); page(|p| if p.has(i) { let o = Some(o).filter(|o| p.has(*o)); p.pick(i, o, [Pick::Only, Pick::On, Pick::Off, Pick::Clear][k.min(3)]); p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } if p.d().tag(i) == "select" { let o = p.d().options(i).into_iter().find(|x| crate::layout::option_value(p.d(), *x) == v); p.pick(i, o, Pick::Only) } else { p.store(i, v) } p.touch(false) })?; ok!(true) }),
     ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
     ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
     ("putfile", |a| {

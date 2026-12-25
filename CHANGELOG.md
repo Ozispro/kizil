@@ -2,6 +2,26 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.4.7
+
+KızılFire v2.3.4 +Fire.
+
+**Yeni**
+
+- **Daha geniş HTML desteği:** HTML okuyucumuz tarayıcı standardına göre baştan yazıldı. Hatalı yazılmış sayfalar da Chrome'daki gibi açılır; rastgele bozulmuş 3.000 sayfanın hepsinde aynı sonucu verdi.
+- **Listeler ve formlar:** Çok seçenekli listeler, gruplu ve kapalı seçenekler, tablonun içine sıkışmış formlar çalışır. Tarih, saat, sayı ve renk kutuları yanlış değeri kabul etmez.
+- **Eski sayfalar:** Çerçeveli sayfalar (`frameset`) açılır, soldaki menü yandaki çerçeveyi değiştirir. Eski sayfaların yazı boyu, renk, çizgi, liste ve tablo ayarları uygulanır.
+- **Sağdan sola yazılar:** Arapça, Farsça ve İbranice sayfalar sağdan sola dizilir, Arap harfleri birbirine bağlanır.
+- **XML ve matematik öğeleri:** Betikler XML belgelerini okuyabilir; SVG ve MathML öğeleri kendi türünde tanınır.
+
+**Hız ve bellek**
+
+- Betiklerin sayfaya HTML eklemesi deneme sayfasında yaklaşık 1,7 kat hızlandı.
+
+**Düzeltilen**
+
+- Tablo başlığı tablonun çerçevesinin içinde kalıyordu; artık dışında durur, istenirse altta yer alır.
+
 ## Kizil V.0.4.6
 
 KızılFire'ı geliştirme sürümü: daha çok site kendi motorumuzda açılır, sayfalar daha hızlı çizilir.

@@ -264,6 +264,7 @@ impl Gate {
                 };
                 Ev::Nest(n, x)
             }
+            Ev::Up(Up::Aim(r, name)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Aim(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, name)) }
             Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, top)) }
             Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } self.view.shots.insert(k, Arc::new(p)); return Some(()) }
             Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }

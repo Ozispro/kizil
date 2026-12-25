@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Yerleşim: stil ağacından kutu ağacı kurar, her kutunun yerini ve boyunu hesaplar.
+use crate::dom::Embed;
 use crate::{
     css::{Env, Len, Rgba},
     dom::{Data, Dom, Id},
@@ -63,6 +64,8 @@ pub struct Bx {
     pub span: (usize, usize),
     /// Tablonun `<col>` öğelerinde yazılı genişlikler
     posts: Vec<Len>,
+    /// Tablo başlığının üstte ve altta tuttuğu yer: çerçeve ve zemin onu kapsamaz
+    pub caps: [f32; 2],
     pub label: Option<(String, bool)>,
     pub hint: Option<Rgba>,
     /// Üst katmandaki öğenin örtüsü
@@ -123,7 +126,7 @@ impl Bx {
         self.kids.iter().find_map(|k| k.of(n, on))
     }
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, asks: vec![], span: (1, 1), posts: vec![], label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, seam: Default::default(), gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, cut: None, asks: vec![], span: (1, 1), posts: vec![], caps: [0.0; 2], label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, dense: 1.0, lines: None, seam: Default::default(), gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -893,8 +896,12 @@ impl Layouter<'_> {
                 None => control("▶ Videoyu oynat".into(), true),
             },
             "canvas" => image(self, &format!("tuval:{n}")),
-            "iframe" => image(self, &format!("{}{n}", crate::paint::FRAME)),
-            "embed" | "object" => control(String::new(), true),
+            "iframe" | "frame" => image(self, &format!("{}{n}", crate::paint::FRAME)),
+            "embed" | "object" => match crate::dom::embed(d, n) {
+                Embed::Image(k) => image(self, &k),
+                Embed::Page => image(self, &format!("{}{n}", crate::paint::FRAME)),
+                Embed::Empty => return None,
+            },
             "input" => {
                 let ty = d.attr(n, "type").unwrap_or("text").to_ascii_lowercase();
                 let v = self.values.get(&n).cloned().or_else(|| d.attr(n, "value").map(String::from));
@@ -917,16 +924,9 @@ impl Layouter<'_> {
                 if v.is_empty() { control(d.attr(n, "placeholder").unwrap_or("").into(), true) } else { control(v, false) }
             }
             "select" => {
-                let mut opts = vec![];
-                d.walk(n, &mut |d, x| {
-                    if d.tag(x) == "option" {
-                        opts.push(x);
-                    }
-                    true
-                });
-                let sel = self.values.get(&n).cloned();
-                let t = opts.iter().find(|o| match &sel { Some(v) => option_value(d, **o) == *v, None => d.attr(**o, "selected").is_some() }).or(opts.first()).map(|o| d.text(*o).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-                control(t, false)
+                // Satırları görünen liste sıradan bir kutudur
+                if d.rows(n).is_some() { return None }
+                control(d.picked(n).first().map(|o| d.caption(*o)).unwrap_or_default(), false)
             }
             "progress" | "meter" => control(String::new(), false),
             _ => return None,
@@ -1154,7 +1154,7 @@ impl Layouter<'_> {
                         let keep = matches!(s.white, White::Pre | White::PreWrap);
                         let brk = !matches!(s.white, White::Nowrap | White::Pre);
                         let mut cur = String::new();
-                        let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
+                        let t = crate::yon::join(case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr));
                         let (mut it, mut prev) = (t.chars().chain(['\u{0}']), None);
                         while let Some(c) = it.next() {
                             if c == '\n' && keep || c == '\n' && s.white == White::PreLine || matches!(c, ' ' | '\n' | '\t' | '\r' | '\0' | '\u{200b}') {
@@ -1264,7 +1264,7 @@ impl Layouter<'_> {
                 // Gelmeyen resmin yerine açıklaması yazılır
                 Some(n) if n.w <= 0.0 && b.label.as_ref().is_some_and(|l| !l.0.is_empty()) => { let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default(); (self.width(&s, &t) + 16.0, s.line_height()) }
                 Some(n) => (n.w / b.dense * s.zoom, n.h / b.dense * s.zoom),
-                None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
+                None if k.starts_with(crate::paint::FRAME) => (300.0 * s.zoom, 150.0 * s.zoom),
                 None => {
                     // Henüz gelmemiş resim: öznitelikteki oran korunur, sayfa sonradan zıplamaz
                     let g = |a: &str| b.node.and_then(|n| self.dom.attr(n, a)).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok());
@@ -1277,7 +1277,7 @@ impl Layouter<'_> {
                     }
                 }
             },
-            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0 * s.zoom, 150.0 * s.zoom),
+            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "frame" | "embed" | "object")) => (300.0 * s.zoom, 150.0 * s.zoom),
             _ => {
                 let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default();
                 let n = b.node.unwrap_or(0);
@@ -1295,8 +1295,8 @@ impl Layouter<'_> {
                 } else { if self.dom.tag(n) == "select" {
                     let mut w = 0f32;
                     let mut l = vec![];
-                    self.dom.walk(n, &mut |d, x| { if d.tag(x) == "option" && l.len() < 400 { l.push(d.text(x)) } true });
-                    for o in l { w = w.max(self.width(&s, &o.split_whitespace().collect::<Vec<_>>().join(" "))) }
+                    self.dom.walk(n, &mut |d, x| { if d.tag(x) == "option" && l.len() < 400 { l.push(d.caption(x)) } true });
+                    for o in l { w = w.max(self.width(&s, &o)) }
                     (w, lh)
                 } else { (if box_ { self.sh.cols(f, s.size, self.dom.attr(n, "size").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(20.0), true) } else { self.width(&s, &t) }, lh) } }
             }
@@ -1490,10 +1490,13 @@ impl Layouter<'_> {
             fixed.map(|f| f.max(h.min(maxh)))
         } else { fixed };
         let ih = fixed.map(|h| (h - py).max(0.0));
+        // Eski kipte yüzdeyle yazılan boy, boyu belli olmayan üstleri atlayıp ekrana dayanır
+        let ih0 = ih;
+        let ih = if self.dom.quirks && ih.is_none() && matches!(b.k, Kind::Block) && !b.out() && s.float == 0 && matches!(s.display, Display::Block | Display::ListItem) { ch.map(|h| (h - py - if b.node.is_some_and(|n| self.dom.tag(n) == "body") { self.or0(&s, &s.m[0], cw) + self.or0(&s, &s.m[2], cw) } else { 0.0 }).max(0.0)) } else { ih };
         b.frags.clear();
         b.nudged.clear();
         b.base = None;
-        let was = std::mem::replace(&mut self.tall.0, ih.unwrap_or(-1.0));
+        let was = std::mem::replace(&mut self.tall.0, ih0.unwrap_or(-1.0));
         let inner = match b.k {
             Kind::Flex => self.flex(b, iw, ih, (minh - py).max(0.0), &e),
             Kind::Grid => self.grid(b, iw, ih, &e),
@@ -1517,6 +1520,7 @@ impl Layouter<'_> {
         // min-height'tan artan yer de satırlara dağılır
         let inner = if fixed.is_none() && b.k == Kind::Grid && inner + py < minh - 0.5 { self.grid(b, iw, Some(minh - py), &e) } else { inner };
         self.tall.0 = was;
+        if s.rtl { match b.k { Kind::Flex => self.mirror(b, iw, &e, !s.column), Kind::Grid | Kind::Table => self.mirror(b, iw, &e, false), _ => {} } }
         // aspect-ratio içerik daha uzunsa büyür
         b.h = match fixed {
             Some(h) if free => h.max(inner + py),
@@ -1692,7 +1696,7 @@ impl Layouter<'_> {
             let (al, ar) = (matches!(s.m[3], Len::Auto), matches!(s.m[1], Len::Auto));
             let mr = self.or0(&s, &s.m[1], iw);
             let free = avail - c.w - ml - mr;
-            c.x = e[3] + x + ml + if al && ar { (free / 2.0).max(0.0) } else if al { free.max(0.0) } else if b.s.mid > 0 && !ar { if b.s.mid == 1 { free / 2.0 } else { free }.max(0.0) } else { 0.0 };
+            c.x = e[3] + x + ml + if al && ar { (free / 2.0).max(0.0) } else if al { free.max(0.0) } else if b.s.mid > 0 && !ar { if b.s.mid == 1 { free / 2.0 } else { free }.max(0.0) } else if b.s.rtl && !ar && b.s.mid == 0 { free } else { 0.0 };
             c.y = e[0] + top + if bare[i] && !over && mt == 0.0 { join(pend, self.mtop(c, iw, sure)) - pend } else { 0.0 };
             if c.s.scroll && c.k == Kind::Block {
                 // Kendi içinde kayan bloğun yazı çizgisi dışarıya görünmez
@@ -1775,7 +1779,7 @@ impl Layouter<'_> {
             match i {
                 Inl::Text(t, s, n) => {
                     let f = self.sh.suit(&s);
-                    let t = case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr);
+                    let t = crate::yon::join(case(self.sh.sign(f, t).as_deref().unwrap_or(t), s.upper, self.tr));
                     let (a, d) = self.strut(s, f);
                     let shift = self.shift(s);
                     let keep = matches!(s.white, White::Pre | White::PreWrap);
@@ -2053,7 +2057,9 @@ impl Layouter<'_> {
         }
         // Genişliği yazı tipininkinden başka olan boşluktan sonra yeni parça başlar
         let mut apart = false;
-        let mut x = l - ox + e[3] + indent + match s.align { Align::Center => ((avail - total) / 2.0).max(0.0), Align::End => (avail - total).max(0.0), _ => 0.0 };
+        let turn = s.rtl || cur.iter().any(|p| match &p.k { P::Word(t, ..) => crate::yon::may(t), P::Open(_, n) => self.dom.attr(*n, "dir").is_some(), _ => false });
+        let al = match s.align { Align::Start if s.rtl && !s.side => Align::End, Align::End if s.rtl && !s.side => Align::Start, Align::Between if s.rtl && !spread => Align::End, a => a };
+        let mut x = l - ox + e[3] + if s.rtl { 0.0 } else { indent } + match al { Align::Center => ((avail - total) / 2.0).max(0.0), Align::End => (avail - total).max(0.0), _ => 0.0 };
         let base = e[0] + st.y + a;
         let top = e[0] + st.y;
         let mut open: Vec<(f32, Arc<Style>, Id, bool, usize)> = st.carry(b);
@@ -2062,6 +2068,7 @@ impl Layouter<'_> {
         }
         let marks = b.frags.len();
         let mut boxes = vec![];
+        if turn { x = self.weave(b, std::mem::take(&mut cur), x, iw, (base, top, h, spread), &mut open, &mut boxes) }
         for p in cur {
             let w = p.w;
             match p.k {
@@ -2114,7 +2121,7 @@ impl Layouter<'_> {
             }
             x += w;
         }
-        for (x0, s, n, first, _) in &open {
+        for (x0, s, n, first, _) in open.iter().filter(|_| !turn) {
             boxes.push((*x0, x, s.clone(), *n, *first, false));
         }
         st.keep = open.into_iter().map(|o| (o.1, o.2)).collect();
@@ -2135,6 +2142,88 @@ impl Layouter<'_> {
             let mut c = std::mem::replace(&mut b.kids[k], Bx::new(None, s.clone(), Kind::Block));
             self.float(&mut c, iw, None, fl, ox, oy + st.y, e, oy);
             b.kids[k] = c;
+        }
+    }
+
+    /// Sağdan sola yazı bulunan satır: parçalar okunuş sırasıyla gelir, görünüş sırasıyla yerlerine konur
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn weave(&mut self, b: &mut Bx, cur: Vec<Piece>, x: f32, iw: f32, (base, top, h, spread): (f32, f32, f32, bool), open: &mut Vec<(f32, Arc<Style>, Id, bool, usize)>, boxes: &mut Vec<(f32, f32, Arc<Style>, Id, bool, bool)>) -> f32 {
+        let (mut text, mut at, mut held) = (String::new(), vec![], vec![]);
+        // Kendi yönü yazılmış öğenin içi dışındakilerle karışmaz
+        let gate = |d: &Dom, n: Id| match d.attr(n, "dir").map(str::to_ascii_lowercase).as_deref() { Some("rtl") => "\u{2067}", Some("ltr") => "\u{2066}", Some(_) => "\u{2068}", None if d.tag(n) == "bdi" => "\u{2068}", None => "" };
+        for o in open.iter() { let g = gate(self.dom, o.2); held.push(!g.is_empty()); text += g }
+        for p in &cur {
+            let a = text.len();
+            match &p.k {
+                P::Word(t, ..) => text.extend(t.chars().map(|c| if matches!(c, '\n' | '\r' | '\u{2029}') { ' ' } else { c })),
+                P::Space(..) => text.push(' '),
+                P::Atom(_) => text.push('\u{fffc}'),
+                P::Open(_, n) => { let g = gate(self.dom, *n); held.push(!g.is_empty()); text += g }
+                P::Close => if held.pop() == Some(true) { text.push('\u{2069}') },
+            }
+            at.push((a, text.len()));
+        }
+        let lv = crate::yon::levels(&text, b.s.rtl);
+        // İçinde yön değişen kelime bölünür
+        let mut l: Vec<(Piece, u8)> = vec![];
+        for (p, (from, to)) in cur.into_iter().zip(at) {
+            let P::Word(t, s, n) = &p.k else {
+                let v = if from < to { lv[from] } else { u8::MAX };
+                l.push((p, v));
+                continue;
+            };
+            if from == to { continue }
+            let f = self.sh.suit(s);
+            let mut i = from;
+            while i < to {
+                let j = (i..to).find(|j| lv[*j] != lv[i]).unwrap_or(to);
+                let (word, v) = (&t[i - from..j - from], lv[i]);
+                let w = if (i, j) == (from, to) { p.w } else { self.sh.width(f, s.size, s.spacing, word) };
+                l.push((Piece { k: P::Word(if v % 2 == 1 { crate::yon::flip(word) } else { word.into() }, s.clone(), *n), x: 0.0, w, ..p }, v));
+                i = j;
+            }
+        }
+        // Öğenin başı ve sonu, bitişiğindeki içerikle birlikte gider
+        let own = b.s.rtl as u8;
+        for i in (0..l.len()).rev() { if l[i].1 == u8::MAX && matches!(l[i].0.k, P::Open(..)) { l[i].1 = l.get(i + 1).map_or(own, |x| if x.1 == u8::MAX { own } else { x.1 }) } }
+        for i in 0..l.len() { if l[i].1 == u8::MAX { l[i].1 = if i > 0 { l[i - 1].1 } else { own } } }
+        let mut end = x;
+        for i in crate::yon::order(&l.iter().map(|x| x.1).collect::<Vec<_>>()) { l[i].0.x = end; end += l[i].0.w; }
+        type Span = (f32, f32, Arc<Style>, Id, bool);
+        let mut spans: Vec<Span> = open.iter().map(|o| (f32::MAX, f32::MIN, o.1.clone(), o.2, o.3)).collect();
+        let back = b.s.rtl;
+        let mut seal = |me: &Self, (x0, x1, s, n, first): Span, last: bool| if x0 <= x1 {
+            // Kenar boşluğu öğenin kutusundan sayılmaz
+            let (ml, mr) = (me.or0(&s, &s.m[3], iw), me.or0(&s, &s.m[1], iw));
+            let (left, right) = if back { (last, first) } else { (first, last) };
+            boxes.push((x0 + if left { ml } else { 0.0 }, x1 - if right { mr } else { 0.0 }, s, n, left, right));
+        };
+        for (p, _) in l {
+            let (x, w) = (p.x, p.w);
+            if let P::Open(s, n) = &p.k { spans.push((f32::MAX, f32::MIN, s.clone(), *n, true)) }
+            for o in &mut spans { (o.0, o.1) = (o.0.min(x), o.1.max(x + w)) }
+            match p.k {
+                P::Word(text, s, node) => b.frags.push(Frag::Text { x, base: base - p.shift, w, text, s, node }),
+                P::Space(s, node) if w > 0.0 && (spread || s.deco != 0) => b.frags.push(Frag::Text { x, base: base - p.shift, w, text: " ".into(), s, node }),
+                P::Atom(k) => {
+                    let c = &mut b.kids[k];
+                    c.x = x + self.or0(&c.s, &c.s.m[3], iw);
+                    c.y = self.or0(&c.s, &c.s.m[0], iw) + match c.s.valign { VAlign::Top => top, VAlign::Bottom => top + h - (p.a + p.d), _ => base - p.shift - p.a };
+                }
+                P::Close => if let Some(o) = spans.pop() { seal(self, o, true) },
+                _ => {}
+            }
+        }
+        *open = spans.iter().map(|o| (0.0, o.2.clone(), o.3, o.4, 0)).collect();
+        for o in spans { seal(self, o, false) }
+        end
+    }
+    /// Sağdan sola akan kutuda yerler düz bulunur, sonra enlemesine aynalanır. `edge`: satırın baş boşluğu zaten sağdakidir
+    fn mirror(&mut self, b: &mut Bx, iw: f32, e: &[f32; 4], edge: bool) {
+        for k in b.kids.iter_mut().filter(|k| !k.out() && k.s.display != Display::Caption) {
+            if matches!(k.k, Kind::Row) { for c in k.kids.iter_mut().filter(|c| !c.out()) { c.x = k.w - c.x - c.w } continue }
+            let m = if edge { 0.0 } else { self.or0(&k.s, &k.s.m[3], iw) - self.or0(&k.s, &k.s.m[1], iw) };
+            k.x = 2.0 * e[3] + iw - k.x - k.w + m;
         }
     }
 
@@ -2386,8 +2475,10 @@ impl Layouter<'_> {
                 let it = &l[n];
                 let k = &mut kids[it.i];
                 let ks = k.s.clone();
-                let (a0, a1) = if col { (&ks.m[0], &ks.m[2]) } else { (&ks.m[3], &ks.m[1]) };
-                p += if matches!(a0, Len::Auto) { share } else if col { it.m[0] } else { it.m[3] };
+                // Sağdan sola satırda baş boşluğu sağdakidir (yerler sonra aynalanır)
+                let (first, last) = if col { (0, 2) } else if s.rtl { (1, 3) } else { (3, 1) };
+                let (a0, a1) = (&ks.m[first], &ks.m[last]);
+                p += if matches!(a0, Len::Auto) { share } else { it.m[first] };
                 let al = if ks.selfa == Align::Auto { s.items } else { ks.selfa };
                 if !col && al == Align::Stretch && matches!(ks.h, Len::Auto) && !matches!((&ks.m[0], &ks.m[2]), (Len::Auto, _) | (_, Len::Auto)) && ((c - it.m[0] - it.m[2] - k.h).abs() > 0.5 || ih.is_none() && Self::asks_tall(k, 4)) {
                     // Uzun içerik de satırın boyuna iner: taşan bölüm alanın içinde kayar
@@ -2414,7 +2505,7 @@ impl Layouter<'_> {
                 let at = lead + cross + q;
                 let at = if s.turned { whole - at - cs } else { at };
                 (k.x, k.y) = if col { (e[3] + at, e[0] + p) } else { (e[3] + p, e[0] + at) };
-                p += it.size + if matches!(a1, Len::Auto) { share } else if col { it.m[2] } else { it.m[1] } + gap + between;
+                p += it.size + if matches!(a1, Len::Auto) { share } else { it.m[last] } + gap + between;
             }
             cross += c + cgap + apart;
         }
@@ -3027,9 +3118,9 @@ impl Layouter<'_> {
         let mut y = 0f32;
         let mut busy: Vec<(usize, f32)> = vec![(0, 0.0); n]; // (kalan satır, başlangıç y)
         let mut kids = std::mem::take(&mut b.kids);
-        for c in kids.iter_mut().filter(|k| k.s.display == Display::Caption) {
-            self.item(c, iw, None, Some(iw), None);
-            (c.x, c.y) = (e[3], e[0] + y);
+        for c in kids.iter_mut().filter(|k| k.s.display == Display::Caption && !k.s.low) {
+            self.item(c, b.w, None, Some(b.w), None);
+            (c.x, c.y) = (0.0, y);
             y += c.h;
         }
         let head = y;
@@ -3120,6 +3211,13 @@ impl Layouter<'_> {
                 k.sunk = d;
             }
         }
+        let foot = y;
+        for c in kids.iter_mut().filter(|k| k.s.display == Display::Caption && k.s.low) {
+            self.item(c, b.w, None, Some(b.w), None);
+            (c.x, c.y) = (0.0, e[0] + y + e[2]);
+            y += c.h;
+        }
+        b.caps = [head, y - foot];
         b.kids = kids;
         y
     }
@@ -3195,6 +3293,7 @@ impl Layouter<'_> {
                         (Some(l), Some(r)) if ax => c.0 + l + (c.2 - l - r - k.w) / 2.0,
                         // Yalnız soldaki boşluk "auto": öğe sağa yaslanır
                         (Some(_), Some(r)) if matches!(ks.m[3], Len::Auto) => c.0 + c.2 - r - k.w - m[1],
+                        (Some(_), Some(r)) if b.s.rtl && !matches!(ks.m[1], Len::Auto) => c.0 + c.2 - r - k.w - m[1],
                         (Some(l), _) => c.0 + l + m[3],
                         (_, Some(r)) => c.0 + c.2 - r - k.w - m[1],
                         // Yeri verilmemiş öğe, esnek kutuda hizalamaya uyar

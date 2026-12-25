@@ -799,10 +799,10 @@ fn disabled(d: &Dom, n: Id) -> bool {
 }
 /// Alanın içindeki yazı: kullanıcının yazdığı, yoksa sayfada yazılı olan
 fn worth(d: &Dom, n: Id) -> std::borrow::Cow<'_, str> {
-    if let Some(v) = d.vals.get(&n) { return v.as_str().into() }
+    if let Some(v) = d.vals.get(&n).filter(|_| d.tag(n) != "select") { return v.as_str().into() }
     match d.tag(n) {
         "textarea" => d.text(n).into(),
-        "select" => { let mut v = None; d.walk(n, &mut |d, x| { if v.is_none() && d.tag(x) == "option" && chosen(d, x) { v = Some(crate::layout::option_value(d, x)) } v.is_none() }); v.unwrap_or_default().into() }
+        "select" => d.picked(n).first().map(|x| crate::layout::option_value(d, *x)).unwrap_or_default().into(),
         _ => d.attr(n, "value").unwrap_or("").into(),
     }
 }
@@ -812,12 +812,10 @@ fn marked(d: &Dom, n: Id) -> bool {
 }
 /// Listenin seçili seçeneği mi; hiçbiri seçilmemişse ilki seçilidir
 fn chosen(d: &Dom, n: Id) -> bool {
-    let Some(s) = d.up(n, |d, x| d.tag(x) == "select") else { return d.attr(n, "selected").is_some() };
-    let mut l = vec![];
-    d.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
-    if let Some(v) = d.vals.get(&s) { if let Some(x) = l.iter().find(|x| crate::layout::option_value(d, **x) == *v) { return *x == n } }
-    if d.attr(s, "multiple").is_some() { return d.attr(n, "selected").is_some() }
-    l.iter().rev().find(|x| d.attr(**x, "selected").is_some()).or(l.first()) == Some(&n)
+    match d.up(n, |d, x| d.tag(x) == "select") {
+        Some(s) if d.attr(s, "multiple").is_none() => d.picked(s).first() == Some(&n),
+        _ => d.vals.get(&n).map_or(d.attr(n, "selected").is_some(), |v| v == "1"),
+    }
 }
 /// Alan kurallarına uyuyor mu (`required`, `type=email` …). Denetlenmeyen öğede `None`
 pub fn sound(d: &Dom, n: Id) -> Option<bool> {
@@ -825,6 +823,7 @@ pub fn sound(d: &Dom, n: Id) -> Option<bool> {
     if matches!(tag, "form" | "fieldset") {
         let mut ok = true;
         d.walk(n, &mut |d, x| { ok &= !control(d, x) || sound(d, x) != Some(false); ok });
+        for x in d.owners.iter().filter(|x| *x.1 == n && d.owner(*x.0) == Some(n)) { ok &= !control(d, *x.0) || sound(d, *x.0) != Some(false) }
         return Some(ok);
     }
     if !control(d, n) || disabled(d, n) || d.attr(n, "readonly").is_some() { return None }
@@ -835,7 +834,7 @@ pub fn sound(d: &Dom, n: Id) -> Option<bool> {
     if tag == "input" && matches!(kind.as_str(), "checkbox" | "radio") {
         let Some(name) = d.attr(n, "name").filter(|_| kind == "radio") else { return Some(!need || marked(d, n)) };
         // Seçenek düğmelerinden biri gerekliyse hepsi gereklidir; biri seçiliyse hepsi doğrudur
-        let (mut hit, mut need, form) = (false, need, d.up(n, |d, x| d.tag(x) == "form"));
+        let (mut hit, mut need, form) = (false, need, d.owner(n));
         d.walk(form.unwrap_or(0), &mut |d, x| { if d.tag(x) == "input" && d.attr(x, "name") == Some(name) { hit |= marked(d, x); need |= d.attr(x, "required").is_some() } !hit });
         return Some(hit || !need);
     }

@@ -1,6 +1,6 @@
 [package]
 name = "kizil-motor"
-version = "0.4.6"
+version = "0.4.7"
 license = "GPL-3.0-only"
 repository = "https://github.com/Ozispro/kizil"
 edition = "2021"
@@ -12,6 +12,7 @@ description = "Kızıl: kendi motoru olan, gerektiğinde sistemin motoruna geçe
 cek = []
 
 [dependencies]
+unicode-bidi = "0.3"
 ab_glyph = "0.2"
 ates = { path = "ates" }
 gl = { path = "gl" }

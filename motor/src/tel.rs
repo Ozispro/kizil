@@ -183,8 +183,8 @@ tel!(enum Cmd {
 // ---- sayfanın içindeki sayfalar ----
 
 tel!(struct Perch { name, above, lone });
-tel!(enum Down { 0 Load(a), 1 Say { from, body }, 2 Full(a) });
-tel!(enum Up { 0 Load, 1 Say { from, to, body, top }, 2 Go(a, b) });
+tel!(enum Down { 0 Load(a), 1 Say { from, body }, 2 Full(a), 3 Aim(a, b) });
+tel!(enum Up { 0 Load, 1 Say { from, to, body, top }, 2 Go(a, b), 3 Aim(a, b) });
 tel!(enum Nest { 0 Open { req, html, lone, name, sandbox, size }, 1 Size(a, b), 2 Shut, 3 Input(a), 4 Say { to, body } });
 
 // ---- ağ ----

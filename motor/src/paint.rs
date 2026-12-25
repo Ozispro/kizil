@@ -654,6 +654,8 @@ impl<'a> Builder<'a> {
         let sp = if b.k == Kind::Row && !s.collapse { s.bspace.min(b.w / 2.0) } else { 0.0 };
         let r = R::new(x + sp, y, b.w - 2.0 * sp, b.h);
         if let Some(n) = b.node { self.place(r, n, fixed, s.visible && !s.ghost, s.content_str.is_some()) }
+        // Başlık tablonun kutusundan sayılır, çerçevesinin dışında kalır
+        let r = R::new(r.x, r.y + b.caps[0], r.w, r.h - b.caps[0] - b.caps[1]);
         if !s.visible || s.opacity <= 0.01 || self.only.is_some() {
             return;
         }
@@ -733,11 +735,13 @@ impl<'a> Builder<'a> {
                 Some(t) => {
                     let f = self.sh.suit(&s);
                     let w = self.sh.width(f, s.size, 0.0, t);
-                    out.push(It::Text { x: x - w - s.size * 0.4, base, w, text: t.as_str().into(), face: f, size: s.size, spacing: 0.0, c, node: 0 });
+                    let t = if s.rtl { crate::yon::line(t, true) } else { t.clone() };
+                    let t = if s.rtl { t.strip_suffix(". ").or(t.strip_suffix('.')).map_or(t.clone(), |n| format!(".{n}")) } else { t };
+                    out.push(It::Text { x: if s.rtl { x + b.w + s.size * 0.4 } else { x - w - s.size * 0.4 }, base, w, text: t.as_str().into(), face: f, size: s.size, spacing: 0.0, c, node: 0 });
                 }
                 None => {
                     let d = s.size * 0.32;
-                    let q = R::new(x - s.size * 0.95, base - s.size * 0.42, d, d);
+                    let q = R::new(if s.rtl { x + b.w + s.size * 0.95 - d } else { x - s.size * 0.95 }, base - s.size * 0.42, d, d);
                     match &**kind {
                         "circle" => out.push(It::Border(q, [1.0; 4], [c; 4], [d / 2.0; 4])),
                         "square" => out.push(It::Rect(q, c, [0.0; 4])),
@@ -908,7 +912,8 @@ impl<'a> Builder<'a> {
                             left = p.checked_sub(len + !soft as usize);
                         }
                     }
-                    out.push(It::Text { x: r.x, base: y, w: r.w, text: l.into(), face: f, size: s.size, spacing: s.spacing, c, node: 0 });
+                    let (x, l) = if s.rtl || crate::yon::may(l) { let l = crate::yon::line(l, s.rtl); (if s.rtl { r.x + r.w - self.sh.width(f, s.size, s.spacing, &l) } else { r.x }, l) } else { (r.x, l.into()) };
+                    out.push(It::Text { x, base: y, w: r.w, text: l.as_str().into(), face: f, size: s.size, spacing: s.spacing, c, node: 0 });
                     y += lh;
                 }
             } else {
@@ -920,7 +925,8 @@ impl<'a> Builder<'a> {
                     q.x -= (x - r.w + 2.0).max(0.0);
                     out.push(It::Rect(R::new(q.x + x, r.y + r.h / 2.0 - s.size * 0.6, 1.2, s.size * 1.2), ink, [0.0; 4]));
                 }
-                self.label(s, t, q, c, if button { Align::Center } else { s.align }, out, 0);
+                let al = match s.align { Align::Start if s.rtl && !s.side => Align::End, Align::End if s.rtl && !s.side => Align::Start, a => a };
+                self.label(s, &crate::yon::line(t, s.rtl), q, c, if button { Align::Center } else { al }, out, 0);
             }
         }
         out.push(It::Unclip);
@@ -1126,7 +1132,7 @@ pub fn target(d: &Dom, n: Id) -> Option<Id> {
     d.up(n, |d, x| match d.tag(x) {
         "a" => d.attr(x, "href").is_some(),
         "input" => d.attr(x, "type") != Some("hidden"),
-        "button" | "select" | "textarea" | "summary" | "label" | "video" => true,
+        "button" | "select" | "textarea" | "summary" | "label" | "video" | "option" => true,
         _ => false,
     })
 }
