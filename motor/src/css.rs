@@ -1012,21 +1012,25 @@ impl Selector {
 
 pub type Decl = (Arc<str>, Arc<str>, bool);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     pub sel: Selector,
     pub decls: Arc<Vec<Decl>>,
-    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`. `style::Set` içinde ise katmanın gücü
+    /// `Sheet::layers` içindeki yeri; katmanda değilse `FREE`
     pub layer: u32,
     /// İçinde bulunduğu `@container` sorguları: (kapsayıcının adı, koşul). Hepsi sağlanmalıdır
     pub asks: Option<Arc<Vec<(String, String)>>>,
+    /// Seçicinin `key`, `needs` ve `never` sonuçları: takım her kurulduğunda yeniden hesaplanmaz
+    pub key: u32,
+    pub needs: [u32; 4],
+    pub never: bool,
 }
 /// Katmana konmamış kural bütün katmanlardan güçlüdür
 pub const FREE: u32 = u32::MAX;
 
 #[derive(Default, Debug)]
 pub struct Sheet {
-    pub rules: Vec<Rule>,
+    pub rules: Vec<Arc<Rule>>,
     pub imports: Vec<Import>,
     pub faces: Vec<crate::text::FaceRule>,
     /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
@@ -1035,6 +1039,8 @@ pub struct Sheet {
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
     asks: Vec<(String, String)>,
+    /// Kuralların özeti, ilk sorulduğunda çıkarılır
+    pub digest: std::sync::OnceLock<crate::style::Digest>,
 }
 pub type Prop = (Arc<str>, bool, Option<Arc<str>>);
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
@@ -1237,8 +1243,9 @@ pub fn declarations(s: &str) -> Vec<Decl> {
             };
             let mut k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
             if let Some(r) = k.strip_prefix("-webkit-").filter(|r| SAME.contains(r)) { k = r.to_string() }
+            // Sayfanın içine gömülü yazı tipi ve resim uzun olabilir.
             // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
-            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < 60_000 {
+            if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < if v.contains("data:") { 16 << 20 } else { 60_000 } {
                 out.push((k.into(), v.into(), imp));
             }
         }
@@ -1378,10 +1385,10 @@ fn layer(out: &mut Sheet, name: String) -> u32 {
 }
 /// @font-face
 fn face(body: &str) -> Option<crate::text::FaceRule> {
-    let mut f = crate::text::FaceRule { family: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
+    let mut f = crate::text::FaceRule { family: String::new(), name: String::new(), weight: (400, 400), italic: false, ranges: vec![], urls: vec![], local: vec![] };
     for (k, v, _) in declarations(body) {
         match &*k {
-            "font-family" => f.family = unesc(v.trim().trim_matches(['"', '\''])).to_lowercase(),
+            "font-family" => { f.name = unesc(v.trim().trim_matches(['"', '\''])); f.family = f.name.to_lowercase() }
             "font-style" => f.italic = v.trim_start().starts_with("italic") || v.trim_start().starts_with("oblique"),
             "font-weight" => {
                 let n: Vec<u16> = v.split_whitespace().filter_map(|w| match w { "normal" => Some(400), "bold" => Some(700), w => w.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n as u16) }).collect();
@@ -1416,7 +1423,7 @@ fn nested(sel: &str, body: &str, m: Media, out: &mut Sheet, lay: &str, depth: u3
         if let Some(l) = selectors(sel, 0) {
             let (d, n) = (Arc::new(d), layer(out, lay.into()));
             let asks = (!out.asks.is_empty()).then(|| Arc::new(out.asks.clone()));
-            out.rules.extend(l.into_iter().map(|sel| Rule { sel, decls: d.clone(), layer: n, asks: asks.clone() }));
+            out.rules.extend(l.into_iter().map(|sel| Arc::new(Rule { key: sel.key(), needs: sel.needs(), never: sel.never(), sel, decls: d.clone(), layer: n, asks: asks.clone() })));
         }
     }
     if body.contains('{') {
@@ -1609,6 +1616,10 @@ mod tests {
         sheet("@charset 'x'; @import url(a.css) screen; /* } */ a{color:red;background:url('x;y}')} @media (min-width:900px) and (max-width: 1100px){b{x:1}} @media print{c{x:1}} @media (width < 500px){d{x:1}} .k{color:blue; &:first-child{x:1} .z{y:2} @media screen{w:3}} @font-face{x:y} e{--A:1px !important}", M, &mut s);
         assert_eq!(s.imports, [Import { url: "a.css".into(), layer: String::new(), before: vec![] }]);
         assert_eq!(s.rules.len(), 7, "{:#?}", s.rules);
+        // Sayfaya gömülü uzun yazı tipi atılmaz, adı yazıldığı gibi de saklanır
+        let mut t = Sheet::default();
+        sheet(&format!("@font-face{{font-family:'Ab C';src:url(data:font/ttf;base64,{})}}", "A".repeat(90_000)), Media { w: 9.0, h: 9.0, dark: false }, &mut t);
+        assert_eq!((t.faces[0].name.as_str(), t.faces[0].family.as_str(), t.faces[0].urls[0].len()), ("Ab C", "ab c", 90_021));
         assert_eq!(&*s.rules[0].decls[1].1, "url('x;y}')");
         assert!(s.rules[6].decls[0].2 && &*s.rules[6].decls[0].0 == "--A");
         for (q, r) in [("screen", true), ("print", false), ("not print", true), ("(prefers-color-scheme: dark)", false), ("(400px <= width <= 1000px)", true), ("print, (min-width:1px)", true), ("(min-aspect-ratio: 4/3)", true), ("(max-aspect-ratio: 1/1)", false), ("(min-resolution: 2dppx)", false), ("(min-resolution: 192dpi)", false), ("(min-resolution: 96dpi)", true), ("(max-resolution: 1.5x)", true), ("(forced-colors: active)", false), ("(prefers-contrast: no-preference)", true), ("(display-mode: standalone)", false), ("only screen and (max-width:999px)", false)] {

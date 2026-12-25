@@ -252,7 +252,10 @@ fn metrics(f: &Type) -> Option<(f32, f32, f32, f32)> {
 /// Stil sayfasındaki @font-face
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceRule {
+    /// Küçük harfle
     pub family: String,
+    /// Sayfanın yazdığı gibi
+    pub name: String,
     pub weight: (u16, u16),
     pub italic: bool,
     pub ranges: Vec<(u32, u32)>,
@@ -418,7 +421,12 @@ impl Shaper {
     pub fn set_web(&mut self, l: Vec<FaceRule>) -> bool {
         if self.web.len() == l.len() && self.web.iter().zip(&l).all(|(a, b)| a.rule == *b) { return false }
         let mut old = std::mem::take(&mut self.web);
-        self.web = l.into_iter().map(|r| match old.iter().position(|w| w.rule == r) { Some(i) => old.swap_remove(i), None => WebFace { rule: r, load: Load::Idle } }).collect();
+        // Aynı dosya başka adla da kullanılabilir (`FontFace.load()` sonra `fonts.add()`): yeniden indirilmez
+        let got: Vec<(Vec<String>, Load)> = old.iter().filter_map(|w| match &w.load { Load::Ready(b, i, _) => Some((w.rule.urls.clone(), Load::Ready(b.clone(), i.clone(), vec![]))), Load::Asked => Some((w.rule.urls.clone(), Load::Asked)), _ => None }).collect();
+        self.web = l.into_iter().map(|r| match old.iter().position(|w| w.rule == r) {
+            Some(i) => old.swap_remove(i),
+            None => { let load = got.iter().find(|g| g.0 == r.urls).map_or(Load::Idle, |g| match &g.1 { Load::Ready(b, i, _) => Load::Ready(b.clone(), i.clone(), vec![]), _ => Load::Asked }); WebFace { rule: r, load } }
+        }).collect();
         self.repick();
         true
     }
@@ -433,6 +441,15 @@ impl Shaper {
         let l = std::mem::take(&mut self.wanted);
         l.into_iter().filter_map(|i| { let w = self.web.get_mut(i)?; if !matches!(w.load, Load::Idle) { return None } w.load = Load::Asked; Some(w.rule.urls.clone()) }).collect()
     }
+    /// Betiğin gördüğü yüzler, satır satır: adı, en ince ve en kalın hâli, eğik mi, durumu (0 istenmedi, 1 yolda, 2 hazır, 3 gelmedi)
+    pub fn roll_call(&self) -> String {
+        self.web.iter().map(|w| {
+            let state = match &w.load { _ if w.rule.urls.is_empty() => 2, Load::Idle => 0, Load::Asked => 1, Load::Ready(..) => 2, Load::Bad => 3 };
+            format!("{}\t{}\t{}\t{}\t{state}\n", w.rule.name, w.rule.weight.0, w.rule.weight.1, w.rule.italic as u8)
+        }).collect()
+    }
+    /// Yazıda geçmese de indirilsin
+    pub fn ask(&mut self, i: usize) { if i < self.web.len() && !self.web[i].rule.urls.is_empty() && !self.wanted.contains(&i) { self.wanted.push(i) } }
     pub fn arrived(&mut self, urls: &[String], got: Option<(Vec<u8>, Icons)>) {
         let got = got.map(|g| (Arc::new(g.0), g.1));
         for w in self.web.iter_mut().filter(|w| w.rule.urls == urls) { w.load = match &got { Some((b, i)) => Load::Ready(b.clone(), i.clone(), vec![]), None => Load::Bad } }
@@ -737,7 +754,7 @@ mod tests {
         let got = unwrap(crate::page::data_url(&format!("data:application/font-woff;charset=utf-8;base64, {ARROWS}")).unwrap()).unwrap();
         let mut sh = Shaper::new(Fonts::load());
         let urls = vec!["oklar".to_string()];
-        sh.set_web(vec![FaceRule { family: "oklar".into(), weight: (400, 400), italic: false, ranges: vec![], urls: urls.clone(), local: vec![] }]);
+        sh.set_web(vec![FaceRule { family: "oklar".into(), name: "oklar".into(), weight: (400, 400), italic: false, ranges: vec![], urls: urls.clone(), local: vec![] }]);
         sh.arrived(&urls, Some(got));
         let f = sh.pick(&"oklar".into(), 400, false);
         assert_eq!(sh.sign(f, "nex"), None);

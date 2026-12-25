@@ -1710,8 +1710,7 @@ impl Page {
                 k.push(ua as usize);
                 if let Some(s) = seen.get(&k) { return s.1.clone() }
                 let e = self.sets.remove(&k).unwrap_or_else(|| {
-                    let u = if ua { style::ua(self.fire) } else { Sheet::default() };
-                    let mut v = vec![(0u8, &u, "", &[][..])];
+                    let mut v = if ua { vec![(0u8, style::ua(self.fire), "", &[][..])] } else { vec![] };
                     v.extend(l.iter().map(|(s, at)| (1, &**s, at.0.as_str(), &at.1[..])));
                     let s = Set::new(&v).into();
                     (l, s)
@@ -1724,7 +1723,10 @@ impl Page {
             let shades = by.into_iter().map(|(n, l)| (n, set(l, false))).collect();
             self.sets = seen;
             match &mut self.cascade {
-                Some(c) => match c.reset(base, shades) { Some(l) => for s in l { self.looks.rescope(dom, s) }, None => anew = 2 },
+                Some(c) => match c.reset(base, shades) { Some((l, shift)) => {
+                    if let Some(s) = shift { self.looks.shift(c, dom, &s); self.iconic = true }
+                    for s in l { self.looks.rescope(dom, s) }
+                }, None => anew = 2 },
                 None => { self.cascade = Some(Cascade::new(base, shades, Env { rem: 16.0, vw: self.vw, vh: self.vh, ch: 0.5 })); anew = 2 }
             }
         }
@@ -2034,7 +2036,7 @@ impl Page {
     /// Yazıda gerçekten kullanılan yazı tipini indirir. Başka kaynaktan yalnızca o site izin verirse alınır.
     fn want_font(&mut self, l: Vec<String>) {
         self.fetched += 1;
-        if self.fetched > 60 { return }
+        if self.fetched > 60 { return self.sh.arrived(&l, None) }
         self.busy += 1;
         self.total += 1;
         let (net, from, base, blobs) = (self.ctx.net.clone(), self.addr.clone(), self.url.clone(), self.blobs.clone());
@@ -2051,6 +2053,12 @@ impl Page {
             }
             What::Font(l, None)
         });
+    }
+    /// `document.fonts`: yüzler ve durumları; `ask` verilirse o yüz istenir
+    pub fn fonts(&mut self, ask: Option<usize>) -> String {
+        if self.stale || self.unread { self.arrange(); }
+        if let Some(i) = ask { self.sh.ask(i); for u in self.sh.wants() { self.want_font(u) } }
+        self.sh.roll_call()
     }
     fn want(&mut self, k: Arc<str>) {
         if k.is_empty() || &*k == layout::SPRITE || k.starts_with("tuval:") || k.starts_with(LIVE) || k.starts_with(FILM) || k.starts_with(FRAME) || !self.asked.insert(k.clone()) || self.asked.len() > 800 {
