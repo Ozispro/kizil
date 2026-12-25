@@ -19,8 +19,8 @@ case " $1" in *' +'*|*' ='*) (cd "$(dirname "$Y")" && npm i --no-save --silent p
 adres() { case $1 in */*|*\?*) echo "https://$1";; *) echo "https://$1/";; esac; }
 fark() {
   local s=${1#=} d; d=$(mktemp -d); local K; K=$(dirname "$Y")
-  KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$K/olcu.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  { echo "### $s"; ISTEK=$d/istek timeout 90 node "$K/olcu.cjs" "$(adres "$s")" "$d/p.txt" "$d/k.jpg" 2>&1 | cut -c1-900; grep -aE '^(betik|motor değişiyor|yüklendi|alınamadı)' "$d/p.txt" | cut -c1-200 | head -12
+  KIZIL_GUNLUK=2 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$K/olcu.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  { echo "### $s"; ISTEK=$d/istek timeout 90 node "$K/olcu.cjs" "$(adres "$s")" "$d/p.txt" "$d/k.jpg" 2>&1 | cut -c1-900; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(betik|yönlendirme|motor değişiyor|yüklendi|alınamadı)' | cut -c1-300 | awk '!v[$0]++' | head -16
     # Ayrılan öğelerde hangi kural bizde eksik ya da fazla?
     if [ -s "$d/istek.js" ]; then
       KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$d/istek.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p2.png" 1240 786 >"$d/p2.txt" 2>&1

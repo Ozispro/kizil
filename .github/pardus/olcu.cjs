@@ -19,6 +19,7 @@ if (process.argv[2] === '--kural') {
 (async () => {
   const [, , url, file, pic] = process.argv, L = [];
   const b = await chromium.launch(process.env.OYUN ? {} : { channel: 'chrome' }), p = await b.newPage({ viewport: { width: 1240, height: 786 }, locale: 'tr-TR' });
+  let wrong = 0; p.on('pageerror', (e) => { if (wrong++ < 8) console.log('krom sayfa hatası', String(e && e.message || e).split('\n')[0].slice(0, 160)); });
   p.on('console', (m) => { if (m.text().startsWith('@')) L.push(m.text()); });
   try { await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 }); } catch (e) { console.log('krom hata', String(e).slice(0, 200)); }
   await p.waitForTimeout(+process.env.BEKLE || 9000);
