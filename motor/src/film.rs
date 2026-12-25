@@ -5,6 +5,23 @@
 //! yeridir; ses aygıtı yoksa bilgisayarın saati. Zamanlar mikrosaniyedir.
 use crate::mp4::{Conf, Data, Feed, Got, Sample};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+/// Windows: ses kitaplığı ve COM ilk sesten sonra program kapanana dek yüklü kalır. cpal aygıt listesini bütün iş parçacıkları için
+/// bir kez kurar; onu kuran ses iş parçacığı bitince COM, sonradan yüklenen mmdevapi.dll'i (gec.rs) boşaltıyor, ikinci seste program çöküyordu
+pub fn hold_sound() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void; }
+        #[link(name = "ole32")]
+        unsafe extern "system" { fn CoIncrementMTAUsage(cookie: *mut usize) -> i32; }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            LoadLibraryW("mmdevapi.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
+            CoIncrementMTAUsage(&mut 0);
+        });
+    }
+}
 use openh264::{decoder::{Decoder, DecoderConfig, Flush}, formats::YUVSource, OpenH264API};
 use std::{collections::VecDeque, panic::{catch_unwind, AssertUnwindSafe}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::{channel, Receiver, Sender, TryRecvError}, Arc, Condvar, Mutex, MutexGuard}, time::{Duration, Instant}};
 use symphonia_codec_aac::AacDecoder;
@@ -148,6 +165,7 @@ impl Out {
         rx
     }
     fn open(ring: &Arc<Mutex<Ring>>) -> Option<(cpal::Stream, u32, Arc<AtomicBool>)> {
+        hold_sound();
         let d = cpal::default_host().default_output_device()?;
         let c = d.default_output_config().ok()?;
         let (f, rate, ch, bad) = (c.sample_format(), c.sample_rate(), c.channels() as usize, Arc::new(AtomicBool::new(false)));
