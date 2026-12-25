@@ -34,7 +34,7 @@ sor() {
   sed "s/'SORU'/'${1#*@}'/" "$S" >"$d/sor.js"
   KIZIL_GUNLUK=2 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$d/sor.js" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(sor|kural|betik|yüklendi|alınamadı)' | cut -c1-2600 | awk '!v[$0]++'
-    convert "$d/p.png" -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
+    convert "$d/p.png" -resize 2480x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 # Başında % olan sitenin stil dosyaları iki motorda ayrıştırılıp karşılaştırılır (kurallar.cjs)
 stiller() { echo "### $1"; timeout 200 node "$(dirname "$Y")/kurallar.cjs" "$(adres "${1#%}")" target/dene/kizil-motor 2>&1 | cut -c1-700 | head -120; }
@@ -50,12 +50,12 @@ takilan() {
 # Başında ~ olan sitede sayfa kurulurken neyin beklendiği iki motorda da izlenir (izle.js); sonra ortasına
 # (sunuların başlat düğmesi) tıklanır ve üç saniye sonraki görüntüler yan yana konur
 izle() {
-  local s=${1#\~} d K; d=$(mktemp -d); K=$(dirname "$Y"); cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
+  local s=${1#\~} d K; d=$(mktemp -d); K=$(dirname "$Y"); cp -r ../motor/assets "$d/a"; cat "$K/izle.js" "$K/gecici.js" >>"$d/a/isci.js"; fc-list | grep -i emoji
   # Kutu diskteki betiği okuyamaz
   KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA=620,392 timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" >"$d/k.txt" 2>&1
   { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | cut -c1-900 | head -330; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
-    convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
+    convert "$d/p.png" "$d/k.jpg" +append -resize 2480x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
   case $1 in \~*) izle "$1"; return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
