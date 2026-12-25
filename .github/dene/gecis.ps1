@@ -44,7 +44,7 @@ $exe = "$d\Kizil.exe"
 Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$From/Kizil-V.$From-Windows.exe" -OutFile $exe
 Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$To/Kizil-V.$To-Windows.exe" -OutFile "$env:RUNNER_TEMP\yeni.exe"
 $old = Sum $exe; $want = Sum "$env:RUNNER_TEMP\yeni.exe"
-"### başlangıç: $(Ver $exe) $old"
+"### başlangıç: $From $old"
 $p = Start-Process $exe -PassThru -RedirectStandardError ilk.txt
 if ($From -eq '0.4.4') { Start-Sleep 25; Shot 'soru'; Press $p }
 $t = Get-Date; $ok = $false

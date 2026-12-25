@@ -3220,6 +3220,8 @@ impl ApplicationHandler<Msg> for App {
         self.surf = softbuffer::Context::new(w.clone()).ok().and_then(|c| softbuffer::Surface::new(&c, w.clone()).ok());
         self.win = Some(w);
         let resume = self.s.v["resume"].take() == true;
+        // Güncelleyip yeniden başlatınca eski pencere kapanmış olur; Windows yenisini öteki programların arkasında açar
+        if let Some(w) = self.win.as_ref().filter(|_| resume) { w.focus_window() }
         let all = resume || self.s.on("restore", true);
         // Sabitlenmiş sekmeler ayardan bağımsız geri gelir
         let pins: Vec<bool> = self.s.v["tabs"].as_array().into_iter().flatten().map(|x| x[2] == true).collect();
