@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// olcu.cjs adres bizim-çıktı.txt [resim.jpg]: aynı sayfayı Chrome'da ölçer, ayrılan yerlerin kökünü basar
+const { chromium } = require(process.env.OYUN || 'playwright-core'), fs = require('fs');
+const read = (l) => { try { const p = JSON.parse(l.filter((x) => /^@.*@$/s.test(x)).map((x) => x.slice(1, -1)).join('')); return [p.slice(0, 5), new Map(p[5].map((r) => [r[0], r]))]; } catch (_) { return [null, new Map()]; } };
+(async () => {
+  const [, , url, file, pic] = process.argv, L = [];
+  const b = await chromium.launch(process.env.OYUN ? {} : { channel: 'chrome' }), p = await b.newPage({ viewport: { width: 1240, height: 786 }, locale: 'tr-TR' });
+  p.on('console', (m) => { if (m.text().startsWith('@')) L.push(m.text()); });
+  try { await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 }); } catch (e) { console.log('krom hata', String(e).slice(0, 200)); }
+  await p.waitForTimeout(+process.env.BEKLE || 9000);
+  if (pic) await p.screenshot({ path: pic, type: 'jpeg', quality: 60 }).catch(() => {});
+  try { await p.evaluate(fs.readFileSync(__dirname + '/olcu.js', 'utf8')); } catch (e) { console.log('krom hata', String(e).slice(0, 200)); }
+  await p.waitForTimeout(500);
+  const [ph, H] = read(L), [pb, B] = read(fs.readFileSync(file, 'utf8').split('\n').map((x) => x.replace(/^konsol: /, '')));
+  if (!ph || !pb) { console.log('ölçü yok: biz', !!pb, 'krom', !!ph); process.exit(0); }
+  const P = ph[0], up = (k) => k.slice(0, k.lastIndexOf('/')), box = (r) => r.slice(2, 6).join(','), near = (a, b, t = 2) => Math.abs(a - b) <= t;
+  console.log(`pencere biz ${pb.slice(1)} krom ${ph.slice(1)} öğe biz ${B.size} krom ${H.size} ortak ${[...H.keys()].filter((k) => B.has(k)).length}`);
+  const size = (k) => { const a = B.get(k), c = H.get(k); return a && c && near(a[4], c[4]) && near(a[5], c[5]); }, kids = new Map();
+  for (const k of new Set([...H.keys(), ...B.keys()])) { const u = up(k); kids.has(u) ? kids.get(u).push(k) : kids.set(u, [k]); }
+  const css = (a, c) => P.map((p, i) => a[6][i] === c[6][i] ? '' : `${p}: ${a[6][i]} | ${c[6][i]}`).filter(Boolean).slice(0, 9).join('; ');
+  // Boyu ayrılan öğelerden, içindekilerin hiçbiri ayrılmayanlar: fark orada doğmuştur
+  const S = [];
+  for (const [k, c] of H) { const a = B.get(k); if (!a || size(k)) continue; const l = kids.get(k) || []; const dw = Math.abs(a[4] - c[4]), dh = Math.abs(a[5] - c[5]); const wide = !near(a[4], c[4]) && (B.get(up(k)) ? near(B.get(up(k))[4], H.get(up(k))[4]) : true); if (l.some((x) => B.has(x) && H.has(x) && !size(x)) && !wide) continue; S.push([dw * Math.max(c[5], 20) + dh * Math.max(c[4], 20), k, a, c, l.filter((x) => !B.has(x)).length, l.filter((x) => !H.has(x)).length]); }
+  S.sort((x, y) => y[0] - x[0]); const seen = {}; let n = 0;
+  for (const [, k, a, c, m, e] of S) { const g = a[1] + box(a).split(',').slice(2) + box(c).split(',').slice(2); if (seen[g]) continue; seen[g] = 1; if (++n > 22) break; const u = H.get(up(k)); console.log(`boy ${c[1]} biz ${box(a)} krom ${box(c)} yazı ${c[8]} ${m ? 'eksik ' + m : ''} ${e ? 'fazla ' + e : ''} [${c[6][0]} ${c[6][1]}] üst ${u ? u[1] + ' ' + u[6][0] : '-'} {${css(a, c)}} ${c[7]}`); }
+  // Boyu aynı, üstüne göre yeri ayrı; öndeki kardeşi de yerinde
+  n = 0; for (const [k, c] of H) { const a = B.get(k), u = up(k), ua = B.get(u), uc = H.get(u); if (!a || !ua || !size(k) || !c[4] || !c[5]) continue; const f = (r, q) => [r[2] - q[2], r[3] - q[3]], [x, y] = f(a, ua), [X, Y] = f(c, uc); if (near(x, X, 3) && near(y, Y, 3)) continue; const l = kids.get(u).filter((q) => H.has(q)), i = l.indexOf(k), o = l[i - 1]; if (o && (!B.has(o) || !size(o) || !near(B.get(o)[2] - ua[2], H.get(o)[2] - uc[2], 3) || !near(B.get(o)[3] - ua[3], H.get(o)[3] - uc[3], 3))) continue; if (!size(u) && l.some((q) => !size(q))) continue; if (seen['y' + c[1]]) continue; seen['y' + c[1]] = 1; if (++n > 14) break; console.log(`yer ${c[1]} ${c[4]}x${c[5]} biz ${x},${y} krom ${X},${Y} [${c[6][0]} ${c[6][1]}] üst ${uc[1]} ${uc[6][0]} {${css(a, c)}}`); }
+  n = 0; for (const [t, X, Y] of [['bizde yok', H, B], ['kromda yok', B, H]]) { n = 0; for (const [k, c] of [...X].filter(([k, c]) => !Y.has(k) && (Y.has(up(k)) || !up(k)) && c[4] * c[5] > 900).sort((a, b) => b[1][4] * b[1][5] - a[1][4] * a[1][5])) { if (++n > 9) break; console.log(`${t} ${c[1]} ${box(c)} [${c[6][0]} ${c[6][1]}] üst ${up(k) ? X.get(up(k))[1] : 'body'}`); } }
+  // Hesaplanan biçimi en çok ayrılan özellikler
+  const D = {}; for (const [k, c] of H) { const a = B.get(k); if (a) P.forEach((p, i) => { if (a[6][i] !== c[6][i] && !(parseFloat(a[6][i]) && Math.abs(parseFloat(a[6][i]) - parseFloat(c[6][i])) < 1.5)) { const d = D[p] = D[p] || [0, {}]; d[0]++; const g = a[6][i] + ' | ' + c[6][i]; (d[1][g] = d[1][g] || [0, c[1]])[0]++; } }); }
+  for (const [p, d] of Object.entries(D).sort((a, b) => b[1][0] - a[1][0]).slice(0, 26)) console.log(`biçim ${p} ${d[0]}: ` + Object.entries(d[1]).sort((a, b) => b[1][0] - a[1][0]).slice(0, 3).map(([g, v]) => `${v[0]}× ${g} (${v[1]})`).join(' ; '));
+  process.exit(0);
+})();
