@@ -4,7 +4,7 @@
 (() => {
   const say = /K[iı]z[iı]l/i.test(navigator.userAgent) ? console.timeLog.bind(console) : console.log.bind(console), t0 = Date.now(), later = setTimeout.bind(window);
   let n = 0; const w = (...a) => { if (n++ < 260) say('? ' + (Date.now() - t0) + ' ' + a.join(' ')); };
-  const src = (f) => { try { return Function.prototype.toString.call(typeof f === 'function' ? f : f.handleEvent).replace(/\s+/g, ' ').slice(0, 260); } catch (_) { return typeof f; } };
+  const src = (f) => { try { return Function.prototype.toString.call(typeof f === 'function' ? f : f.handleEvent).slice(0, 900).replace(/\s+/g, ' ').slice(0, 260); } catch (_) { return typeof f; } };
   const name = (e) => e === window ? 'window' : e === document ? 'document' : !e ? '-' : e.localName ? e.localName + ' ' + String(e.src || e.href || e.className || '').slice(0, 70).replace(/\n/g, ' ') : e.constructor?.name;
   const KIND = /^(load|error|abort|canplay|canplaythrough|loadedmetadata|loadeddata|loadingdone|readystatechange|message|DOMContentLoaded|transitionend|animationend)$/, top = window === window.top;
   if (!top) return;

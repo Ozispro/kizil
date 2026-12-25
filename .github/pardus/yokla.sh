@@ -50,8 +50,9 @@ takilan() {
 # Başında ~ olan sitede sayfa kurulurken neyin beklendiği iki motorda da izlenir (izle.js)
 izle() {
   local s=${1#\~} d K; d=$(mktemp -d); K=$(dirname "$Y"); cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
-  DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=12000 timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata)' | cut -c1-900; timeout 60 node "$K/krom.cjs" "$(adres "$s")" izle 2>&1 | grep -v ' kod ' | cut -c1-500; } >"$d/o.txt"; cat "$d/o.txt"
+  DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=12000 timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle >"$d/k.txt" 2>&1
+  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | cut -c1-900 | head -330; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
   case $1 in \~*) izle "$1"; return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
