@@ -197,7 +197,7 @@
   const spare = () => { let o = null; for (const [k, e] of alive) { const m = reel(e); if (m.on && m.paused && !m.ms && m.net === 1 && e.localName === 'audio' && !m.look.w && (!o || m.used < o[2].used)) o = [k, e, m]; } if (!o) return false; const [k, e, m] = o, l = peek(e, m); m.start = l.ended ? 0 : l.time; m.on = false; m.flow = 0; m.gen++; m.look = NONE; m.loaded = false; m.seeking = false; alive.delete(k); N.film('shut', k); return true; };
   const turnOn = (e, m) => { m.used = N.now(); if (!m.on) { if (alive.size >= 12) spare(); if (!N.film('open', e.$kz)) return false; m.on = true; alive.set(e.$kz, e); } level(e, m); N.film('set', e.$kz, 'rate', m.rate); N.film('set', e.$kz, 'play', m.paused ? 0 : 1); return true; };
   // Kimse sayfaya dokunmadan ses dosyası çalmaz
-  const hush = (e, m) => e.localName === 'audio' && !acted && !mute(e, m);
+  const hush = (e, m) => e.localName === 'audio' && acted < 0 && !mute(e, m);
   const failed = (e, m, code, why) => { m.err = new MediaError(code, why || ''); m.net = code === 4 ? 3 : 1; settle2(m, new DOMException(why || 'Oynatılamıyor', 'NotSupportedError')); say(e, 'error'); };
   const film = (e) => {
     const m = reel(e), o = m.look, l = m.look = peek(e, m), g = m.gen, go = (...t) => { for (const x of t) { if (m.gen !== g) return false; say(e, x); } return m.gen === g; };
