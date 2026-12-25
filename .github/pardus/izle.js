@@ -21,6 +21,9 @@
   const F = document.fonts; if (F) for (const k of ['load', 'check', 'add']) { const f = F[k]; if (f) try { F[k] = function (...a) { const r = f.apply(F, a); w('fonts.' + k, a.map(String).join(',').slice(0, 80), k === 'check' ? r : ''); r?.then?.((x) => w('fonts.' + k + ' bitti', x?.length), (e) => w('fonts.' + k + ' olmadı', e)); return r; }; } catch (_) {} }
   const polls = new Map(); for (const k of ['setTimeout', 'setInterval', 'requestAnimationFrame']) { const f = window[k]; window[k] = function (h, ...a) { const s = k + ' ' + (k[0] === 'r' ? '' : a[0]) + ' ' + src(h); polls.set(s, (polls.get(s) || 0) + 1); return f.call(window, h, ...a); }; }
   const vp = HTMLMediaElement.prototype, pl = vp.play; vp.play = function () { w('play', name(this)); const r = pl.call(this); r?.then?.(() => w('play oldu'), (e) => w('play olmadı', e)); return r; };
+  // Tıklamadan sonra her saniye: çalan ya da yüklenen ses ve videolar
+  const media = new Set(); for (const k of ['play', 'load']) { const f = vp[k]; vp[k] = function () { media.add(this); return f.call(this); }; }
+  let hit = 0; add.call(window, 'click', () => { if (hit++) return; const t1 = Date.now(); for (let i = 0; i < 12; i++) later(() => { n = 0; w('an +' + (Date.now() - t1), [...media].filter((e) => e.src || e.currentSrc).map((e) => name(e).slice(-40) + ' t=' + e.currentTime.toFixed(1) + '/' + (+e.duration).toFixed(1) + ' hazır=' + e.readyState + (e.paused ? ' durdu' : ' çalıyor') + (e.error ? ' hata=' + e.error.message : '')).slice(0, 8).join(' | ')); }, 400 + i * 700); }, true);
   // Sonda: en çok yinelenen zamanlayıcılar ve oynatıcı kodunun yükleme bölümleri
   later(async () => {
     n = 0; w('kurulan', JSON.stringify(seen)); [...polls].sort((a, b) => b[1] - a[1]).slice(0, 14).forEach(([s, c]) => w('zamanlayıcı', c + '×', s));
