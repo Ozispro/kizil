@@ -1259,11 +1259,11 @@ impl Layouter<'_> {
         let vec = b.node.filter(|n| matches!(b.k, Kind::Image(_)) && self.dom.tag(*n) == "svg").map(|n| crate::svg::shape(self.dom, n));
         let loose = self.loose(b);
         let (nw, nh) = match &b.k {
-            _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0, v.1)),
+            _ if vec.is_some() => vec.map_or((0.0, 0.0), |v| (v.0 * s.zoom, v.1 * s.zoom)),
             Kind::Image(k) => match self.images.get(k) {
                 // Gelmeyen resmin yerine açıklaması yazılır
                 Some(n) if n.w <= 0.0 && b.label.as_ref().is_some_and(|l| !l.0.is_empty()) => { let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default(); (self.width(&s, &t) + 16.0, s.line_height()) }
-                Some(n) => (n.w / b.dense, n.h / b.dense),
+                Some(n) => (n.w / b.dense * s.zoom, n.h / b.dense * s.zoom),
                 None if k.starts_with(crate::paint::FRAME) => (0.0, 0.0),
                 None => {
                     // Henüz gelmemiş resim: öznitelikteki oran korunur, sayfa sonradan zıplamaz
@@ -1277,7 +1277,7 @@ impl Layouter<'_> {
                     }
                 }
             },
-            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0, 150.0),
+            _ if b.node.is_some_and(|n| matches!(self.dom.tag(n), "video" | "iframe" | "embed" | "object")) => (300.0 * s.zoom, 150.0 * s.zoom),
             _ => {
                 let t = b.label.as_ref().map(|l| l.0.clone()).unwrap_or_default();
                 let n = b.node.unwrap_or(0);

@@ -39,6 +39,14 @@ pub struct Dom {
     pub full: Option<Id>,
     /// Üst katman: açık popover'lar ve kipli (modal) pencereler, açılış sırasıyla (öğe, kipli mi)
     pub tops: Vec<(Id, bool)>,
+    /// Farenin üstünde durduğu öğe ve üstündekiler (`:hover`)
+    pub hot: Vec<Id>,
+    /// Odaktaki öğe ve üstündekiler (`:focus`, `:focus-within`)
+    pub near: Vec<Id>,
+    /// Adresin `#` ile gösterdiği öğenin kimliği (`:target`)
+    pub aim: Option<Id>,
+    /// Kullanıcının ya da betiğin değiştirdiği alanların değerleri; kutularda "1" işaretli, "0" boş
+    pub vals: HashMap<Id, String>,
     pub log: Log,
     /// Ağaç, sınıf ya da kimlik her değiştiğinde artar
     pub ver: u64,
@@ -71,7 +79,7 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], log: Log { all: true, ..Log::default() }, ver: 0 }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), log: Log { all: true, ..Log::default() }, ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
@@ -211,6 +219,26 @@ impl Dom {
                 }
             }
         }
+    }
+    /// Öğenin öznitelikle yazılmayan bir hâli değişti (`:hover`, `:focus`, `:checked`): ona bakan kurallar yeniden aranır
+    pub fn mood(&mut self, n: Id, what: &str) {
+        if n < self.nodes.len() && !self.log.full() { self.log.attrs.entry((n, what.into())).or_insert(Some(String::new())); }
+    }
+    /// Alan kurallarına uyuyor mu; denetlenmeyen öğede `None`
+    pub fn sound(&self, n: Id) -> Option<bool> { crate::css::sound(self, n) }
+    /// Öğe ve üstündekiler, içten dışa
+    pub fn line(&self, n: Option<Id>) -> Vec<Id> {
+        let (mut l, mut x) = (vec![], n.filter(|n| *n < self.nodes.len()));
+        while let Some(i) = x { if self.is_elem(i) { l.push(i) } x = self.over(i); }
+        l
+    }
+    /// Alanın şimdiki değeri değişti; `None`: ilk hâline döndü
+    pub fn fill(&mut self, n: Id, v: Option<String>) {
+        if self.vals.get(&n) == v.as_ref() { return }
+        match v { Some(v) => { self.vals.insert(n, v); } None => { self.vals.remove(&n); } }
+        // Formun ve alan kümesinin geçerliliği içindekilere, seçeneğin hâli listesine bağlıdır
+        for i in self.line(Some(n)) { if i == n || matches!(self.tag(i), "form" | "fieldset") { self.mood(i, ":value") } }
+        if self.tag(n) == "select" { let mut l = vec![]; self.walk(n, &mut |d, x| { if d.tag(x) == "option" && l.len() < 500 { l.push(x) } true }); for x in l { self.mood(x, ":value") } }
     }
     pub fn text(&self, n: Id) -> String {
         let mut out = String::new();

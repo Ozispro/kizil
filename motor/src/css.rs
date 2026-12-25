@@ -206,7 +206,7 @@ pub fn len(s: &str) -> Option<Len> {
 /// `calc(1.25 / .875)` gibi birimsiz sonuç
 pub fn number(s: &str) -> Option<f32> {
     let s = s.trim();
-    s.parse().ok().or_else(|| match func(s) { Some(("calc", a)) => match calc(a, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }, _ => None })
+    s.parse().ok().or_else(|| func(s).and_then(|_| match calc(s, 0) { Some((Len::Px(v), true)) => Some(v), _ => None }))
 }
 /// (uzunluk, birimsiz mi). Birimsiz sayı Px içinde taşınır.
 /// Matematik işlevleri. Girdilerin hepsi sayıysa sonuç da sayıdır
@@ -272,6 +272,8 @@ fn calc(s: &str, depth: u32) -> Option<(Len, bool)> {
     if let Some(x) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
         return calc(x, depth + 1);
     }
+    // İç içe `calc()` ayraç gibidir: birimsiz sonuç birimsiz kalır (`calc(calc(max(0, 1)) * 48px)`)
+    if let Some((_, a)) = func(s).filter(|(f, _)| matches!(*f, "calc" | "-webkit-calc")) { return calc(a, depth + 1) }
     if let Some((f, a)) = func(s).filter(|(f, _)| matches!(*f, "min" | "max" | "clamp") || Fun::named(f).is_some()) { return apply(f, a, depth + 1) }
     match s { "pi" => return Some((Len::Px(std::f32::consts::PI), true)), "e" => return Some((Len::Px(std::f32::consts::E), true)), _ => {} }
     // Tailwind yuvarlak köşeyi `calc(infinity * 1px)` diye yazar
@@ -473,7 +475,7 @@ pub fn color(s: &str) -> Option<Rgba> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pseudo {
     /** Tam ekran gösterilen öğe */ Full, /** `:popover-open` */ Popped, /** `:modal` */ Modal, /** `:open` */ Open,
-    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, Always, Required, Optional, Editable, ReadOnly,
+    First, Last, Only, FirstT, LastT, OnlyT, Root, Link, Empty, Checked, Disabled, Enabled, Never, /** `:hover` */ Hover, /** `:focus` */ Focus, /** `:focus-visible` */ Caret, /** `:focus-within` */ Near, /** `:target` */ Aim, /** `:valid` mi, `:invalid` mi */ Valid(bool), /** `:placeholder-shown` */ Hint, Always, Required, Optional, Editable, ReadOnly,
     Lang(Vec<String>), /** :dir(rtl) mi */ Dir(bool),
     Nth(i32, i32), NthLast(i32, i32), NthT(i32, i32), NthLastT(i32, i32),
     Not(Vec<Selector>), Is(Vec<Selector>), Has(Vec<Selector>),
@@ -682,7 +684,15 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "has" => Pseudo::Has(all(&mut spec)?),
                     "host" => Pseudo::Host(if arg.is_empty() { vec![] } else { sub(&mut spec)? }),
                     "host-context" => Pseudo::HostIn(sub(&mut spec)?),
-                    "hover" | "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "focus" | "active" | "visited" | "focus-within" | "focus-visible" | "target" | "invalid" | "valid" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "placeholder-shown" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
+                    "hover" => Pseudo::Hover,
+                    "focus" => Pseudo::Focus,
+                    "focus-visible" => Pseudo::Caret,
+                    "focus-within" => Pseudo::Near,
+                    "target" => Pseudo::Aim,
+                    "valid" => Pseudo::Valid(true),
+                    "invalid" => Pseudo::Valid(false),
+                    "placeholder-shown" => Pseudo::Hint,
+                    "local-link" | "past" | "future" | "playing" | "paused" | "buffering" | "stalled" | "seeking" | "muted" | "picture-in-picture" | "user-valid" | "state" | "has-slotted" | "blank" | "active-view-transition" | "active" | "visited" | "indeterminate" | "user-invalid" | "autofill" | "-webkit-autofill" | "target-within" | "default" | "in-range" | "out-of-range" | "current" => Pseudo::Never,
                     _ => return None,
                 };
                 if !matches!(p, Pseudo::Not(_) | Pseudo::Is(_) | Pseudo::Has(_)) {
@@ -787,6 +797,68 @@ fn disabled(d: &Dom, n: Id) -> bool {
     let legend = d.elem_kids(set).find(|k| d.tag(*k) == "legend");
     legend.is_none() || up(&|_, x| Some(x) == legend).is_none()
 }
+/// Alanın içindeki yazı: kullanıcının yazdığı, yoksa sayfada yazılı olan
+fn worth(d: &Dom, n: Id) -> std::borrow::Cow<'_, str> {
+    if let Some(v) = d.vals.get(&n) { return v.as_str().into() }
+    match d.tag(n) {
+        "textarea" => d.text(n).into(),
+        "select" => { let mut v = None; d.walk(n, &mut |d, x| { if v.is_none() && d.tag(x) == "option" && chosen(d, x) { v = Some(crate::layout::option_value(d, x)) } v.is_none() }); v.unwrap_or_default().into() }
+        _ => d.attr(n, "value").unwrap_or("").into(),
+    }
+}
+/// Kutu ya da seçenek düğmesi işaretli mi
+fn marked(d: &Dom, n: Id) -> bool {
+    d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio")) && d.vals.get(&n).map_or(d.attr(n, "checked").is_some(), |v| v == "1")
+}
+/// Listenin seçili seçeneği mi; hiçbiri seçilmemişse ilki seçilidir
+fn chosen(d: &Dom, n: Id) -> bool {
+    let Some(s) = d.up(n, |d, x| d.tag(x) == "select") else { return d.attr(n, "selected").is_some() };
+    let mut l = vec![];
+    d.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
+    if let Some(v) = d.vals.get(&s) { if let Some(x) = l.iter().find(|x| crate::layout::option_value(d, **x) == *v) { return *x == n } }
+    if d.attr(s, "multiple").is_some() { return d.attr(n, "selected").is_some() }
+    l.iter().rev().find(|x| d.attr(**x, "selected").is_some()).or(l.first()) == Some(&n)
+}
+/// Alan kurallarına uyuyor mu (`required`, `type=email` …). Denetlenmeyen öğede `None`
+pub fn sound(d: &Dom, n: Id) -> Option<bool> {
+    let tag = d.tag(n);
+    if matches!(tag, "form" | "fieldset") {
+        let mut ok = true;
+        d.walk(n, &mut |d, x| { ok &= !control(d, x) || sound(d, x) != Some(false); ok });
+        return Some(ok);
+    }
+    if !control(d, n) || disabled(d, n) || d.attr(n, "readonly").is_some() { return None }
+    let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
+    if tag == "button" { return (!matches!(kind.as_str(), "button" | "reset")).then_some(true) }
+    if tag == "input" && matches!(kind.as_str(), "hidden" | "button" | "reset") { return None }
+    let need = d.attr(n, "required").is_some();
+    if tag == "input" && matches!(kind.as_str(), "checkbox" | "radio") {
+        let Some(name) = d.attr(n, "name").filter(|_| kind == "radio") else { return Some(!need || marked(d, n)) };
+        // Seçenek düğmelerinden biri gerekliyse hepsi gereklidir; biri seçiliyse hepsi doğrudur
+        let (mut hit, mut need, form) = (false, need, d.up(n, |d, x| d.tag(x) == "form"));
+        d.walk(form.unwrap_or(0), &mut |d, x| { if d.tag(x) == "input" && d.attr(x, "name") == Some(name) { hit |= marked(d, x); need |= d.attr(x, "required").is_some() } !hit });
+        return Some(hit || !need);
+    }
+    let v = worth(d, n);
+    if v.is_empty() { return Some(!need) }
+    if tag != "input" { return Some(true) }
+    let num = |a: &str| d.attr(n, a).and_then(|v| v.trim().parse::<f64>().ok());
+    Some(match kind.as_str() {
+        "email" => v.split(',').take(if d.attr(n, "multiple").is_some() { usize::MAX } else { 1 }).all(|m| mail(m.trim())) && (d.attr(n, "multiple").is_some() || !v.contains(',')),
+        "url" => url::Url::parse(v.trim()).is_ok(),
+        "number" | "range" => v.trim().parse::<f64>().is_ok_and(|x| {
+            let whole = |s: f64| { let q = (x - num("min").unwrap_or(0.0)) / s; (q - q.round()).abs() < 1e-6 };
+            num("min").is_none_or(|m| x >= m) && num("max").is_none_or(|m| x <= m) && (kind == "range" || match d.attr(n, "step") { Some(s) if s.eq_ignore_ascii_case("any") => true, s => whole(s.and_then(|s| s.trim().parse().ok()).filter(|s: &f64| *s > 0.0).unwrap_or(1.0)) })
+        }),
+        "date" | "month" | "week" | "time" | "datetime-local" => d.attr(n, "min").is_none_or(|m| &*v >= m) && d.attr(n, "max").is_none_or(|m| &*v <= m),
+        _ => true,
+    })
+}
+fn mail(v: &str) -> bool {
+    let Some((a, b)) = v.split_once('@') else { return false };
+    let part = |p: &str| !p.is_empty() && p.len() < 64 && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+    !a.is_empty() && a.bytes().all(|c| c.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&c)) && b.split('.').all(part)
+}
 /// İçine yazı yazılabilen alan
 fn editable(d: &Dom, n: Id) -> bool {
     let kind = d.attr(n, "type").unwrap_or("").to_ascii_lowercase();
@@ -858,7 +930,14 @@ impl Compound {
                 Pseudo::Popped => d.tops.contains(&(n, false)),
                 Pseudo::Modal => d.tops.contains(&(n, true)) || d.full == Some(n),
                 Pseudo::Open => matches!(d.tag(n), "details" | "dialog") && d.attr(n, "open").is_some(),
-                Pseudo::Checked => d.attr(n, "checked").is_some() || d.attr(n, "selected").is_some(),
+                Pseudo::Checked => match d.tag(n) { "option" => chosen(d, n), "input" => marked(d, n), _ => false },
+                Pseudo::Hover => d.hot.contains(&n),
+                Pseudo::Focus => d.near.first() == Some(&n),
+                Pseudo::Caret => d.near.first() == Some(&n) && editable(d, n),
+                Pseudo::Near => d.near.contains(&n),
+                Pseudo::Aim => d.aim == Some(n),
+                Pseudo::Valid(v) => sound(d, n) == Some(*v),
+                Pseudo::Hint => editable(d, n) && d.attr(n, "placeholder").is_some() && worth(d, n).is_empty(),
                 Pseudo::Disabled => disabled(d, n),
                 Pseudo::Enabled => control(d, n) && !disabled(d, n),
                 Pseudo::Required => field(d, n) && d.attr(n, "required").is_some(),
@@ -904,7 +983,7 @@ impl Selector {
     pub fn fits(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         self.parts[0].0.matches(d, n, c) && self.rest(d, n, 0, None, c)
     }
-    /// Bu seçici hiçbir zaman tutmaz (`:hover`, `::selection` …)
+    /// Bu seçici hiçbir zaman tutmaz (`:active`, `::selection` …)
     pub fn never(&self) -> bool { self.parts.iter().any(|(c, _)| c.pseudos.contains(&Pseudo::Never)) }
     /// Kuralın aranacağı ad: kimliği, ilk sınıfı, etiketi ya da ilk özniteliği; hiçbiri yoksa 0
     pub fn key(&self) -> u32 {
@@ -957,7 +1036,13 @@ impl Compound {
         let down = if r == Reach::Own { Reach::Down } else { r };
         for p in &self.pseudos {
             match p {
-                Pseudo::Checked => say(&["checked", "selected"], r),
+                Pseudo::Checked => say(&["checked", "selected", ":value"], r),
+                Pseudo::Hover => say(&[":hover"], r),
+                Pseudo::Focus | Pseudo::Caret => say(&[":focus"], r),
+                Pseudo::Near => say(&[":near"], r),
+                Pseudo::Aim => say(&[":target", "id"], r),
+                Pseudo::Hint => say(&["placeholder", "value", ":value", "type"], r),
+                Pseudo::Valid(_) => say(&["required", "value", ":value", "checked", "type", "min", "max", "step", "disabled", "readonly"], r),
                 Pseudo::Link => say(&["href"], r),
                 Pseudo::Open => say(&["open"], r),
                 Pseudo::Required | Pseudo::Optional => say(&["required"], r),
@@ -1608,7 +1693,8 @@ mod tests {
     }
     #[test]
     fn values() {
-        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0), ("3.40282e38px", 3e7), ("1.5E+1px", 15.0), ("2e-1em", 2.0)] {
+        for (s, v) in [("12px", 12.0), ("50%", 100.0), ("2em", 20.0), ("calc(100% - 2 * 1.5rem)", 152.0), ("calc((10px + 2em)*2)", 60.0), ("min(50%, 3em)", 30.0), ("clamp(1rem, 10vw, 40px)", 40.0), ("calc(100%/4 - 5px)", 45.0), ("-.5em", -5.0), ("3.40282e38px", 3e7), ("1.5E+1px", 15.0), ("2e-1em", 2.0),
+            ("calc(calc(max(0, 1 - (5 - 5) * (5 - 5)))*48px + calc(max(0, 1 - (5 - 3) * (5 - 3)))*9px)", 48.0)] {
             assert_eq!(px(s), Some(v), "{s}");
         }
         assert_eq!((px("auto"), px("12"), len("foo")), (None, None, None));
