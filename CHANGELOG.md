@@ -31,6 +31,10 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 - **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
 
+**Düzeltme**
+
+- Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
+
 ## Kizil V.0.4.7
 
 **Değişen**

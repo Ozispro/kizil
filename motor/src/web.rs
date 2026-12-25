@@ -321,7 +321,19 @@ impl View {
     pub fn place(&self, r: R, show: bool) {
         if show {
             let (b, q) = bounds(r);
-            if self.last.replace(q) != q { let _ = self.v.set_bounds(b); }
+            if self.last.replace(q) != q {
+                let _ = self.v.set_bounds(b);
+                // X boy değişikliğini sonradan bildirince GTK eski yerleşime döner: yan yana açılan sayfa kırpık kalıyordu
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::prelude::WidgetExt;
+                    use wry::WebViewExtUnix;
+                    let v = self.v.webview();
+                    let k = v.scale_factor().max(1) as u32;
+                    let a = gtk::Allocation::new(0, 0, (q.2 / k).max(1) as i32, (q.3 / k).max(1) as i32);
+                    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(40), move || if v.allocation() != a { v.size_allocate(&a) });
+                }
+            }
         }
         if self.shown.replace(show) != show { let _ = self.v.set_visible(show); }
     }

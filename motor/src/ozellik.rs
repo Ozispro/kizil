@@ -298,7 +298,7 @@ impl App {
     // ---- sayfalar ----
 
     /// Bu dosyanın `kizil:` sayfaları. `arg`: adresteki `u`, `yes`: kullanıcı onayladı
-    pub(super) fn extra_page(&mut self, i: usize, u: &Url, arg: &str, yes: bool) {
+    pub(super) fn extra_page(&mut self, mut i: usize, u: &Url, arg: &str, yes: bool) {
         let html = match u.path() {
             // Geri dönünce ya da yeniden açılınca sayfanın kendisi yüklenir
             "okuma" => return if site_of(arg).is_some() { self.load(i, arg) } else { self.go(HOME) },
@@ -306,7 +306,11 @@ impl App {
                 let Some(s) = Some(arg.to_lowercase()).filter(|s| site_of(&format!("https://{s}/")).as_ref() == Some(s)) else { return self.tell("Site adı anlaşılamadı") };
                 if yes {
                     self.tabs[i].nav = Nav::Same;
-                    let n = self.forget(&s);
+                    let id = self.tabs[i].id;
+                    let n = self.forget(&s, id);
+                    // Sitenin sekmeleri kapanınca bu sekmenin yeri değişmiş olabilir
+                    let Some(now) = self.index(id) else { return };
+                    i = now;
                     ask(&format!("{s} unutuldu"), &format!("<p>{n} çerez, sitenin bu bilgisayarda sakladıkları ve geçmişteki kayıtları silindi. Açık sekmeleri kapandı.</p><p>Yer imlerin, kayıtlı şifrelerin ve indirdiğin dosyalar duruyor.</p>"), "")
                 } else {
                     ask(&format!("{s} unutulsun mu?"), "<p>Sitedeki oturumun kapanır. Çerezleri, bu bilgisayarda sakladıkları ve geçmişteki kayıtları silinir, açık sekmeleri kapanır.</p><p>Yer imlerin, kayıtlı şifrelerin ve indirdiğin dosyalar kalır. Öteki sitelere dokunulmaz.</p>", &format!("<a class=\"btn\" href=\"kizil:unut?u={}&amp;evet=1\">Siteyi unut</a>", enc(&s)))
@@ -345,13 +349,13 @@ impl App {
         performance(total, own, engine, &rows, self.s.str("ram", "0").parse().unwrap_or(0))
     }
     /// Sitenin bıraktığı her şeyi siler; silinen çerez sayısını döndürür
-    fn forget(&mut self, site: &str) -> usize {
+    fn forget(&mut self, site: &str, me: u64) -> usize {
         let mut n = 0;
         for c in [&self.ctx, &self.qctx] {
             n += c.net.forget_site(site);
             if let Ok(mut m) = c.shelf.lock() { m.retain(|k, _| !shelf_of(k, site)) }
         }
-        let mine: Vec<u64> = self.tabs.iter().filter(|t| site_of(&t.url).as_deref() == Some(site) || t.url.strip_prefix("kizil:okuma?u=").is_some_and(|u| url::form_urlencoded::parse(format!("u={u}").as_bytes()).next().and_then(|q| site_of(&q.1)).as_deref() == Some(site))).map(|t| t.id).collect();
+        let mine: Vec<u64> = self.tabs.iter().filter(|t| t.id != me && (site_of(&t.url).as_deref() == Some(site) || t.url.strip_prefix("kizil:okuma?u=").is_some_and(|u| url::form_urlencoded::parse(format!("u={u}").as_bytes()).next().and_then(|q| site_of(&q.1)).as_deref() == Some(site)))).map(|t| t.id).collect();
         for t in &self.tabs { if let Some(v) = t.web.as_ref().filter(|v| site_of(&v.url()).as_deref() == Some(site)) { v.run("localStorage.clear();sessionStorage.clear();indexedDB.databases?.().then(l=>l.forEach(d=>indexedDB.deleteDatabase(d.name)));caches?.keys().then(l=>l.forEach(k=>caches.delete(k)))") } }
         // Sistem motorunun çerezleri açık bir görünümden silinir; yoksa ilk açılana kalır
         for quiet in [false, true] {
