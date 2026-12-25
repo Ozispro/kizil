@@ -463,7 +463,7 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         me.borrow_mut().give_up();
         return;
     }
-    let Some(x) = js.as_mut() else { return };
+    let Some(x) = js.as_mut() else { return note("motor yok") };
     let (t, what) = (Instant::now(), crate::noisy().then(|| j.name(me)));
     SPENT.with(|m| m.borrow_mut().clear());
     let r = catch_unwind(AssertUnwindSafe(|| x.job(me, j)));

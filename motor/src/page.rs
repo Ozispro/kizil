@@ -1113,7 +1113,7 @@ impl Page {
             Cmd::Fill(l) => self.fill(&l),
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.meet(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
-            Cmd::Text(t) => if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
+            Cmd::Text(t) => if crate::noisy() && !self.scripting && t.starts_with('\u{1}') { eprintln!("betik kapalı: aşama {} iş {}", self.phase, self.jobs.len()) } else if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
             Cmd::Choose(n, v) => {
                 self.store(n, v);
                 self.soon(0);
@@ -3156,7 +3156,9 @@ impl Page {
         self.faults += 1;
         if crate::noisy() { eprintln!("betik: {}", e.chars().take(1200).collect::<String>()) }
     }
+    #[track_caller]
     fn quit(&mut self) {
+        if self.scripting && crate::noisy() { eprintln!("betik bırakıldı: {}", std::panic::Location::caller().line()) }
         self.scripting = false;
         (self.jobs, self.queue, self.timers, self.loose) = (VecDeque::new(), VecDeque::new(), vec![], vec![]);
         (self.chain, self.ranked, self.hinted, self.hints) = Default::default();
