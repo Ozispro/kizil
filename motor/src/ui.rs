@@ -16,6 +16,7 @@ use crate::{
     surum,
     text::{Fonts, Shaper},
     vault::{self, Vault},
+    haber::{self, Note},
     update::{self, News},
     web::{self, Setup, Shared, View, WebEv},
     VERSION,
@@ -222,6 +223,8 @@ impl Tab {
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
     Tab(usize), Shut(usize), New, Back, Fwd, Reload, Halt, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill, Update, Later, Card,
+    /// Güncelleme iletisi: basınca kapanır
+    Hush,
     /// İndirilenler düğmesi ve listesindeki satırın sağ düğmesi
     Downs, Side(usize),
     /// Açık siteyi araç çubuğuna sabitler; sabitlenmiş site; sığmayanların oku
@@ -359,6 +362,8 @@ struct App {
     news: Option<News>,
     /// Güncelleme sorusu ekranda mı
     card: bool,
+    /// Güncelleme taranırken ve inerken sol üstte duran ileti
+    note: Option<Note>,
     again: bool,
     /// Güncellemeden sonraki ilk açılışın animasyonu
     intro: Option<Intro>,
@@ -517,7 +522,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
     let _ = ev.run_app(&mut a);
@@ -1221,7 +1226,8 @@ impl App {
                     }
                     self.logins.turn(self.s.on("logins", true));
                     self.fluid();
-                    self.up.on.store(self.s.on("update", true), Relaxed);
+                    let on = self.s.on("update", true);
+                    if !self.up.on.swap(on, Relaxed) && on { self.up.again() }
                     for t in 0..self.tabs.len() { self.send(t, Cmd::Dark(self.s.on("dark", true))) }
                     self.tell("Ayarlar kaydedildi.");
                 }
@@ -1693,7 +1699,7 @@ impl App {
                 self.rect(R::new(r.x, r.y - MARK, r.w, MARK), col, 0.0);
             }
         }
-        if film.is_none() { self.draw_bars(w); self.draw_card(w) }
+        if film.is_none() { self.draw_bars(w); self.draw_note(w); self.draw_card(w) }
         self.draw_over(w, h);
         if film.is_none() { self.draw_lamp(w, h) }
         if part.is_some() { self.cv.pop() }
@@ -1720,7 +1726,7 @@ impl App {
             let l = if film.is_some() { [film, None] } else { [Some(self.cur), self.mate()] };
             for i in l.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } }
             if bars { self.draw_bars(w) }
-            if film.is_none() { self.draw_card(w) }
+            if film.is_none() { self.draw_note(w); self.draw_card(w) }
             self.draw_over(w, h);
             self.cv.pop();
         }
@@ -1849,11 +1855,71 @@ impl App {
         let cw = (w - 24.0).min(460.0);
         (self.card && self.news.is_some() && !busy && !film).then(|| R::new(((w - cw) / 2.0).round(), TOP + 10.0, cw, 112.0))
     }
+    /// Güncelleme iletisinin yeri: sayfanın sol üst köşesi. Sistem motorunun sayfası üstüne çizdirmez, orada araç çubuğu kullanılır
+    fn note_at(&self) -> Option<R> {
+        let n = self.note.as_ref().filter(|n| !n.hush && !n.over())?;
+        if self.film().is_some() || self.webby() || self.card_at(self.size().0).is_some() { return None }
+        let r = self.pane(self.cur);
+        let r = self.mate().map(|m| self.pane(m)).filter(|m| m.x < r.x).unwrap_or(r);
+        Some(R::new(r.x + 10.0, r.y + 10.0, 250.0, if n.bar().is_some() { 48.0 } else { 36.0 }))
+    }
+    fn draw_note(&mut self, w: f32) {
+        let Some(n) = self.note.as_ref().filter(|n| !n.hush && !n.over()) else { return };
+        let (text, bar, moves, at, missed) = (n.text(), n.bar(), n.moves(), n.at.elapsed().as_secs_f32(), n.kind == haber::Kind::Missed);
+        if self.webby() {
+            let top = self.top();
+            if let Some((a, b)) = bar {
+                self.rect(R::new(0.0, top - 3.0, w, 3.0), FIELD, 0.0);
+                self.rect(R::new(w * a, top - 3.0, w * (b - a), 3.0), RED, 0.0);
+            }
+            // Adresin üstünde kısa süre durur
+            if at < 3.0 && self.say.is_none() && self.addr.is_none() {
+                let r = R::new(150.0, top - BAR + 6.0, (w - 150.0 - self.right(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
+                self.rect(r, Rgba(58, 26, 38, 255), 10.5);
+                self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &text, 14.0, 400, INK, false);
+            }
+            return;
+        }
+        let Some(r) = self.note_at() else { return };
+        self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 11.0);
+        self.rect(r, PANEL, 10.0);
+        self.hot.push((r, Act::Hush));
+        let (cx, cy) = (r.x + 20.0, r.y + 18.0);
+        if moves {
+            for q in 0..3 { let g = at * 6.0 - q as f32 * 0.7; self.rect(R::new(cx + g.cos() * 6.0 - 1.8, cy + g.sin() * 6.0 - 1.8, 3.6, 3.6), Rgba(255, 51, 85, 255 - q * 80), 1.8) }
+        } else {
+            self.rect(R::new(cx - 3.5, cy - 3.5, 7.0, 7.0), if missed { DIM } else { RED }, 3.5);
+        }
+        self.label(R::new(r.x + 38.0, r.y, r.w - 48.0, 36.0), &text, 13.5, 600, INK, false);
+        if let Some((a, b)) = bar {
+            let t = R::new(r.x + 12.0, r.y + 36.0, r.w - 24.0, 4.0);
+            self.rect(t, FIELD, 2.0);
+            self.rect(R::new(t.x + t.w * a, t.y, t.w * (b - a), 4.0), RED, 2.0);
+        }
+    }
+    /// Yalnızca iletinin yeri yeniden çizilir; bütün pencereyi çizmek açılışta zayıf bilgisayarı yorar
+    fn note_only(&mut self) {
+        if self.webby() || self.pair.is_some() { return self.paint() }
+        let (k, r) = (self.k, self.pane(self.cur));
+        self.hurt.push(R::new(((r.x + 8.0) * k).floor(), ((r.y + 8.0) * k).floor(), (254.0 * k).ceil(), (52.0 * k).ceil()));
+        self.redraw();
+    }
+    /// İletinin süresini ve hareketini yürütür; sonraki uyanma zamanını verir
+    fn note_step(&mut self) -> Option<Instant> {
+        let (over, moves, at) = self.note.as_ref().filter(|n| !n.hush).map(|n| (n.over(), n.moves(), n.at))?;
+        let now = Instant::now();
+        if over { self.note = None; self.paint(); return None }
+        // Saniyede 25 kare yeter
+        let next = self.last + Duration::from_millis(if self.webby() { 500 } else { 40 });
+        if moves && next <= now { self.note_only() }
+        Some(if moves { next.max(now + Duration::from_millis(5)) } else if at.elapsed() < Duration::from_secs(5) { now + Duration::from_millis(100) } else { now + Duration::from_secs(1) })
+    }
     fn draw_card(&mut self, w: f32) {
         let (Some(r), Some(n)) = (self.card_at(w), self.news.clone()) else { return };
         let (head, text, yes) = match &n {
             News::Offer(v) => (format!("Kızıl {v} çıktı"), "Güncellemeyi şimdi yüklemek ister misin?".to_string(), Some("Yükle")),
             News::Load(v, p) => (format!("Kızıl {v} yükleniyor"), format!("%{p}. Bu sırada gezinmeye devam edebilirsin."), None),
+            News::Set(v) => (format!("Kızıl {v} kuruluyor"), "Birkaç saniye sürer.".into(), None),
             News::Ready(v) => (format!("Kızıl {v} hazır"), "Yeniden başlatılsın mı? Sekmelerin geri açılır.".into(), Some("Yeniden başlat")),
             // Yayın sayfasında yalnızca sıradan Kızıl durur
             News::Manual(v) if surum::special() => (format!("Kızıl {v} çıktı"), "Kendiliğinden kurulamadı. Bu sürüme yeni dosyası gerekiyor.".into(), None),
@@ -1867,7 +1933,7 @@ impl App {
         self.label(R::new(r.x + 64.0, r.y + 11.0, r.w - 80.0, 24.0), &head, 15.0, 600, INK, false);
         self.label(R::new(r.x + 64.0, r.y + 34.0, r.w - 80.0, 20.0), &text, 13.5, 400, DIM, false);
         let y = r.y + r.h - 46.0;
-        if let News::Load(_, p) = n {
+        if let Some(p) = match n { News::Load(_, p) => Some(p), News::Set(_) => Some(100), _ => None } {
             let bw = r.w - 144.0;
             self.rect(R::new(r.x + 16.0, y + 15.0, bw, 4.0), FIELD, 2.0);
             self.rect(R::new(r.x + 16.0, y + 15.0, bw * p as f32 / 100.0, 4.0), RED, 2.0);
@@ -1963,7 +2029,7 @@ impl App {
     /// Kayan sayfanın tuvaldeki görüntüsünü taşır, yeniden çizilecek yerleri `hurt`e ekler. Bütünü çizilmeliyse false
     fn slid(&mut self, w: f32, h: f32) -> bool {
         // Sayfanın üstünde duran kutular onunla kaymaz
-        if self.webby() || self.addr.is_some() || self.find.is_some() || self.menu.is_some() || self.say.is_some() || !self.asks.is_empty() || self.downs.iter().any(|d| d.end.is_none()) || self.tabs[self.cur].offer.is_some() || self.card_at(w).is_some() { return false }
+        if self.webby() || self.addr.is_some() || self.find.is_some() || self.menu.is_some() || self.say.is_some() || !self.asks.is_empty() || self.downs.iter().any(|d| d.end.is_none()) || self.tabs[self.cur].offer.is_some() || self.card_at(w).is_some() || self.note_at().is_some() { return false }
         let k = self.k;
         let mut out = vec![];
         for (id, v, x, y, z) in self.seats.clone() {
@@ -2982,6 +3048,7 @@ impl App {
             // Kartın boş yeri: tıklama arkadaki sayfaya geçmesin
             Act::Card => {}
             Act::Later => self.card = false,
+            Act::Hush => if let Some(n) = &mut self.note { n.hush = true },
             Act::Update => match self.news.clone() {
                 Some(News::Offer(v)) => { self.news = Some(News::Load(v, 0)); self.card = true; self.up.install() }
                 Some(News::Ready(_)) => self.run_do(Do::Restart),
@@ -3385,24 +3452,31 @@ impl ApplicationHandler<Msg> for App {
                     News::Failed(e) => Some(format!("Güncelleme yapılamadı: {e}")),
                     _ => None,
                 }.filter(|_| asked);
+                // Kart ilerlemeyi kendisi gösteriyorsa sol üstte ikinci kez yazılmaz
+                let busy = |n: &News| matches!(n, News::Load(..) | News::Set(_));
+                let mine = self.card && self.news.as_ref().is_some_and(busy);
+                let step = !mine && matches!(n, News::Load(_, p) if p > 0) && matches!(self.note, Some(Note { kind: haber::Kind::Load(..), .. }));
+                self.note = if mine { None } else { Note::next(self.note.take(), &n) };
                 match n {
+                    News::Look => {}
                     News::Latest => self.news = None,
-                    // Kendiliğinden inerken ses çıkarılmaz; hazır olunca sorulur
-                    News::Load(..) if !asked => {}
+                    n if busy(&n) => if self.news.as_ref().is_some_and(busy) { self.news = Some(n) },
                     // İndirme yarıda kaldıysa soru menüde durur, yeniden denenebilir
-                    News::Failed(_) => if let Some(News::Load(v, _)) = self.news.take_if(|n| matches!(n, News::Load(..))) { self.news = Some(News::Offer(v)); self.card = false },
+                    News::Failed(_) => if let Some(News::Load(v, _) | News::Set(v)) = self.news.take_if(|n| busy(n)) { self.news = Some(News::Offer(v)); self.card = false },
                     n => {
                         // Aynı haber "Sonra" dendikten sonra kendiliğinden yeniden sorulmaz
                         let same = self.news.as_ref() == Some(&n);
-                        if !matches!(n, News::Load(..)) && (asked || !same) { self.card = true }
+                        if asked || !same { self.card = true }
                         self.news = Some(n);
                     }
                 }
-                self.paint();
+                // Yüzde değişince yalnızca ileti çizilir
+                if step { self.note_only() } else { self.paint() }
                 if let Some(t) = t { self.tell(t) }
             }
             Msg::Again(u) => {
                 if u.starts_with("http") { let u = go_to(&u, store::SEARCH); self.open(&u, true, None) }
+                else { self.up.again() }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
             }
         }
@@ -3492,6 +3566,7 @@ impl ApplicationHandler<Msg> for App {
             if let Some(i) = self.want.take().and_then(|id| self.index(id)).filter(|i| self.seen(*i)) { self.aim(i) }
         }
         self.hold();
+        let note = self.note_step();
         web::pump();
         if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
@@ -3522,7 +3597,7 @@ impl ApplicationHandler<Msg> for App {
             let end = *t + Duration::from_millis(3150);
             if end <= Instant::now() { self.paint(); ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16))) } else { ev.set_control_flow(ControlFlow::WaitUntil(end)) }
         } else {
-            let t = [self.dirty, self.lost.map(|t| t + Duration::from_millis(190))].into_iter().flatten().min();
+            let t = [self.dirty, note, self.lost.map(|t| t + Duration::from_millis(190))].into_iter().flatten().min();
             ev.set_control_flow(t.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
         // Basılı tutma süresi dolunca uyanılmalı
