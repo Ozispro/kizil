@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Ozispro
 # Yayındaki eski bir sürümü açar, yeni sürüme kendisinin geçip geçmediğine bakar
-param([string]$From, [string]$To)
+# Own: "Yeniden başlat"a basılınca açılacak program; yayınlanmamış sürümün açılışını denemek için
+param([string]$From, [string]$To, [string]$Own)
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -10,6 +11,7 @@ public static class W {
   public struct P { public int X, Y; } public struct Q { public int L, T, R, B; }
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Q r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
@@ -39,7 +41,8 @@ function Press($p) {
 }
 function Sum($f) { (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() }
 function Ver($f) { (& $f --surum | Out-String).Trim() }
-$d = New-Item -ItemType Directory "$env:RUNNER_TEMP\kizil-gecis"
+$d = New-Item -ItemType Directory "$env:RUNNER_TEMP\kizil-gecis-$(Get-Random)"
+$env:KIZIL_DATA = "$d-veri"
 $exe = "$d\Kizil.exe"
 Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$From/Kizil-V.$From-Windows.exe" -OutFile $exe
 Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$To/Kizil-V.$To-Windows.exe" -OutFile "$env:RUNNER_TEMP\yeni.exe"
@@ -53,15 +56,18 @@ while (((Get-Date) - $t).TotalSeconds -lt 240) { Start-Sleep 2; if ((Test-Path $
 Start-Sleep 4; $p.Refresh()
 "### güncelleme sırasında açık kaldı: $(-not $p.HasExited)"
 Get-ChildItem $d | ForEach-Object { "###   $($_.Name) $($_.Length)" }
-Shot 'hazir'; Press $p; Start-Sleep 5; Shot 'animasyon'; Start-Sleep 14
+Shot 'hazir'; if ($Own) { Copy-Item $Own $exe -Force }
+Press $p; Start-Sleep 5; Shot 'animasyon'; Start-Sleep 14
 $n = @(Get-Process Kizil -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0)
 "### yeniden başlatınca: eski süreç kapandı $($p.HasExited), pencereli süreç $($n.Count), başlık '$($n[0].MainWindowTitle)'"
+$front = $n.Count -ge 1 -and [W]::GetForegroundWindow() -eq $n[0].MainWindowHandle
+"### yeni pencere önde: $front"
 Shot 'yeni'
 "### sürüm: $(Ver $exe)"
 Get-ChildItem $d | ForEach-Object { "###   $($_.Name) $($_.Length)" }
 Get-Content ilk.txt -ErrorAction SilentlyContinue | Select-Object -First 25
 Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Directory -Filter 'Kizil*' | ForEach-Object { Get-ChildItem $_.FullName -Recurse -File -Include '*.log', '*unluk*', 'hata*' | ForEach-Object { "--- $($_.FullName)"; Get-Content $_.FullName -Tail 20 } }
-$fine = $ok -and $p.HasExited -and $n.Count -ge 1 -and (Ver $exe) -eq $To -and -not (Test-Path "$exe.eski")
+$fine = ($front -or -not $Own) -and $ok -and $p.HasExited -and $n.Count -ge 1 -and (Ver $exe) -eq $To -and -not (Test-Path "$exe.eski")
 "### SONUÇ: $fine"
 Get-Process Kizil -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not $fine) { exit 1 }

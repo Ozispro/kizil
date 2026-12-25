@@ -8,34 +8,24 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        eski: ['0.4.4']
-    env:
-      UST: '86'
-    steps:
-      - uses: actions/checkout@v4
-      - shell: pwsh
-        run: ./.github/dene/gecis.ps1 -From ${{ matrix.eski }} -To 0.4.6
   one:
     runs-on: windows-latest
     env:
+      UST: '86'
       CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             motor/target
-          key: win-${{ hashFiles('motor/Cargo.lock') }}
-          restore-keys: win-
+          key: gecis-win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: gecis-win-
       - run: rustup update stable --no-self-update
       - run: cargo build --release
         working-directory: motor
       - shell: pwsh
-        run: ./.github/dene/one.ps1 motor/target/release/kizil-motor.exe
+        run: |
+          ./.github/dene/gecis.ps1 -From 0.4.5 -To 0.4.6
+          ./.github/dene/gecis.ps1 -From 0.4.5 -To 0.4.6 -Own (Resolve-Path motor/target/release/kizil-motor.exe)
