@@ -506,6 +506,15 @@ mod tests {
     use crate::page::tests::{play_in, serve};
 
     /// Sınama programı kutu olarak böyle açılır (`command`)
+    /// Kutudaki sayfa, sayfa isteğine kendi başlığını ya da yöntemini ekleyemez; yalnızca dosyalı formun türü geçer
+    #[test]
+    fn form_parts() {
+        let r = |t: &str, body: Option<Vec<u8>>| Req { body, extra: Some(Box::new(net::Extra { method: "DELETE".into(), heads: vec![("Cookie".into(), "a=b".into())], ctype: t.into(), ..Default::default() })), ..Req::new(Url::parse("https://a.test/").unwrap(), Kind::Page, None) };
+        let e = parts(&r("multipart/form-data; boundary=----Kizil0a", Some(vec![1]))).unwrap();
+        assert!(e.method == "POST" && e.heads.is_empty() && e.ctype.ends_with("Kizil0a"));
+        for t in ["application/json", "multipart/form-data; boundary=a\r\nX: y", "multipart/form-data; boundary=a b"] { assert!(parts(&r(t, Some(vec![1]))).is_none(), "{t}") }
+        assert!(parts(&r("multipart/form-data; boundary=a", None)).is_none());
+    }
     #[test]
     #[ignore]
     fn inside() {

@@ -107,6 +107,8 @@ pub struct Style {
     pub rigid: bool,
     pub glow: Option<Arc<Vec<Shadow>>>,
     pub breaks: bool,
+    /// `text-wrap: balance`: satırlar birbirine yakın uzunlukta
+    pub balance: bool,
     pub vars: Arc<HashMap<Arc<str>, Arc<str>>>,
     /// `font-variation-settings`
     pub axes: Option<Arc<crate::text::Axes>>,
@@ -227,7 +229,7 @@ impl Style {
     pub fn root() -> Self {
         Style {
             color: BLACK, inside: None, cont: (0, None), flowy: false, size: 16.0, fixed: false, family: "serif".into(), weight: 400, italic: false, lh: LineH::Normal, align: Align::Start, mid: 0, white: White::Normal, spacing: 0.0, gapw: 0.0, accent: None, raw: false, solid: false, upper: 0, list: "disc".into(), list_inside: false,
-            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, vars: Arc::default(), axes: None, loose: false,
+            visible: true, ghost: false, inert: false, indent: 0.0, collapse: false, bspace: 0.0, rigid: false, glow: None, breaks: false, balance: false, vars: Arc::default(), axes: None, loose: false,
             display: Display::Inline, pos: Pos::Static, float: 0, clear: 0, w: Len::Auto, h: Len::Auto, minw: Len::Auto, minh: Len::Auto, maxw: Len::Auto, maxh: Len::Auto, aspect: None,
             m: [ZERO; 4], p: [ZERO; 4], bw: [3.0; 4], bs: [false; 4], bk: [0; 4], bc: [None; 4], radius: [ZERO; 4], inset: [const { Len::Auto }; 4], border_box: false,
             bg: CLEAR, back: None, mask: None, path: None, blend: 0, drops: None, frost: 0.0, inner: 0, rim: None, shadow: None, ring: None, snug: false, over: [0; 2], opacity: 1.0, roll: (false, false), bare: false, clip: false, scroll: false, soft: false, z: None, valign: VAlign::Base, deco: 0, deco_color: None, deco_line: (0, -1.0, -1.0),
@@ -242,7 +244,7 @@ impl Style {
         let r = BASE.get_or_init(Style::root).clone();
         Style {
             color: self.color, inside: self.inside.clone(), size: self.size, fixed: self.fixed, family: self.family.clone(), weight: self.weight, italic: self.italic, lh: self.lh.clone(), align: self.align, mid: self.mid, white: self.white, spacing: self.spacing, gapw: self.gapw, accent: self.accent, deco_line: (0, -1.0, self.deco_line.2), upper: self.upper,
-            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, vars: self.vars.clone(), loose: self.loose, axes: self.axes.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
+            list: self.list.clone(), list_inside: self.list_inside, visible: self.visible, ghost: self.ghost, inert: self.inert, indent: self.indent, collapse: self.collapse, bspace: self.bspace, glow: self.glow.clone(), breaks: self.breaks, balance: self.balance, vars: self.vars.clone(), loose: self.loose, axes: self.axes.clone(), link: self.link, svg: self.svg.clone(), soft: self.soft, fill: self.fill, ink: self.ink.clone(),
             ..r
         }
     }
@@ -1130,6 +1132,8 @@ impl Cascade {
             }
             "line-height" => s.lh = match number(v) { Some(n) => LineH::Num(n.max(0.0)), _ if v == "normal" => LineH::Normal, _ => match len(v).and_then(|l| l.px(em, Some(em), e)) { Some(p) => LineH::Px(p.max(0.0)), None => return } },
             "text-align" => if v == "justify" { (s.align, s.mid) = (Align::Between, 0) } else if let Some(a) = align(v) { (s.align, s.mid) = (a, match v { "-webkit-center" => 1, "-webkit-right" => 2, _ => 0 }) },
+            "text-wrap-style" => s.balance = v == "balance",
+            "text-wrap" if matches!(v, "balance" | "pretty" | "stable" | "wrap" | "auto") => { s.balance = v == "balance"; if s.white == White::Nowrap { s.white = White::Normal } }
             "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" => s.white = match v { "nowrap" => White::Nowrap, "pre" => White::Pre, "pre-wrap" | "break-spaces" | "preserve" => White::PreWrap, "pre-line" => White::PreLine, "normal" | "wrap" | "balance" | "pretty" | "collapse" => White::Normal, _ => return },
             "overflow-wrap" | "word-wrap" | "word-break" => s.breaks = matches!(v, "break-word" | "anywhere" | "break-all"),
             "letter-spacing" => s.spacing = if v == "normal" { 0.0 } else { len(v).and_then(|l| l.px(em, Some(em), e)).unwrap_or(0.0) },
@@ -1419,6 +1423,7 @@ impl Cascade {
             "justify-items" => if let Some(a) = align(v) { s.justify_items = if a == Align::Auto { Align::Stretch } else { a } },
             "justify-self" => if let Some(a) = align(v) { s.justify_self = a },
             "place-items" => { let w = words(v); if let Some(a) = w.first().and_then(|x| align(x)) { s.items = a; s.justify_items = w.get(1).and_then(|x| align(x)).unwrap_or(a) } }
+            "place-self" => { let w = words(v); if let Some(a) = w.first().and_then(|x| align(x)) { s.selfa = a; s.justify_self = w.get(1).and_then(|x| align(x)).unwrap_or(a) } }
             "place-content" => { let w = words(v); if let Some(a) = w.first().and_then(|x| align(x)) { s.content = a; s.justify = w.get(1).and_then(|x| align(x)).unwrap_or(a) } }
             "gap" | "grid-gap" => { let w: Vec<_> = words(v).into_iter().filter_map(len).collect(); if let Some(a) = w.first() { s.gap = (a.clone(), w.get(1).unwrap_or(a).clone()) } }
             "row-gap" | "grid-row-gap" => l!(s.gap.0),

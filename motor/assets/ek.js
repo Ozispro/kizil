@@ -281,3 +281,30 @@
   })();
   give(idb);
   }
+  // Siteler bir yeteneği `'signal' in AbortController.prototype` diye arar. Burada bu alanlar nesnenin kendisinde durduğundan
+  // sınıfa da adları konur; nesne kendi değerini yine kendisinde taşır
+  for (const l of [
+    'AbortController signal|AbortSignal aborted reason|Animation effect timeline id playbackRate playState startTime currentTime pending replaceState finished ready|AnimationEvent animationName|Attr ownerElement name',
+    'BaseAudioContext sampleRate destination listener|Blob type size|BlobEvent data|BroadcastChannel name|ByteLengthQueuingStrategy highWaterMark|CSSRule cssText parentStyleSheet parentRule',
+    'CSSStyleSheet disabled type title media parentStyleSheet ownerRule',
+    'CanvasRenderingContext2D canvas fillStyle strokeStyle globalAlpha globalCompositeOperation lineWidth lineCap lineJoin miterLimit lineDashOffset font textAlign textBaseline direction imageSmoothingEnabled imageSmoothingQuality shadowBlur shadowColor shadowOffsetX shadowOffsetY filter letterSpacing fontKerning',
+    'ClipboardEvent clipboardData|CloseEvent code reason wasClean|CommandEvent source command|CompositionEvent data|CountQueuingStrategy highWaterMark|Crypto subtle|DOMException code|DOMPointReadOnly x y z w|DOMQuad p1 p2 p3 p4',
+    'DOMRect left x top y width height right bottom|DataTransfer dropEffect effectAllowed files items|DeviceMotionEvent acceleration accelerationIncludingGravity rotationRate interval|DeviceOrientationEvent alpha beta gamma absolute',
+    'DragEvent dataTransfer|ElementInternals states|ErrorEvent message filename lineno colno error|Event type bubbles cancelable composed defaultPrevented srcElement currentTarget target timeStamp eventPhase',
+    'File type size name lastModified webkitRelativePath|FileReader readyState error result',
+    'FontFace family style weight stretch unicodeRange variant featureSettings variationSettings display ascentOverride descentOverride lineGapOverride status loaded|FontFaceSetLoadEvent fontfaces|FormDataEvent formData',
+    'HashChangeEvent oldURL newURL|ImageData width height data colorSpace|InputEvent data inputType|IntersectionObserver root rootMargin thresholds|KeyboardEvent key code keyCode charCode repeat location isComposing',
+    'KeyframeEffect target pseudoElement composite|MediaEncryptedEvent initDataType initData|MediaMetadata title artist album artwork|MediaQueryList media|MediaQueryListEvent media matches|MediaSource sourceBuffers activeSourceBuffers',
+    'MessageChannel port1 port2|MessageEvent data origin source ports|MimeTypeArray length|MouseEvent ctrlKey shiftKey altKey metaKey clientX clientY pageX pageY screenX screenY x y button buttons which relatedTarget movementX movementY',
+    'NamedNodeMap length|NodeIterator root referenceNode|PageTransitionEvent persisted|PerformanceEntry name entryType startTime duration|PerformanceMark detail|PerformanceMeasure detail|PerformanceNavigation type',
+    'PerformanceNavigationTiming initiatorType nextHopProtocol workerStart redirectStart redirectEnd fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd transferSize encodedBodySize decodedBodySize responseStatus serverTiming unloadEventStart unloadEventEnd type redirectCount activationStart',
+    'PerformanceTiming navigationStart fetchStart domainLookupStart domainLookupEnd connectStart connectEnd secureConnectionStart requestStart responseStart responseEnd domLoading unloadEventStart unloadEventEnd redirectStart redirectEnd domInteractive domContentLoadedEventStart domContentLoadedEventEnd domComplete loadEventStart loadEventEnd',
+    'PluginArray length|PointerEvent pointerId pointerType isPrimary width height pressure tangentialPressure tiltX tiltY twist altitudeAngle azimuthAngle|PopStateEvent state|ProgressEvent lengthComputable loaded total',
+    'PromiseRejectionEvent promise reason|Request url method headers signal credentials mode cache redirect referrer referrerPolicy integrity keepalive destination|Response status statusText headers url redirected type',
+    'ScreenOrientation type angle|SourceBuffer updating appendWindowStart appendWindowEnd|SourceBufferList length|SpeechSynthesisUtterance text lang voice volume rate pitch|StorageEvent key|SubmitEvent submitter',
+    'TextEncoderStream readable writable encoding|TextMetrics width actualBoundingBoxLeft actualBoundingBoxRight actualBoundingBoxAscent actualBoundingBoxDescent fontBoundingBoxAscent fontBoundingBoxDescent',
+    'TextTrack kind label language id mode cues activeCues|TextTrackCue startTime endTime id pauseOnExit|ToggleEvent oldState newState source',
+    'Touch clientX clientY pageX pageY screenX screenY radiusX radiusY rotationAngle force identifier target|TouchEvent touches targetTouches changedTouches|TrackEvent track|TransformStream readable writable|TransitionEvent propertyName',
+    'TreeWalker currentNode root whatToShow filter|UIEvent view detail|VisualViewport width height scale offsetLeft offsetTop pageLeft pageTop|WheelEvent deltaX deltaY deltaMode|WritableStream locked',
+    'XMLHttpRequest status responseURL statusText responseType timeout withCredentials upload|XPathResult resultType',
+  ].join('|').split('|')) { const [n, ...k] = l.split(' '), p = G[n]?.prototype; if (p) for (const x of k) if (!(x in p)) Object.defineProperty(p, x, { value: undefined, writable: true, configurable: true }); }

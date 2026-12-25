@@ -177,6 +177,9 @@ fn ahead(it: &(impl Iterator<Item = char> + Clone)) -> Option<char> { it.clone()
 pub struct Layouter<'a> {
     pub dom: &'a Dom,
     pub css: &'a Cascade,
+    /// Son bölünen yazının satır sayısı ve satırların enden ne kadar dar bölüneceği
+    pub rows: usize,
+    pub trim: f32,
     pub looks: &'a mut Looks,
     /// Önceki yerleşimden kalan, yeniden kullanılabilecek kutular
     pub kept: HashMap<Id, Bx>,
@@ -1495,7 +1498,7 @@ impl Layouter<'_> {
     #[allow(clippy::too_many_arguments)]
     fn flow(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, fl: &mut Floats, ox: f32, oy: f32, e: &[f32; 4], cw: f32) -> f32 {
         if !b.inl.is_empty() {
-            return self.lines(b, iw, ih, fl, ox, oy, e);
+            return self.even(b, iw, ih, fl, ox, oy, e);
         }
         // İlk/son çocuğun boşluğu dışarı taşıyorsa burada sayılmaz
         let (open_t, open_b) = (e[0] == 0.0 && !b.root(), e[2] == 0.0 && !b.root() && matches!(b.s.h, Len::Auto) && matches!(b.s.minh, Len::Auto));
@@ -1592,6 +1595,30 @@ impl Layouter<'_> {
         fl.0.push((s.float, x, y, x + w, y + h));
         c.x = e[3] + x - ox + m[3];
         c.y = e[0] + y - oy + m[0];
+    }
+
+    /// `text-wrap: balance`: satır sayısını artırmayan en dar enle yeniden bölünür. Uzun yazıda ve float'ların yanında uygulanmaz
+    #[allow(clippy::too_many_arguments)]
+    fn even(&mut self, b: &mut Bx, iw: f32, ih: Option<f32>, fl: &mut Floats, ox: f32, oy: f32, e: &[f32; 4]) -> f32 {
+        let (marks, base) = (b.frags.len(), b.base);
+        let h = self.lines(b, iw, ih, fl, ox, oy, e);
+        let n = self.rows;
+        if !b.s.balance || self.light || !(2..=6).contains(&n) || !fl.0.is_empty() || b.inl.iter().any(|i| matches!(i, Inl::Atom(_))) { return h }
+        let mut go = |me: &mut Self, w: f32| {
+            b.frags.truncate(marks);
+            b.base = base;
+            me.trim = iw - w;
+            let h = me.lines(b, iw, ih, fl, ox, oy, e);
+            me.trim = 0.0;
+            h
+        };
+        let (mut lo, mut hi) = (iw / n as f32, iw);
+        while hi - lo > 1.0 {
+            let w = (lo + hi) / 2.0;
+            go(self, w);
+            if self.rows > n { lo = w } else { hi = w }
+        }
+        go(self, hi)
     }
 
     /// Satır içi içerik: kelimeleri satırlara böler, taban çizgisine oturtur.
@@ -1740,6 +1767,7 @@ impl Layouter<'_> {
             b.kids[k] = c;
         }
         b.inl = inl;
+        self.rows = st.count;
         st.y
     }
 
@@ -1766,7 +1794,7 @@ impl Layouter<'_> {
     fn word(&mut self, st: &mut Lines, b: &mut Bx, mut p: Piece, wrap: bool, face: u16, iw: f32, fl: &mut Floats, ox: f32, oy: f32, e: &[f32; 4]) {
         for _ in 0..10_000 {
             let (l, r) = fl.band(oy + st.y, p.a + p.d, ox, ox + iw);
-            let avail = (r - l) - if st.count == 0 { b.s.indent } else { 0.0 };
+            let avail = (r - l) - self.trim - if st.count == 0 { b.s.indent } else { 0.0 };
             if st.x + p.w <= avail + 0.1 || !wrap && st.brk.is_none() {
                 break;
             }
@@ -1782,7 +1810,7 @@ impl Layouter<'_> {
                 st.brk = None;
                 continue;
             }
-            if avail < iw - 0.5 && !any {
+            if avail + self.trim < iw - 0.5 && !any {
                 // Float'ın yanına sığmadı: altına in
                 if let Some(n) = fl.next(oy + st.y) {
                     st.y = n - oy;
