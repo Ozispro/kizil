@@ -660,7 +660,7 @@ impl<'a> Builder<'a> {
             return;
         }
         let rad = self.radius(b);
-        if let Some(n) = b.node.filter(|_| matches!(b.k, Kind::Image(_) | Kind::Control) || s.link || matches!(s.display, Display::Block | Display::Flex | Display::InlineBlock | Display::InlineFlex)) {
+        if let Some(n) = b.node.filter(|_| matches!(b.k, Kind::Image(_) | Kind::Control) || s.link || matches!(s.display, Display::Block | Display::ListItem | Display::Flex | Display::InlineBlock | Display::InlineFlex)) {
             if let Some(t) = target(self.dom, n) {
                 if let Some(r) = self.seen(r).filter(|_| !s.ghost) { self.list.hits.push((r, t, fixed, self.stick)) }
             }
