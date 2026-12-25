@@ -22,7 +22,14 @@ impl R {
         R { x, y, w: ((self.x + self.w).min(o.x + o.w) - x).max(0.0), h: ((self.y + self.h).min(o.y + o.h) - y).max(0.0) }
     }
 }
+/// Köşelerin yarıçapı. Eksi değer yüzdeyle yazılmış demektir: köşe kutunun en-boy oranında yatık bir elips olur
 type Rad = [f32; 4];
+/// Köşenin (yatay, dikey) yarıçapı
+fn oval(r: &R, v: f32) -> (f32, f32) { if v < 0.0 { (-v, -v * r.h / r.w.max(0.01)) } else { (v, v) } }
+/// Köşelerin kutunun içine en çok ne kadar girdiği
+fn deep(r: &R, rad: &Rad) -> f32 { rad.iter().map(|v| { let o = oval(r, *v); o.0.max(o.1) }).fold(0f32, f32::max) }
+/// Yarıçapı `d` kadar küçültür ya da büyütür, türünü korur
+fn less(v: f32, d: f32) -> f32 { (v.abs() - d).max(0.0).copysign(v) }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum It {
@@ -477,9 +484,13 @@ impl<'a> Builder<'a> {
     }
 
     fn radius(&self, b: &Bx) -> Rad {
-        let r: Rad = std::array::from_fn(|i| b.s.radius[i].px(b.s.size, Some(b.w), self.env).unwrap_or(0.0).max(0.0));
+        let r: Rad = std::array::from_fn(|i| {
+            let v = b.s.radius[i].px(b.s.size, Some(b.w), self.env).unwrap_or(0.0).max(0.0);
+            if matches!(b.s.radius[i], Len::Pct(_)) && (b.w - b.h).abs() > 0.5 && v > 0.0 { -v } else { v }
+        });
         // Komşu iki köşe kenara sığmıyorsa hepsi aynı oranda küçülür
-        let f = [(b.w, r[0] + r[1]), (b.h, r[1] + r[2]), (b.w, r[2] + r[3]), (b.h, r[3] + r[0])].into_iter().filter(|x| x.1 > x.0).map(|x| x.0 / x.1).fold(1.0, f32::min);
+        let o = r.map(|v| oval(&R::new(0.0, 0.0, b.w, b.h), v));
+        let f = [(b.w, o[0].0 + o[1].0), (b.h, o[1].1 + o[2].1), (b.w, o[2].0 + o[3].0), (b.h, o[3].1 + o[0].1)].into_iter().filter(|x| x.1 > x.0).map(|x| x.0 / x.1).fold(1.0, f32::min);
         r.map(|v| v * f.max(0.0))
     }
 
@@ -518,7 +529,7 @@ impl<'a> Builder<'a> {
             // `outline`: kutunun dışında, yer kaplamadan
             let d = (w + gap).max(0.0);
             let q = R::new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d);
-            out.push(It::Border(q, [w; 4], [fade(c, s.opacity); 4], rad.map(|v| if v > 0.0 { v + d } else { 0.0 })));
+            out.push(It::Border(q, [w; 4], [fade(c, s.opacity); 4], rad.map(|v| if v != 0.0 { less(v, -d) } else { 0.0 })));
         }
         let e: [f32; 4] = std::array::from_fn(|i| s.p[i].px(s.size, Some(b.w), self.env).unwrap_or(0.0) + bw[i]);
         let inn = R::new(x + e[3], y + e[0], (b.w - e[1] - e[3]).max(0.0), (b.h - e[0] - e[2]).max(0.0));
@@ -936,6 +947,19 @@ fn mix(d: &mut u32, c: Rgba, cov: u32) {
 /// Yuvarlatılmış dikdörtgene işaretli uzaklık (içeride eksi)
 fn sdf(r: &R, rad: &Rad, x: f32, y: f32) -> f32 {
     let (cx, cy) = (x - r.x - r.w / 2.0, y - r.y - r.h / 2.0);
+    if rad.iter().any(|v| *v < 0.0) {
+        let (a, b, c, d) = (x - r.x, y - r.y, r.x + r.w - x, r.y + r.h - y);
+        for (v, dx, dy) in [(rad[0], a, b), (rad[1], c, b), (rad[2], c, d), (rad[3], a, d)] {
+            let (rx, ry) = oval(r, v);
+            if dx < rx && dy < ry {
+                let (px, py) = ((rx - dx) / rx, (ry - dy) / ry);
+                let k = px.hypot(py);
+                return k * (k - 1.0) / (px / rx).hypot(py / ry).max(1e-6);
+            }
+        }
+        let (dx, dy) = (cx.abs() - r.w / 2.0, cy.abs() - r.h / 2.0);
+        return dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0));
+    }
     let mut q = match (cx < 0.0, cy < 0.0) { (true, true) => rad[0], (false, true) => rad[1], (false, false) => rad[2], _ => rad[3] };
     // Kutunun yarısını geçen köşe (dilim, yaprak) ortadan öteye taşar
     let half = (r.w.min(r.h) / 2.0) + 0.01;
@@ -1043,7 +1067,7 @@ impl Canvas {
             return;
         }
         let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
-        let m = rad.iter().fold(0f32, |a, b| a.max(*b)) + 1.0;
+        let m = deep(&r, &rad) + 1.0;
         let plain = self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
         let solid = (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32;
         for y in y0..y1 {
@@ -1092,9 +1116,9 @@ impl Canvas {
             return;
         }
         let inn = R::new(r.x + w[3], r.y + w[0], (r.w - w[1] - w[3]).max(0.0), (r.h - w[0] - w[2]).max(0.0));
-        let ir = [(rad[0] - w[0].max(w[3])).max(0.0), (rad[1] - w[0].max(w[1])).max(0.0), (rad[2] - w[2].max(w[1])).max(0.0), (rad[3] - w[2].max(w[3])).max(0.0)];
+        let ir = [less(rad[0], w[0].max(w[3])), less(rad[1], w[0].max(w[1])), less(rad[2], w[2].max(w[1])), less(rad[3], w[2].max(w[3]))];
         let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
-        let m = rad.iter().fold(0f32, |a, b| a.max(*b)) + 1.0 + w.iter().fold(0f32, |a, b| a.max(*b));
+        let m = deep(&r, &rad) + 1.0 + w.iter().fold(0f32, |a, b| a.max(*b));
         for y in y0..y1 {
             // Kutunun içi boştur, yalnızca kenarlar taranır
             let (i0, i1) = core(&r, m, &w, y);
@@ -1114,13 +1138,15 @@ impl Canvas {
         }
     }
     fn dashed(&mut self, r: R, w: [f32; 4], c: [Rgba; 4], kd: [u8; 4], rad: Rad) {
+        // Elips köşeli kutunun kesikli kenarı düz çizilir
+        if rad.iter().any(|v| *v < 0.0) { return self.border(r, w, c, rad) }
         let two = |i: usize| kd[i] == 3 && w[i] >= 3.0;
         if (0..4).any(two) {
             let t: [f32; 4] = std::array::from_fn(|i| if two(i) { (w[i] / 3.0).round().max(1.0) } else { 0.0 });
             let g: [f32; 4] = std::array::from_fn(|i| if two(i) { w[i] - t[i] } else { 0.0 });
             self.border(r, t, c, rad);
             let q = R::new(r.x + g[3], r.y + g[0], (r.w - g[1] - g[3]).max(0.0), (r.h - g[0] - g[2]).max(0.0));
-            self.border(q, t, c, std::array::from_fn(|i| (rad[i] - g[i].max(g[(i + 3) % 4])).max(0.0)));
+            self.border(q, t, c, std::array::from_fn(|i| less(rad[i], g[i].max(g[(i + 3) % 4]))));
         }
         let one: [f32; 4] = std::array::from_fn(|i| if two(i) { 0.0 } else { w[i] });
         let th = one.map(|v| if v > 0.0 { v.max(1.0).round() } else { 0.0 });
@@ -1186,7 +1212,7 @@ impl Canvas {
             let q = R::new(r.x + s.x * k + sp, r.y + s.y * k + sp, (r.w - 2.0 * sp).max(0.0), (r.h - 2.0 * sp).max(0.0));
             let all = q.w <= 0.0 || q.h <= 0.0;
             // Köşeler, kenarlığın içi gibi, içeri doğru küçülür
-            let turn = rad.map(|v| (v - sp).clamp(0.0, (q.w.min(q.h) / 2.0).max(0.0)));
+            let turn = rad.map(|v| if v < 0.0 { less(v, sp) } else { (v - sp).clamp(0.0, (q.w.min(q.h) / 2.0).max(0.0)) });
             let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
             for y in y0..y1 {
                 for x in x0..x1 {
@@ -1205,9 +1231,10 @@ impl Canvas {
         // Yayılan gölgenin köşesi de büyür; sivri köşe sivri kalır
         let turn = |v: f32| if sp <= 0.0 || v <= 0.0 { (v + sp).max(0.0).min(v) } else if v < sp { v + sp * (1.0 + (v / sp - 1.0).powi(3)) } else { v + sp };
         let own = rad;
-        let rad = rad.map(|v| (turn(v) + if s.under { 0.0 } else { b * 0.3 }).min(q.w.min(q.h) / 2.0));
+        let soften = if s.under { 0.0 } else { b * 0.3 };
+        let rad = rad.map(|v| if v < 0.0 { less(v, -sp - soften).max(-q.w / 2.0) } else { (turn(v) + soften).min(q.w.min(q.h) / 2.0) });
         let big = R::new(q.x - b, q.y - b, q.w + 2.0 * b, q.h + 2.0 * b);
-        let round = own.iter().fold(0f32, |a, b| a.max(*b)) + 1.0;
+        let round = deep(&r, &own) + 1.0;
         let Some((x0, y0, x1, y1)) = self.bounds(&big) else { return };
         for y in y0..y1 {
             // Kutunun altı görünmez; bulanık zeminde (`under`) içi de boyanır
@@ -1217,7 +1244,7 @@ impl Canvas {
             for x in edge {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let soft = |d: f32| { let t = (0.5 - d / (2.0 * b.max(0.5))).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
-                let a = if s.under && rad[0] < q.w.min(q.h) * 0.3 {
+                let a = if s.under && rad[0].abs() < q.w.min(q.h) * 0.3 {
                     // Bulanık dikdörtgen iki yönde ayrı ayrı yumuşar
                     soft(q.x - fx) * soft(fx - q.x - q.w) * soft(q.y - fy) * soft(fy - q.y - q.h)
                 } else if s.under { soft(sdf(&q, &rad, fx, fy)) } else {

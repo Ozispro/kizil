@@ -69,6 +69,8 @@ pub struct Bx {
     /// Flex/grid öğesi: içindeki boşluklar dışarı taşmaz
     fc: bool,
     size: Option<(f32, f32)>,
+    /// `size` içinde yüzdeyle yazılmış resim boyu varsa hangi alan boyuna göre bulunduğu
+    tied: Option<f32>,
     /// Ölçülerin geçerli olduğu yazı tipleri
     gen: u32,
     /// En son istenen ölçüler; içindekilerin şu an hangi ölçülere göre durduğu; daha önce sorulanların sonuçları
@@ -98,7 +100,7 @@ struct Done { key: Key, w: f32, h: f32, base: Option<(f32, f32)>, left: Vec<(i8,
 
 impl Bx {
     fn new(node: Option<Id>, s: Arc<Style>, k: Kind) -> Self {
-        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
+        Bx { node, s, k, kids: vec![], inl: vec![], frags: vec![], x: 0.0, y: 0.0, w: 0.0, h: 0.0, base: None, mark: None, span: (1, 1), label: None, hint: None, back: None, made: None, tally: false, inner: None, fc: false, size: None, tied: None, gen: 0, want: [-1.0; 4], seen: None, done: vec![], sunk: 0.0, spot: None, nudged: vec![], placed: false, held: (0.0, 0.0, 0.0, 0.0), hangs: false, deep: 0.0, reach: (0.0, 0.0) }
     }
     /// İçeriği aşağı kaydırır
     fn sink(&mut self, d: f32) {
@@ -162,6 +164,10 @@ pub struct Layouter<'a> {
     pub gen: u32,
     /// Yalnızca ölçü soruluyor: içindekiler son yerlerine sonra oturur
     pub light: bool,
+    /// İçindekilerin yüzdeyle yazılan boylarının tabanı (belirsizse -1) ve en son ölçünün buna bağlı çıkıp çıkmadığı
+    pub tall: (f32, bool),
+    /// Sıradaki ölçü, satır boyunca uzayan bir esnek öğe için
+    pub grown: bool,
     /// Sayaçlara kaç kez dokunuldu
     pub tally: u32,
     pub sh: &'a mut Shaper,
@@ -747,21 +753,31 @@ impl Layouter<'_> {
     /// (en dar, en geniş) kenar kutusu genişliği, kenar boşlukları dahil
     fn intrinsic(&mut self, b: &mut Bx) -> (f32, f32) {
         self.stamp(b);
-        if let Some(s) = b.size {
+        let tall = self.tall.0;
+        let grown = std::mem::take(&mut self.grown) && tall >= 0.0 && matches!(b.s.h, Len::Auto) && matches!(b.s.selfa, Align::Auto | Align::Stretch);
+        if let Some(s) = b.size.filter(|_| b.tied.is_none_or(|t| t == tall)) {
+            self.tall.1 |= b.tied.is_some();
             return s;
         }
         let s = b.s.clone();
         let e = self.edges(&s, 0.0);
         let pad = e[1] + e[3];
+        let outer = std::mem::replace(&mut self.tall.1, false);
+        // Kendi boyu belli olan kutunun içindekiler ona, belli olmayanınki hiçbir şeye bağlıdır
+        let own = self.px(&s, &s.h, (tall >= 0.0).then_some(tall)).map(|v| if s.border_box { (v - e[0] - e[2]).max(0.0) } else { v }).or_else(|| grown.then(|| (tall - e[0] - e[2]).max(0.0)));
         let m = self.or0(&s, &s.m[1], 0.0) + self.or0(&s, &s.m[3], 0.0);
         let fixed = |me: &Self, l: &Len| me.px(&s, l, None).map(|v| if s.border_box { v.max(pad) } else { v + pad });
+        // Alanın yüzdesiyle sınırlanan resim, alanı kendi genişliğine zorlamaz
+        let soft = matches!(b.k, Kind::Image(_) | Kind::Control) && matches!(s.maxw, Len::Pct(_) | Len::Sum(_));
         let r = if let Some(w) = fixed(self, &s.w) {
-            (w, w)
+            (if soft { pad } else { w }, w)
         } else {
+            if !matches!(b.k, Kind::Image(_) | Kind::Control) { self.tall.0 = own.unwrap_or(-1.0) }
             let (mut lo, mut hi) = self.content(b);
+            self.tall.0 = tall;
             lo += pad;
             hi += pad;
-            if matches!(s.w, Len::Pct(_) | Len::Sum(_)) && matches!(b.k, Kind::Image(_) | Kind::Control) {
+            if soft || matches!(s.w, Len::Pct(_) | Len::Sum(_)) && matches!(b.k, Kind::Image(_) | Kind::Control) {
                 lo = pad;
             }
             (lo, hi)
@@ -770,19 +786,24 @@ impl Layouter<'_> {
         let hi = fixed(self, &s.maxw).unwrap_or(f32::INFINITY);
         let r = (r.0.min(hi).max(lo) + m, r.1.min(hi).max(lo) + m);
         b.size = Some(r);
+        let ties = self.tall.1 && (matches!(b.k, Kind::Image(_) | Kind::Control) || matches!(s.h, Len::Pct(_) | Len::Sum(_)) || grown);
+        b.tied = ties.then_some(tall);
+        self.tall.1 = outer || ties;
         r
     }
 
     fn content(&mut self, b: &mut Bx) -> (f32, f32) {
         match &b.k {
             Kind::Image(_) | Kind::Control => {
-                let (w, _) = self.natural(b, None);
+                let ch = self.tall.0;
+                let (w, _) = self.natural(b, None, (ch >= 0.0).then_some(ch));
                 return (w, w);
             }
             Kind::Flex if !b.s.column => {
                 let gap = self.or0(&b.s, &b.s.gap.1, 0.0);
                 let (mut lo, mut hi, mut n) = (0f32, 0f32, 0);
                 for k in b.kids.iter_mut().filter(|k| !k.out()) {
+                    self.grown = !b.s.wrap && matches!(b.s.items, Align::Auto | Align::Stretch);
                     let (mut a, mut c) = self.intrinsic(k);
                     if let Some(f) = k.s.basis.px(k.s.size, None, self.env).filter(|f| *f > 0.0) {
                         (a, c) = (a.min(f), c.max(f));
@@ -918,13 +939,14 @@ impl Layouter<'_> {
     }
 
     /// Resim ve form öğelerinin kendi içerik boyutu
-    fn natural(&mut self, b: &Bx, cw: Option<f32>) -> (f32, f32) {
+    fn natural(&mut self, b: &Bx, cw: Option<f32>, ch: Option<f32>) -> (f32, f32) {
         let s = b.s.clone();
+        self.tall.1 |= [&s.h, &s.maxh, &s.minh].iter().any(|l| matches!(l, Len::Pct(_) | Len::Sum(_)));
         let e = self.edges(&s, cw.unwrap_or(0.0));
         let (px, py) = (e[1] + e[3], e[0] + e[2]);
         let fix = |v: f32, p: f32| (if s.border_box { v - p } else { v }).max(0.0);
         let mut w = self.px(&s, &s.w, cw).map(|v| fix(v, px));
-        let mut h = self.px(&s, &s.h, None).map(|v| fix(v, py));
+        let mut h = self.px(&s, &s.h, ch).map(|v| fix(v, py));
         let (nw, nh) = match &b.k {
             Kind::Image(k) => match self.images.get(k) {
                 Some(n) => (n.w, n.h),
@@ -971,13 +993,13 @@ impl Layouter<'_> {
                 h2 = w / r;
             }
         }
-        if let Some(m) = lim(self, &s.maxh, None, py).filter(|m| h2 > *m) {
+        if let Some(m) = lim(self, &s.maxh, ch, py).filter(|m| h2 > *m) {
             h2 = m;
             if let (Some(r), true) = (ratio, matches!(s.w, Len::Auto)) {
                 w = h2 * r;
             }
         }
-        (w.max(lim(self, &s.minw, cw, px).unwrap_or(0.0)), h2.max(lim(self, &s.minh, None, py).unwrap_or(0.0)))
+        (w.max(lim(self, &s.minw, cw, px).unwrap_or(0.0)), h2.max(lim(self, &s.minh, ch, py).unwrap_or(0.0)))
     }
     fn width(&mut self, s: &Style, t: &str) -> f32 {
         let f = self.sh.pick(&s.family, s.weight, s.italic);
@@ -1047,9 +1069,9 @@ impl Layouter<'_> {
         let side = |v: f32, p: f32| if s.border_box { v.max(p) } else { v + p };
         let (ml, mr) = (self.or0(&s, &s.m[3], cw), self.or0(&s, &s.m[1], cw));
         if matches!(b.k, Kind::Image(_) | Kind::Control) {
-            let (w, h) = self.natural(b, Some(cw));
+            let (w, h) = self.natural(b, Some(cw), ch);
             b.w = fw.unwrap_or(w + px);
-            b.h = fh.or_else(|| self.px(&s, &s.h, ch).map(|v| side(v, py))).unwrap_or_else(|| {
+            b.h = fh.unwrap_or_else(|| {
                 // Genişlik dayatıldıysa resmin oranı korunur
                 match &b.k { Kind::Image(_) if w > 0.0 && fw.is_some() && matches!(s.h, Len::Auto) => (b.w - px) * h / w + py, _ => h + py }
             });
@@ -1063,7 +1085,9 @@ impl Layouter<'_> {
             (Some(w), _) => w,
             (_, Some(w)) => side(w, px),
             _ if b.k == Kind::Table || matches!(s.w, Len::Fit | Len::MaxC | Len::MinC) || matches!(s.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid) || s.float != 0 || b.out() => {
+                let was = std::mem::replace(&mut self.tall.0, ch.unwrap_or(-1.0));
                 let (lo, hi) = self.intrinsic(b);
+                self.tall.0 = was;
                 let m = ml + mr;
                 match s.w { Len::MinC => lo - m, Len::MaxC => hi - m, _ => (hi - m).min((cw - m).max(lo - m)) }
             }
@@ -1081,6 +1105,7 @@ impl Layouter<'_> {
         b.frags.clear();
         b.nudged.clear();
         b.base = None;
+        let was = std::mem::replace(&mut self.tall.0, ih.unwrap_or(-1.0));
         let inner = match b.k {
             Kind::Flex => self.flex(b, iw, ih, (minh - py).max(0.0), &e),
             Kind::Grid => self.grid(b, iw, ih, &e),
@@ -1099,6 +1124,7 @@ impl Layouter<'_> {
         } else { inner };
         // min-height'tan artan yer de satırlara dağılır
         let inner = if fixed.is_none() && b.k == Kind::Grid && inner + py < minh - 0.5 { self.grid(b, iw, Some(minh - py), &e) } else { inner };
+        self.tall.0 = was;
         // aspect-ratio içerik daha uzunsa büyür
         b.h = match fixed {
             Some(h) if fh.is_none() && s.aspect.is_some() && matches!(s.h, Len::Auto) => h.max(inner + py),
@@ -1645,6 +1671,7 @@ impl Layouter<'_> {
                 let natural = if basis.is_none() || matches!(lo, Len::Auto) && set.is_none() { self.item(k, iw, None, fw, None); tall = Some(k.h); k.h } else { 0.0 };
                 (basis.map_or(natural, side), if ks.scroll { 0.0 } else { set.map_or(natural, side) })
             } else {
+                self.grown = !col && !s.wrap && matches!(s.items, Align::Auto | Align::Stretch);
                 let (mi, ma) = self.intrinsic(k);
                 let mm = m[1] + m[3];
                 (basis.map_or(ma - mm, side), if ks.scroll { 0.0 } else { (mi - mm).min(set.map_or(f32::INFINITY, side)) })
@@ -1986,7 +2013,9 @@ impl Layouter<'_> {
     fn needs(&mut self, cols: &[Track], kids: &mut [Bx], pos: &[Option<Cell>]) -> Vec<Need> {
         kids.iter_mut().zip(pos).filter_map(|(k, p)| {
             let p = (*p)?;
+            let was = std::mem::replace(&mut self.tall.0, -1.0);
             let (lo, hi) = self.intrinsic(k);
+            self.tall.0 = was;
             let mut least = lo;
             if self.px(&k.s, &k.s.w, None).is_none() {
                 let pad = { let e = self.edges(&k.s, 0.0); e[1] + e[3] };
