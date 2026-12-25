@@ -1959,10 +1959,11 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let n = Net::new("system");
-        // Kimsenin dinlemediği IPv6 adresi hemen hata verir
+        // Kimsenin dinlemediği IPv6 adresi hemen hata verir. Windows geri çevrilen bağlantıyı kendisi birkaç kez yeniden
+        // dener, hatayı geç bildirir; orada adres başına 250 ms geçer
         let at = Instant::now();
         assert!(rt.block_on(n.connect("www.Ornek.com.tr", vec![ip("::1"), ip("::1"), ip("127.0.0.1")], port)).is_some());
-        assert!(at.elapsed() < Duration::from_millis(200), "{:?}", at.elapsed());
+        assert!(at.elapsed() < Duration::from_millis(if cfg!(windows) { 900 } else { 200 }), "{:?}", at.elapsed());
         assert!(n.four.lock().unwrap().contains_key("ornek.com.tr"), "site bir süre IPv4'te kalır");
         drop(l);
         assert!(rt.block_on(n.connect("b.com", vec![ip("127.0.0.1"), ip("::1")], port)).is_none());
