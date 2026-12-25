@@ -1,5 +1,5 @@
 
-(kizil:5425): dbind-WARNING **: 19:12:05.439: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+(kizil:5101): dbind-WARNING **: 19:14:58.985: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
 konsol: eksik ReportingObserver
 yüklendi: 0.0 sn, kutuda V8
 bütün işler: 
@@ -19,20 +19,19 @@ ağ: 204 bilimgenc.tubitak.gov.tr/__tr7/ce
 alınamadı: https://www.googletagmanager.com/gtag/js?id=G-DKESN3MWM1: engellendi
 betik bırakıldı: 1548
 ağ: betik engellendi www.googletagmanager.com …/gtag/js
-ağ: betik 200 87 KB application/javascript code.jquery.com …/jquery-3.6.0.min.js
 konsol: eksik ReportingObserver
+ağ: betik 200 87 KB application/javascript code.jquery.com …/jquery-3.6.0.min.js
 ağ: betik 200 0 KB application/javascript bilimgenc.tubitak.gov.tr …/sites/default/files/hotjar/hotjar.script.js
+ağ: betik 200 0 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_N1MbYqnis6iTdqEjwCLfTRVG9TKMGDaOEBq5EGV9RNU.js
 ağ: betik 200 0 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_12JEb1A2kIH0Y_6JAcIEmdzfV4WqTDlnD9RbYW0ey9k.js
 ağ: betik 200 3 KB application/javascript bilimgenc.tubitak.gov.tr …/themes/contrib/gin/dist/js/init.js
-ağ: betik 200 0 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_N1MbYqnis6iTdqEjwCLfTRVG9TKMGDaOEBq5EGV9RNU.js
-ağ: betik 200 61 KB application/javascript bilimgenc.tubitak.gov.tr …/themes/bilim_genc_theme/assets/bootstrap-4.6.2/js/bootstrap.min.js
 ağ: betik 200 18 KB application/javascript bilimgenc.tubitak.gov.tr …/themes/bilim_genc_theme/js/popper.min.js
 ağ: betik 200 74 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_3npslMMtHc61RQ_e1T0jdQCfLFuCy_iW1lPPZioPxlU.js
-ağ: betik 200 38 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_BC5-5eJyaNIhwqHS4TZ04Fe7x6GonkKYOtbXQgQxa_A.js
-ağ: betik 200 28 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_ceKKytvy4nv4Uxzk7xhoGTPukRdB6b4ygzH8_JStWXM.js
+ağ: betik 200 61 KB application/javascript bilimgenc.tubitak.gov.tr …/themes/bilim_genc_theme/assets/bootstrap-4.6.2/js/bootstrap.min.js
 konsol: eksik dataLayer
 konsol: eksik hj
 alınamadı: https://static.hotjar.com/c/hotjar-3699111.js?sv=6: engellendi
+ağ: betik 200 38 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_BC5-5eJyaNIhwqHS4TZ04Fe7x6GonkKYOtbXQgQxa_A.js
 ağ: betik engellendi static.hotjar.com …/c/hotjar-3699111.js
 konsol: eksik onfocusin
 konsol: eksik define
@@ -41,30 +40,26 @@ konsol: eksik $
 konsol: eksik exports
 konsol: eksik PopperUtils
 konsol: eksik nodeType
-konsol: eksik jQuery360096926580944136541
+konsol: eksik jQuery360086960858700207581
 ağ: betik 200 118 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_mpgai43eJFJBjwZpDIW7xJc7FtphT19j7v2cDFFJPuw.js
 konsol: eksik tabbable
-konsol: eksik jQuery371078200874484835061
+ağ: betik 200 28 KB application/javascript bilimgenc.tubitak.gov.tr …tes/default/files/js/js_ceKKytvy4nv4Uxzk7xhoGTPukRdB6b4ygzH8_JStWXM.js
+konsol: eksik jQuery371015414788465760811
 konsol: eksik onajaxStart
 konsol: eksik onajaxSend
+dinlenme: betik 6 MB, program 16, resim dosyası 0, açık resim 0, tuval 0, öğe 2502
 ağ: 200 bilimgenc.tubitak.gov.tr/api/save_content
 konsol: eksik onajaxSuccess
 konsol: eksik onajaxComplete
 ağ: betik 200 59 KB application/javascript webanalytics.tubitak.gov.tr …/sdk/web/countly.min.js
+yüklendi: 2.1 sn, kutuda V8
+bütün işler: 
 konsol: eksik orientation
 konsol: eksik cly_crashes
-dinlenme: betik 6 MB, program 17, resim dosyası 3, açık resim 0, tuval 0, öğe 2622
-yüklendi: 1.6 sn, kutuda V8
-bütün işler: betik 14 kez 0.1 sn
 ağ: 200 webanalytics.tubitak.gov.tr/i
 ağ: 200 bilimgenc.tubitak.gov.tr/api/like
 konsol: eksik onajaxStop
 ağ: 200 webanalytics.tubitak.gov.tr/i
-konsol: eksik onshow
-konsol: eksik oninserted
-konsol: eksik onshown
-konsol: eksik onhide
-konsol: eksik onhidden
 ağ: 200 bilimgenc.tubitak.gov.tr/views/ajax
 konsol: eksik onviews_infinite_scroll
 ağ: 200 bilimgenc.tubitak.gov.tr/api/save_content

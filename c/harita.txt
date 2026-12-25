@@ -1,5 +1,5 @@
 
-(kizil:5214): dbind-WARNING **: 19:11:41.418: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+(kizil:5466): dbind-WARNING **: 19:16:18.368: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
 ağ: betik 200 56 KB text/javascript www.openstreetmap.org …ex-89ba8d14c5946f0eaed87f559858b3a8b1c5bd23bc8604400a9538dcdaa1993b.js
 ağ: betik 200 33 KB text/javascript www.openstreetmap.org …tr-f3b26755e264d2c7354851c326617a5e0f1530a72fae7ca31f4f07d6f2a878ed.js
 ağ: betik 200 1497 KB text/javascript www.openstreetmap.org …on-11cbb47348e5dd41fda934daa0b68e0acfdbf3082f5b995243eac9b8758bb86d.js
@@ -8,7 +8,7 @@ konsol: eksik module
 konsol: eksik define
 konsol: eksik jQuery
 konsol: eksik $
-konsol: eksik jQuery3710272249210084423271
+konsol: eksik jQuery371049125091804472541
 konsol: eksik nodeType
 konsol: eksik exports
 konsol: eksik Cookies
@@ -21,19 +21,19 @@ konsol: eksik L_NO_TOUCH
 konsol: eksik L
 konsol: eksik safari
 konsol: eksik WorkerGlobalScope
-ağ: betik 200 475 KB text/javascript  …https://www.openstreetmap.org/5dd1d914-52b1-4116-b0b7-3c0d7435939a
+ağ: betik 200 475 KB text/javascript  …https://www.openstreetmap.org/bb3cdc50-aaca-44ed-8633-adab47891062
 konsol: eksik __core-js_shared__
 konsol: eksik Buffer
 konsol: eksik process
 konsol: eksik onturbo:load
-yüklendi: 0.3 sn, kutuda V8
+yüklendi: 0.1 sn, kutuda V8
 bütün işler: betik 3 kez 0.1 sn
 konsol: eksik onajaxStart
 konsol: eksik onajaxSend
 konsol: eksik _leaflet_events
 konsol: eksik ReportingObserver
 konsol: eksik ondisabled
-yüklendi: 0.1 sn, kutuda V8
+yüklendi: 0.0 sn, kutuda V8
 bütün işler: 
 konsol: eksik onmatomogoal
 ağ: 200 www.openstreetmap.org/panes/layers
@@ -56,4 +56,11 @@ boş sayfa: 0 harf, 0 hata
 motor değişiyor: Sayfa KızılFire'da boş kaldı
 konsol: eksik onfocusin
 konsol: eksik SVGElementInstance
+konsol: eksik onshow
+konsol: eksik onshow.bs.tooltip
+konsol: eksik oninserted
+konsol: eksik oninserted.bs.tooltip
+konsol: eksik nodeName
+konsol: eksik onshown
+konsol: eksik onshown.bs.tooltip
 konsol: eksik onenabled

@@ -1,27 +1,17 @@
 
-(kizil:5083): dbind-WARNING **: 19:11:18.904: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+(kizil:5350): dbind-WARNING **: 19:15:57.917: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
 ağ: betik 200 13 KB application/javascript lichess.org …/assets/hashed/cash.min.cbb7928a.js
 konsol: eksik ReportingObserver
 konsol: eksik site
 konsol: eksik exports
-ağ: 200 lichess.org/assets/hashed/Move.3dd52fa3.mp3
-ağ: 200 lichess.org/assets/hashed/Capture.60c4c606.mp3
+konsol: eksik SharedArrayBuffer
+ağ: betik 200 0 KB application/javascript  …https://lichess.org/39b41de3-354e-4eac-b7b4-c9b50d3c2d6d
 konsol: eksik PushManager
 konsol: Lichess is open source! See https://lichess.org/source
-ağ: 200 lichess.org/assets/hashed/GenericNotify.8d6336f4.mp3
 yüklendi: 0.3 sn, kutuda V8
-ağ: 200 lichess.org/assets/hashed/Check.d2ce7d50.mp3
-bütün işler: zamanlayıcı 4 kez 0.1 sn, modül 186 kez 0.1 sn
-ağ: 200 lichess.org/assets/hashed/Checkmate.d2ce7d50.mp3
-konsol: yakalanan NotAllowedError: Ekran açık tutulamıyor
-    kod: touchend","pointerup","pointerdown","mousedown","keydown"],b=null,j=!1;function jt(){j=!0,ye()}function Bt(){j=!1,b==null||b.release().catch(()=>{}),b=null}function Ht(){!b&&j&&ye()}function ye(){var o;"wakeLock"in navigator&&((o=navigator.wakeLock)==null||o.request("screen").then(e=>{b=e,fe.forEach(t=>window.removeEventListener(t,Ht,{capture:!0})),fe=[]}).catch(()=>b=null))}fe.forEach(o=>window.addEventListener(o,Ht,{capture:!0}));document.addEventListene
-    at refuse (kizil:dom:1804:63)
-    at Object.request (kizil:dom:1957:421)
-    at ye (https://lichess.org/assets/compiled/round.RK4AWPDC.js:1:13119)
-    at jt (https://lichess.org/assets/compiled/round.RK4AWPDC.js:1:12950)
-    at https://lichess.org/assets/compiled/round.RK4AWPDC.js:5:11465
-    at kizil:dom:1073:676
-    at kizil:dom:2866:98
+bütün işler: 
+ağ: 200 lichess.org/assets/hashed/PuzzleStormGood.3ddd5aee.mp3
+ağ: 200 lichess.org/assets/hashed/PuzzleStormEnd.d8ac1783.mp3
+ağ: 200 lichess.org/assets/hashed/Capture.60c4c606.mp3
+dinlenme: betik 7 MB, program 10, resim dosyası 0, açık resim 0, tuval 0, öğe 567
 ağ: 204 lichess.org/player-count
-dinlenme: betik 7 MB, program 10, resim dosyası 0, açık resim 0, tuval 0, öğe 978
-ağ: 200 lichess.org/tv/UtJenDPi/white/sides

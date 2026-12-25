@@ -1,46 +1,50 @@
 
-(kizil:4848): dbind-WARNING **: 19:10:42.852: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+(kizil:5215): dbind-WARNING **: 19:15:23.469: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
 alınamadı: https://www.googletagmanager.com/gtag/js?id=G-SWD4J2QQWW: engellendi
-ağ: betik 200 0 KB text/javascript  …JGb250LmxvYWQ9PT0iZnVuY3Rpb24iKXtXZWJGb250LmxvYWQoV2ViRm9udENvbmZpZyl9
 ağ: betik 200 0 KB text/javascript  …VtZW50LmNsYXNzTGlzdC5hZGQoIm4yd2VicCIpKX0obmF2aWdhdG9yLnVzZXJBZ2VudCk=
+ağ: betik 200 0 KB text/javascript  …JGb250LmxvYWQ9PT0iZnVuY3Rpb24iKXtXZWJGb250LmxvYWQoV2ViRm9udENvbmZpZyl9
+ağ: betik 200 0 KB text/javascript  …5zZXRMb2NhbGVEYXRhKHsndGV4dCBkaXJlY3Rpb25cdTAwMDRsdHInOlsnbHRyJ119KQ==
+ağ: betik 200 0 KB text/javascript  …wiY29tbWVudCI6eyJyZWZlcmVuY2UiOiJpbmNsdWRlc1wvanNcL2luZGV4LmpzIn19KQ==
+ağ: betik 200 2 KB text/javascript  …91bmRBbmltYXRpb25zIjowLCJpbml0Q2FsbGJhY2tzIjpmdW5jdGlvbigpe319KX0pfSk=
+ağ: betik 200 0 KB text/javascript  …NvblwvIiwibmFtZXNwYWNlIjoiY29udGFjdC1mb3JtLTdcL3YxIn0sImNhY2hlZCI6MX0=
+ağ: betik 200 0 KB text/javascript  …50b1VUQ1N0cmluZygpKyI7IHBhdGg9Lzsgc2VjdXJlOyBTYW1lU2l0ZT1MYXgifSgpKQ==
+ağ: betik 200 0 KB text/javascript  …0nJiN4ZjAwNTsnIGFyaWEtaGlkZGVuPXRydWVcdTAwM0VcdTAwM0MvaVx1MDAzRSJ9fQ==
+ağ: betik 200 0 KB text/javascript  …0KZ3RhZygnanMnLG5ldyBEYXRlKCkpO2d0YWcoJ2NvbmZpZycsJ0ctU1dENEoyUVFXVycp
 ağ: betik 200 0 KB text/javascript  …FnKCdqcycsbmV3IERhdGUoKSk7Z3RhZygnY29uZmlnJywnRy1TV0Q0SjJRUVdXJyx7fSk=
+ağ: betik 200 0 KB text/javascript  …ase64,dmFyIEl2b3J5U2VhcmNoVmFycz17ImlzX2FuYWx5dGljc19lbmFibGVkIjoiMSJ9
 ağ: betik 200 0 KB text/javascript  …pzXzEiKS5zZXRBdHRyaWJ1dGUoInZhbHVlIiwobmV3IERhdGUoKSkuZ2V0VGltZSgpKQ==
 ağ: betik 200 0 KB text/javascript  …5zcmM9dSsnbWF0b21vLmpzJztzLnBhcmVudE5vZGUuaW5zZXJ0QmVmb3JlKGcscyl9KSgp
 ağ: betik 200 0 KB text/javascript  …Nyb3Nzb3JpZ2luPSJhbm9ueW1vdXMiIGRhdGEteC1nb29nbGUtZm9udHMvPicpfSl9KSgp
-ağ: betik 200 2 KB text/javascript  …91bmRBbmltYXRpb25zIjowLCJpbml0Q2FsbGJhY2tzIjpmdW5jdGlvbigpe319KX0pfSk=
 ağ: betik 200 0 KB text/javascript  …J0Q2hhdD17dXJsOidodHRwczovL3RhbGVwLnBhcmR1cy5vcmcudHIvJyxwb3J0YWw6MSx9
-ağ: betik 200 0 KB text/javascript  …p7ImJhc2UiOjQsInJhbmdlcyI6WzAsNDgwLDc2Nyw5NzksMTIwMF0sImNvdW50Ijo0fX0=
-ağ: betik 200 0 KB text/javascript  …0KZ3RhZygnanMnLG5ldyBEYXRlKCkpO2d0YWcoJ2NvbmZpZycsJ0ctU1dENEoyUVFXVycp
-ağ: betik 200 0 KB text/javascript  …ase64,dmFyIEl2b3J5U2VhcmNoVmFycz17ImlzX2FuYWx5dGljc19lbmFibGVkIjoiMSJ9
-alınamadı: https://www.googletagmanager.com/gtag/js?id=G-SWD4J2QQWW: engellendi
-ağ: betik 200 0 KB text/javascript  …5zZXRMb2NhbGVEYXRhKHsndGV4dCBkaXJlY3Rpb25cdTAwMDRsdHInOlsnbHRyJ119KQ==
 ağ: betik 200 2 KB text/javascript  …xzaCI6IkdhbGxlciBEaWxpIiwibWVqcy55aWRkaXNoIjoiRXNrZW5hemkgRGlsaSJ9fQ==
-ağ: betik 200 11 KB text/javascript pardus.org.tr …/wp-content/plugins/litespeed-cache/assets/js/webfontloader.min.js
+ağ: betik 200 0 KB text/javascript  …p7ImJhc2UiOjQsInJhbmdlcyI6WzAsNDgwLDc2Nyw5NzksMTIwMF0sImNvdW50Ijo0fX0=
 ağ: betik 200 0 KB text/javascript  …F1ZGlvU2hvcnRjb2RlTGlicmFyeSI6IiIsInZpZGVvU2hvcnRjb2RlTGlicmFyeSI6IiJ9
-ağ: betik 200 0 KB text/javascript  …wiY29tbWVudCI6eyJyZWZlcmVuY2UiOiJpbmNsdWRlc1wvanNcL2luZGV4LmpzIn19KQ==
-ağ: betik 200 0 KB text/javascript  …NvblwvIiwibmFtZXNwYWNlIjoiY29udGFjdC1mb3JtLTdcL3YxIn0sImNhY2hlZCI6MX0=
 ağ: betik 200 0 KB text/javascript  …luZGV4LUMyaDE0QzZaLmpzJztkb2N1bWVudC5oZWFkLmFwcGVuZENoaWxkKHNjcmlwdCk=
+ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
+ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
+ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
+alınamadı: https://www.googletagmanager.com/gtag/js?id=G-SWD4J2QQWW: engellendi
 ağ: betik engellendi www.googletagmanager.com …/gtag/js
-ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
-ağ: betik 200 0 KB text/javascript  …50b1VUQ1N0cmluZygpKyI7IHBhdGg9Lzsgc2VjdXJlOyBTYW1lU2l0ZT1MYXgifSgpKQ==
-ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
-ağ: betik 200 0 KB text/javascript  …0nJiN4ZjAwNTsnIGFyaWEtaGlkZGVuPXRydWVcdTAwM0VcdTAwM0MvaVx1MDAzRSJ9fQ==
 ağ: betik engellendi www.googletagmanager.com …/gtag/js
-ağ: betik 200 0 KB text/javascript  …dweCc7aG92ZXJJbWFnZS5zdHlsZS5sZWZ0PShlLmNsaWVudFgrMjApKydweCd9fSl9KX0p
+ağ: betik 200 11 KB text/javascript pardus.org.tr …/wp-content/plugins/litespeed-cache/assets/js/webfontloader.min.js
 konsol: eksik ReportingObserver
-ağ: betik 200 3 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/ed466e164e2fbb83ffa96ab143b55ed7.js
-konsol: eksik _N2
-ağ: betik 200 18 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/cab83d0dfa90128cf16ecd7681b30524.js
 ağ: betik 200 89 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/bf09673a0cac11127d9869c4c21228dd.js
-ağ: betik 200 85 KB text/javascript pardus.org.tr …/wp-includes/js/jquery/jquery.min.js
-ağ: betik 200 12 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/3e71574fc61389daf15e9585bcc93fe5.js
-ağ: betik 200 219 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/e73f4d9245425986278ca9e661bdea14.js
-ağ: betik 200 5 KB text/javascript pardus.org.tr …/wp-includes/js/dist/i18n.min.js
-ağ: betik 200 4 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/d2650edfee8024ccc58824baafc86f1d.js
+ağ: betik 200 3 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/ed466e164e2fbb83ffa96ab143b55ed7.js
+ağ: betik 200 18 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/cab83d0dfa90128cf16ecd7681b30524.js
 ağ: betik 200 4 KB text/javascript pardus.org.tr …/wp-includes/js/dist/hooks.min.js
+ağ: betik 200 12 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/3e71574fc61389daf15e9585bcc93fe5.js
 ağ: betik 200 13 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/84da02f41d9c61dec95f05d41236d497.js
+ağ: betik 200 4 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/d2650edfee8024ccc58824baafc86f1d.js
+ağ: betik 200 5 KB text/javascript pardus.org.tr …/wp-includes/js/dist/i18n.min.js
+ağ: betik 200 85 KB text/javascript pardus.org.tr …/wp-includes/js/jquery/jquery.min.js
+konsol: eksik _N2
 konsol: eksik N2DISABLESCHEDULER
 konsol: eksik ssForceFullHorizontalSelector
+ağ: betik 200 219 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/e73f4d9245425986278ca9e661bdea14.js
+ağ: betik 200 2 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/21b2899f8969b1c4969169b62410caa8.js
+ağ: betik 200 31 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/35a775cc07baae1adc836ca6c68f21e2.js
+ağ: betik 200 1 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/737eabc5c3c8fd20b78acc31843d10e4.js
+ağ: betik 200 115 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/de291a1404bfdfecb49a92a5236ccc31.js
 konsol: eksik module
 konsol: eksik define
 konsol: eksik jQuery
@@ -51,12 +55,8 @@ konsol: eksik exports
 konsol: eksik WebFont
 konsol: JQMIGRATE: Migrate is installed, version 3.6.0
 konsol: eksik dataLayer
-ağ: betik 200 31 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/35a775cc07baae1adc836ca6c68f21e2.js
-ağ: betik 200 2 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/21b2899f8969b1c4969169b62410caa8.js
-ağ: betik 200 115 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/de291a1404bfdfecb49a92a5236ccc31.js
-ağ: betik 200 1 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/737eabc5c3c8fd20b78acc31843d10e4.js
-ağ: betik 200 6 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/64f360b70130352ef859a9c1cac89cfb.js
 ağ: betik 200 22 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/de1ddc46234a5774bc5d25822be0bca8.js
+ağ: betik 200 6 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/64f360b70130352ef859a9c1cac89cfb.js
 ağ: betik 200 154 KB text/javascript pardus.org.tr …/wp-content/litespeed/js/e87b2127f830d89facf266fe37d3a086.js
 alınamadı: https://stats.pardus.org.tr/matomo.js: stats.pardus.org.tr adresine bağlanılamadı.
 ağ: betik stats.pardus.org.tr adresine bağlanılamadı. stats.pardus.org.tr …/matomo.js
@@ -71,7 +71,7 @@ konsol: eksik csSourceBase
 konsol: eksik oncornerstone.loaded
 konsol: eksik swv
 konsol: eksik nodeType
-konsol: eksik jQuery3710460742890595330251
+konsol: eksik jQuery3710494925164234169431
 konsol: eksik type
 konsol: eksik require
 konsol: eksik global
@@ -85,9 +85,9 @@ konsol: eksik gsapVersions
 ağ: 200 pardus.org.tr/wp-content/uploads/2024/05/pardusbg.mp4
 ağ: 200 pardus.org.tr/wp-json/contact-form-7/v1/contact-forms/1701/feedback/schema
 ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
-ağ: 200 pardus.org.tr/wp-content/uploads/2024/05/bg01.mp4
 ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
 ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ağ: 200 pardus.org.tr/wp-content/uploads/2024/05/bg01.mp4
 ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
 ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
 ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
@@ -97,17 +97,11 @@ konsol: eksik __REACT_DEVTOOLS_GLOBAL_HOOK__
 konsol: eksik __THREE_DEVTOOLS__
 konsol: eksik __THREE__
 konsol: eksik process
-yüklendi: 9.5 sn, kutuda V8
+yüklendi: 10.4 sn, kutuda V8
 konsol: [LiteSpeed] Start Lazy Load
 konsol: eksik onwpcf7statuschanged
-bütün işler: hazır 1 kez 0.1 sn, modül 3 kez 0.1 sn, betik 41 kez 0.1 sn, zamanlayıcı 105 kez 0.1 sn
+bütün işler: hazır 1 kez 0.1 sn
 konsol: eksik onn2Rocket
-ağ: 200 pardus.org.tr/3dassets/pardus.glb
-konsol: eksik onrvt-scan
-konsol: eksik ssOverrideHideOn
-konsol: eksik ss5
-ağ: 200 pardus.org.tr/wp-json/contact-form-7/v1/contact-forms/1701/refill
-konsol: eksik onwpcf7reset
 konsol: eksik THREE
 konsol: THREE.WebGLRenderer: Error creating WebGL context.
 konsol: yakalanan Error
@@ -144,3 +138,28 @@ betik: Hata: Error: Error creating WebGL context.
     at g2 (https://pardus.org.tr/3dassets/index-C2h14C6Z.js:40:31029)
     at S2 (https://pardus.org.tr/3dassets/index-C2h14C6Z.js:40:40920)
     at Qo (https://pardus.org.tr/3da
+konsol: eksik ssOverrideHideOn
+konsol: eksik ss5
+ağ: 200 pardus.org.tr/3dassets/pardus.glb
+konsol: eksik onrvt-scan
+ağ: 200 pardus.org.tr/wp-json/contact-form-7/v1/contact-forms/1701/refill
+konsol: eksik onwpcf7reset
+dinlenme: betik 18 MB, program 66, resim dosyası 1, açık resim 0, tuval 5, öğe 3796
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib conf.c:4580:(snd_config_update_r) [error.core] Cannot access file /usr/share/alsa/alsa.conf
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
