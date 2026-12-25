@@ -4,7 +4,7 @@
 //! aynı sekmenin içinde açılır. Windows'ta bu Chromium'dur (WebView2), Mac'te ve Linux'ta WebKit.
 //! Reklam engelleyici ve şifreli DNS burada da çalışır; sayfa programa yalnızca aşağıdaki sınırlı iletileri gönderebilir.
 use crate::{net, paint::R, store};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
@@ -31,6 +31,8 @@ pub enum WebEv {
     Sound(bool),
     /// Akıcı video açık ve bir video oynuyor: ara kareleri üreten betik yüklensin. `false`: bilgisayar yetişemedi, betik durdu
     Fluid(bool),
+    /// Kalite yükseltme yetişemedi
+    Dim,
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -181,10 +183,16 @@ fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// Video ayarlarının betiğe giden hali: [kare hızı, kalite yükseltme, istatistikler]
+fn wish() -> Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let w = &crate::film::WISH;
+    json!([w.fps.load(Relaxed), w.net.load(Relaxed) as u8, w.stats.load(Relaxed) as u8])
+}
 /// Akıcı videonun ağı ve ekran kartında çalışan betiği (motor/ara ile aynı ağ)
 pub fn akis() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    T.get_or_init(|| format!("{}(\"{}\",window[Symbol.for('kizil.akis')]?.n??0,{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), crate::noisy()))
+    T.get_or_init(|| format!("{}(\"{}\",\"{}\",window[Symbol.for('kizil.akis')]?.n??[],{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), base64(ara::SHARP), crate::noisy()))
 }
 fn base64(d: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -202,7 +210,7 @@ impl Shared {
     }
 
     pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
-        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "fps": crate::film::SMOOTH.load(std::sync::atomic::Ordering::Relaxed)});
+        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "film": wish()});
         let script = include_str!("../assets/web.js").replace("__AYAR__", &cfg.to_string());
         let (r, q) = bounds(s.at);
         #[cfg(target_os = "linux")]
@@ -263,6 +271,7 @@ impl Shared {
                     Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
                     Some("akis") => f7(WebEv::Fluid(true)),
+                    Some("akis-soluk") => f7(WebEv::Dim),
                     Some("akis-yavas") => f7(WebEv::Fluid(false)),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
@@ -344,9 +353,9 @@ impl View {
     pub fn run(&self, js: &str) {
         let _ = self.v.evaluate_script(js);
     }
-    /// Akıcı video ayarı değişti
-    pub fn fluid(&self, n: u32) {
-        self.run(&format!("window[Symbol.for('kizil.akis')]?.({n})"));
+    /// Video ayarları değişti
+    pub fn fluid(&self) {
+        self.run(&format!("window[Symbol.for('kizil.akis')]?.({})", wish()));
     }
     pub fn hop(&self, d: i32) {
         self.run(&format!("history.go({d})"));

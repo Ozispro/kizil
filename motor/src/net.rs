@@ -1567,9 +1567,14 @@ pub fn clean_name(n: &str) -> String {
     if n.is_empty() { "indirilen".into() } else if bad { format!("_{n}") } else { n }
 }
 
+/// Son sunucu yanıtının ne kadar sürdüğü (ms); video istatistiklerinde yazar
+pub static LAG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn lag(sent: Instant) { LAG.store(sent.elapsed().as_millis().clamp(1, 60_000) as u32, std::sync::atomic::Ordering::Relaxed) }
+
 type Head = (u16, HashMap<String, String>, Vec<String>);
 
 async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
+    let sent = Instant::now();
     loop {
         let mut from = 0;
         let end = loop {
@@ -1584,6 +1589,7 @@ async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
                 return Err(err("Site bağlantıyı kapattı."));
             }
         };
+        lag(sent);
         let text: String = buf[..end].iter().map(|b| *b as char).collect();
         buf.drain(..end);
         let mut l = text.split("\r\n");
@@ -1740,6 +1746,7 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
         q = q.header(&k[..], l[i + 1..].trim_ascii());
     }
     let q = q.body(()).map_err(|_| odd())?;
+    let sent = Instant::now();
     let (back, mut out) = m.send_request(q, body.is_none_or(<[u8]>::is_empty))?;
     // Gövde, sitenin alabildiği kadar gönderilir; yanıt gövde bitmeden de gelebilir
     let push = async {
@@ -1756,6 +1763,7 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
         if body.is_some_and(|b| b.len() > 1 << 16) { timeout(LULL + first, back).await } else { timeout(first, back).await }.map_err(late)?.map_err(Slip::from)
     };
     let back = either(back, push).await?;
+    lag(sent);
     let st = back.status().as_u16();
     let (mut h, mut c) = (HashMap::new(), vec![]);
     for (k, v) in back.headers() {
