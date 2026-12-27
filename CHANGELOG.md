@@ -55,6 +55,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 **Değişen**
 
+- **YouTube artık KızılFire'da açılır:** Videolar kendi motorumuzda oynar. Takılan video öteki motora geçmez, kaldığı saniyeden kendini yeniden yükler.
 - **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. YouTube, Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.
 - **Şifreli DNS kapalı gelir:** Siteler bilgisayarın kendi DNS'iyle açılır. Quad9, AdGuard ya da Google DNS'i seçtiysen seçimin değişmez; şifreli DNS'i Ayarlar'dan yeniden açabilirsin.
 

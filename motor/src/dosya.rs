@@ -65,9 +65,11 @@ fn place(u: &Url) -> Option<PathBuf> {
 /// Kullanıcının yazdığı ya da işletim sisteminin verdiği yol: `file:///…`, `/home/…/index.html`, `C:\…\index.html`
 pub fn typed(t: &str) -> Option<String> {
     let t = t.trim().trim_matches('"');
+    // Windows'un uzun yol yazılışı
+    let t = t.strip_prefix(r"\\?\").unwrap_or(t);
     let b = t.as_bytes();
     let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
-    if t.get(..5).is_some_and(|x| x.eq_ignore_ascii_case("file:")) { return Url::parse(t).ok().map(|u| u.to_string()) }
+    if t.get(..5).is_some_and(|x| x.eq_ignore_ascii_case("file:")) { return Url::parse(t).ok().filter(|u| u.host_str().is_none()).map(|u| u.to_string()) }
     let p = Path::new(t);
     (p.is_absolute() && (drive || t.starts_with('/')) && p.exists()).then(|| Url::from_file_path(p).ok())?.map(|u| u.to_string())
 }
@@ -75,7 +77,8 @@ pub fn typed(t: &str) -> Option<String> {
 pub fn live(u: &str) -> String {
     if !u.starts_with("file:") { return u.into() }
     let Ok(f) = Url::parse(u) else { return u.into() };
-    let Some(mut x) = f.to_file_path().ok().and_then(|p| give(&p)) else { return format!("http://yok{END}/?{}", f.path()) };
+    // Ağdaki bilgisayarın dosyası istenmez: istek, Windows oturumunun bilgisini oraya gönderirdi
+    let Some(mut x) = f.to_file_path().ok().filter(|_| f.host_str().is_none()).and_then(|p| give(&p)) else { return format!("http://yok{END}/?{}", f.path()) };
     x.set_query(f.query());
     x.set_fragment(f.fragment());
     x.to_string()
@@ -136,6 +139,7 @@ mod tests {
         }
         assert!(Url::parse(&live("file:///yok/index.html")).is_ok_and(|u| ours(&u) && serve(&Req::new(u, Kind::Page, None)).is_err()));
         assert_eq!(shown(&live("file:///yok/a%20b.html")), "file:///yok/a%20b.html");
+        assert!(typed("file://sunucu/pay/index.html").is_none() && live("file://sunucu/pay/index.html").starts_with("http://yok"));
         assert!(typed("ornek.com").is_none() && typed("/yok/yok.html").is_none() && typed("kedi").is_none());
         let h = Path::new("/home/a");
         for (d, r) in [("/home/a/Masaüstü", "/home/a/Masaüstü"), ("/home/a/Masaüstü/ders", "/home/a/Masaüstü/ders"), ("/home/a/Masaüstü/ders/alt", "/home/a/Masaüstü/ders"), ("/tmp/x/y", "/tmp/x/y")] { assert_eq!(root(Path::new(d), Some(h)), Path::new(r), "{d}") }

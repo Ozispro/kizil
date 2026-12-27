@@ -140,6 +140,7 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
             s.v["marks"] = json!(out);
         }
         s.renew();
+        s.tube();
         s.moved = match (s.settle("arama_kaydi", "search", "ddg"), s.settle("dns_kaydi", "dns", "cloudflare")) {
             _ if fresh => None,
             (true, true) => Some("Arama motoru artık Google, şifreli DNS kapalı. Ayarlar'dan değiştirebilirsin"),
@@ -189,6 +190,13 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         if self.v[k].as_str().is_some_and(|x| x != old) { return false }
         if let Some(m) = self.v.as_object_mut() { m.remove(k); }
         true
+    }
+    /// 0.4.x takılan videoda YouTube'u öteki motora kendiliğinden yazıyordu; artık KızılFire'da açılır. Bir kez silinir,
+    /// kullanıcının sonradan seçtiği motor kalır
+    fn tube(&mut self) {
+        if self.v["youtube_kaydi"] == 1 { return }
+        self.v["youtube_kaydi"] = json!(1);
+        for k in ["youtube.com", "youtube-nocookie.com", "youtu.be"] { if self.engine(k).as_deref() == Some("web") { self.set_engine(k, None) } }
     }
     /// (adres, ad)
     pub fn list(&self, k: &str) -> Vec<(String, String)> {

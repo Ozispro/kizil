@@ -251,18 +251,19 @@ mod tests {
         let now = 20814 * 86_400 + 13 * 3600 + 7 * 60;
         let ask = |a: &str| open(5, (0.0, 0.0), a, now).unwrap();
         let of = |m: &Menu, t: &str| m.items.iter().skip(3).find(|x| x.0 == t).unwrap().1.clone();
-        let set = |v: &str| Do::Cal(Go::Set(5, v.into()));
+        let set = |v: &str| format!("={v}");
+        let say = |d: Do| match d { Do::Cal(Go::Set(5, v)) => format!("={v}"), Do::None => "yok".into(), _ => "başka".into() };
         let m = ask("\u{1}date|2026-02-14|2026-02-10|").menu();
-        assert_eq!((m.items[1].0.as_str(), of(&m, "15"), of(&m, "9"), of(&m, "Temizle")), ("Şubat 2026", set("2026-02-15"), Do::None, set("")));
+        assert_eq!((m.items[1].0.as_str(), say(of(&m, "15")), say(of(&m, "9")), say(of(&m, "Temizle"))), ("Şubat 2026", set("2026-02-15"), "yok".into(), set("")));
         assert_eq!(m.pick.map(|i| m.items[i].0.clone()), Some("14".into()));
         let Do::Cal(Go::Show(c)) = m.items[0].1.clone() else { panic!() };
         assert_eq!(c.menu().items[1].0, "Ocak 2026");
-        assert_eq!(of(&ask("\u{1}date|||").menu(), "Bugün"), set("2026-12-27"));
-        assert_eq!(of(&ask("\u{1}week|2026-W53||").menu(), "28"), set("2026-W53"));
-        assert_eq!(of(&ask("\u{1}month|||").menu(), "Mart"), set("2026-03"));
+        assert_eq!(say(of(&ask("\u{1}date|||").menu(), "Bugün")), set("2026-12-27"));
+        assert_eq!(say(of(&ask("\u{1}week|2026-W53||").menu(), "28")), set("2026-W53"));
+        assert_eq!(say(of(&ask("\u{1}month|||").menu(), "Mart")), set("2026-03"));
         let Do::Cal(Go::Show(c)) = of(&ask("\u{1}datetime-local|||").menu(), "3") else { panic!() };
         let Do::Cal(Go::Show(c)) = of(&c.menu(), "08") else { panic!() };
-        assert_eq!(of(&c.menu(), "35"), set("2026-12-03T08:35"));
+        assert_eq!(say(of(&c.menu(), "35")), set("2026-12-03T08:35"));
         // Klavyeyle
         let typed = |a: &str, k: &str| { let mut c = ask(a); for k in k.chars() { match c.key(Some(k)) { Some(Go::Show(n)) => c = *n, Some(Go::Set(_, v)) => return v, None => {} } } c.menu().items[1].0.clone() };
         assert_eq!([typed("\u{1}date|||", "29.02.2024"), typed("\u{1}date|||", "2912"), typed("\u{1}date|||", "30022024"), typed("\u{1}time|||", "0915"), typed("\u{1}color|||", "FF8800")], ["2024-02-29", "29.12.____", "Aralık 2026", "09:15", "#ff8800"]);

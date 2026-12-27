@@ -1475,7 +1475,7 @@ impl App {
             Ev::Need(..) if self.tabs[i].eng => {}
             // Öteki motora hiçbir yerde kendiliğinden geçilmez; altta önerilir, kullanıcı basarsa açılır
             // Bilgisayardaki sayfa için önerilmez: yalnızca bizim motorda açılır
-            Ev::Need(why, _) => if !self.tabs[i].url.starts_with("file:") { self.tabs[i].offer = Some(why) },
+            Ev::Need(why, _) => if !self.tabs[i].url.starts_with("file:") { self.tabs[i].offer = Some(why).filter(|w| !w.is_empty()); if here { self.paint() } },
             Ev::Title(n) => {
                 let u = self.tabs[i].url.clone();
                 if !self.tabs[i].own && !self.tabs[i].quiet { self.s.visit(&u, &n) }
@@ -3771,7 +3771,7 @@ mod tests {
 
     #[test]
     fn address() {
-        for (t, w) in [("ornek.com", "https://ornek.com/"), ("ornek.com/a b", "https://www.google.com/search?q=ornek.com%2Fa+b"), ("192.168.1.1", "http://192.168.1.1/"), ("localhost:8080/x", "http://localhost:8080/x"), ("kedi", "https://www.google.com/search?q=kedi"), ("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29"), ("file:///etc/passwd", "https://www.google.com/search?q=file%3A%2F%2F%2Fetc%2Fpasswd"), ("3.14", "https://www.google.com/search?q=3.14"), ("http://a.com", "http://a.com/"), ("a@b.com", "https://www.google.com/search?q=a%40b.com")] {
+        for (t, w) in [("ornek.com", "https://ornek.com/"), ("ornek.com/a b", "https://www.google.com/search?q=ornek.com%2Fa+b"), ("192.168.1.1", "http://192.168.1.1/"), ("localhost:8080/x", "http://localhost:8080/x"), ("kedi", "https://www.google.com/search?q=kedi"), ("javascript:alert(1)", "https://www.google.com/search?q=javascript%3Aalert%281%29"), ("file:///etc/passwd", "file:///etc/passwd"), ("3.14", "https://www.google.com/search?q=3.14"), ("http://a.com", "http://a.com/"), ("a@b.com", "https://www.google.com/search?q=a%40b.com")] {
             assert_eq!(go_to(t, store::SEARCH), w, "{t}");
         }
         assert_eq!(go_to("kedi", "ddg"), "https://html.duckduckgo.com/html/?q=kedi");
