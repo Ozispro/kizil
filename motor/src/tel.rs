@@ -178,7 +178,7 @@ tel!(struct Login { host, https, user, pass });
 tel!(struct Doc { name, kind, time, data });
 tel!(enum Cmd {
     0 Take(a, b, c), 1 Leave, 2 Size(a, b, c), 3 View(a), 4 Roll(a, b, c), 5 Click { node, x, y, new }, 6 Hover(a, b), 7 Mouse(a), 8 Drawn, 9 Press(a),
-    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Read, 25 Guests(a), 26 Visit(a, b, c), 27 Ext(a, b), 28 Paint(a, b, c)
+    10 Pop(a, b), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Read, 25 Guests(a), 26 Visit(a, b, c), 27 Ext(a, b), 28 Paint(a, b, c)
 } else _);
 
 // ---- eklentiler ----
@@ -250,7 +250,7 @@ mod tests {
         check(HashMap::from([(3usize, "https://deneme.test/".to_string())]));
         let resp = Resp { url: u(), status: 200, head: HashMap::from([("content-type".into(), "text/html".into())]), body: vec![0, 1, 2, 255], file: None };
         for c in [
-            Cmd::Take(resp, true, 3), Cmd::Leave, Cmd::Size(900.0, 600.0, 1.25), Cmd::Roll(4, 1.0, -2.0), Cmd::Click { node: Some(8), x: 1.0, y: 2.0, new: true },
+            Cmd::Take(resp, true, 3), Cmd::Leave, Cmd::Pop(u(), -2), Cmd::Size(900.0, 600.0, 1.25), Cmd::Roll(4, 1.0, -2.0), Cmd::Click { node: Some(8), x: 1.0, y: 2.0, new: true },
             Cmd::Text("yazı".into()), Cmd::Key(Key::Enter), Cmd::Files(3, vec![Doc { name: "a.txt".into(), kind: "text/plain".into(), time: 5.0, data: vec![1, 0, 255] }]), Cmd::Fill(Box::new(Login { host: "deneme.test".into(), https: true, user: "ali".into(), pass: "gizli".into() })), Cmd::Stop,
             Cmd::Ext("a".repeat(32), "{}".into()), Cmd::Paint("b{}".into(), true, false), Cmd::Guests(vec![crate::eklenti::Guest { id: "b".repeat(32), kin: "{}".into(), ..Default::default() }]),
         ] { check(c) }
