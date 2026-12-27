@@ -161,11 +161,15 @@ impl Kutu {
                 while read(&mut r, &mut b).is_some() {
                     if if b[0] == PATCH { g.patch(&b, &mut r) } else { g.heed(&b) }.is_some() { continue }
                     if g.url().is_some() { crate::store::log(&format!("kutu: anlaşılmayan ileti {}/{}, {} bayt", b[0], b.get(1).copied().unwrap_or(0), b.len())) }
+                    hold(&k).stop();
                     break
                 }
             }
             // Süreç bitti ya da anlaşılmaz bir şey söyledi
             hold(&g.asks).drain().for_each(|a| a.1.abort());
+            #[cfg(windows)]
+            // 0 ve 1: süreç işini bitirdi ya da sekme kapatıldı. Ötekiler çökmedir (bellek, yığın, geçersiz erişim)
+            if let Some(c) = hold(&k).code().filter(|c| *c > 1) { crate::store::log(&format!("kutu: süreç {c:#x} ile kapandı")) }
             hold(&k).end();
             let _ = g.back.send(Cmd::Kutu(News::Lost(g.id)));
         }).ok()?;
