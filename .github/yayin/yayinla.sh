@@ -13,13 +13,6 @@ for f in "${F[@]}"; do
     *) echo "::error::Bu dosya herkese açık yere konmaz: $f"; exit 1 ;;
   esac
 done
-# YDKOS'un kapalı modeli kaynakta yoktur: yalnızca depoyu yönetenlerin gördüğü "ydkos-model" taslağında bekler ve sürüme
-# ayrı dosya olarak konur. Program onu sürüm 0.5.0'dan indirir (motor/src/model.rs); yoksa açık modelle çalışır
-if [ "${1:-}" != ekle ] && grep -q "/v$V/YDKOS.model" motor/src/model.rs; then
-  SHA=$(sed -n 's/^const SHA: &str = "\(.*\)";/\1/p' motor/src/model.rs)
-  if gh release download ydkos-model -p YDKOS.model -D . --clobber && echo "$SHA  YDKOS.model" | sha256sum -c -; then F+=(YDKOS.model)
-  else echo "::warning::YDKOS.model eklenemedi, bu sürüm açık modelle çalışır"; fi
-fi
 if [ "${1:-}" != ekle ]; then
   awk -v b="## Kizil V.$V" '$0==b{y=1;next} /^## /{y=0} y' CHANGELOG.md > not.md
   if ! grep -q '[^[:space:]]' not.md; then echo "::error::CHANGELOG.md içinde Kizil V.$V başlığı yok"; exit 1; fi
