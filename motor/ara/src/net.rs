@@ -57,10 +57,19 @@ impl Layer {
                 (false, ..) => old::run::<1, 4, 8>(self, a, line, w, h, o, relu),
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        // Boylar yukarıda denetlendi; NEON her 64 bitlik ARM işlemcide vardır
+        unsafe {
+            match self.side {
+                5 => neon::run::<5, 3, 1>(self, a, line, w, h, o, relu),
+                3 => neon::run::<3, 12, 8>(self, a, line, w, h, o, relu),
+                _ => neon::run::<1, 4, 8>(self, a, line, w, h, o, relu),
+            }
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         self.plain(a, line, w, h, o, relu);
     }
-    #[cfg(any(test, not(target_arch = "x86_64")))]
+    #[cfg(any(test, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
     fn plain(&self, a: &[i16], line: usize, w: usize, h: usize, o: &mut [i16], relu: bool) {
         for (i, o) in o.chunks_exact_mut(C).take(w * h).enumerate() {
             let (x, y) = (i % w, i / w);
@@ -72,6 +81,59 @@ impl Layer {
             for (o, s) in o.iter_mut().zip(s) { *o = (s >> self.shift).clamp(if relu { 0 } else { -32768 }, 32767) as i16 }
         }
     }
+}
+/// Aşağıdaki `kernel` ile aynı döngü, ARM'ın NEON komutlarıyla
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use super::{Layer, C};
+    use std::arch::aarch64::*;
+    /// Boylar `Layer::run` içinde denetlenir
+    #[target_feature(enable = "neon")]
+    pub unsafe fn run<const S: usize, const P: usize, const F: usize>(l: &Layer, a: &[i16], line: usize, w: usize, h: usize, o: &mut [i16], relu: bool) {
+        assert!(l.w.len() == S * P);
+        for y in 0..h {
+            let mut x = 0;
+            while x < w {
+                let n = if w - x >= 4 { 4 } else { 1 };
+                unsafe {
+                    let (a, o) = (a.as_ptr().add(y * line + x * F), o.as_mut_ptr().add((y * w + x) * C));
+                    if n == 4 { dots::<S, P, F, 4>(l, a, line, relu, o) } else { dots::<S, P, F, 1>(l, a, line, relu, o) }
+                }
+                x += n;
+            }
+        }
+    }
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn dots<const S: usize, const P: usize, const F: usize, const N: usize>(l: &Layer, a: *const i16, line: usize, relu: bool, o: *mut i16) {
+        unsafe {
+            let b = l.bias.as_ptr();
+            let mut s = [[vld1q_s32(b), vld1q_s32(b.add(4))]; N];
+            let mut k = l.w.as_ptr() as *const i16;
+            for r in 0..S {
+                let d = a.add(r * line);
+                for p in 0..P {
+                    // Ağırlıklar ikişer ikişer dizilidir: çiftlerin ilkleri ve ikincileri ayrılır
+                    let q = vld2q_s16(k);
+                    for (i, s) in s.iter_mut().enumerate() {
+                        let d = two(d.add(i * F + p * 2));
+                        s[0] = vmlal_lane_s16::<1>(vmlal_lane_s16::<0>(s[0], vget_low_s16(q.0), d), vget_low_s16(q.1), d);
+                        s[1] = vmlal_high_lane_s16::<1>(vmlal_high_lane_s16::<0>(s[1], q.0, d), q.1, d);
+                    }
+                    k = k.add(C * 2);
+                }
+            }
+            let (shift, low) = (vdupq_n_s32(-l.shift), vdupq_n_s16(if relu { 0 } else { i16::MIN }));
+            for (i, s) in s.into_iter().enumerate() {
+                let v = vqmovn_high_s32(vqmovn_s32(vshlq_s32(s[0], shift)), vshlq_s32(s[1], shift));
+                vst1q_s16(o.add(i * C), vmaxq_s16(v, low));
+            }
+        }
+    }
+    /// Yan yana iki sayı, bütün şeritlere
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn two(p: *const i16) -> int16x4_t { vreinterpret_s16_s32(vdup_n_s32(unsafe { (p as *const i32).read_unaligned() })) }
 }
 /// Aynı döngünün iki genişlikte hali. `S`: satır, `P`: satırdaki ikili, `F`: noktalar arası uzaklık
 #[cfg(target_arch = "x86_64")]
@@ -245,7 +307,7 @@ mod tests {
         assert!(a.iter().all(|v| *v == 120));
     }
     /// Geniş komutlu hesaplar yalın olanla birebir aynıdır
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     #[test]
     fn kernels_agree() {
         let n = Net::new();
@@ -253,11 +315,13 @@ mod tests {
             let (w, h) = (13, 5);
             let line = (w + l.side) * l.from + 1;
             let a: Vec<i16> = noise(line * (h + l.side) * 2).chunks(2).map(|v| i16::from_le_bytes([v[0], v[1]]) / 8).collect();
-            let mut o = [vec![0; w * h * C], vec![0; w * h * C], vec![0; w * h * C]];
+            let mut o = [vec![0; w * h * C], vec![0; w * h * C]];
             l.plain(&a, line, w, h, &mut o[0], true);
             l.run(&a, line, w, h, &mut o[1], true);
-            unsafe { match l.side { 5 => old::run::<5, 3, 1>(l, &a, line, w, h, &mut o[2], true), 3 => old::run::<3, 12, 8>(l, &a, line, w, h, &mut o[2], true), _ => old::run::<1, 4, 8>(l, &a, line, w, h, &mut o[2], true) } }
-            assert!(o[0] == o[1] && o[0] == o[2], "{}", l.side);
+            assert!(o[0] == o[1], "{}", l.side);
+            #[cfg(target_arch = "x86_64")]
+            unsafe { match l.side { 5 => old::run::<5, 3, 1>(l, &a, line, w, h, &mut o[1], true), 3 => old::run::<3, 12, 8>(l, &a, line, w, h, &mut o[1], true), _ => old::run::<1, 4, 8>(l, &a, line, w, h, &mut o[1], true) } }
+            assert!(o[0] == o[1], "{}", l.side);
         }
     }
 }
