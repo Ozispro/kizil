@@ -162,8 +162,8 @@
     constructor(v) { this.v = v; this.card = new Card(); this.id = this.runs = this.asked = this.hit = 0; this.q = []; this.todo = []; this.log = []; this.odd = false; this.gaps = []; this.slow = 0; this.count = { real: 0, made: 0, cut: 0 }; this.c = this.card.canvas; this.c.setAttribute('aria-hidden', 'true'); this.c.style.cssText = 'position:absolute;pointer-events:none;margin:0;padding:0;border:0;visibility:hidden;max-width:none;max-height:none'; this.c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.stop('kart'); }); this.moved = -1e9; this.touch = () => { this.moved = performance.now(); }; for (const k of ['pointermove', 'pointerdown']) v.addEventListener(k, this.touch, { passive: true }); this.next(); this.tick = () => { if (this.dead) return; requestAnimationFrame(this.tick); this.beat(); }; requestAnimationFrame(this.tick); }
     next() { this.h = this.v.requestVideoFrameCallback((now, m) => { if (this.dead) return; this.next(); try { this.frame(now, m); } catch (e) { this.stop(e); } }); }
     stop(why) { if (this.dead) return; this.dead = true; this.v.cancelVideoFrameCallback?.(this.h); for (const k of ['pointermove', 'pointerdown']) this.v.removeEventListener(k, this.touch); this.card.drop(); if (live === this) live = null; if (why) { seen.set(this.v, Infinity); if (chatty) console.log('kizil akış durdu:', why); } }
-    /** Yetişilemedi: önce daha küçük resimle denenir, o da olmazsa video olduğu gibi oynar, bir süre sonra yeniden denenir; üçüncüde bırakılır */
-    weary() { if (this.fine) return this.dim(); const c = this.card; if (!c.light) { c.light = true; c.size = ''; return this.calm(); } const v = this.v, n = (tired.get(v) || 0) + 1; tired.set(v, n); this.stop('yavaş ' + JSON.stringify(this.count)); if (n < 3) seen.set(v, performance.now() + 20000); else post('akis-yavas'); }
+    /** Yetişilemedi: önce daha küçük resimle, sonra araya daha az kareyle denenir, o da olmazsa video olduğu gibi oynar, bir süre sonra yeniden denenir; üçüncüde bırakılır */
+    weary() { if (this.fine) return this.dim(); const c = this.card; if (!c.light) { c.light = true; c.size = ''; return this.calm(); } if (this.many > 1) { this.most = Math.max(1, Math.floor(this.many * .6)); return this.calm(); } const v = this.v, n = (tired.get(v) || 0) + 1; tired.set(v, n); this.stop('yavaş ' + JSON.stringify(this.count)); if (n < 3) seen.set(v, performance.now() + 20000); else post('akis-yavas'); }
     /** Kalite yükseltmeye yetişilemedi: kare hızından önce o bırakılır */
     dim() { const v = this.v, n = (dull.get(v)?.n || 0) + 1; dull.set(v, { n, until: n < 3 ? performance.now() + 20000 : Infinity }); if (n === 3) post('akis-soluk'); if (chatty) console.log('kizil kalite: yavaş', this.cost, this.room); this.calm(); }
     calm() { if (this.sync) this.card.g.deleteSync(this.sync); this.sync = null; this.cost = undefined; this.runs = this.slow = this.asked = this.hit = 0; this.reset(); }
@@ -181,13 +181,20 @@
     hide() { if (this.shown) { this.shown = false; this.c.style.visibility = 'hidden'; } }
     reveal() { if (!this.shown) { this.shown = true; this.c.style.visibility = 'visible'; } }
     reset() { this.q = []; this.todo = []; this.odd = false; this.last = null; this.hide(); }
+    /** Aynı kare yineleniyor mu? 8 ya da 15 FPS'lik görüntü çoğu zaman 30 ya da 60 FPS'lik dosyada durur (film.rs `queue` ile aynı iş) */
+    twin(t) {
+      const W = 160, H = 90, x = this.eye ||= Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d', { willReadFrequently: true }); let d; try { x.drawImage(this.v, 0, 0, W, H); d = x.getImageData(0, 0, W, H).data; } catch { return false; }
+      const o = this.old, gap = t - this.when; let same = !!o && gap > 0 && gap < 1 / SLOW - .03; for (let i = 1; same && i < d.length; i += 4) if (Math.abs(d[i] - o[i]) > 14) same = false;
+      if (!same) { this.old = d; this.when = t; } return same;
+    }
     frame(now, m) {
       const v = this.v; if (!v.videoWidth || away(v) || document.hidden || v.paused || v.seeking) return this.reset();
+      if (goal && this.twin(m.mediaTime)) return;
       const gap = this.last === null || this.last === undefined ? 0 : (m.mediaTime - this.last), rate = v.playbackRate || 1; this.last = m.mediaTime; this.count.real++;
       if (gap < 0 || gap > 0.5) { this.gaps = []; this.odd = false; } else if (gap > 0.001) { this.gaps.push(gap); if (this.gaps.length > 9) this.gaps.shift(); }
       if (gap && gap <= 0.001) return;
       // Kaçan kareler aralığı uzatır: videonun kendi hızını kısa aralıklar söyler
-      const dur = this.gaps.length ? [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 2] / rate : 0, [ts, stay] = this.gaps.length < 4 ? [[], true] : plan(dur, this.odd);
+      const dur = this.gaps.length ? [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 2] / rate : 0, [all, stay] = this.gaps.length < 4 ? [[], true] : plan(dur, this.odd), ts = this.most && all.length > this.most ? Array.from({ length: this.most }, (_, i) => (i + 1) / (this.most + 1)) : all; this.many = ts.length;
       this.dur = dur; if (!ts.length) { this.q = []; this.todo = []; if (this.gaps.length >= 9 && dur && (!goal || !plan(dur, false)[0].length)) this.idle = (this.idle || 0) + 1; } else this.idle = 0;
       const there = this.place(), fine = there && this.big();
       // Zaten yeterince akıcı ve büyük olmayan video için kart çalıştırılmaz
