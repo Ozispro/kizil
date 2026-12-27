@@ -48,11 +48,11 @@ pub const TOPICS: &[Topic] = &[
         steps: &["Herhangi bir <b>sekmeye</b> sağ tıkla.", "<b>Sekmeleri sola al</b>'a bas."],
         tips: &["Alttaki <b>ok</b> bölümü daraltır: yalnızca simgeler kalır.", "Geri almak için sekmeye sağ tıkla, <b>Sekmeleri üste al</b>'a bas.", "Sekmenin yerini değiştirmek için onu tutup sürükle. Üstteki sekmelerde de çalışır."] },
     Topic { id: "sekmeara", icon: "ara", title: "Açık sekmelerde ara", words: "hangi sekme kayboldu bulamıyorum çok sekme geç", place: Some(Place::Row("Sekmelerde ara")), say: "Açık sekmelerin listesi burada",
-        steps: &[MENU, "<b>Sekmelerde ara</b>'ya bas.", "Sayfanın adından birkaç harf yaz, <kbd>Enter</kbd>'a bas."],
+        steps: &["Sağ üst köşedeki <b>üst üste sekmeler</b> simgesine bas. Pencere darsa üç çizgili menüden <b>Sekmelerde ara</b>'yı seç.", "Sayfanın adından birkaç harf yaz, <kbd>Enter</kbd>'a bas."],
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd>, <kbd>Shift</kbd> ve <kbd>A</kbd>.", "Adres kutusuna yazarken de açık sekmeler önerilir; aynı sayfayı ikinci kez açmazsın."] },
     Topic { id: "performans", icon: "gosterge", title: "Belleği azalt, sekmeleri uyut", words: "ram bellek yavaş kasıyor donuyor performans uyku uyut sınır hızlandır gx", place: Some(Place::Row("Performans")), say: "Hangi sekme ne kadar bellek kullanıyor, burada",
         steps: &[MENU, "<b>Performans</b>'a bas.", "<b>Arkadakilerin hepsini uyut</b>'a bas."],
-        tips: &["Uyuyan sekme bellek kullanmaz ve simgesi soluk görünür. Tıklayınca sayfa yeniden yüklenir.", "Bir saat bakmadığın sekme kendiliğinden uyur. Süreyi ve <b>Bellek sınırı</b>'nı <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin.", "Sabitlenmiş, gizli, ses çalan, dosya indiren ve kutusuna yazı yazdığın sekmeler kendiliğinden uyumaz."] },
+        tips: &["Kızıl'ın o an kullandığı bellek sağ üstte, sekmelerin yanında yazar. Ona basınca da bu sayfa açılır.", "Uyuyan sekme bellek kullanmaz ve simgesi soluk görünür. Tıklayınca sayfa yeniden yüklenir.", "Bir saat bakmadığın sekme kendiliğinden uyur. Süreyi ve <b>Bellek sınırı</b>'nı <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin.", "Sabitlenmiş, gizli, ses çalan, dosya indiren ve kutusuna yazı yazdığın sekmeler kendiliğinden uyumaz."] },
     Topic { id: "sitesabit", icon: "igne", title: "Siteyi araç çubuğuna sabitle", words: "pin pinle iğne kısayol simge düğme sık girdiğim site raptiye", place: Some(Place::Pin), say: "Bir site açıkken iğne burada çıkar",
         steps: &["Sabitlemek istediğin siteyi aç.", "Adres kutusunun içindeki <b>iğneye</b> bas. Sitenin simgesi sağ üste gelir.", "Siteye gitmek için o <b>simgeye</b> bas."],
         tips: &["Kaldırmak ya da yerini değiştirmek için simgeye sağ tıkla.", "Sığmayan siteler simgelerin yanındaki <b>okun</b> içinde durur. Pencere çok darsa simgeler gizlenir."] },
@@ -62,15 +62,15 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "gizli", icon: "gizli", title: "Gizli sekme aç", words: "incognito gizlilik iz bırakma özel mor gözlük", place: Some(Place::Row("Yeni gizli sekme")), say: "Mor renkli gizli sekme açılır",
         steps: &[MENU, "<b>Yeni gizli sekme</b>'ye bas."],
         tips: &["Baktığın sayfalar geçmişe yazılmaz. Oturumların son gizli sekme kapanınca silinir.", "İndirdiğin dosyalar ve eklediğin yer imleri kalır.", "Girdiğin site, okulun ya da internet sağlayıcın bağlantını yine görebilir.", "__GIZLI__"] },
-    Topic { id: "yerimi", icon: "yildiz", title: "Siteyi yer imlerine ekle", words: "yıldız favori kaydet bookmark sık kullanılan", place: Some(Place::Star), say: "Bir site açıkken yıldız burada çıkar",
-        steps: &["Eklemek istediğin siteyi aç.", "Adres kutusunun içindeki <b>yıldıza</b> bas."],
-        tips: &["Yıldıza yeniden basınca silinir.", "Hepsi <a href=\"kizil:yerimleri\">Yer imleri</a> sayfasında. İlk 18'i başlangıç sayfasında da görünür."] },
+    Topic { id: "yerimi", icon: "yildiz", title: "Siteyi yer imlerine ekle", words: "yıldız favori kaydet bookmark sık kullanılan çubuk çubuğu", place: Some(Place::Star), say: "Bir site açıkken yıldız burada çıkar",
+        steps: &["Eklemek istediğin siteyi aç.", "Adres kutusunun içindeki <b>yıldıza</b> bas. Site, üstteki <b>yer imleri çubuğuna</b> gelir."],
+        tips: &["Yıldıza yeniden basınca silinir. Çubuktaki adına sağ tıklayıp da silebilirsin.", "Çubuğa sığmayanlar sağdaki <b>okun</b> içindedir.", "Çubuğu gizlemek ya da göstermek için üç çizgili menüyü kullan ya da <kbd>__CTRL__</kbd>, <kbd>Shift</kbd> ve <kbd>B</kbd>'ye bas.", "Hepsi <a href=\"kizil:yerimleri\">Yer imleri</a> sayfasında. İlk 18'i başlangıç sayfasında da görünür."] },
     Topic { id: "gecmis", icon: "saat", title: "Geçmişe bak ya da sil", words: "eski siteler önceden girdiğim temizle history", place: Some(Place::Row("Geçmiş")), say: "Girdiğin siteler burada",
         steps: &[MENU, "<b>Geçmiş</b>'e bas.", "Birini silmek için <b>Sil</b>'e, hepsi için <b>Geçmişi temizle</b>'ye bas."],
         tips: &["Hiç tutulmasın istersen <a href=\"kizil:ayarlar\">Ayarlar</a>'dan <b>Geçmişi tut</b>'u kapat."] },
     Topic { id: "indir", icon: "indir", title: "İndirdiğim dosyayı bul", words: "indirilenler download indirme klasör nerede durdur iptal", place: Some(Place::Down), say: "İndirdiğin dosyalar burada",
         steps: &["Sağ üstteki <b>aşağı oka</b> bas. Son indirdiklerin açılır.", "Açmak için <b>dosyanın adına</b> bas.", "Dosyanın klasörünü görmek için yanındaki <b>klasör simgesine</b> bas."],
-        tips: &["Dosya inerken okun altında kırmızı çizgi dolar. Bitince kırmızı nokta çıkar.", "KızılFire ile inen dosyayı durdurmak için yanındaki <b>çarpıya</b> bas.", "Hepsi <a href=\"kizil:indirilenler\">İndirilenler</a> sayfasında. Orada <b>Klasörde göster</b> ve <b>Listeden sil</b> de var; listeden silmek dosyayı silmez.", "Program olabilecek dosyalar tıklayınca çalışmaz, klasörü açılır.", "Gizli sekmede indirdiklerin son gizli sekme kapanınca listeden çıkar, dosyaları kalır.", "Dosya program çalıştırabiliyorsa Kızıl uyarır. Siteye güvenmiyorsan <b>Vazgeç</b> de."] },
+        tips: &["Dosya inerken okun altında kırmızı çizgi dolar. Listede hızı ve kalan süresi yazar. Bitince kırmızı nokta çıkar.", "KızılFire ile inen dosyayı durdurmak için yanındaki <b>çarpıya</b> bas. Yarıda kalırsa oradaki <b>okla</b> yeniden denersin.", "Hepsi <a href=\"kizil:indirilenler\">İndirilenler</a> sayfasında. Orada <b>Klasörde göster</b> ve <b>Listeden sil</b> de var; listeden silmek dosyayı silmez.", "Program olabilecek dosyalar tıklayınca çalışmaz, klasörü açılır.", "Gizli sekmede indirdiklerin son gizli sekme kapanınca listeden çıkar, dosyaları kalır.", "Dosya program çalıştırabiliyorsa Kızıl uyarır. Siteye güvenmiyorsan <b>Vazgeç</b> de."] },
     Topic { id: "sifre", icon: "anahtar", title: "Şifrelerimi kaydet", words: "parola giriş hesap csv otomatik doldur kayıtlı şifreler", place: Some(Place::Row("Kayıtlı şifreler")), say: "Şifrelerini buradan ekle",
         steps: &[MENU, "<b>Kayıtlı şifreler</b>'e bas.", "<b>Elle ekle</b> bölümünü doldur, <b>Kaydet</b>'e bas."],
         tips: &["O siteye girince adres kutusunda <b>anahtar</b> çıkar. Basınca şifren doldurulur.", "Başka tarayıcıdan getirmek için şifrelerini CSV dosyası olarak İndirilenler klasörüne kaydet, sonra bu sayfada <b>Aktar</b>'a bas. İş bitince <b>Dosyayı sil</b> de, çünkü o dosyayı herkes okuyabilir.", "Kızıl, siteye giriş yapınca şifreyi kendiliğinden kaydetmez.", "Şifreler bu bilgisayarda şifrelenmiş durur. __KASA__"] },
@@ -99,8 +99,8 @@ pub const TOPICS: &[Topic] = &[
         steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Vurgu rengi</b>'ni seç, alttaki <b>Kaydet</b>'e bas."],
         tips: &["Düğmeler, çizgiler ve başlangıç sayfası seçtiğin renge döner."] },
     Topic { id: "buyut", icon: "buyut", title: "Yazıları büyüt ya da küçült", words: "yakınlaştır uzaklaştır zoom küçük görünmüyor okunmuyor boyut", place: Some(Place::Row("Yakınlaştır")), say: "Her basışta sayfa biraz büyür",
-        steps: &[MENU, "<b>Yakınlaştır</b> ya da <b>Uzaklaştır</b>'a bas."],
-        tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
+        steps: &[MENU, "<b>Sayfanın boyutu</b> satırındaki <b>+</b> ya da <b>−</b> düğmesine bas."],
+        tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için aradaki <b>yüzdeye</b> bas ya da <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
     Topic { id: "akici", icon: "ydkos", title: "YDKOS ile videoları akıcı ve net oynat", words: "ydkos yapay destek ile kare oluşturma sistemi beta 60 fps 45 fps 30 fps kare hızı yapay zeka video takılıyor kasıyor akıcı youtube upscale kalite netleştir bulanık 720p 1080p 2k 4k istatistik gecikme ping", place: Some(Place::Ydkos), say: "Kare hızını buradan seç",
         steps: &["Üstteki <b>Open BETA</b> yazan düğmeye bas. Üzerinde iç içe iki kare vardır.", "<b>60 FPS</b>'i seç. Bilgisayarın zorlanırsa <b>45 FPS</b>'i dene.", "Görüntü de netleşsin istersen aynı menüden <b>Yapay zekâyla kaliteyi yükselt</b>'e bas."],
         tips: &["<b>YDKOS</b>'un açılımı: <b>Yapay Destek ile Kare Oluşturma Sistemi</b>. Kızıl'ın kendi yapay zekâsıdır.", "Çoğu video saniyede 30 karedir. YDKOS bu karelerin arasına yenilerini üretir. Videonun kendisi internetten aynı iner.", "8 ya da 15 kareli videolar da akıcılaşır. Kare ne kadar azsa yapay zekâ o kadar çok tahmin eder: hızlı hareketlerde bozulma artar.", "Kaliteyi yükseltme, ekranda kendi boyundan büyük duran videoda işe yarar: 720p videodan 1080p, 1080p videodan 2K. En çok tam ekranda fark edilir. Videoda hiç olmayan ayrıntıyı geri getiremez.", "<b>FPS ve gecikmeyi göster</b>'i seçersen videonun sol üstünde kare hızı, gecikme, atlanan ve üretilen kareler yazar. YouTube'da da çalışır.", "YDKOS <b>Open BETA</b>, yani herkesin deneyebildiği deneme aşamasında. Çok hızlı hareketlerde üretilen kareler bulanık görünebilir. Beğenmezsen aynı yerden <b>Kapalı</b>'yı seç.", "Pencere darsa düğme gizlenir. O zaman sağ üstteki menüden <b>YDKOS ve video kalitesi</b>'ya bas.", "Bilgisayar yetişemezse Kızıl önce kalite yükseltmeyi, sonra kare üretmeyi durdurur ve bunu söyler.", "Zaten 60 kare olan videolara dokunulmaz. Şifreli yayınlarda (Netflix gibi) ve başka siteye gömülü videolarda çalışmaz."] },
@@ -221,6 +221,7 @@ fn keys() -> String {
         ("__CTRL__+Shift+S", "Ekran görüntüsü al", true),
         ("__CTRL__+D", "Yer imi ekle ya da sil", true),
         ("Ctrl+B", "Yer imleri (KızılFire sayfalarında)", false),
+        ("__CTRL__+Shift+B", "Yer imleri çubuğunu göster ya da gizle", true),
         ("Ctrl+H", "Geçmiş", false),
         ("__CTRL__+J", "İndirilenler", true),
         ("F11", "Tam ekran", false),
@@ -233,14 +234,14 @@ mod tests {
 
     #[test]
     fn topics_are_whole() {
-        let ui = include_str!("ui.rs");
+        let ui = include_str!("cubuk.rs");
         let settings = include_str!("own.rs");
         for t in TOPICS {
             let g = topic(t);
             assert!(!g.contains("__") && !svg_icon(t.icon).is_empty(), "{}", t.id);
             // Kılavuzun gösterdiği menü satırı gerçekten var
             if t.place == Some(TOOLS) { assert!(include_str!("ozellik.rs").contains(match t.id { "okuma" => "Okuma modu", "koyu" => "Bu siteyi koyu göster", "ekran" => "Ekran görüntüsü al", "baglanti" => "Temiz bağlantıyı kopyala", _ => "Bu siteyi unut" })) }
-            if let Some(Place::Row(r)) = t.place { assert!(ui.contains(&format!("(\"{r}\".into()")), "{r}") }
+            if let Some(Place::Row(r)) = t.place { assert!(ui.contains(&format!("(\"{r}\".into()")) || ui.contains(&format!("own(\"{r}\"")), "{r}") }
             // Kılavuzdan kılavuza bağlantılar
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }

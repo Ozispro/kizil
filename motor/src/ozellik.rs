@@ -168,7 +168,7 @@ impl App {
             items.extend([x(if self.night(c) { "Bu siteyi kendi renginde göster" } else { "Bu siteyi koyu göster" }, X::Dark), x("Ekran görüntüsü al", X::Shot), x("Temiz bağlantıyı kopyala", X::Link), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)), x("Bu siteyi unut", X::Forget)]);
         }
         items.push(x("Tertemiz başla", X::Fresh));
-        self.menu = Some(Menu { at: (self.size().0 - 270.0, top_h() - 4.0), w: 260.0, top: 0, tall: false, items });
+        self.menu = Some(Menu::new((self.size().0 - 290.0, under() - 4.0), 280.0, Look::Plain, items));
     }
     /// Sonraki (ya da önceki) görünür sekme; kapalı duran gruplar atlanır
     pub(super) fn turn_tab(&mut self, back: bool) {

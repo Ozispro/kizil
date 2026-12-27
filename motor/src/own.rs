@@ -90,17 +90,27 @@ pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> Stri
     shell(title, &format!("<div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
 }
 
-pub struct File<'a> { pub id: u64, pub name: &'a str, pub state: String, pub here: bool, pub busy: bool, pub stop: bool }
+pub struct File<'a> {
+    pub id: u64, pub name: &'a str, pub state: String, pub here: bool, pub busy: bool, pub stop: bool, /** Yeniden denenebilir */ pub again: bool,
+    pub share: Option<f32>, /** Türünün kısa adı ve rengi */ pub kind: String, pub color: String,
+}
 
 pub fn downloads(l: &[File]) -> String {
+    const CSS: &str = "<style>.dh{display:flex;align-items:center;gap:10px;margin-bottom:18px}.dh h1{flex:1;margin:0}.f{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;background:#17171f;border:1px solid #22222d;margin:8px 0}.k{width:44px;height:44px;line-height:44px;border-radius:11px;text-align:center;color:white;font-size:12px;font-weight:700}.o{opacity:.45}.m{flex:1;min-width:0}.m a,.m b{display:block;color:#ececf2;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.m small{display:block;color:#8f8fa0;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.b{height:5px;border-radius:3px;background:#2c2c39;margin-top:7px;overflow:hidden}.b i{display:block;height:5px;border-radius:3px;background:#ff3355}.f .btn{font-size:13px;padding:6px 12px}.e{text-align:center;padding:70px 20px}</style>";
     let rows: String = l.iter().map(|f| {
         let go = |to: &str, t: &str, c: &str| format!("<a class=\"{c}\" href=\"kizil:{to}?i={}\">{t}</a>", f.id);
-        let name = if f.here { go("dosya", &e(f.name), "t") } else { format!("<a class=\"t x\">{}</a>", e(f.name)) };
-        let acts = if f.here { go("goster", "Klasörde göster", "") } else if f.stop { go("indirme-durdur", "Durdur", "") } else { String::new() };
-        format!("<div class=\"row\">{name}<small>{}</small>{acts}{}</div>", e(&f.state), if f.busy { String::new() } else { go("indirme-sil", "Listeden sil", "x") })
+        let name = if f.here { go("dosya", &e(f.name), "") } else { format!("<b>{}</b>", e(f.name)) };
+        let acts = if f.here { go("goster", "Klasörde göster", "btn g") } else if f.stop { go("indirme-durdur", "Durdur", "btn g") } else if f.again { go("indirme-yine", "Yeniden dene", "btn") } else { String::new() };
+        let bar = f.share.map_or(String::new(), |p| format!("<div class=\"b\"><i style=\"width:{:.0}%\"></i></div>", p * 100.0));
+        format!("<div class=\"f\"><div class=\"k{}\" style=\"background:{}\">{}</div><div class=\"m\">{name}<small>{}</small>{bar}</div>{acts}{}</div>", if f.here || f.busy { "" } else { " o" }, f.color, if f.kind.is_empty() { "?" } else { &f.kind }, e(&f.state), if f.busy { String::new() } else { go("indirme-sil", "Listeden sil", "x") })
     }).collect();
-    let body = if rows.is_empty() { "<p>Henüz dosya indirmedin.</p>".into() } else { format!("<p>Açmak için dosyanın adına bas. Listeden silmek dosyayı silmez.</p><p><a class=\"btn g\" href=\"kizil:indirilenleri-temizle\">Listeyi temizle</a></p>{rows}") };
-    shell("İndirilenler", &format!("<div class=\"wrap\"><h1>İndirilenler</h1>{body}</div>"))
+    let folder = "<a class=\"btn g\" href=\"kizil:indirme-klasor\">Klasörü aç</a>";
+    shell("İndirilenler", &if rows.is_empty() { format!("{CSS}<div class=\"wrap\"><div class=\"dh\"><h1>İndirilenler</h1>{folder}</div><p class=\"e\">Henüz dosya indirmedin. İndirdiklerin burada görünür.</p></div>") } else { format!("{CSS}<div class=\"wrap\"><div class=\"dh\"><h1>İndirilenler</h1>{folder}<a class=\"btn g\" href=\"kizil:indirilenleri-temizle\">Listeyi temizle</a></div><p>Açmak için dosyanın adına bas. Listeden silmek dosyayı silmez.</p>{rows}</div>") })
+}
+
+/// Eklentiler sayfası. Eklenti çeviricisi gelene kadar yalnızca durumu söyler
+pub fn extensions() -> String {
+    shell("Eklentiler", "<div class=\"wrap\"><h1>Eklentiler <span class=\"tag\">BETA</span></h1><p>Chrome eklentilerini KızılFire'da çalıştıran çevirici hazırlanıyor. Bu sürümde henüz eklenti kurulamıyor.</p></div>")
 }
 
 pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
@@ -112,7 +122,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; YouTube, Google, banka ve alışveriş gibi siteler {} ile. Öteki sitelerde motor kendiliğinden değişmez, yalnızca önerilir</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 60 kareden az olan videoların arasına yeni kareler üretir; 8 kareli video da olur. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>{}{}
-<h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}
+<h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}{}
 <h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Site adları şifreli sorulur, internet sağlayıcın göremez. Şu an: {}. Değişiklik, programı yeniden açınca tam geçerli olur</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
@@ -129,6 +139,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         chk("net", false, "Yapay zekâyla görüntü kalitesini yükselt (Open BETA)", "Ekranda kendi boyundan büyük duran videoları netleştirir: 720p videodan 1080p, 1080p videodan 2K. Bilgisayar yetişemezse kendiliğinden durur"),
         chk("stats", false, "Video istatistiklerini göster", "Videonun sol üst köşesinde FPS, gecikme, atlanan ve üretilen kareler yazar; YouTube'da da çalışır"),
         opt(&s.str("renk", ""), &surum::COLORS.map(|c| (c.0, c.1))),
+        chk("cubuk", true, "Yer imleri çubuğu", "Yer imlerin araç çubuğunun altında durur"),
         chk("dikey", false, "Sekmeler solda dursun", "Çok sekme açınca adları okunur kalır"),
         chk("koyu", false, "Aydınlık siteleri de koyulaştır", "Koyu görünümü olmayan sitelerin renkleri Kızıl'da çevrilir. Beğenmediğin siteyi Sayfa araçları'ndan kendi rengine döndürebilirsin"),
         opt(&s.str("uyku", "60"), &[("0", "Kapalı"), ("15", "15 dakika sonra"), ("30", "30 dakika sonra"), ("60", "1 saat sonra"), ("180", "3 saat sonra")]),

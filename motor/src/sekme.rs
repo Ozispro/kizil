@@ -10,7 +10,7 @@ pub(super) fn side() -> f32 { ASIDE.load(Relaxed) as f32 }
 /// Üstteki sekme çubuğunun boyu; sekmeler soldaysa çubuk yoktur
 pub(super) fn tabs_h() -> f32 { if side() > 0.0 { 0.0 } else { 40.0 } }
 /// Sayfaların başladığı yer
-pub(super) fn top_h() -> f32 { tabs_h() + BAR }
+pub(super) fn top_h() -> f32 { under() + cubuk::marks_h() }
 
 const WIDE: f32 = 216.0;
 const SLIM: f32 = 52.0;
@@ -129,7 +129,7 @@ impl App {
             G::Name(id) => self.rename(id),
             G::Colors(id) => {
                 let items = COLORS.iter().enumerate().map(|(i, c)| (c.0.to_string(), Do::Group(G::Paint(id, i)))).collect();
-                self.menu = Some(Menu { at: self.mouse, w: 200.0, items, top: 0, tall: false });
+                self.menu = Some(Menu::new(self.mouse, 200.0, Look::Plain, items));
             }
             G::Paint(id, c) => if let Some(g) = self.sek.groups.iter_mut().find(|g| g.id == id) { g.color = c },
             G::Free(id) => { for t in &mut self.tabs { if t.group == id { t.group = 0 } } self.tidy() }
@@ -212,9 +212,9 @@ impl App {
     pub(super) fn group_menu(&mut self, id: u32, at: (f32, f32)) {
         let Some(shut) = self.group_of(id).map(|g| g.shut) else { return };
         let g = |t: &str, g: G| (t.to_string(), Do::Group(g));
-        self.menu = Some(Menu { at, w: 240.0, top: 0, tall: false, items: vec![
+        self.menu = Some(Menu::new(at, 240.0, Look::Plain, vec![
             g(if shut { "Grubu aç" } else { "Grubu daralt" }, G::Fold(id)), g("Adını değiştir", G::Name(id)), g("Rengini değiştir", G::Colors(id)), g("Grubu dağıt", G::Free(id)), g("Gruptaki sekmeleri kapat", G::Close(id)),
-        ] });
+        ]));
     }
     /// Sekmenin sağ tık menüsündeki yeni satırlar
     pub(super) fn tab_items(&self, i: usize) -> Vec<(String, Do)> {
@@ -308,6 +308,7 @@ impl App {
         let w = self.size().0;
         let v = if !self.s.on("dikey", false) { 0.0 } else if self.s.on("dar", false) || w < 720.0 { SLIM } else { WIDE };
         ASIDE.store(v as u32, Relaxed);
+        self.shelve();
     }
     /// Başlıkların enini ölçer; toplamını döndürür
     pub(super) fn heads(&mut self) -> f32 {
