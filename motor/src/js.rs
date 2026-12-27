@@ -452,6 +452,8 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         let mut p = me.borrow_mut();
         if !p.scripting { return }
         p.until = Instant::now() + if p.boss.is_some() { Duration::from_secs(1 << 30) } else { LONGEST };
+        // Bellek önceki işte bittiyse ilk çağrıda anlaşılır
+        p.calls = 31;
         (p.forced, p.spent) = (0, Duration::ZERO);
     }
     let boot = matches!(j, Job::Boot);
