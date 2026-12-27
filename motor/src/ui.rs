@@ -1810,7 +1810,7 @@ impl App {
         if let Some(i) = &mut self.intro {
             let db = &self.ctx.fonts.db;
             if i.draw(&mut self.cv, &mut self.sh, db, self.k) { self.live = true } else { self.intro = None; self.paint() }
-        }
+        } else { self.up.seen() }
         self.patch(&hurt, w, h);
         let k = self.k;
         let few = part.map(|r| { let (x, y) = ((r.x * k).floor() - 1.0, (r.y * k).floor() - 1.0); hurt.into_iter().chain([R::new(x, y, (r.w * k).ceil() + 3.0, (r.h * k).ceil() + 3.0)]).collect() });
