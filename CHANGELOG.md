@@ -2,6 +2,12 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+**Yeni**
+
+- **Yeni logo:** K'nin bacağı artık halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.
