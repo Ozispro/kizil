@@ -9,6 +9,7 @@ mod canvas;
 mod cerceve;
 mod css;
 mod dom;
+mod dosya;
 mod film;
 mod guide;
 mod hatir;
@@ -81,6 +82,9 @@ fn main() {
     }
     // Beklenmeyen hatalar kayıt dosyasına yazılır; ekrana ya da internete bir şey gitmez
     std::panic::set_hook(Box::new(|i| store::log(&i.to_string())));
+    // `kizil index.html`: açık Kızıl başka klasörde çalışıyor olabilir, tam yol verilir
+    let mut args = args;
+    if let Some(p) = args.first().filter(|a| !a.contains("://")).and_then(|a| std::path::Path::new(a).canonicalize().ok()).and_then(|p| url::Url::from_file_path(p).ok()) { args[0] = p.into() }
     if store::pass(args.first().map(String::as_str).unwrap_or_default()) { return }
     update::hand_over(&args);
     let first = args.into_iter().next();
@@ -161,6 +165,8 @@ fn shot(a: &[String]) {
     let peak = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.trim().parse::<u64>().ok()));
     eprintln!("bellek {} MB, en çok {} MB", MEM.allocated() >> 20, peak.unwrap_or(0) >> 10);
     let Some(s) = last else { eprintln!("sahne yok"); return };
+    // YAZI=1: ekrandaki yazılar (deneme betikleri Chrome'unkiyle karşılaştırır)
+    if std::env::var_os("YAZI").is_some() { eprintln!("yazı {}", s.list.items.iter().chain(&s.list.fixed).filter_map(|i| if let paint::It::Text { text, .. } = i { Some(&**text) } else { None }).collect::<Vec<_>>().join(" ")) }
     let mut c = paint::Canvas::new(w as usize, h as usize);
     let mut sh = text::Shaper::new(ctx.fonts.clone());
     c.rect(paint::R::new(0.0, 0.0, w, h), s.back, [0.0; 4]);

@@ -17,6 +17,8 @@ mod cerceve;
 mod css;
 #[path = "../../../motor/src/dom.rs"]
 mod dom;
+#[path = "../../../motor/src/dosya.rs"]
+mod dosya;
 #[path = "../../../motor/src/film.rs"]
 mod film;
 #[path = "../../../motor/src/hatir.rs"]
