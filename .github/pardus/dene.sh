@@ -143,7 +143,8 @@ ffmpeg -v error -i /tmp/s/v.webm -vn -c copy -y /tmp/s/s.webm
 echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=()=>{for(const [f,c] of [['g.mp4','video/mp4; codecs=\"avc1.64001e\"'],['s.webm','audio/webm; codecs=\"opus\"']]){const b=m.addSourceBuffer(c);fetch(f).then((r)=>r.arrayBuffer()).then(async(d)=>{for(let i=0;i<d.byteLength;i+=65536){b.appendBuffer(d.slice(i,i+65536));await new Promise((r)=>{b.onupdateend=r})}})}}</script>" >/tmp/s/4.html
 for n in 1 2 3 4; do
   W=3 run http://127.0.0.1:8099/$n.html
-  if ! name | grep -q Apple; then xdotool mousemove 1664 81 click 1; sleep 5; fi
+  # Motor düğmesinin yeri 0.5.0 ile değişti: sağına Eklentiler yazısı geldi
+  if ! name | grep -q Apple; then case $(name) in *V.0.4.*) X=1664;; *) X=1530;; esac; xdotool mousemove $X 81 click 1; sleep 5; fi
   xdotool mousemove 1600 600 click 1; sleep 3; shot 08-video$n-a; L=$(loud); shot 09-video$n-b
   D=$(diffpx 08-video$n-a 09-video$n-b)
   say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça, 4 YouTube gibi): '$(name)', görüntü farkı $D, ses ${L:-yok}"

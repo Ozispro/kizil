@@ -9,7 +9,7 @@ engine() { pgrep -f WebKitWebProcess >/dev/null && echo WebKit || echo KızılFi
 look() { shot "$1"; say "$1: '$(name)', $(engine), renk $(colors "$1"), alınamayan dosya $(grep -a '^alınamadı' "$O/kizil.txt" | grep -avc 'engellendi$')"; : >"$O/kizil.txt"; }
 for s in $LISTE; do
   for t in 1 2 3; do W=17 run "https://$s/"; look "$s-$t-1-acilis"; xdotool key F5; sleep 20; look "$s-$t-2-yenileme"; stop; done
-  W=17 run "https://$s/"; xdotool mousemove 1702 81 click 1; sleep 20; look "$s-4-gecis"; stop
+  W=17 run "https://$s/"; xdotool mousemove 1530 81 click 1; sleep 20; look "$s-4-gecis"; stop
   W=17 run "https://$s/"; look "$s-5-sonraki-acilis"; stop
 done
 echo "--- sonuç"; cat "$O/sonuc.txt"

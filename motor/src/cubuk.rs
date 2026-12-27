@@ -131,7 +131,7 @@ fn face(d: &Do) -> (&'static str, &'static str) {
 }
 /// Eklentiler düğmesinin payı: geniş pencerede adı da yazar; dar pencerede yalnızca menüdeki satırı kalır
 pub(super) fn ext(w: f32) -> f32 {
-    if w > 1120.0 { 128.0 } else if w > 560.0 { 34.0 } else { 0.0 }
+    if w > 1120.0 { 142.0 } else if w > 560.0 { 34.0 } else { 0.0 }
 }
 /// Üst üste menü açan satırlar
 fn deeper(d: &Do) -> bool {
@@ -167,7 +167,7 @@ impl App {
             let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
             self.rect(q, if over { LINE } else { FIELD }, 9.0);
             self.icon("eklenti", q.x + 16.0, q.y + 16.0, 19.0, INK, false);
-            self.label(R::new(q.x + 29.0, q.y, 62.0, q.h), "Eklentiler", 12.5, 600, INK, false);
+            self.label(R::new(q.x + 29.0, q.y, 76.0, q.h), "Eklentiler", 12.5, 600, INK, false);
             let b = R::new(q.x + q.w - 29.0, q.y + 9.5, 25.0, 13.0);
             self.rect(b, dusk(0.42), 4.0);
             self.label(b, "BETA", 8.0, 700, INK, true);
