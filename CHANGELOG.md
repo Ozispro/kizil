@@ -4,6 +4,46 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 ## Kizil V.0.5.0
 
+Öteki tarayıcıların en sevilen özellikleri Kızıl'da. Motorun sürümü **KızılFire v2.4.0 Fire+Logs**.
+
+**Sekmeler**
+
+- **Sekme grupları** (Chrome, Firefox, Edge): Sekmeleri adı ve rengi olan gruplara topla, gruba basınca daralt. Gruplar kapatıp açınca geri gelir.
+- **Dikey sekmeler** (Edge, Brave, Firefox): Sekmeler solda, adları okunur biçimde durur; istersen yalnızca simgeleri kalır.
+- **Sekmeyi sürükle:** Sekmenin yerini fareyle değiştir, gruba sürükleyerek kat.
+- **Sekmelerde ara** (Chrome): Ctrl+Shift+A. Adres kutusu da açık olan sayfayı önerir.
+- Sekmeyi çoğalt, öteki sekmeleri kapat.
+
+**Hız ve bellek**
+
+- **Uyuyan sekmeler** (Edge): Bir saat bakmadığın sekme uyur ve bellek kullanmaz, tıklayınca yeniden açılır.
+- **Bellek sınırı ve Performans sayfası** (Opera GX): Hangi sekmenin ne kadar bellek kullandığını gör, sınır koy, tek düğmeyle arkadakileri uyut.
+
+**Sayfa araçları**
+
+- **Okuma modu** (Firefox, Edge): F9. Yalnızca yazı ve resimler kalır.
+- **Koyu siteler** (Opera GX): Koyu görünümü olmayan siteyi de koyu göster; tek tek ya da hepsi.
+- **Ekran görüntüsü** (Firefox, Edge): Ctrl+Shift+S. Windows'ta Chromium ile açılan sayfalarda çalışmaz.
+- **Temiz bağlantı** (Brave): Kopyalanan adresten izleme ekleri çıkar.
+- **Bu siteyi unut** (Firefox, Brave) ve **Tertemiz başla** (Tor Browser): Bir siteden ya da bütün gezintiden bu bilgisayarda kalanları sil.
+
+**Görünüm**
+
+- **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+
+**Düzeltme**
+
+- Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
+
+**Videolar**
+
+- **YDKOS (Open BETA):** Videoların arasına kare üreten yapay zekâmızın adı artık YDKOS, yani Yapay Destek ile Kare Oluşturma Sistemi. Üst çubukta kendi logolu düğmesi var: seçili kare hızını gösterir, basınca **Kapalı**, **30 FPS**, **45 FPS** ya da **60 FPS** seçilir.
+- **Az kareli videolar da akıcı:** YDKOS artık yalnızca 30 karelik videolarda değil, 5 kareye kadar her videoda çalışır; 8 kareli video 56'ya, 15 kareli video 30, 45 ya da 60'a çıkar. Kare azaldıkça hızlı hareketlerde bozulma artar.
+- **Yapay zekâyla görüntü kalitesi (Open BETA):** Ekranda kendi boyundan büyük duran videolar netleşir: 720p videodan 1080p, 1080p videodan 2K. Bu ağı da sıfırdan biz eğittik; bilgisayarında çalışır, internete bir şey göndermez. YDKOS menüsünden açılır, başta kapalıdır; bilgisayar yetişemezse kendiliğinden durur.
+- **Video istatistikleri:** YouTube'da ve öteki sitelerde videonun köşesinde kare hızı, gecikme, atlanan ve üretilen kareler görünür. YDKOS menüsünden ya da Ayarlar'dan açılır.
+
+- KızılFire'da video oynarken ilerleme çubuğunun ucunda ve noktasının çevresinde beyaz köşeler belirip titremesi.
+
 **Değişen**
 
 - **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. YouTube, Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.

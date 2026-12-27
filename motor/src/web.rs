@@ -4,7 +4,7 @@
 //! aynı sekmenin içinde açılır. Windows'ta bu Chromium'dur (WebView2), Mac'te ve Linux'ta WebKit.
 //! Reklam engelleyici ve şifreli DNS burada da çalışır; sayfa programa yalnızca aşağıdaki sınırlı iletileri gönderebilir.
 use crate::{net, paint::R, store};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
@@ -31,6 +31,10 @@ pub enum WebEv {
     Sound(bool),
     /// Akıcı video açık ve bir video oynuyor: ara kareleri üreten betik yüklensin. `false`: bilgisayar yetişemedi, betik durdu
     Fluid(bool),
+    /// Kullanıcı sayfadaki bir kutuya yazdı
+    Typed,
+    /// Kalite yükseltme yetişemedi
+    Dim,
     /// Kullanıcı sayfaya tıkladı
     Focus,
     /// Başlayan indirme: adresi, yeri, gizli mi
@@ -181,10 +185,16 @@ fn rules(dir: &std::path::Path, on: bool) -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// Video ayarlarının betiğe giden hali: [kare hızı, kalite yükseltme, istatistikler]
+fn wish() -> Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let w = &crate::film::WISH;
+    json!([w.fps.load(Relaxed), w.net.load(Relaxed) as u8, w.stats.load(Relaxed) as u8])
+}
 /// Akıcı videonun ağı ve ekran kartında çalışan betiği (motor/ara ile aynı ağ)
 pub fn akis() -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    T.get_or_init(|| format!("{}(\"{}\",window[Symbol.for('kizil.akis')]?.n??0,{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), crate::noisy()))
+    T.get_or_init(|| format!("{}(\"{}\",\"{}\",window[Symbol.for('kizil.akis')]?.n??[],{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), base64(ara::SHARP), crate::noisy()))
 }
 fn base64(d: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -202,7 +212,7 @@ impl Shared {
     }
 
     pub fn open<W: wry::raw_window_handle::HasWindowHandle>(&mut self, win: &W, s: Setup, f: impl Fn(WebEv) + Clone + 'static) -> wry::Result<View> {
-        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "fps": crate::film::SMOOTH.load(std::sync::atomic::Ordering::Relaxed)});
+        let cfg = json!({"ad": s.adblock, "mac": cfg!(target_os = "macos"), "kit": cfg!(not(windows)), "film": wish()});
         let script = include_str!("../assets/web.js").replace("__AYAR__", &cfg.to_string());
         let (r, q) = bounds(s.at);
         #[cfg(target_os = "linux")]
@@ -260,10 +270,12 @@ impl Shared {
                     Some("yer") => if same(&text("u")) { f7(WebEv::At(text("u"), v["i"].as_i64().unwrap_or(-1) as i32)) },
                     Some("odak") => f7(WebEv::Focus),
                     Some("simge") => f7(WebEv::Icon(text("u"))),
-                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNY\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
+                    Some("tus") => if let Some(c) = text("k").chars().next().filter(|c| "TWLHJBDNYAOS\t123456789F/R+-0<>".contains(*c)) { f7(WebEv::Key(c, v["s"] == true)) },
                     Some("tam") => f7(WebEv::Full(v["v"] == true)),
                     Some("akis") => f7(WebEv::Fluid(true)),
+                    Some("akis-soluk") => f7(WebEv::Dim),
                     Some("akis-yavas") => f7(WebEv::Fluid(false)),
+                    Some("yazdi") => f7(WebEv::Typed),
                     Some("ses") => f7(WebEv::Sound(v["v"] == true)),
                     _ => {}
                 }
@@ -334,7 +346,19 @@ impl View {
     pub fn place(&self, r: R, show: bool) {
         if show {
             let (b, q) = bounds(r);
-            if self.last.replace(q) != q { let _ = self.v.set_bounds(b); }
+            if self.last.replace(q) != q {
+                let _ = self.v.set_bounds(b);
+                // X boy değişikliğini sonradan bildirince GTK eski yerleşime döner: yan yana açılan sayfa kırpık kalıyordu
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::prelude::WidgetExt;
+                    use wry::WebViewExtUnix;
+                    let v = self.v.webview();
+                    let k = v.scale_factor().max(1) as u32;
+                    let a = gtk::Allocation::new(0, 0, (q.2 / k).max(1) as i32, (q.3 / k).max(1) as i32);
+                    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(40), move || if v.allocation() != a { v.size_allocate(&a) });
+                }
+            }
         }
         if self.shown.replace(show) != show { let _ = self.v.set_visible(show); }
     }
@@ -344,9 +368,9 @@ impl View {
     pub fn run(&self, js: &str) {
         let _ = self.v.evaluate_script(js);
     }
-    /// Akıcı video ayarı değişti
-    pub fn fluid(&self, n: u32) {
-        self.run(&format!("window[Symbol.for('kizil.akis')]?.({n})"));
+    /// Video ayarları değişti
+    pub fn fluid(&self) {
+        self.run(&format!("window[Symbol.for('kizil.akis')]?.({})", wish()));
     }
     pub fn hop(&self, d: i32) {
         self.run(&format!("history.go({d})"));
@@ -404,6 +428,41 @@ impl View {
     pub fn wipe(&self) {
         let _ = self.v.clear_all_browsing_data();
     }
+    /// Sitenin çerezlerini siler; kaç tane olduğunu döndürür
+    pub fn forget(&self, site: &str) -> usize {
+        let l = self.v.cookies().unwrap_or_default();
+        let l: Vec<_> = l.iter().filter(|c| c.domain().is_some_and(|d| net::site(d.trim_start_matches('.')) == site)).collect();
+        for c in &l { let _ = self.v.delete_cookie(c); }
+        l.len()
+    }
+    /// Sayfanın görünen bölümünün görüntüsünü ister. false: bu sistemde yapılamıyor
+    #[cfg(target_os = "linux")]
+    pub fn shot(&self, f: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        use wry::WebViewExtUnix;
+        self.v.webview().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gtk::gio::Cancellable::NONE, move |r| f(r.ok().and_then(pixels)));
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn shot(&self, _: impl Fn(Option<(u32, u32, Vec<u8>)>) + 'static) -> bool { false }
+}
+
+/// Görüntüyü düz RGBA piksellere çevirir
+#[cfg(target_os = "linux")]
+fn pixels(s: gtk::cairo::Surface) -> Option<(u32, u32, Vec<u8>)> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    let i = ImageSurface::try_from(s).ok()?;
+    let (w, h) = (i.width(), i.height());
+    // Kendi yüzeyimize kopyalanır: okuyabilmek için yüzeyin tek sahibi olmak gerekir
+    let mut o = ImageSurface::create(Format::Rgb24, w, h).ok()?;
+    let c = Context::new(&o).ok()?;
+    c.set_source_surface(&i, 0.0, 0.0).ok()?;
+    c.paint().ok()?;
+    drop(c);
+    let row = o.stride() as usize;
+    let d = o.data().ok()?;
+    let px = d.chunks_exact(row).flat_map(|r| r[..w as usize * 4].chunks_exact(4)).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+    Some((w as u32, h as u32, px))
 }
 
 /// Bizim motorun henüz kaldıramadığı bilinen uygulama siteleri; doğrudan sistem motorunda açılır.

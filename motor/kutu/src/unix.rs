@@ -7,6 +7,7 @@ pub struct Kid(Child);
 impl Kid {
     /// Kutu, kapanmadan önce dosyaları kendisi açar
     pub fn lend(&self, path: &str) -> String { path.into() }
+    pub fn id(&self) -> u32 { self.0.id() }
     pub fn stop(&mut self) { let _ = self.0.kill(); }
     pub fn end(&mut self) { self.stop(); let _ = self.0.wait(); }
 }

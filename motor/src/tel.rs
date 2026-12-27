@@ -177,7 +177,7 @@ tel!(struct Login { host, https, user, pass });
 tel!(struct Doc { name, kind, time, data });
 tel!(enum Cmd {
     0 Take(a, b, c), 1 Leave, 2 Size(a, b, c), 3 View(a), 4 Roll(a, b, c), 5 Click { node, x, y, new }, 6 Hover(a, b), 7 Mouse(a), 8 Drawn, 9 Press(a),
-    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b)
+    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Read
 } else _);
 
 // ---- sayfanın içindeki sayfalar ----
@@ -205,8 +205,8 @@ impl Tel for &'static str {
 tel!(enum Ev {
     0 Commit { url, own, swap }, 1 Title(a), 2 Icon(a), 3 Progress(a), 4 Scroll(a), 5 Error(a, b), 6 File { name, size, req, view }, 7 Keep { name, data },
     8 Menu { node, at, opts }, 9 Open(a, b), 10 Own(a, b), 11 Say(a), 12 Copy(a), 13 Moved(a, b), 14 Hop(a), 15 Need(a, b), 16 Film(a), 17 Full(a), 18 Cursor(a),
-    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }
-} else Self::Scene(_));
+    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }, 30 Article(a, b)
+} else Self::Scene(_) | Self::Pid(_));
 
 #[cfg(test)]
 mod tests {
@@ -250,7 +250,7 @@ mod tests {
         let req = Req { url: u(), kind: Kind::Fetch, body: Some(vec![9; 40]), from: Some(u()), extra: Some(Box::new(Extra { method: "POST".into(), heads: vec![("x-a".into(), "b".into())], ctype: "text/plain".into(), live: None, pipe: None })), within: Within::default() };
         for e in [
             Ev::Commit { url: u(), own: false, swap: true }, Ev::Title("Başlık".into()), Ev::Load(req, false, 1), Ev::Pic(("https://deneme.test/r.png".into(), 2, 2), vec![[1, 2, 3, 4]; 4]),
-            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Pick { node: 4, accept: "image/*".into(), multi: true }, Ev::Bare,
+            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Article("Başlık".into(), vec![(1, "a".into()), (3, "ç".into())]), Ev::Pick { node: 4, accept: "image/*".into(), multi: true }, Ev::Bare,
         ] { check(e) }
         check(Flow::Head(206, "https://deneme.test/v".into(), HashMap::new()));
     }

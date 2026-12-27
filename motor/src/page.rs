@@ -144,6 +144,8 @@ pub enum Cmd {
     /// Kayıtlı girişi sayfadaki kutulara yazar
     Fill(Box<crate::vault::Login>),
     Dark(bool),
+    /// Okuma modu: sayfanın asıl yazısını ister (`Ev::Article`)
+    Read,
     Show(bool),
     /// Pencere sayfa için tam ekrana geçti ya da tam ekrandan çıktı
     Full(bool),
@@ -198,6 +200,10 @@ pub enum Ev {
     /// `swap`: geçmişte yeni kayıt açma, sonuncunun yerine geç
     Commit { url: Url, own: bool, swap: bool },
     Title(String),
+    /// Sayfanın yazısı: başlığı ve bölümleri (`dom::Dom::article`)
+    Article(String, Vec<(u8, String)>),
+    /// Sekmenin sayfasını çalıştıran sürecin numarası
+    Pid(u32),
     Icon(Vec<[u8; 4]>),
     Progress(f32),
     Scene(Arc<Scene>),
@@ -312,7 +318,8 @@ pub const CURSORS: [&str; 25] = ["pointer", "text", "move", "grab", "grabbing", 
 /// Sayfada çalışacak betik var mı
 fn active(s: &[u8]) -> bool {
     let has = |w: &[u8]| s.windows(w.len()).any(|x| x == w);
-    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || handled(s)
+    // Video ve sesin düğmeleri de betikle çalışır (medya.js)
+    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script") || [b"<video", b"<audio"].iter().any(|t| w[..6].eq_ignore_ascii_case(*t))) || has(b"javascript:") || handled(s)
 }
 /// Olay özniteliği (`<body onload="…">`, `onclick=…`) taşıyan sayfanın `<script>` öğesi olmayabilir: banka onayı böyle gönderilir
 fn handled(s: &[u8]) -> bool {
@@ -1017,7 +1024,9 @@ impl Page {
         match self.wait.take() { Some(p) => self.page(p), None => (self.out)(Ev::Crash) }
     }
     fn kutu(&self) -> Option<Kutu> {
-        Kutu::open(&self.ctx, &self.tab, self.tx.clone(), (self.twin)())
+        let k = Kutu::open(&self.ctx, &self.tab, self.tx.clone(), (self.twin)())?;
+        (self.out)(Ev::Pid(k.pid()));
+        Some(k)
     }
     /// Bu adresteki betikli sayfa kutuya mı girer?
     fn boxable(&self, u: &Url) -> bool {
@@ -1164,6 +1173,7 @@ impl Page {
             Cmd::Pop(u) => { self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
             Cmd::Settle => self.judged = true,
             Cmd::Fill(l) => self.fill(&l),
+            Cmd::Read => self.article(),
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.meet(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
             Cmd::Text(t) => if crate::noisy() && !self.scripting && t.starts_with('\u{1}') { eprintln!("betik kapalı: aşama {} iş {}", self.phase, self.jobs.len()) } else if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
@@ -2526,6 +2536,13 @@ impl Page {
             self.jobs.push_back(Job::Input(n, "change"));
         }
     }
+    fn article(&self) {
+        let Some(d) = self.dom.as_ref().filter(|_| !self.own) else { return };
+        let (title, mut l) = d.article();
+        // Resimlerin adresi sayfaya göre yazılmıştır
+        l.retain_mut(|b| b.0 != crate::dom::PICTURE || self.addr.join(&b.1).is_ok_and(|u| { b.1 = u.into(); b.1.starts_with("http") }));
+        (self.out)(Ev::Article(title, l));
+    }
     fn fill(&mut self, l: &crate::vault::Login) {
         // Sayfa bu arada değişmiş olabilir
         if self.own || crate::vault::host(self.addr.as_str()).as_ref() != Some(&l.host) || l.https && self.addr.scheme() != "https" { return }
@@ -3178,7 +3195,7 @@ impl Page {
             let key: Arc<str> = format!("{FILM}{n}").into();
             let (tx, g, out, k) = (self.tx.clone(), self.gen, (self.twin)(), key.clone());
             let way = Mutex::new((tx, out));
-            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())), Note::Tired => (w.1)(Ev::Say(crate::film::TIRED.into())) } });
+            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())), Note::Tired(t) => (w.1)(Ev::Say(t.into())) } });
             f.set("show", self.shown as u8 as f64);
             self.reels.insert(key, f.screen());
             self.films.insert(n, f);
