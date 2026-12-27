@@ -52,14 +52,14 @@ takilan() {
 # ve birkaç saniye sonraki görüntüler yan yana konur
 izle() {
   local s=${1#\~} q= d K; case $s in *@*) q=${s#*@}; s=${s%%@*}; esac; d=$(mktemp -d); K=$(dirname "$Y")
-  # "~site@+x:y": ortası yerine o noktaya gerçek fareyle basılır; çerçevenin içindeki düğmelere de ulaşır
-  local o=620,392; case $q in +*) o=$(echo "${q#+}" | tr : ,); q=;; esac
+  # "~site@+x:y": ortası yerine o noktaya iki motorda da gerçek fareyle basılır (çerçevenin içine de ulaşır), on beş saniye beklenir
+  local o=620,392 z=; case $q in +*) o=$(echo "${q#+}" | tr : ,); q=; z=';@6,5;@7,5;@8,5;@9,5';; esac
   echo "'$q'.replace(/\\^/g,' ').split(',').filter(Boolean).forEach((q,i)=>setTimeout(()=>{const n=/^([0-9]+):([0-9]+)\$/.exec(q),t=n&&document.elementFromPoint(+n[1],+n[2]),e=n?t&&(t.closest('button,a')||t):document.querySelector(q);(console.timeLog||console.log).call(console,'? bas '+q+' '+!!e);e&&e.click()},i*1500))" >"$d/bas.js"
   cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
   # Kutu diskteki betiği okuyamaz
-  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA="${q:+?$d/bas.js;}$o;@5,5" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" >"$d/k.txt" 2>&1
-  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | grep -v ' kod \| play ' | cut -c1-900 | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
+  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" "$o" >"$d/k.txt" 2>&1
+  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | grep -v ' kod \| play ' | cut -c1-900 | grep -v "message MessagePort" | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
     convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
