@@ -182,6 +182,8 @@ pub enum Cmd {
     Nest(Id, Down),
     /// Dıştaki sayfadan ileti: gönderenin kaynağı ve içerik
     Above(String, Vec<u8>),
+    /// Aynı sayfanın içindeki başka bir sayfadan ileti: onun numarası, kaynağı, içerik
+    Beside(Id, String, Vec<u8>),
     /// Kutudaki işçiye: sayfa başka bir sayfanın içinde açılacak
     Perch(Option<Perch>),
     #[cfg(test)]
@@ -1120,7 +1122,7 @@ impl Page {
         Ok(())
     }
     fn hand(&mut self, r: Resp) {
-        let (perch, part) = (self.role.as_ref().map(|r| r.perch()), self.role.as_ref().and_then(|w| w.part(Some(&r.url))));
+        let (perch, part) = (self.role.as_ref().map(|w| w.perch(&r.url)), self.role.as_ref().and_then(|w| w.part(Some(&r.url))));
         let Some(k) = &mut self.far else { return };
         k.send(&Cmd::Size(self.vw, self.vh, self.k));
         k.send(&Cmd::Dark(self.dark));
@@ -1152,6 +1154,7 @@ impl Page {
             Cmd::Ext(id, t) => if self.scripting { self.jobs.push_back(Job::Ext(id, t)) },
             Cmd::Paint(css, on, _) => if !self.own && self.dom.is_some() { self.overlay(&css, on) },
             Cmd::Above(from, b) => if self.scripting { self.jobs.push_back(Job::Nest(None, "say", from, b)) },
+            Cmd::Beside(n, from, b) => if self.scripting { self.jobs.push_back(Job::Nest(Some(n), "beside", from, b)) },
             Cmd::Nest(n, d) => self.inner(n, d),
             Cmd::Leave => (self.judge, self.glance, self.leaving) = (None, None, true),
             Cmd::Go(r) => {
@@ -1607,7 +1610,7 @@ impl Page {
                 (self.far, self.next) = (None, None);
                 return self.open(r.url, &t, true);
             }
-            (self.part, self.perch) = (w.part(Some(&r.url)), Some(w.perch()));
+            (self.part, self.perch) = (w.part(Some(&r.url)), Some(w.perch(&r.url)));
             self.plain |= !w.scripts;
         }
         if !self.boxed { self.invited = if self.plain { vec![] } else { self.ctx.net.kit().guests(&r.url, self.role.is_none()) } }

@@ -178,7 +178,7 @@ tel!(struct Login { host, https, user, pass });
 tel!(struct Doc { name, kind, time, data });
 tel!(enum Cmd {
     0 Take(a, b, c), 1 Leave, 2 Size(a, b, c), 3 View(a), 4 Roll(a, b, c), 5 Click { node, x, y, new }, 6 Hover(a, b), 7 Mouse(a), 8 Drawn, 9 Press(a),
-    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Read, 25 Guests(a), 26 Visit(a, b, c), 27 Ext(a, b), 28 Paint(a, b, c)
+    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Read, 25 Guests(a), 26 Visit(a, b, c), 27 Ext(a, b), 28 Paint(a, b, c), 29 Beside(a, b, c)
 } else _);
 
 // ---- eklentiler ----
@@ -188,9 +188,9 @@ tel!(struct Guest { id, kin, js, css, page });
 
 // ---- sayfanın içindeki sayfalar ----
 
-tel!(struct Perch { name, above, lone });
+tel!(struct Perch { name, above, lone, me, kin });
 tel!(enum Down { 0 Load(a), 1 Say { from, body }, 2 Full(a), 3 Aim(a, b) });
-tel!(enum Up { 0 Load, 1 Say { from, to, body, top }, 2 Go(a, b), 3 Aim(a, b) });
+tel!(enum Up { 0 Load, 1 Say { from, to, body, top }, 2 Go(a, b), 3 Aim(a, b), 4 Beside { from, to, body, who } });
 tel!(enum Nest { 0 Open { req, html, lone, name, sandbox, size }, 1 Size(a, b), 2 Shut, 3 Input(a), 4 Say { to, body } });
 
 // ---- ağ ----

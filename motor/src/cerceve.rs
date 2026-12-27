@@ -43,6 +43,8 @@ pub enum Up {
     Go(Req, bool),
     /// Bu adres, adı verilen çerçevede açılsın
     Aim(Req, String),
+    /// Dıştakinin içindeki başka bir sayfaya ileti. `from` yolda yazılır
+    Beside { from: String, to: String, body: Vec<u8>, who: Id },
 }
 /// İçteki sayfadan haber
 pub enum Down {
@@ -54,17 +56,19 @@ pub enum Down {
 }
 /// İçteki sayfanın betiklerinin bildiği
 #[derive(Clone)]
-pub struct Perch { pub name: String, /** dıştakilerin kaynakları, en yakını başta */ pub above: Vec<String>, pub lone: bool }
+pub struct Perch { pub name: String, /** dıştakilerin kaynakları, en yakını başta */ pub above: Vec<String>, pub lone: bool, /** dıştaki sayfadaki numarası */ pub me: Id, /** oradaki öteki sayfalar: numarası, adı, kaynağı bununkiyle aynı mı */ pub kin: Vec<(Id, String, bool)> }
 
 /// İçteki sayfanın dıştakilere göre yeri ve izinleri
-pub struct Role { pub name: String, pub above: Vec<Url>, /** kaynağı kimseninkiyle aynı sayılmaz: çerezleri ve kayıtları da ayrıdır */ lone: Option<Arc<str>>, pub scripts: bool, popups: bool, top: bool }
+pub struct Role { pub name: String, pub above: Vec<Url>, /** kaynağı kimseninkiyle aynı sayılmaz: çerezleri ve kayıtları da ayrıdır */ lone: Option<Arc<str>>, pub scripts: bool, popups: bool, top: bool, me: Id, kin: Kin }
+/// Bir sayfanın içindekiler: numarası, adı, kaynağı (kaynağı kimseninkiyle aynı sayılmıyorsa yok)
+type Kin = Arc<Mutex<Vec<(Id, String, Option<String>)>>>;
 impl Role {
-    fn new(above: Vec<Url>, name: String, lone: bool, sandbox: Option<&str>) -> Self {
+    fn new(above: Vec<Url>, name: String, lone: bool, sandbox: Option<&str>, me: Id, kin: Kin) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(1);
         let may = |w: &str| sandbox.is_none_or(|s| s.split_ascii_whitespace().any(|x| x.eq_ignore_ascii_case(w)));
         let lone = lone || !may("allow-same-origin");
         Self {
-            name, above,
+            name, above, me, kin,
             lone: lone.then(|| format!("tek {}", LAST.fetch_add(1, Relaxed)).into()),
             scripts: may("allow-scripts"), popups: may("allow-popups"), top: may("allow-top-navigation") || may("allow-top-navigation-by-user-activation"),
         }
@@ -75,7 +79,12 @@ impl Role {
         let top = self.above.last().map(site).unwrap_or_default();
         self.lone.clone().or_else(|| (u.map(site).as_deref() != Some(&*top)).then(|| top.into()))
     }
-    pub fn perch(&self) -> Perch { Perch { name: self.name.clone(), above: self.above.iter().map(|u| u.origin().ascii_serialization()).collect(), lone: self.lone.is_some() } }
+    /// `u`: sayfanın adresi
+    pub fn perch(&self, u: &Url) -> Perch {
+        let mine = self.lone.is_none().then(|| u.origin().ascii_serialization());
+        let kin = hold(&self.kin).iter().filter(|k| k.0 != self.me).map(|k| (k.0, k.1.clone(), mine.is_some() && k.2 == mine)).collect();
+        Perch { me: self.me, kin, name: self.name.clone(), above: self.above.iter().map(|u| u.origin().ascii_serialization()).collect(), lone: self.lone.is_some() }
+    }
     /// Site bu sayfanın başka sayfaların içinde gösterilmesine izin veriyor mu
     pub fn welcome(&self, r: &Resp) -> bool {
         let h = |k: &str| r.head.get(k).map(|v| v.to_ascii_lowercase());
@@ -105,6 +114,7 @@ struct State {
     role: Option<Arc<Role>>,
     url: Url,
     kids: HashMap<Id, Kid>,
+    kin: Kin,
     /// Sayfanın son görüntüsü, içindekiler konmadan
     last: Option<Arc<Scene>>,
     /// İçteki alanlara dıştaki sayfada verilen numaralar
@@ -127,7 +137,7 @@ impl Nests {
         let boxed = ctx.net.link().is_some();
         Self(Arc::new_cyclic(|me| Mutex::new(State {
             boxed,
-            me: me.clone(), ctx, back, out, role, url: Url::parse("about:blank").expect("adres"), kids: HashMap::new(), last: None, names: HashMap::new(), next: 1 << 40, k: 1.0, dark, shown: true,
+            me: me.clone(), ctx, back, out, role, url: Url::parse("about:blank").expect("adres"), kids: HashMap::new(), kin: Kin::default(), last: None, names: HashMap::new(), next: 1 << 40, k: 1.0, dark, shown: true,
             felt: Instant::now() - Duration::from_secs(60),
         })))
     }
@@ -144,6 +154,7 @@ impl State {
                 (self.url, self.last) = (url.clone(), None);
                 self.kids.clear();
                 self.names.clear();
+                self.kin = Kin::default();
                 (self.out)(e)
             }
             Ev::Moved(ref u, _) => { self.url = u.clone(); (self.out)(e) }
@@ -155,8 +166,18 @@ impl State {
                 let from = if self.role.as_ref().is_some_and(|r| r.lone.is_some()) { "null".into() } else { self.url.origin().ascii_serialization() };
                 (self.out)(Ev::Up(Up::Say { from, to, body, top }))
             },
+            Ev::Up(Up::Beside { to, body, who, .. }) => {
+                let from = if self.role.as_ref().is_some_and(|r| r.lone.is_some()) { "null".into() } else { self.url.origin().ascii_serialization() };
+                (self.out)(Ev::Up(Up::Beside { from, to, body, who }))
+            }
             e => { if matches!(e, Ev::Crash) { self.kids.clear() } (self.out)(e) }
         }
+    }
+
+    /// İçteki sayfalara birbirlerini bildirir
+    fn meet(&self) {
+        *hold(&self.kin) = self.kids.iter().map(|(n, q)| (*n, q.role.name.clone(), q.role.lone.is_none().then(|| q.url.origin().ascii_serialization()))).collect();
+        if self.kids.len() > 1 { for q in self.kids.values() { let _ = q.to.send(Cmd::Perch(Some(q.role.perch(&q.url)))); } }
     }
 
     fn nest(&mut self, n: Id, x: Nest) {
@@ -168,7 +189,7 @@ impl State {
                 let mut above = vec![self.url.clone()];
                 above.extend(self.role.iter().flat_map(|r| r.above.iter().cloned()));
                 let mine = html.is_some();
-                let mut role = Role::new(above, name, lone, sandbox.as_deref());
+                let mut role = Role::new(above, name, lone, sandbox.as_deref(), n, self.kin.clone());
                 // Kaynağı olmayan sayfanın içine yazdığı da onunla aynı yerdedir
                 if let Some(l) = self.role.as_ref().and_then(|r| r.lone.clone()).filter(|_| mine) { role.lone = Some(l) }
                 let (role, me) = (Arc::new(role), self.me.clone());
@@ -186,9 +207,10 @@ impl State {
                 let seq = old.map_or(0, |o| o.seq + 1);
                 self.kids.insert(n, Kid { to, pane: Arc::default(), role, url, size, seq, full: false });
                 self.names.retain(|_, v| v.0 != n);
+                self.meet();
                 self.emit();
             }
-            Nest::Shut => if self.kids.remove(&n).is_some() { self.names.retain(|_, v| v.0 != n); self.emit() },
+            Nest::Shut => if self.kids.remove(&n).is_some() { self.meet(); self.names.retain(|_, v| v.0 != n); self.emit() },
             Nest::Size(w, h) => { let k = self.k; if let Some(q) = self.kids.get_mut(&n).filter(|q| q.size != (w, h)) { q.size = (w, h); let _ = q.to.send(Cmd::Size(w, h, k)); } }
             Nest::Input(c) => {
                 let Some(q) = self.kids.get(&n).filter(|_| self.felt.elapsed() < Duration::from_secs(3)) else { return };
@@ -225,6 +247,7 @@ impl State {
                 q.seq += 1;
                 *hold(&q.pane) = Pane::default();
                 self.names.retain(|_, v| v.0 != n);
+                self.meet();
                 self.emit()
             }
             Ev::Moved(u, _) => q.url = u,
@@ -251,6 +274,12 @@ impl State {
                 if top && self.role.is_some() { return (self.out)(Ev::Up(Up::Say { from, to, body, top })) }
                 let lone = self.role.as_ref().is_some_and(|r| r.lone.is_some());
                 if to == "*" || !lone && origin(&to, &q.url) == Some(self.url.origin().ascii_serialization()) { let _ = self.back.send(Cmd::Nest(n, Down::Say { from, body })); }
+            }
+            // Kardeşler: iletiyi dıştaki sayfa görmez, gönderenin adresini kendisi değil biz yazarız
+            Ev::Up(Up::Beside { from, to, body, who }) => {
+                let own = q.url.clone();
+                let Some(w) = self.kids.get(&who).filter(|_| who != n) else { return };
+                if to == "*" || w.role.lone.is_none() && origin(&to, &own).filter(|_| to != "/" || from != "null") == Some(w.url.origin().ascii_serialization()) { let _ = w.to.send(Cmd::Beside(n, from, body)); }
             }
             // Yalnız aynı sitenin çerçeveleri birbirini açabilir; başkasının istediği yeni sekmedir
             Ev::Up(Up::Aim(r, name)) => {

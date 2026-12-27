@@ -648,6 +648,27 @@ mod tests {
         assert!(log.lock().unwrap().iter().any(|q| q.starts_with("GET /ic ") && !q.contains("Cookie:")), "{log:?}");
     }
 
+    /// Aynı sayfanın içindeki iki sayfa dıştakine uğramadan konuşur: adıyla bulunur, kapı (MessagePort) iki yönde çalışır,
+    /// kaynağı başka olanın belgesine bakılamaz, hedefi tutmayan ileti gitmez, dıştaki sayfa hiçbirini görmez
+    #[test]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
+    fn siblings() {
+        let (p, _) = serve(|q| {
+            let t = |x: &str| ("Content-Type: text/html\r\n".into(), format!("<body><script>const say=t=>parent.postMessage(t,'*');{x}</script>"));
+            match q {
+                "/a" => t("addEventListener('message',e=>{if(e.ports[0]){e.ports[0].onmessage=x=>e.ports[0].postMessage(x.data+1);e.ports[0].postMessage('kapı '+e.data+(e.origin===location.origin))}else{say('a '+e.data);e.source.postMessage('geri '+(e.source===parent.frames['c-1']),'*')}})"),
+                "/c" => t("onload=()=>setTimeout(()=>{const a=parent.frames['a-1'],c=new MessageChannel,see=n=>{try{return !!parent.frames[n].document}catch(e){return e.name}};say('belge '+see('a-1')+see('u-1')+see('yok')+(parent.frames['c-1']===window));\
+                    c.port1.onmessage=e=>{if(typeof e.data==='number')say('sayı '+e.data);else{say(e.data);c.port1.postMessage(41)}};addEventListener('message',e=>say(e.data+(e.source===a)));\
+                    a.postMessage('gitmez','https://baska.test');a.postMessage('selam',location.origin,[c.port2]);a.postMessage('düz','/');parent.frames['u-1'].postMessage('dışarı','*')},600)"),
+                _ => t("addEventListener('message',e=>say('u '+e.data+(e.origin!==location.origin)))"),
+            }
+        });
+        let html = format!("<p id=o></p><script>addEventListener('message',e=>o.textContent+=e.data+'; ')</script><iframe name=a-1 src=/a></iframe><iframe name=u-1 src=http://localhost:{p}/u></iframe><iframe name=c-1 src=/c></iframe><script>setTimeout(()=>o.textContent+='bitti',5000)</script>");
+        let (t, l) = play_in(ctx(), &format!("http://127.0.0.1:{p}/"), &[], &html, &[], "bitti", 20);
+        for x in ["belge trueSecurityErrorSecurityErrortrue;", "kapı selamtrue;", "sayı 42;", "a düz;", "geri truetrue;", "u dışarıtrue;"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
+        assert!(!t.contains("gitmez") && !t.contains("; selam") && !t.contains("; düz"), "{t}");
+    }
+
     /// Kutu yokken (Boa) içteki sayfa yine açılır, betiği çalışır, kısıtlara uyulur. Sayfalar arası ileti orada yoktur
     #[test]
     fn frames_plain() {

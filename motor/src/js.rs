@@ -790,6 +790,10 @@ pub const NATIVE: &[(&str, Native)] = &[
             "say" => { let (n, to, b) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| p.say_in(n, to, b))?; ok!(true) }
             // (kime, ileti, en dıştakine mi)
             "up" => { let (to, b, top) = (text(a, 1)?, a.pack(2)?, yes(a, 3)); page(|p| (p.out)(Ev::Up(Up::Say { from: String::new(), to, body: b, top })))?; ok!(true) }
+            // Kendi numarası, sonra aynı sayfanın içindekiler: numarası, adı, kaynağı bizimkiyle aynı mı
+            "kin" => page(|p| p.perch.as_ref().map_or(V::Null, |w| V::List([V::Num(w.me as f64)].into_iter().chain(w.kin.iter().flat_map(|k| [V::Num(k.0 as f64), s(&k.1), V::from(k.2)])).collect()))),
+            // (hangisine, kime, ileti)
+            "beside" => { let (who, to, body) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| (p.out)(Ev::Up(Up::Beside { from: String::new(), to, body, who })))?; ok!(true) }
             "html" => { let (n, h) = (id(a, 1), text(a, 2)?); page(|p| p.write_in(n, h))?; ok!(true) }
             "go" => { let (u, top) = (text(a, 1)?, yes(a, 2)); page(|p| if let Some(u) = p.resolve(&u) { p.go_up(u, top) })?; ok!(true) }
             _ => Ok(V::Undef),
