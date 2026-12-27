@@ -63,7 +63,7 @@ impl App {
     fn folded(&self, id: u32) -> bool { id != 0 && self.group_of(id).is_some_and(|g| g.shut) }
     /// Sekme, kapalı duran bir grubun içinde mi
     pub(super) fn tucked(&self, i: usize) -> bool { self.folded(self.tabs[i].group) }
-    fn hue(&self, id: u32) -> Rgba { self.group_of(id).map_or(DIM, |g| COLORS[g.color % COLORS.len()].1) }
+    fn hue(&self, id: u32) -> Rgba { self.group_of(id).map_or(dim(), |g| COLORS[g.color % COLORS.len()].1) }
 
     /// Grupların düzenini korur: üyeler yan yana durur, boşalan grup silinir
     pub(super) fn tidy(&mut self) {
@@ -339,7 +339,7 @@ impl App {
         let c = self.hue(id);
         if let Some((_, e)) = self.sek.naming.clone().filter(|n| n.0 == id) {
             self.rect(R::new(r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0), c, 8.0);
-            self.rect(r, Rgba(20, 20, 28, 255), 7.0);
+            self.rect(r, shade(Rgba(20, 20, 28, 255)), 7.0);
             return self.field(&e, R::new(r.x + 7.0, r.y, r.w - 14.0, r.h), NAMING);
         }
         let Some((name, shut)) = self.group_of(id).map(|g| (g.name.clone(), g.shut)) else { return };
@@ -368,9 +368,9 @@ impl App {
             let p = if icon.is_empty() && own { self.logo.clone() } else { icon };
             let src = if p.len() == 64 * 64 { 64 } else { page::ICON };
             if p.is_empty() {
-                self.rect(R::new(x, cy - 8.0, 16.0, 16.0), Rgba(70, 70, 86, 255), 4.0);
+                self.rect(R::new(x, cy - 8.0, 16.0, 16.0), shade(Rgba(70, 70, 86, 255)), 4.0);
                 let c: String = title.chars().next().unwrap_or('?').to_uppercase().collect();
-                self.label(R::new(x, cy - 8.0, 16.0, 16.0), &c, 11.0, 600, INK, true);
+                self.label(R::new(x, cy - 8.0, 16.0, 16.0), &c, 11.0, 600, ink(), true);
             } else {
                 let d = (16.0 * self.k).round() as u32;
                 let mut small = shrink(&p, src, d);
@@ -386,8 +386,8 @@ impl App {
         let slim = s < 100.0;
         let foot = if slim { 80.0 } else { 44.0 };
         let view = R::new(0.0, top, s - 1.0, (h - top - foot).max(1.0));
-        self.rect(R::new(0.0, top, s, h - top), BG, 0.0);
-        self.rect(R::new(s - 1.0, top, 1.0, h - top), LINE, 0.0);
+        self.ground(R::new(0.0, top, s, h - top), true, bg());
+        self.rect(R::new(s - 1.0, top, 1.0, h - top), line(), 0.0);
         // Yerler: önce hepsi hesaplanır, sonra yalnızca görünenler çizilir
         let mut y = 6.0;
         let mut rows = vec![];
@@ -410,19 +410,19 @@ impl App {
                 Ok(i) => {
                     let (on, near, g) = (i == self.cur, i != self.cur && self.seen(i), self.tabs[i].group);
                     let over = r.has(mx, my) && view.has(mx, my) && self.menu.is_none();
-                    if on || over || near { self.rect(r, if on { FIELD } else { Rgba(24, 24, 32, 255) }, 8.0) }
+                    if on || over || near { self.rect(r, if on { field() } else { hush(Rgba(24, 24, 32, 255)) }, 8.0); if on { self.rim(R::new(r.x, r.y, r.w, r.h), 8.0) } }
                     if g != 0 { let c = self.hue(g); self.rect(R::new(0.0, r.y - 2.0, 3.0, r.h + 4.0), c, 0.0) }
-                    if on || near { let c = if on { self.tint(i) } else { DIM }; self.rect(R::new(r.x + r.w - 3.0, r.y + 8.0, 3.0, r.h - 16.0), c, 1.5) }
+                    if on || near { let c = if on { self.tint(i) } else { dim() }; self.rect(R::new(r.x + r.w - 3.0, r.y + 8.0, 3.0, r.h - 16.0), c, 1.5) }
                     self.hot.push((r, Act::Tab(i)));
                     let cy = r.y + r.h / 2.0;
                     self.draw_mark(i, if slim { r.x + r.w / 2.0 - 8.0 } else { r.x + 9.0 }, cy);
                     if !slim {
                         let (title, pin) = (self.tabs[i].title.clone(), self.tabs[i].pin);
-                        self.label(R::new(r.x + 34.0, r.y, r.w - 66.0, r.h), &title, 13.0, 400, if on { INK } else { DIM }, false);
+                        self.label(R::new(r.x + 34.0, r.y, r.w - 66.0, r.h), &title, 13.0, 400, if on { ink() } else { dim() }, false);
                         let q = R::new(r.x + r.w - 28.0, cy - 10.0, 20.0, 20.0);
-                        if pin { self.icon("igne", q.x + 10.0, q.y + 10.0, 14.0, DIM, false) } else if on || over {
-                            if q.has(mx, my) { self.rect(q, LINE, 6.0) }
-                            self.icon("kapat", q.x + 10.0, q.y + 10.0, 15.0, DIM, false);
+                        if pin { self.icon("igne", q.x + 10.0, q.y + 10.0, 14.0, dim(), false) } else if on || over {
+                            if q.has(mx, my) { self.rect(q, line(), 6.0) }
+                            self.icon("kapat", q.x + 10.0, q.y + 10.0, 15.0, dim(), false);
                             self.hot.push((q, Act::Shut(i)));
                         }
                     }
@@ -437,16 +437,16 @@ impl App {
             self.rect(R::new(s - 4.0, view.y + (view.h - l) * roll / (y + 6.0 - view.h).max(1.0), 2.0, l), Rgba(130, 130, 150, 150), 1.0);
         }
         let y = h - foot;
-        self.rect(R::new(0.0, y, s - 1.0, 1.0), LINE, 0.0);
+        self.rect(R::new(0.0, y, s - 1.0, 1.0), line(), 0.0);
         let turn = if slim { "ileri" } else { "geri" };
         if slim {
             self.button(R::new(9.0, y + 6.0, 32.0, 32.0), "arti", Act::New, true);
             self.button(R::new(9.0, y + 42.0, 32.0, 32.0), turn, Act::Slim, true);
         } else {
             let q = R::new(6.0, y + 6.0, s - 50.0, 32.0);
-            if q.has(mx, my) && self.menu.is_none() { self.rect(q, FIELD, 8.0) }
-            self.icon("arti", q.x + 17.0, q.y + 16.0, 20.0, INK, false);
-            self.label(R::new(q.x + 34.0, q.y, q.w - 36.0, q.h), "Yeni sekme", 13.0, 400, INK, false);
+            if q.has(mx, my) && self.menu.is_none() { self.rect(q, field(), 8.0) }
+            self.icon("arti", q.x + 17.0, q.y + 16.0, 20.0, ink(), false);
+            self.label(R::new(q.x + 34.0, q.y, q.w - 36.0, q.h), "Yeni sekme", 13.0, 400, ink(), false);
             self.hot.push((q, Act::New));
             self.button(R::new(s - 40.0, y + 6.0, 32.0, 32.0), turn, Act::Slim, true);
         }

@@ -1436,6 +1436,11 @@ impl Page {
         // Adımın gerektirdiğinden çok basamak yazılmaz
         let v = ((v * 1e6).round() / 1e6).to_string();
         if self.values.get(&n) == Some(&v) { return }
+        // Kendi sayfalarımızda betik yok: sürgünün yanındaki sayı buradan yürür
+        if let Some(d) = self.dom.as_mut().filter(|_| self.own) {
+            let say = d.up(n, |d, x| d.tag(x) == "label").and_then(|l| d.elem_kids(l).find(|k| d.attr(*k, "class") == Some("n"))).and_then(|b| d.nodes[b].kids.first().copied());
+            if let Some(t) = say { d.set_text(t, format!("%{v}")) }
+        }
         self.store(n, v);
         self.soon(0);
         if self.scripting && !matches!(self.jobs.back(), Some(Job::Input(o, "input")) if *o == n) { self.jobs.push_back(Job::Input(n, "input")) }
@@ -2032,11 +2037,12 @@ impl Page {
     fn list(&mut self) {
         let from = Instant::now();
         self.misplace();
+        let pulled = self.own && self.sliders();
         let key = keyer(self.url.clone(), self.own);
         let (Some(dom), Some((b, h, dark, env))) = (&self.dom, &self.tree) else { return };
         let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
-        // Öğelerin yeri betiklere ve `:hover` kurallarına gerekir
-        bl.all = (self.scripting || self.framed || self.perch.is_some() || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))).then(Vec::new);
+        // Öğelerin yeri betiklere, `:hover` kurallarına ve kendi sayfamızın sürgülerine gerekir
+        bl.all = (self.scripting || pulled || self.framed || self.perch.is_some() || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))).then(Vec::new);
         bl.rolls = self.rolls.clone();
         let (list, want, all) = bl.run(b);
         let laid = Laid { h: *h, dark: *dark, list };
@@ -2140,15 +2146,17 @@ impl Page {
         let has = |t: &str, f: &dyn Fn(Id) -> bool| { let mut hit = false; dom.walk(0, &mut |d, n| { hit |= d.tag(n) == t && f(n); !hit }); hit };
         let risky = !self.own && self.url.scheme() == "http" && !net::is_local(&self.url) && has("input", &|n| dom.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("password")));
         let back = if dark_page { Rgba(28, 28, 32, 255) } else { Rgba(255, 255, 255, 255) };
+        // Kendi sayfamızın arkasını pencere çizer: 0 net, 1 buğulu arka plan
+        let bare = list.canvas.filter(|c| self.own && (*c == crate::tema::CLEAR || *c == crate::tema::MISTY)).map(|c| Rgba((c == crate::tema::MISTY) as u8, 0, 0, 0));
         // Yarı saydam zemin (`background:#3333`) pencerenin kendi zeminine karışır
         let back = list.canvas.map_or(back, |c| { let m = |c: u8, b: u8, a: u8| ((c as u32 * a as u32 + b as u32 * (255 - a as u32) + 127) / 255) as u8; Rgba(m(c.0, back.0, c.3), m(c.1, back.1, c.3), m(c.2, back.2, c.3), 255) });
         // Resimlerin ekrandaki yerleri: yakın olanlar açılır
         let spots: Vec<(R, Arc<str>)> = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(r, k, ..) = i { Some((*r, k.clone())) } else { None }).collect();
         let on = |l: &[&str]| self.scripting && l.iter().any(|t| self.types.contains(*t));
         // Saydam kalan iç sayfanın arkasında dıştaki görünür
-        let back = if self.perch.is_some() && list.canvas.is_none() && !dark_page { Rgba(255, 255, 255, 0) } else { back };
+        let back = if self.perch.is_some() && list.canvas.is_none() && !dark_page { Rgba(255, 255, 255, 0) } else { bare.unwrap_or(back) };
         let live = (self.scripting && !dom.tops.is_empty() || on(&["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"])) as u8 | ((on(&["mouseover", "mouseout", "mouseenter", "mouseleave", "mousemove"]) || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))) as u8) << 1 | (on(&["keydown", "keyup", "keypress"]) as u8) << 2 | (on(&["scroll"]) as u8) << 3 | (on(&["!wheel"]) as u8) << 4;
-        let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire };
+        let scene = Scene { list: list.into(), pics: Pics::default(), links: links.into(), h, w: if w > self.vw + 8.0 { w.min(20_000.0) + 8.0 } else { self.vw }, k: self.k, back, focus: self.focus.map(|f| f.0), live, faces: self.sh.held(), risky, raw: self.fire || self.own && self.sliders() };
         if self.scripting && self.phase == 0 { self.first = self.first.max(words_in(&scene.list).0) }
         self.drew = Instant::now();
         self.last = Some((spots, Arc::new(scene)));
@@ -4378,6 +4386,24 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             }
             assert!(t.contains("Sürgü 5 i2 i9 c9"), "{u}: {t}");
         }
+    }
+
+    /// Kendi betiksiz sayfamızda da sürgü çekilir, yanındaki sayı onunla yürür
+    #[test]
+    fn own_sliders() {
+        let (tx, rx) = channel();
+        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        p.send(Cmd::Own(Url::parse("kizil:temalar").unwrap(), "<body style='margin:0'><label><b class=n>%5</b><input type=range min=0 max=10 value=5 style='width:216px;margin:0;display:block'></label>".into())).unwrap();
+        let (mut t, mut sent, end) = (String::new(), false, Instant::now() + Duration::from_secs(10));
+        while Instant::now() < end && t != "%9" {
+            let Ok(Ev::Scene(s)) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
+            p.send(Cmd::Drawn).unwrap();
+            assert!(s.raw);
+            t = s.list.items.iter().filter_map(|i| if let It::Text { text, .. } = i { Some(text.to_string()) } else { None }).collect();
+            if !sent { sent = true; for y in (4..60).step_by(6) { p.send(Cmd::Mouse(Mouse { kind: Act::Down, x: 188.0, y: y as f32, button: 0, held: 1, mods: 0, by: (0.0, 0.0), finger: 0 })).unwrap() } }
+        }
+        assert_eq!(t, "%9");
     }
 
     /// MutationObserver yalnız istenen kayıtları, değişiklik anında izleyenlere verir: süzgeci yok sayılırsa siteler sonsuz döngüye girer

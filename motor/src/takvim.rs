@@ -224,13 +224,13 @@ impl App {
         if live { self.hot.push((q, Act::Pick(i))) }
         let b = R::new(q.x + 2.0, q.y + 2.0, q.w - 4.0, q.h - 4.0);
         if n == 8 && t.starts_with('#') && live {
-            let c = crate::css::color(t).unwrap_or(INK);
-            self.rect(b, if pick || over { INK } else { LINE }, 7.0);
+            let c = crate::css::color(t).unwrap_or(ink());
+            self.rect(b, if pick || over { ink() } else { line() }, 7.0);
             return self.rect(R::new(b.x + 2.0, b.y + 2.0, b.w - 4.0, b.h - 4.0), c, 5.0);
         }
-        if pick { self.rect(b, red(), 8.0) } else if over { self.rect(b, FIELD, 8.0) }
+        if pick { self.rect(b, red(), 8.0) } else if over { self.rect(b, field(), 8.0) }
         let (size, weight) = if i == 1 { (14.0, 700) } else if i < 3 { (20.0, 500) } else { (13.5, 500) };
-        self.label(q, t, size, weight, if pick { Rgba(255, 255, 255, 255) } else if live { INK } else { Rgba(96, 96, 112, 255) }, true);
+        self.label(q, t, size, weight, if pick { Rgba(255, 255, 255, 255) } else if live { ink() } else { shade(Rgba(96, 96, 112, 255)) }, true);
     }
 }
 
