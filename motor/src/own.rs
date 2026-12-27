@@ -111,10 +111,6 @@ pub fn downloads(l: &[File], soft: bool) -> String {
     shell("İndirilenler", &if rows.is_empty() { format!("{CSS}<div class=\"wrap\"><div class=\"dh\"><h1>İndirilenler</h1>{folder}</div><p class=\"e\">Henüz dosya indirmedin. İndirdiklerin burada görünür.</p></div>") } else { format!("{CSS}<div class=\"wrap\"><div class=\"dh\"><h1>İndirilenler</h1>{folder}<a class=\"btn g\" href=\"kizil:indirilenleri-temizle\">Listeyi temizle</a></div><p>Açmak için dosyanın adına bas. Listeden silmek dosyayı silmez.</p>{rows}</div>") })
 }
 
-/// Eklentiler sayfası. Eklenti çeviricisi gelene kadar yalnızca durumu söyler
-pub fn extensions() -> String {
-    shell("Eklentiler", "<div class=\"wrap\"><h1>Eklentiler <span class=\"tag\">BETA</span></h1><p>Chrome eklentilerini KızılFire'da çalıştıran çevirici hazırlanıyor. Bu sürümde henüz eklenti kurulamıyor.</p></div>")
-}
 
 pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     let opt = |cur: &str, l: &[(&str, &str)]| l.iter().map(|(v, n)| format!("<option value=\"{v}\"{}>{n}</option>", if *v == cur { " selected" } else { "" })).collect::<String>();
@@ -127,6 +123,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 60 kareden az olan videoların arasına yeni kareler üretir; 8 kareli video da olur. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>{}{}
 <h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}{}{}
 <h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
+<h2>Eklentiler</h2><div class=\"set\"><div>Chrome eklentileri <span class=\"tag\">BETA</span><p>Chrome eklentilerini KızılFire'da çalıştırır. Kapalı gelir</p></div><a class=\"btn g\" href=\"kizil:eklentiler\">Eklentiler</a></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
 <h2>Güvenlik ve gizlilik</h2><div class=\"set\"><div>Şifreli DNS<p>Site adları şifreli sorulur, internet sağlayıcın göremez. Şu an: {}. Değişiklik, programı yeniden açınca tam geçerli olur</p></div><select name=\"dns\">{}</select></div>{}{}{}{}
 <p style=\"margin-top:20px\"><button>Kaydet</button></p></form>

@@ -5,7 +5,7 @@
 //! buradaki yerel işlevler. Betik yalnızca kendi sekmesinin belgesine dokunabilir; her iş süre ve bellek sınırıyla çalışır.
 use super::*;
 use ates::{Args, Dead, Graph, Halt, Native, Vm, V};
-use crate::{dom::Ns, net::Flow};
+use crate::{dom::Ns, eklenti::Guest, net::Flow};
 use std::rc::Weak;
 
 #[path = "boa.rs"]
@@ -15,7 +15,9 @@ mod webgl;
 
 const PRELUDE: &str = include_str!("../assets/dom.js");
 /// Yalnızca V8'in çalıştırdığı sayfalara verilen ek nesneler; dom.js'nin içindeki yerine konur
-const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/html.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"));
+const FIRE: &str = concat!(include_str!("../assets/fire.js"), include_str!("../assets/medya.js"), include_str!("../assets/genis.js"), include_str!("../assets/adlar.js"), include_str!("../assets/html.js"), include_str!("../assets/ek.js"), include_str!("../assets/gl.js"), include_str!("../assets/isci.js"), include_str!("../assets/eklenti.js"));
+/// Dünyaların numara aralığı (dom.js, FIRST_NO): sıra, numaranın bu kadarıncı bitinden sonrası
+pub const PART: u32 = 25;
 /// Tek işin en uzun süresi
 const LONGEST: Duration = Duration::from_secs(10);
 /// Sayfanın betikle büyütebileceği bellek
@@ -69,6 +71,12 @@ pub enum Job {
     /// Ses kaynağının çalması bitti
     Hushed(u32),
     Win(&'static str),
+    /// Eklentilerin içerik betikleri: 0 belge okununca, 1 belge hazırken, 2 hemen ardından
+    Guests(u8),
+    /// Eklenti açık sayfaya girip iş yapacak
+    Visit(Box<Guest>, String),
+    /// Eklentinin penceredeki yüzünden yanıt ya da olay
+    Ext(String, String),
     /// Geçiş ya da canlandırma olayı: öğe, parçası, olay, adı, geçen saniye
     Moved(Id, u8, &'static str, std::sync::Arc<str>, f32),
     Hash(String, String),
@@ -86,6 +94,7 @@ impl Job {
             Job::Graph(_, u, _) | Job::Module(u, ..) => format!("modül {}", tail(u.clone())),
             Job::Run(_) => "modül çalışması".into(), Job::Loaded(..) => "yüklendi".into(), Job::Moved(..) => "canlandırma".into(), Job::Ready => "hazır".into(), Job::Load => "bitti".into(), Job::Rest => "toparlanma".into(),
             Job::Timer(_) => "zamanlayıcı".into(), Job::Fetch(..) | Job::Flow(..) => "yanıt".into(), Job::Crew(..) => "işçi".into(), Job::Click { .. } | Job::Mouse(_) => "fare".into(), Job::Frame => "kare".into(), Job::Win(n) => (*n).into(),
+            Job::Guests(_) | Job::Visit(..) | Job::Ext(..) => "eklenti".into(),
             _ => "olay".into(),
         }
     }
@@ -111,6 +120,11 @@ fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
         return Err(Halt::Stop);
     }
     Ok(f(&mut p))
+}
+/// Süreyi ve belleği hemen denetler: uzun betiklerin ara duraklarında
+fn check() -> Result<(), Halt> {
+    if let Some(p) = HERE.with(|h| h.borrow().upgrade()) { if let Ok(mut p) = p.try_borrow_mut() { p.calls = 31 } }
+    page(|_| ())
 }
 fn id(a: &dyn Args, i: usize) -> Id {
     a.num(i).filter(|n| *n >= 0.0).map_or(usize::MAX, |n| n as usize)
@@ -182,6 +196,10 @@ type Done<T> = Result<T, Dead>;
 /// Sayfanın betiklerini çalıştıran dil motoru
 trait Dil {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>>;
+    /// Eklentiye ayrı bir dünya kurar; sırası döner. Boa bunu bilmez
+    fn world(&mut self, _pre: &str, _kin: &str) -> Option<usize> { None }
+    /// Verilen dünyanın kapısı; 0 sayfanın kendisi
+    fn gate_in(&mut self, _w: usize, a: Vec<V>) -> Done<Option<V>> { self.gate(a) }
     /// `at`: betiğin adresi; göreli import() çağrıları buna göre çözülür
     fn eval(&mut self, src: &str, at: &str) -> Done<()>;
     /// Modülü okur ve listeye koyar; `key` boşsa satır içi modüldür
@@ -198,6 +216,8 @@ trait Dil {
 }
 impl Dil for Vm {
     fn gate(&mut self, a: Vec<V>) -> Done<Option<V>> { Vm::gate(self, a) }
+    fn world(&mut self, pre: &str, kin: &str) -> Option<usize> { Vm::world(self, pre, kin).map_err(|e| crate::store::log(&format!("eklentinin dünyası: {e}"))).ok() }
+    fn gate_in(&mut self, w: usize, a: Vec<V>) -> Done<Option<V>> { Vm::gate_in(self, w, a) }
     fn eval(&mut self, src: &str, at: &str) -> Done<()> { Vm::eval(self, src, at) }
     fn admit(&mut self, key: &str, at: &str, src: &str, json: bool) -> Option<usize> { Vm::admit(self, key, at, src, json) }
     fn lost(&mut self, key: &str) { Vm::lost(self, key) }
@@ -218,32 +238,58 @@ const HOOKS: ates::Hooks = ates::Hooks {
 enum Who { Tag(Id), Call(u32) }
 struct Wait { who: Who, url: String, module: Option<usize> }
 
+/// Geliştirirken dom.js yeniden derlemeden denenebilsin (DOMJS). Kutu dosya okuyamadığı için kapanmadan önce bir kez çağrılır
+#[cfg(feature = "cek")]
+pub fn trial() -> &'static (Option<String>, Option<String>) {
+    static L: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
+    L.get_or_init(|| {
+        let Ok(p) = std::env::var("DOMJS") else { return (None, None) };
+        let f = |n: &str| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok();
+        (std::fs::read_to_string(&p).ok(), ["fire", "medya", "genis", "adlar", "html", "ek", "gl", "isci", "eklenti"].iter().map(|n| f(&format!("{n}.js"))).collect())
+    })
+}
+#[cfg(not(feature = "cek"))]
+fn trial() -> (Option<String>, Option<String>) { (None, None) }
+
 pub struct Js {
     d: Box<dyn Dil>,
     waits: Vec<Wait>,
     ready: HashMap<Id, usize>,
+    /// Eklentilerin dünyaları: kimliği, sırası
+    worlds: Vec<(String, usize)>,
+    /// Yeni dünyada da çalışacak hazırlık betiği; yalnız V8'de
+    pre: String,
 }
 
 impl Drop for Js {
     fn drop(&mut self) { webgl::clear() }
 }
 impl Js {
-    fn new(fire: bool, stop: Option<Arc<AtomicBool>>) -> Result<Self, String> {
-        // Geliştirirken dom.js yeniden derlemeden denenebilsin
-        #[cfg(feature = "cek")]
-        let own = std::env::var("DOMJS").ok().and_then(|p| std::fs::read_to_string(p).ok());
-        #[cfg(not(feature = "cek"))]
-        let own: Option<String> = None;
-        #[cfg(feature = "cek")]
-        let extra = std::env::var("DOMJS").ok().and_then(|p| { let f = |n| std::fs::read_to_string(std::path::Path::new(&p).with_file_name(n)).ok(); Some(f("fire.js")? + &f("medya.js")? + &f("genis.js")? + &f("adlar.js")? + &f("html.js")? + &f("ek.js")? + &f("gl.js")? + &f("isci.js")?) });
-        #[cfg(not(feature = "cek"))]
-        let extra: Option<String> = None;
+    fn new(fire: bool, stop: Option<Arc<AtomicBool>>, kin: Option<&str>) -> Result<Self, String> {
+        let (own, extra) = trial();
         let pre = own.as_deref().unwrap_or(PRELUDE);
-        let d: Box<dyn Dil> = if fire { { let mut v = Vm::new(NATIVE, &pre.replacen("/*+FIRE*/", extra.as_deref().unwrap_or(FIRE), 1), HOOKS, MEMORY, LONGEST)?; if let Some(x) = stop { v.leash(x) } Box::new(v) } } else { Box::new(boa::Boa::new(pre)?) };
-        Ok(Self { d, waits: vec![], ready: HashMap::new() })
+        if !fire { return Ok(Self { d: Box::new(boa::Boa::new(pre)?), waits: vec![], ready: HashMap::new(), worlds: vec![], pre: String::new() }) }
+        let pre = pre.replacen("/*+FIRE*/", extra.as_deref().unwrap_or(FIRE), 1);
+        let mut v = Vm::new(NATIVE, &pre, kin, HOOKS, MEMORY, LONGEST)?;
+        if let Some(x) = stop { v.leash(x) }
+        Ok(Self { d: Box::new(v), waits: vec![], ready: HashMap::new(), worlds: vec![], pre })
     }
     fn gate(&mut self, a: impl Into<Vec<V>>) -> Done<Option<V>> {
         self.d.gate(a.into())
+    }
+    /// Numarası verilen işin sahibi olan dünyanın kapısı: her dünya numaralarını başka yerden sayar
+    fn gate_of(&mut self, i: u32, a: impl Into<Vec<V>>) -> Done<Option<V>> { self.d.gate_in((i >> PART) as usize, a.into()) }
+    /// Eklentinin bu sayfadaki dünyası; yoksa kurulur
+    fn world(&mut self, g: &Guest) -> Done<Option<usize>> {
+        if g.page { return Ok(Some(0)) }
+        if let Some(w) = self.worlds.iter().find(|w| w.0 == g.id) { return Ok(Some(w.1)) }
+        // Numaralar en çok bu kadar dünyayı ayırır
+        if self.pre.is_empty() || self.worlds.len() >= 100 { return Ok(None) }
+        let kin = format!("{{\"part\":{},{}", self.worlds.len() + 1, g.kin.strip_prefix('{').unwrap_or("}"));
+        let Some(w) = self.d.world(&self.pre, &kin) else { return Ok(None) };
+        self.worlds.push((g.id.clone(), w));
+        self.gate([s("crowd")])?;
+        Ok(Some(w))
     }
     /// Dinleyiciler engellemediyse true
     fn ask(&mut self, a: impl Into<Vec<V>>) -> Done<bool> {
@@ -274,7 +320,7 @@ impl Js {
             (Who::Tag(n), Ok(m)) => { self.ready.insert(n, m); page(|p| p.graphed(n, true)).map_err(|_| Dead) }
             (Who::Tag(n), Err(e)) => page(|p| { p.complain(&e); p.graphed(n, false) }).map_err(|_| Dead),
             (Who::Call(i), Ok(m)) => self.d.launch(m, Some(i)),
-            (Who::Call(i), Err(e)) => self.gate([s("brought"), i.into(), V::Undef, V::Str(e)]).map(drop),
+            (Who::Call(i), Err(e)) => self.gate_of(i, [s("brought"), i.into(), V::Undef, V::Str(e)]).map(drop),
         }
     }
 
@@ -329,9 +375,9 @@ impl Js {
                 let mut p = me.borrow_mut();
                 p.judge = Some(Instant::now() + Duration::from_millis(900));
             }
-            Job::Timer(i) => drop(self.gate([s("timer"), V::from(i)])?),
+            Job::Timer(i) => drop(self.gate_of(i, [s("timer"), V::from(i)])?),
             Job::Fetch(i, st, url, head, body) => {
-                self.gate([s("fetch"), i.into(), V::Num(st as f64), V::List(vec![s(&url), s(&head)]), V::Str(body)])?;
+                self.gate_of(i, [s("fetch"), i.into(), V::Num(st as f64), V::List(vec![s(&url), s(&head)]), V::Str(body)])?;
             }
             Job::Click { at, hit, x, y, new } => self.tap(me, at, hit, (x, y), new, &["pointerdown", "mousedown", "pointerup", "mouseup", "click"])?,
             Job::Mouse(m) => {
@@ -360,7 +406,7 @@ impl Js {
             }
             Job::Frame => {
                 let t = page(|p| p.born.elapsed().as_secs_f64() * 1000.0).map_err(|_| Dead)?;
-                self.gate([s("frame"), V::Num(t)])?;
+                for w in 0..=self.worlds.len() { self.d.gate_in(w, vec![s("frame"), V::Num(t)])?; }
                 me.borrow_mut().flush();
             }
             Job::Moved(id, part, kind, name, t) => { self.gate([s("moved"), n(Some(id)), V::List(vec![s(kind), s(&name), V::Num(t as f64), s(["", "::before", "::after"][part as usize % 3])])])?; }
@@ -372,12 +418,26 @@ impl Js {
                     Flow::End(None) => ("end", V::Null),
                     Flow::End(Some(e)) => ("fail", V::Str(e)),
                 };
-                self.gate([s("flow"), i.into(), s(k), v])?;
+                self.gate_of(i, [s("flow"), i.into(), s(k), v])?;
             }
-            Job::Crew(i, b) => { self.gate([s("crew"), i.into(), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
+            Job::Crew(i, b) => { self.gate_of(i, [s("crew"), i.into(), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
             Job::Nest(i, k, from, b) => { self.gate([s("nest"), n(i), s(k), s(&from), if b.is_empty() { V::Null } else { V::Packed(b) }])?; }
-            Job::Heard(i, l) => { self.gate([s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
+            Job::Heard(i, l) => { self.gate_of(i, [s("heard"), i.into(), l.map_or(V::Null, V::List)])?; }
             Job::Hushed(i) => { self.gate([s("hushed"), i.into()])?; }
+            Job::Guests(stage) => {
+                let l = me.borrow().crowd.clone();
+                for g in l.iter().filter(|g| !g.page) {
+                    for x in g.js.iter().filter(|x| x.when == stage) {
+                        if x.main { self.d.eval(&x.src, &x.at)?; continue }
+                        if let Some(w) = self.world(g)? { self.d.eval(&x.src, &format!("{}{}{w}", x.at, ates::WORLD))? }
+                    }
+                }
+            }
+            Job::Visit(g, t) => if let Some(w) = self.world(&g)? { self.d.gate_in(w, vec![s("ekl"), V::Str(t)])?; },
+            Job::Ext(id, t) => {
+                let own = me.borrow().crowd.iter().any(|g| g.page && g.id == id);
+                if let Some(w) = if own { Some(0) } else { self.worlds.iter().find(|w| w.0 == id).map(|w| w.1) } { self.d.gate_in(w, vec![s("ekl"), V::Str(t)])?; }
+            }
             Job::Key(k) => {
                 let (name, code) = match k { Key::Back => ("Backspace", 8), Key::Del => ("Delete", 46), Key::Left => ("ArrowLeft", 37), Key::Right => ("ArrowRight", 39), Key::Up => ("ArrowUp", 38), Key::Down => ("ArrowDown", 40), Key::Home => ("Home", 36), Key::End => ("End", 35), Key::Enter => ("Enter", 13), Key::Tab | Key::BackTab => ("Tab", 9), Key::Esc => ("Escape", 27) };
                 let v = |t: &str| [s("key"), V::from(0), s(t), s(name), V::from(code)];
@@ -461,8 +521,8 @@ pub fn step(me: &Rc<RefCell<Page>>, js: &mut Option<Js>, j: Job) {
         TOTAL.with(|m| m.borrow_mut().clear());
         HERE.with(|h| *h.borrow_mut() = Rc::downgrade(me));
         let _ = catch_unwind(AssertUnwindSafe(|| *js = None));
-        let (fire, stop) = { let p = me.borrow(); (p.fire, p.boss.as_ref().map(|b| b.stop.clone())) };
-        match catch_unwind(AssertUnwindSafe(|| Js::new(fire, stop))) {
+        let (fire, stop, crowd) = { let p = me.borrow(); (p.fire, p.boss.as_ref().map(|b| b.stop.clone()), p.crowd.clone()) };
+        match catch_unwind(AssertUnwindSafe(|| Js::new(fire, stop, crowd.iter().find(|g| g.page).map(|g| &*g.kin)))) {
             Ok(Ok(x)) => { *js = Some(x); return }
             Ok(Err(e)) => crate::store::log(&format!("betik motoru: {e}")),
             Err(_) => {}
@@ -532,7 +592,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("slot", |a| { let i = id(a, 0); Ok(n(page(|p| if p.has(i) && !p.d().shades.is_empty() { p.d().slot_of(i) } else { None })?)) }),
     ("assigned", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().assigned(i) } else { vec![] })?; list(l.into_iter().map(|k| n(Some(k)))) }),
     ("sheet", |a| { let (i, t) = (num(a, 0) as u32, text(a, 1)?); page(|p| { if p.made.len() < 20_000 || p.made.contains_key(&i) { p.made.insert(i, format!("s{t}").into()); } if p.adopted.values().any(|l| l.contains(&i)) { p.touch(true) } })?; ok!(true) }),
-    ("adopt", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.adopted.insert(i, t.split(',').filter_map(|x| x.parse().ok()).collect()); p.touch(true) })?; ok!(true) }),
+    ("adopt", |a| { let (i, t) = (id(a, 0), text(a, 1)?); let me = num(a, 2) as u32; page(|p| if p.has(i) { let mut l: Vec<u32> = t.split(',').filter_map(|x| x.parse().ok()).collect(); l.extend(p.adopted.get(&i).into_iter().flatten().filter(|x| **x >> PART != me)); p.adopted.insert(i, l); p.touch(true) })?; ok!(true) }),
     ("frag", |_| new_node(Data::Elem { tag: FRAG.into(), attrs: vec![] })),
     ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; if !p.stain(i, Some("class")) || !quiet { p.touch(st) } true })?) }),
     ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().detach(i); if !quiet { p.touch(st) } })?; ok!(true) }),
@@ -587,7 +647,7 @@ pub const NATIVE: &[(&str, Native)] = &[
         ok!(true)
     }),
     // İsteyen betiğin adresi: V8 kendisini, Boa listedeki sırasını söyler
-    ("bring", |a| { let (i, b, t) = (num(a, 0) as u32, a.num(1), text(a, 2)?); let by = if b.is_some() { String::new() } else { text(a, 1)? }; page(|p| { let at = b.map_or(by, |b| p.bases.get(b as usize).cloned().unwrap_or_default()); let u = p.locate(&t, &at); p.jobs.push_back(Job::Bring(i, u)) })?; ok!(true) }),
+    ("bring", |a| { let (i, b, t) = (num(a, 0) as u32, a.num(1), text(a, 2)?); let by = if b.is_some() { String::new() } else { text(a, 1)? }; page(|p| { let at = b.map_or(by, |b| p.bases.get(b as usize).cloned().unwrap_or_default()); let at = at.split(ates::WORLD).next().unwrap_or(""); let u = p.locate(&t, at).map(|u| match i >> PART { 0 => u, w => format!("{u}{}{w}", ates::WORLD) }); p.jobs.push_back(Job::Bring(i, u)) })?; ok!(true) }),
     ("locate", |a| { let (t, at) = (text(a, 0)?, text(a, 1)?); Ok(opt(page(|p| p.locate(&t, &at))?)) }),
     ("draw", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| p.draw(i, &t))?; ok!(true) }),
     ("resize", |a| { let i = id(a, 0); page(|p| { p.boards.remove(&i); p.pics.retain(|k, _| *k.0 != *format!("tuval:{i}")); })?; ok!(true) }),
@@ -607,6 +667,11 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("gl", webgl::call),
     ("snap", |a| { let i = id(a, 0); Ok(opt(page(|p| p.board(i).filter(|b| !b.taint).and_then(|b| b.full().png()))?)) }),
+    // Eklentilerin dünyaları: hepsine ya da yalnızca sayfaya; ortak değişiklik sayacı
+    ("cast", |a| { let b = a.pack(0)?; a.cast(vec![s("far"), V::Packed(b)], None) }),
+    ("ask", |a| { let b = a.pack(0)?; a.cast(vec![s("far"), V::Packed(b)], Some(0)) }),
+    ("stir", |a| { let more = yes(a, 0); Ok(V::Num(page(|p| { p.stirred += more as u32; p.stirred })? as f64 + 1e9)) }),
+    ("ekl", |a| { let (i, t) = (text(a, 0)?, text(a, 1)?); page(|p| if p.crowd.iter().any(|g| g.id == i) { (p.out)(Ev::Ext(i, p.addr.to_string(), t)) })?; Ok(V::Undef) }),
     ("frame", |_| { page(|p| p.beat = true)?; ok!(true) }),
     // Öğeyi bütün ekrana yayar; boşsa tam ekrandan çıkar. Yanıtı pencere verir
     // Üst katman, açılış sırasıyla: düğüm × 2, kipli pencereyse + 1
@@ -704,7 +769,7 @@ pub const NATIVE: &[(&str, Native)] = &[
             "run" | "ask" => {
                 let run = op == "run";
                 let Ok(u) = url::Url::parse(&text(a, 1)?) else { return Ok(V::Null) };
-                let Some(f) = page(|p| p.boss.is_some().then(|| p.ask_now(u.clone(), if run { crate::net::Kind::Script } else { crate::net::Kind::Fetch })))? else { return Ok(V::Null) };
+                let Some(f) = page(|p| (p.boss.is_some() || p.crowd.iter().any(|g| g.page)).then(|| p.ask_now(u.clone(), if run { crate::net::Kind::Script } else { crate::net::Kind::Fetch })))? else { return Ok(V::Null) };
                 let r = match f() { Ok(r) => r, Err(e) => { if crate::noisy() { eprintln!("ağ: beklemeli {u}: {e}") } return Ok(V::Null) } };
                 let ct = r.head.get("content-type").cloned().unwrap_or_default();
                 if !run { return Ok(V::List(vec![V::Num(r.status as f64), s(r.url.as_str()), s(&ct), V::Bytes(r.body)])) }

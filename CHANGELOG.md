@@ -57,14 +57,23 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Yapay zekâyla görüntü kalitesi (Open BETA):** Ekranda kendi boyundan büyük duran videolar netleşir: 720p videodan 1080p, 1080p videodan 2K. Bu ağı da sıfırdan biz eğittik; bilgisayarında çalışır, internete bir şey göndermez. YDKOS menüsünden açılır, başta kapalıdır; bilgisayar yetişemezse kendiliğinden durur.
 - **Video istatistikleri:** YouTube'da ve öteki sitelerde videonun köşesinde kare hızı, gecikme, atlanan ve üretilen kareler görünür. YDKOS menüsünden ya da Ayarlar'dan açılır.
 
+**Düzelen videolar**
+
 - KızılFire'da video oynarken ilerleme çubuğunun ucunda ve noktasının çevresinde beyaz köşeler belirip titremesi.
 - Video oynarken ara sıra görülen titreme: karelerin saati ses aygıtının birkaç milisaniyelik oynamasını artık izlemiyor.
 
 **Değişen**
 
 - **YouTube artık KızılFire'da açılır:** Videolar kendi motorumuzda oynar. Takılan video öteki motora geçmez, kaldığı saniyeden kendini yeniden yükler.
-- **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. YouTube, Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.
+- **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.
 - **Şifreli DNS kapalı gelir:** Siteler bilgisayarın kendi DNS'iyle açılır. Quad9, AdGuard ya da Google DNS'i seçtiysen seçimin değişmez; şifreli DNS'i Ayarlar'dan yeniden açabilirsin.
+
+**Chrome eklentileri (BETA)**
+
+- **Eklenti çevirici:** Chrome eklentileri KızılFire'da çalışır. Ayarlar'daki **Eklentiler** bölümünden açılır, kapalı gelir. Eklenti Chrome Web Mağazası bağlantısıyla, .crx ya da .zip dosyasıyla kurulur.
+- Her eklenti kapalı kurulur; neye eriştiği ve Kızıl'da nelerinin eksik kalacağı açmadan önce yazar. Tek tek açılıp kapanır, kaldırılınca kaydettikleri de silinir.
+- Eklentinin kodu sayfanın kodundan ayrı bir alanda çalışır, gizli sekmeleri göremez.
+- Henüz çalışmayanlar: reklam engelleyiciler (Kızıl'ın kendi engelleyicisi var), VPN, tema, ekran kaydı ve bilgisayardaki başka programa bağlananlar. Eklentiler sistem motoruyla açılan sayfalarda ve macOS'ta çalışmaz.
 
 ## Kizil V.0.4.7
 

@@ -261,7 +261,7 @@ impl State {
                 if !q.role.top { return }
                 match (&self.role, top) { (None, _) => (self.out)(Ev::Open(r, false)), (_, true) => (self.out)(Ev::Up(Up::Go(r, true))), _ => drop(self.back.send(Cmd::Go(r))) }
             }
-            e @ (Ev::Cursor(_) | Ev::Context | Ev::Mine(_) | Ev::Turn(..) | Ev::Copy(_) | Ev::Keep { .. } | Ev::Say(_) | Ev::Spare(..)) => (self.out)(e),
+            e @ (Ev::Cursor(_) | Ev::Context | Ev::Mine(_) | Ev::Turn(..) | Ev::Copy(_) | Ev::Keep { .. } | Ev::Say(_) | Ev::Spare(..) | Ev::Ext(..)) => (self.out)(e),
             // Başlık, simge, geçmiş ve motor önerisi yalnızca en dıştaki sayfanındır
             _ => {}
         }
@@ -316,6 +316,7 @@ impl State {
                 for q in self.kids.values() { if !*b { hold(&q.pane).scene = None } let _ = q.to.send(Cmd::Show(*b)); }
             }
             Cmd::Drawn => for q in self.kids.values() { let _ = q.to.send(Cmd::Drawn); },
+            Cmd::Ext(..) | Cmd::Visit(_, _, true) | Cmd::Paint(_, _, true) => for q in self.kids.values() { let _ = q.to.send(match c { Cmd::Ext(i, t) => Cmd::Ext(i.clone(), t.clone()), Cmd::Visit(g, t, _) => Cmd::Visit(g.clone(), t.clone(), true), Cmd::Paint(t, on, _) => Cmd::Paint(t.clone(), *on, true), _ => return false }); },
             Cmd::Stop => for q in self.kids.values() { let _ = q.to.send(Cmd::Stop); },
             Cmd::Full(b) => for q in self.kids.values_mut().filter(|q| q.full) { q.full = *b; let _ = q.to.send(Cmd::Full(*b)); },
             Cmd::Roll(n, x, y) => {

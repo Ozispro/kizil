@@ -85,7 +85,7 @@
     load() { if (this.status === 'unloaded') { this.status = 'loading'; if (!this.$_k && !facing.has(this)) { early.add(this); reface(); } faceRows(this); faceWatch(); } return this.loaded; }
   }
   const faceText = (f, n) => `@font-face{font-family:"${(n || f.family).replace(/["\\]/g, '')}";src:${f.$_s};font-style:${f.style};font-weight:${f.weight};font-stretch:${f.stretch};unicode-range:${f.unicodeRange}}`;
-  const reface = () => { if (!sheet3) { sheet3 = new CSSStyleSheet(); underlay.push(sheet3.$_i); } sheet3.replaceSync([...[...facing].map((f) => faceText(f)), ...[...early].map((f) => faceText(f, f.$_n))].join('\n')); N.adopt(document.$kz, [...(document.$ad || []).map((s) => s.$_i), ...underlay].join()); };
+  const reface = () => { if (!sheet3) { sheet3 = new CSSStyleSheet(); underlay.push(sheet3.$_i); } sheet3.replaceSync([...[...facing].map((f) => faceText(f)), ...[...early].map((f) => faceText(f, f.$_n))].join('\n')); N.adopt(document.$kz, [...(document.$ad || []).map((s) => s.$_i), ...underlay].join(), PART); };
   const weigh = (w) => ({ normal: 400, bold: 700, lighter: 300, bolder: 700 })[w] || parseFloat(w) || 400;
   // Motorun bildiği yüzler; `ask`: indirilecek yüz. Biçim dosyasındaki her yüz tek bir FontFace nesnesidir
   const faceRows = (ask) => {

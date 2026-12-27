@@ -102,7 +102,7 @@ pub enum News {
 }
 
 /// Kutudaki sayfanın yeri. İstekler, çerezler ve kayıtlar hep bu adres adınadır; kutunun söylediği adrese bakılmaz
-struct Seat { url: Option<Url>, touch: Instant, /** başka sitenin içindeyse o site */ part: Option<Arc<str>> }
+struct Seat { url: Option<Url>, touch: Instant, /** başka sitenin içindeyse o site */ part: Option<Arc<str>>, /** sayfadaki eklentiler */ guests: Vec<String> }
 
 /// Bir sekmenin kutusu; bırakılınca süreç kapanır
 pub struct Kutu {
@@ -147,7 +147,7 @@ impl Kutu {
         let (kid, mut w, mut r) = start().map_err(|e| give_up(&e.to_string())).ok()?;
         let mut table = ctx.fonts.table();
         for f in &mut table.0 { *f = kid.lend(f) }
-        let (kid, seat) = (Arc::new(Mutex::new(kid)), Arc::new(Mutex::new(Seat { url: None, touch: Instant::now(), part: None })));
+        let (kid, seat) = (Arc::new(Mutex::new(kid)), Arc::new(Mutex::new(Seat { url: None, touch: Instant::now(), part: None, guests: vec![] })));
         let (to, queue) = channel::<Vec<u8>>();
         let _ = to.send(frame(HELLO, |o| { crate::VERSION.to_string().put(o); table.put(o); own().put(o) }));
         // Meşgul sayfa boruyu geç okur; pencere onu beklemesin
@@ -173,6 +173,11 @@ impl Kutu {
     pub fn pid(&self) -> u32 { hold(&self.kid).id() }
     pub fn send(&self, c: &Cmd) {
         if matches!(c, Cmd::Click { .. } | Cmd::Key(_) | Cmd::Text(_) | Cmd::Choose(..) | Cmd::Files(..)) || matches!(c, Cmd::Press(p) if p.down) || matches!(c, Cmd::Mouse(m) if m.kind != Act::Move) { hold(&self.seat).touch = Instant::now() }
+        match c {
+            Cmd::Guests(l) => hold(&self.seat).guests = l.iter().map(|g| g.id.clone()).collect(),
+            Cmd::Visit(g, ..) => { let mut s = hold(&self.seat); if !s.guests.contains(&g.id) { s.guests.push(g.id.clone()) } }
+            _ => {}
+        }
         let _ = self.to.send(frame(CMD, |o| c.put(o)));
     }
     /// Sayfayı kutuya verir
@@ -300,6 +305,8 @@ impl Gate {
             Ev::Bare => { self.view.shots.clear(); self.view.spares.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
             Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
+            // Eklentinin adına yalnızca onun bulunduğu sayfa konuşur; adresi de buradan yazılır
+            Ev::Ext(id, _, t) => { if !hold(&self.seat).guests.contains(&id) { return Some(()) } Ev::Ext(id, url.into(), t) }
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
             Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) | Ev::Pid(_) | Ev::Patch { .. } => return Some(()),
@@ -529,6 +536,8 @@ pub fn serve() -> ! {
     // Ağ pencerede olduğundan yalnızca saat gerekir
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build() { Ok(r) => r, Err(e) => fail(e.to_string()) };
     ates::prepare();
+    #[cfg(feature = "cek")]
+    page::trial();
     if crate::chatty() > 2 { ates::NOSY.store(true, Relaxed) }
     let ctx = Arc::new(Ctx { net: Net::far(link.clone()), fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
     let x = Arc::new(Mutex::new(Export { link: link.clone(), fonts, list: None, links: None, faces: HashMap::new(), files: vec![] }));
@@ -759,7 +768,7 @@ mod tests {
         let far = |q: &str| Url::parse(&format!("http://127.0.0.1:{p}{q}")).unwrap();
         let gate = |seat: Option<Url>| {
             let ((to, told), (back, news), (out, seen)) = (channel(), channel(), channel());
-            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60), part: None })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
+            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60), part: None, guests: vec![] })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
         };
         let ev = |e: Ev| frame(EV, |o| e.put(o))[4..].to_vec();
         let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None, within: Within::default() }.put(o) })[4..].to_vec();
