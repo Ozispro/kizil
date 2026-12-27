@@ -60,6 +60,7 @@ izle() {
   KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" "$o" >"$d/k.txt" 2>&1
   { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | grep -v ' kod \| play ' | cut -c1-900 | grep -v "message MessagePort" | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
+    [ -s "$d/p.png" ] || { echo "resim yok:"; grep -av '^?\|^konsol: ?' "$d/p.txt" | tail -40 | cut -c1-400; }
     convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
 one() {
