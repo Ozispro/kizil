@@ -30,10 +30,15 @@ async function krom(url, dir) {
   return { belge: r[0], ilk: r[1], mb: f[0], cpu: f[1], errs };
 }
 (async () => {
+  let turn = 0;
   for (const s of sites) {
     const url = 'https://' + s + (/[/?]/.test(s) ? '' : '/'), a = tmp(), k = tmp();
-    const x = await kizil(url, a), y = await kizil(url, a), u = await krom(url, k).catch(() => ({ errs: [] })), v = await krom(url, k).catch(() => ({ errs: [] }));
-    console.log(`tarama ${s} | belge ${x.belge} ${u.belge} | ilk ${x.ilk} ${u.ilk} | ikinci ${y.ilk} ${v.ilk} | bellek ${x.mb} ${u.mb} | işlemci ${x.cpu} ${u.cpu}`);
+    // Siteye ilk gelen, dağıtım sunucusunun önbelleğini doldurur: ikisi de ısınmış siteye, sırayla birinci gelir
+    await fetch(url).then((r) => r.text()).catch(() => {});
+    const chrome = async () => [await krom(url, k).catch(() => ({ errs: [] })), await krom(url, k).catch(() => ({ errs: [] }))], own = async () => [await kizil(url, a), await kizil(url, a)];
+    let x, y, u, v; if (turn++ % 2) { [u, v] = await chrome(); [x, y] = await own(); } else { [x, y] = await own(); [u, v] = await chrome(); }
+    console.log(`tarama ${s} | belge ${x.belge} ${u.belge} | ilk ${x.ilk} ${u.ilk} | ikinci ${y.ilk} ${v.ilk} (belge ${y.belge} ${v.belge}) | bellek ${x.mb} ${u.mb} | işlemci ${x.cpu} ${u.cpu}`);
+    console.log('  ' + (x.t.match(/^bağlantı .*/gm) || []).slice(0, 2).join(' ; ') + ' || ikincide ' + ((y.t.match(/^bağlantı .*/m) || [])[0] || ''));
     const seen = new Set(), known = u.errs.join('\n');
     for (const l of x.t.split('\n')) { const q = l.replace(/^konsol: /, '').slice(0, 330); if (!/^(betik|modül|okunamadı|TAM MOTOR|öneri|ÇÖKTÜ|hata|SÜRE|uzun iş|ağır betik|kutu:|sayfa kutusu|panicked|thread|yükleme sürüyor|alınamadı|boş sayfa)/.test(q) || seen.size > 14) continue; const n = q.replace(/\d+/g, '#').slice(0, 90); if (seen.has(n)) continue; seen.add(n); const m = /: (.{12,60})/.exec(q)?.[1]; console.log(`  ${m && known.includes(m) ? '(Chrome da) ' : ''}${q}`); }
     fs.rmSync(a, { recursive: true, force: true }); fs.rmSync(k, { recursive: true, force: true });

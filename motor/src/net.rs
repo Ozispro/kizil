@@ -803,6 +803,19 @@ impl Net {
         Some(s)
     }
 
+    /// Bilgisayarın kendi DNS'i. Linux yanıtları saklamaz: aynı siteye açılan her bağlantı yeniden sorardı. Chrome gibi bir
+    /// dakika saklanır; adrese bağlanılamazsa unutulur
+    async fn plain(&self, name: &str) -> R<Vec<IpAddr>> {
+        let key = format!("={name}");
+        let known = self.cache.lock().unwrap().get(&key).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
+        if let Some(v) = known { return Ok(v) }
+        let v = system(name).await?;
+        let mut c = self.cache.lock().unwrap();
+        if c.len() > 4000 { c.clear() }
+        if !v.is_empty() { c.insert(key, (v.clone(), Instant::now() + Duration::from_secs(60))); }
+        Ok(v)
+    }
+
     /// `tls`: bağlantı sertifikayla doğrulanacak
     async fn resolve(&self, name: &str, tls: bool) -> R<Vec<IpAddr>> {
         if let Ok(ip) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -811,7 +824,7 @@ impl Net {
         let name = name.to_ascii_lowercase();
         let four = self.four.lock().unwrap().get(&site(&name)).is_some_and(|t| *t > Instant::now());
         let sv = self.server.read().unwrap().clone();
-        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return Ok(arrange(system(&name).await?, six(), four)) };
+        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return Ok(arrange(self.plain(&name).await?, six(), four)) };
         let known = self.cache.lock().unwrap().get(&name).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
         let mut v = if let Some(v) = known { v } else {
             // Şifreli DNS'e ulaşılamıyorsa internetsiz bırakma
@@ -898,6 +911,7 @@ impl Net {
             let tunnel = test_tunnel(host, port).await;
             #[cfg(not(feature = "cek"))]
             let tunnel: Option<TcpStream> = None;
+            let from = Instant::now();
             let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
             let near = ips.iter().any(private);
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
@@ -907,13 +921,26 @@ impl Net {
             if ips.is_empty() {
                 return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
             }
-            let s = match tunnel { Some(s) => s, None => self.connect(host, ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
+            let found = from.elapsed();
+            let s = match tunnel {
+                Some(s) => s,
+                None => match self.connect(host, ips, port).await {
+                    Some(s) => s,
+                    None => {
+                        self.cache.lock().unwrap().remove(&format!("={}", host.to_ascii_lowercase()));
+                        return Err(err(format!("{host} adresine bağlanılamadı.")));
+                    }
+                },
+            };
+            let joined = from.elapsed();
+            let tell = || if crate::noisy() { eprintln!("bağlantı {host} ad {:?} yol {:?} şifre {:?}", found, joined - found, from.elapsed() - joined) };
             if !tls { return Ok((Line::One(Box::new(s)), near)) }
             use io::ErrorKind::*;
             let key = place(u);
             let how = if old || self.single.lock().unwrap().contains(&key) { &self.tls } else { &self.tls2 };
             match Self::shake(how, host, s, wait).await {
                 Ok(s) if s.get_ref().1.alpn_protocol() == Some(b"h2") => {
+                    tell();
                     let mut b = h2::client::Builder::new();
                     b.initial_window_size(4 << 20).initial_connection_window_size(12 << 20).max_header_list_size(256 << 10).enable_push(false);
                     let (m, c) = timeout(Duration::from_secs(wait), b.handshake(s)).await.map_err(|_| err("Site yanıt vermedi."))?.map_err(|_| err("Site hatalı yanıt verdi."))?;
@@ -923,7 +950,7 @@ impl Net {
                     self.fresh.notify_waiters();
                     return Ok((Line::Many(m), near));
                 }
-                Ok(s) => return Ok((Line::One(Box::new(s)), near)),
+                Ok(s) => { tell(); return Ok((Line::One(Box::new(s)), near)) }
                 Err(e) if matches!(e.kind(), TimedOut | ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof) => last = tls_error(e),
                 Err(e) => return Err(tls_error(e)),
             }
