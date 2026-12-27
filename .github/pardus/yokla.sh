@@ -13,7 +13,7 @@ Y=$(cd "$(dirname "$0")" && pwd)/yokla.js
 cd "$(dirname "$0")/../../motor" || exit 1
 cargo build --profile dene --features cek 2>&1 | tail -2
 # Başında + olan siteye Chrome'la da bakılır
-case " $1" in *' +'*|*' ='*|*' %'*|*' ~'*|*' ^'*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
+case " $1" in *' +'*|*' ='*|*' %'*|*' ~'*|*' ^'*|' *'*) (cd "$(dirname "$Y")" && npm i --no-save --silent playwright-core@1 >/dev/null 2>&1) ;; esac
 # Başında = olan sitenin yerleşimi Chrome'la ölçülerek karşılaştırılır (olcu.cjs), yanına iki küçük resim konur
 # Yolu ya da sorgusu olmayan adresin sonuna / gelir
 adres() { case $1 in */*|*\?*) echo "https://$1";; *) echo "https://$1/";; esac; }
@@ -72,3 +72,5 @@ one() {
 export -f one izle takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}
 for s in $1; do case $s in ^*) node "$(dirname "$Y")/acilis.cjs" "$(adres "${s#^}")" target/dene/kizil-motor 2>&1;; esac; done
+# Başında * olan siteler Chrome'la art arda taranır: süre, bellek, hatalar (tarama.cjs)
+T=$(printf '%s\n' $1 | sed -n 's/^\*//p'); [ -z "$T" ] || node "$(dirname "$Y")/tarama.cjs" target/dene/kizil-motor $T 2>&1
