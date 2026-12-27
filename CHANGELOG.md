@@ -10,7 +10,8 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **"Bu sayfa motorda bir hataya yol açtı":** Çok büyük ölçüler kullanan sayfalarda sekme duruyordu, artık açık kalıyor. Bir sayfa yine de durursa nedeni hata kaydına yazılıyor.
 - **Chrome Web Mağazası** artık önceki siteye geri atmıyor. Betiğin aynı adresle açtığı geçmiş kayıtları da sayılıyor.
 - **Google robot denetimi:** Denetim sayfası iki kez istenmiyor. Aynı anda giden ikinci istek kuşkuyu artırıyordu. "Robot değilim" kutucuğu da artık KızılFire'da çalışıyor: basınca dönüp kalmıyor, gerekirse resimli soru açılıyor.
-- **Bellek:** Bakılmayan sekmeler artık bir saat yerine yarım saat sonra uyuyor, Kızıl 1 GB'ı aşınca en uzun süredir bakılmayan sekme uyutuluyor. Açık video ve simülasyon uyutulmaz. İkisi de ayarlardan değiştirilebilir.
+- **Bellek:** Bakılmayan sekmeler artık bir saat yerine yarım saat sonra uyuyor, Kızıl 1 GB'ı aşınca en uzun süredir bakılmayan sekme uyutuluyor. Açık video ve simülasyon uyutulmaz. İkisi de ayarlardan değiştirilebilir. YouTube sekmesinde motorun kullandığı bellek Linux denememizde 70 MB'tan 44 MB'a indi.
+- **Daha hızlı açılış:** Kalıcı olarak başka adrese taşınmış sayfalarda (site.com yerine www.site.com gibi) ikinci girişte aradaki istek atlanıyor.
 - **YDKOS** 8 ve 15 FPS'lik görüntüde de çalışıyor: 30 ya da 60 FPS'lik dosyada yinelenen kareler ayıklanıyor. Yavaş bilgisayarda tamamen durmak yerine yetişebildiği kadar kare üretiyor.
 
 ## Kizil V.0.5.0
