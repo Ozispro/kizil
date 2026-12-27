@@ -35,6 +35,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
 - **Güncelleme sol üstte görünür:** Her açılışta "Güncellemeler taranıyor" yazar; yeni sürüm inerken ve kurulurken ilerleme çubuğu çıkar.
 - **Üst çubuk:** Yer imlerin araç çubuğunun altında durur (Ctrl+Shift+B ile gizlenir). Sekmelerin sağında bellek göstergesi, gizli sekme ve sekmelerde arama düğmeleri, adres kutusunda sayfa araçları düğmesi var.
+- **Kalp:** Adres kutusundaki kalbe basınca sayfa favori olur, yer imleri çubuğunda ve başlangıç sayfasında en başta durur.
 - **Eklentiler düğmesi (BETA):** Yapboz simgesi eklentiler sayfasını açar.
 - **Üç çizgili menü:** Simgeler ve kısayollar, üstte üç büyük düğme, tek satırda yakınlaştırma. Ok tuşları ve Enter ile de gezilir.
 - **İndirilenler:** Dosya türüne göre renkli simge, hız ve kalan süre, yarıda kalanı yeniden deneme. Dosya inerken üç nokta soldan sağa akar.

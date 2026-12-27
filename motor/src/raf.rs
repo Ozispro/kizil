@@ -442,8 +442,8 @@ impl App {
     pub(super) fn pill_at(&self, w: f32) -> R {
         R::new(w - self.right(w) - PILL + 10.0, tabs_h() + 9.0, PILL - 12.0, 28.0)
     }
-    /// YDKOS düğmesinin payı: geniş pencerede kare hızı da yazar, darda yalnızca logosu; çok darda menüdeki satırı kalır
-    pub(super) fn ydkos(w: f32) -> f32 { if w > 980.0 { 172.0 } else if w > 760.0 { 116.0 } else { 0.0 } }
+    /// YDKOS düğmesinin payı: geniş pencerede kare hızı da yazar, darda yalnızca logosu; en darda menüdeki satırı kalır
+    pub(super) fn ydkos(w: f32) -> f32 { if w > 980.0 { 172.0 } else if w > 760.0 { 116.0 } else if w > 480.0 { 46.0 } else { 0.0 } }
     /// Seçili kare hızı ve seçenekleri açan düğme; motor düğmesinin solunda durur
     pub(super) fn draw_ydkos(&mut self, w: f32, pill: f32) {
         let room = Self::ydkos(w);
@@ -453,13 +453,14 @@ impl App {
         let on = fps != "0";
         let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
         self.rect(q, if over { LINE } else { FIELD }, 14.0);
-        self.icon("ydkos", q.x + 19.0, q.y + 14.0, 20.0, if on { red() } else { DIM }, false);
+        self.icon("ydkos", q.x + 17.0, q.y + 14.0, 20.0, if on { red() } else { DIM }, false);
         let c = if on || over { INK } else { Rgba(200, 200, 214, 255) };
-        if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 70.0, q.h), &if on { format!("{fps} FPS") } else { "Kapalı".into() }, 12.5, 600, c, false); }
+        if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 70.0, q.h), &if on { format!("{fps} FPS") } else { "YDKOS".into() }, 12.5, 600, c, false); }
+        self.hot.push((q, Act::Ydkos));
+        if room < 60.0 { return }
         let b = R::new(q.x + q.w - 67.0, q.y + 6.5, 60.0, 15.0);
         self.rect(b, Rgba(92, 28, 44, 255), 5.0);
         self.label(b, "Open BETA", 9.0, 700, INK, true);
-        self.hot.push((q, Act::Ydkos));
     }
     pub(super) fn draw_sites(&mut self, w: f32) {
         let (n, more) = self.room_sites(w);
@@ -478,7 +479,7 @@ impl App {
     pub(super) fn note_icons(&mut self) {
         let mut need: Vec<String> = self.s.list("pins").iter().map(|p| site_of(&p.0)).collect();
         // Yer imleri çubuğuna sığabilecekler
-        need.extend(self.s.list("marks").iter().take(40).map(|p| site_of(&p.0)));
+        need.extend(self.s.marks().iter().take(40).map(|p| site_of(&p.0)));
         need.extend(self.tabs.iter().filter(|t| t.pin).map(|t| site_of(&t.url)));
         self.shelf.pics.retain(|h, _| need.contains(h));
         for t in &self.tabs {

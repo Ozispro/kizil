@@ -213,6 +213,23 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
         self.save();
         on
     }
+    /// Yer imleri, favoriler (kalpliler) başta: (adres, ad, favori mi)
+    pub fn marks(&self) -> Vec<(String, String, bool)> {
+        let mut l: Vec<_> = self.v["marks"].as_array().into_iter().flatten().filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_str().unwrap_or("").to_string(), x[2] == true))).collect();
+        l.sort_by_key(|x| !x.2);
+        l
+    }
+    pub fn loved(&self, u: &str) -> bool {
+        self.v["marks"].as_array().is_some_and(|l| l.iter().any(|x| x[0] == u && x[2] == true))
+    }
+    /// Kalbi açar ya da kapatır. Yer iminde olmayan sayfa önce oraya eklenir; kalp kalkınca yer imi durur
+    pub fn love(&mut self, u: &str, name: &str) -> bool {
+        let on = !self.loved(u);
+        if !self.marked(u) { self.mark(u, name); }
+        if let Some(x) = self.v["marks"].as_array_mut().and_then(|l| l.iter_mut().find(|x| x[0] == u)) { *x = if on { json!([u, x[1], true]) } else { json!([u, x[1]]) } }
+        self.save();
+        on
+    }
     /// Başka tarayıcıdan gelenleri var olanların arkasına ekler; kaç yeni kayıt geldiğini döndürür
     pub fn merge(&mut self, k: &str, l: Vec<(String, String)>, max: usize) -> usize {
         let old = self.list(k);
@@ -242,6 +259,20 @@ out = [["https://www.youtube.com/", "YouTube"], ["https://www.google.com/", "Goo
 mod tests {
     use super::*;
 
+    #[test]
+    fn hearts_come_first() {
+        let dir = std::env::temp_dir().join(format!("kizil-kalp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Store { dir: dir.clone(), v: json!({"marks": [["a", "A"], ["b", "B"]]}), moved: None };
+        let names = |s: &Store| s.marks().iter().map(|m| format!("{}{}", m.0, if m.2 { "*" } else { "" })).collect::<Vec<_>>().join(" ");
+        assert!(s.love("b", "") && s.love("c", "C") && s.marked("c"));
+        assert_eq!(names(&s), "b* c* a");
+        // Kalp kalkınca adıyla birlikte yer iminde kalır, yıldız kalkınca ikisi de gider
+        assert!(!s.love("b", "") && s.marked("b") && s.list("marks")[1].1 == "B");
+        assert!(!s.mark("c", "") && !s.loved("c"));
+        assert_eq!(names(&s), "a b");
+        let _ = std::fs::remove_dir_all(dir);
+    }
     /// Eski varsayılan bir kez değişir; seçilmiş motor ve sonradan yeniden seçilen DuckDuckGo korunur
     #[test]
     fn search_default() {

@@ -21,7 +21,7 @@ fn host(u: &str) -> String {
 
 pub fn start(s: &Store) -> String {
     const C: [&str; 8] = ["#ff3355", "#ff7a2f", "#8b5cf6", "#2f9bff", "#17b890", "#e0457b", "#d9a514", "#5b6bff"];
-    let tiles: String = s.list("marks").iter().take(18).map(|(u, n)| {
+    let tiles: String = s.marks().iter().take(18).map(|(u, n, _)| {
         let h = host(u);
         let n = if n.is_empty() { &h } else { n };
         let k = h.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % 8;
@@ -84,8 +84,8 @@ pub fn import(l: Option<&[Profile]>) -> String {
 }
 
 pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> String {
-    let l = s.list(key);
-    let rows: String = l.iter().take(600).map(|(u, n)| format!("<div class=\"row\"><a class=\"t\" href=\"{0}\">{1}</a><small>{2}</small><a class=\"x\" href=\"kizil:{drop}?u={3}\">Sil</a></div>", e(u), e(if n.is_empty() { u } else { n }), e(&host(u)), url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>())).collect();
+    let l = if key == "marks" { s.marks() } else { s.list(key).into_iter().map(|(u, n)| (u, n, false)).collect() };
+    let rows: String = l.iter().take(600).map(|(u, n, love)| format!("<div class=\"row\"><a class=\"t\" href=\"{0}\">{1}</a><small>{2}</small><a class=\"x\" href=\"kizil:{drop}?u={3}\">Sil</a></div>", e(u), e(if n.is_empty() { u } else { n }), if *love { format!("Favori · {}", e(&host(u))) } else { e(&host(u)) }, url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>())).collect();
     let clear = if key == "visits" && !l.is_empty() { "<p><a class=\"btn g\" href=\"kizil:gecmisi-sil\">Geçmişi temizle</a></p>" } else { "" };
     shell(title, &format!("<div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
 }

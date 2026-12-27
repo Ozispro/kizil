@@ -261,7 +261,7 @@ impl Tab {
 
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
-    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Halt, Home, Addr, Star, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill, Update, Later, Card,
+    Tab(usize), Shut(usize), New, Back, Fwd, Reload, Halt, Home, Addr, Star, Heart, Full, Engine, Menu, Pick(usize), Suggest(usize), Yes, No, Hint(bool), FindUp, FindDown, FindShut, Quiet, Split, Fill, Update, Later, Card,
     /// Güncelleme iletisi: basınca kapanır
     Hush,
     /// İndirilenler düğmesi, listesindeki satırın sağ düğmesi ve listeden çıkaran çarpısı
@@ -284,7 +284,7 @@ enum Do { Choose(Id, String), /** tarih seçme penceresi */ Cal(takvim::Go), Ope
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
     Group(G), Extra(X),
-    File(u64), Site(String, bool), Unpin(String), Unmark(String), Shift(String, isize), /** Eklentinin sağ tık öğesi */ Ext(String, serde_json::Value, serde_json::Value), None }
+    File(u64), Site(String, bool), Unpin(String), Unmark(String), Love(String), Shift(String, isize), /** Eklentinin sağ tık öğesi */ Ext(String, serde_json::Value, serde_json::Value), None }
 /// `top`: kaydırılınca en üstte kalan öğe, `pick`: klavyeyle seçilen. Yerleşimi ve çizimi cubuk.rs'dedir
 struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize, look: Look, pick: Option<usize>, cal: Option<takvim::Cal> }
 /// Sistem motorunun üstünde duran küçük pencere: menü, öneriler ve arama kutusu burada görünür.
@@ -473,6 +473,7 @@ pub fn svg_icon(n: &str) -> &'static str {
         "yan" => "M4.5 5.500h15v13h-15zM12 5.500v13",
         "anahtar" => "M8 11.500a3.500 3.500 0 1 0 0 .1M11.500 11.500H20M17 11.500v3.500",
         "gizli" => "M3.500 11h17M7 11l1.500-5h7l1.500 5M7.500 14a2.300 2.300 0 1 0 .01 0M16.500 14a2.300 2.300 0 1 0 .01 0M9.800 16h4.400",
+        "kalp" => "M12 19.500C7.500 16 4.500 13 4.500 9.500C4.500 7 6.300 5.300 8.500 5.300C10 5.300 11.300 6.100 12 7.400C12.700 6.100 14 5.300 15.500 5.300C17.700 5.300 19.500 7 19.500 9.500C19.500 13 16.500 16 12 19.500z",
         "yildiz" => "M12 4.5l2.3 4.8 5.2.7-3.8 3.6.9 5.2-4.6-2.5-4.6 2.5.9-5.2L4.5 10l5.2-.7z",
         "kilit" => "M7 11h10v8H7zM9 11V8.5a3 3 0 0 1 6 0V11",
         "uyari" => "M12 4.5l8.5 15h-17zM12 10v4.5M12 16.8v.4",
@@ -2111,7 +2112,7 @@ impl App {
             Place::New => hot(Act::New),
             Place::Split => hot(Act::Split),
             Place::Star => hot(Act::Star).or(Some((R::new(w - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 } - 36.0, tabs_h() + 9.0, 28.0, 28.0), true))),
-            Place::Pin => hot(Act::Pin).or(Some((R::new(w - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 } - 66.0, tabs_h() + 9.0, 28.0, 28.0), true))),
+            Place::Pin => hot(Act::Pin).or(Some((R::new(w - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 } - 96.0, tabs_h() + 9.0, 28.0, 28.0), true))),
             Place::Down => hot(Act::Downs),
             Place::Tab => hot(Act::Tab(self.cur)),
             Place::Ydkos => hot(Act::Ydkos).or(hot(Act::Menu)),
@@ -2349,7 +2350,8 @@ impl App {
         let keys = edit.is_none() && !self.logins().is_empty();
         // Yıldız ve anahtar için ayrılan yer
         let tools = web && bar.w > 420.0;
-        let tail = 80.0 + if keys { 30.0 } else { 0.0 } + if tools { 30.0 } else { 0.0 };
+        let hearts = bar.w > 230.0;
+        let tail = if hearts { 110.0 } else { 80.0 } + if keys { 30.0 } else { 0.0 } + if tools { 30.0 } else { 0.0 };
         if edit.is_some() || quiet { let c = self.tint(self.cur); self.rect(R::new(bar.x - 1.5, bar.y - 1.5, bar.w + 3.0, bar.h + 3.0), if edit.is_some() { c } else { Rgba(c.0, c.1, c.2, 120) }, 12.0) }
         self.rect(bar, if edit.is_some() { Rgba(20, 20, 28, 255) } else { FIELD }, 10.5);
         self.hot.push((bar, Act::Addr));
@@ -2379,6 +2381,14 @@ impl App {
             if q.has(mx, my) { self.rect(q, LINE, 7.0) }
             self.icon("yildiz", q.x + 14.0, q.y + 14.0, 18.0, if m { red() } else { DIM }, m);
             self.hot.push((q, Act::Star));
+            let q = if hearts {
+                let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
+                if q.has(mx, my) { self.rect(q, LINE, 7.0) }
+                let love = self.s.loved(&url);
+                self.icon("kalp", q.x + 14.0, q.y + 14.0, 18.0, if love { red() } else { DIM }, love);
+                self.hot.push((q, Act::Heart));
+                q
+            } else { q };
             let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
             if q.has(mx, my) { self.rect(q, LINE, 7.0) }
             let on = self.site_pinned(&url);
@@ -2816,7 +2826,7 @@ impl App {
                 (MouseButton::Right, Act::Group(g)) => self.group_menu(g, (x, y)),
                 (MouseButton::Middle, Act::Tab(i) | Act::Shut(i)) => self.close(i),
                 (MouseButton::Middle, Act::Site(i)) => if let Some((u, _)) = self.s.list("pins").get(i).cloned() { self.open_site(&u, true) },
-                (MouseButton::Middle, Act::Mark(i)) => if let Some((u, _)) = self.s.list("marks").get(i).cloned() { self.open_site(&u, true) },
+                (MouseButton::Middle, Act::Mark(i)) => if let Some((u, ..)) = self.s.marks().get(i).cloned() { self.open_site(&u, true) },
                 (MouseButton::Right, Act::Mark(i)) => self.mark_menu(i, (x, y)),
                 (MouseButton::Right, Act::Site(i)) => self.site_menu(i, (x, y)),
                 (MouseButton::Right, Act::Tab(i)) => {
@@ -3124,6 +3134,11 @@ impl App {
         self.paint();
     }
 
+    fn love(&mut self, u: &str, name: &str) {
+        let on = self.s.love(u, name);
+        self.refresh("kizil:yerimleri");
+        self.tell(if on { "Favorilere eklendi" } else { "Favorilerden çıktı, yer imlerinde duruyor" });
+    }
     fn act(&mut self, a: Act) {
         match a {
             Act::Tab(i) => self.show(i),
@@ -3148,6 +3163,7 @@ impl App {
                 let (u, t) = (self.tabs[self.cur].url.clone(), self.tabs[self.cur].title.clone());
                 if u.starts_with("http") { let on = self.s.mark(&u, &t); self.tell(if on { "Yer imlerine eklendi" } else { "Yer imi silindi" }) }
             }
+            Act::Heart => { let (u, t) = (self.tabs[self.cur].url.clone(), self.tabs[self.cur].title.clone()); if u.starts_with("http") { self.love(&u, &t) } }
             Act::Downs => self.tray(),
             Act::Ydkos => self.run_do(Do::Fluid(None)),
             Act::Side(i) => self.tray_side(i),
@@ -3156,7 +3172,7 @@ impl App {
             Act::Wide => self.fill_screen(),
             Act::Tabs => self.seek_tab(),
             Act::Memory => self.run_do(Do::Own("kizil:performans")),
-            Act::Mark(i) => if let Some((u, _)) = self.s.list("marks").get(i).cloned() { let new = self.mods.control_key() || self.mods.super_key(); self.open_site(&u, new) },
+            Act::Mark(i) => if let Some((u, ..)) = self.s.marks().get(i).cloned() { let new = self.mods.control_key() || self.mods.super_key(); self.open_site(&u, new) },
             Act::Marks => self.more_marks(),
             Act::Bring => self.run_do(Do::Own("kizil:aktar")),
             Act::Band => self.turn_band(),
@@ -3257,6 +3273,7 @@ impl App {
             Do::Extra(x) => self.extra(x),
             Do::File(id) => self.open_down(id, false),
             Do::Site(u, new) => self.open_site(&u, new),
+            Do::Love(u) => self.love(&u, ""),
             Do::Unmark(u) => if self.s.marked(&u) { self.s.mark(&u, ""); self.refresh("kizil:yerimleri"); self.tell("Yer imi silindi") },
             Do::Unpin(u) => if self.site_pinned(&u) { self.pin_site(&u, "") },
             Do::Shift(u, d) => self.move_site(&u, d),

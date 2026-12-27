@@ -123,14 +123,15 @@ fn face(d: &Do) -> (&'static str, &'static str) {
         Do::Open(..) | Do::Site(_, true) => ("arti", ""),
         Do::Keep(_) | Do::Unpin(_) => ("igne", ""),
         Do::Unmark(_) => ("yildiz", ""),
+        Do::Love(_) => ("kalp", ""),
         Do::Beside(_) => ("yan", ""),
         Do::Group(g) => match g { G::New(_) | G::Put(..) | G::Out(_) | G::Fold(_) | G::Free(_) => ("grup", ""), G::Copy(_) => ("kopya", ""), G::Only(_) | G::Close(_) => ("kapat", ""), G::Turn => ("dikey", ""), G::Colors(_) => ("renk", ""), G::Name(_) => ("kalem", ""), _ => ("", "") },
         _ => ("", ""),
     }
 }
-/// Eklentiler düğmesinin payı; dar pencerede yalnızca menüdeki satırı kalır
+/// Eklentiler düğmesinin payı: geniş pencerede adı da yazar; dar pencerede yalnızca menüdeki satırı kalır
 pub(super) fn ext(w: f32) -> f32 {
-    if w > 560.0 { 34.0 } else { 0.0 }
+    if w > 1120.0 { 128.0 } else if w > 560.0 { 34.0 } else { 0.0 }
 }
 /// Üst üste menü açan satırlar
 fn deeper(d: &Do) -> bool {
@@ -161,6 +162,18 @@ impl App {
     /// Yapboz düğmesi: eklentilerin sayfasını açar
     pub(super) fn draw_ext(&mut self, w: f32) {
         if ext(w) == 0.0 { return }
+        if ext(w) > 40.0 {
+            let q = R::new(w - 76.0 - ext(w) + 2.0, tabs_h() + 7.0, ext(w) - 6.0, 32.0);
+            let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
+            self.rect(q, if over { LINE } else { FIELD }, 9.0);
+            self.icon("eklenti", q.x + 16.0, q.y + 16.0, 19.0, INK, false);
+            self.label(R::new(q.x + 29.0, q.y, 62.0, q.h), "Eklentiler", 12.5, 600, INK, false);
+            let b = R::new(q.x + q.w - 29.0, q.y + 9.5, 25.0, 13.0);
+            self.rect(b, dusk(0.42), 4.0);
+            self.label(b, "BETA", 8.0, 700, INK, true);
+            self.hot.push((q, Act::Ext));
+            return;
+        }
         let r = R::new(w - 108.0, tabs_h() + 7.0, 32.0, 32.0);
         self.button(r, "eklenti", Act::Ext, true);
         let b = R::new(r.x + 3.0, r.y + 23.0, 26.0, 10.0);
@@ -189,7 +202,7 @@ impl App {
         if marks_h() == 0.0 { return }
         let (y, (mx, my), free) = (under(), self.mouse, self.menu.is_none());
         self.rect(R::new(0.0, y, w, marks_h()), PANEL, 0.0);
-        let l = self.s.list("marks");
+        let l = self.s.marks();
         let (h, top) = (26.0, y + 2.0);
         if l.is_empty() {
             self.icon("yildiz", 22.0, top + h / 2.0, 16.0, DIM, false);
@@ -204,7 +217,7 @@ impl App {
         }
         let f = self.sh.pick(&"system-ui".into(), 400, false);
         let mut x = 8.0;
-        for (i, (u, name)) in l.iter().enumerate() {
+        for (i, (u, name, love)) in l.iter().enumerate() {
             let t = if name.trim().is_empty() { raf::site_of(u) } else { name.trim().to_string() };
             let tw = self.sh.width(f, 12.5, 0.0, &t).min(NAME);
             let q = R::new(x, top, tw + 38.0, h);
@@ -213,6 +226,7 @@ impl App {
             let over = q.has(mx, my) && free;
             if over { self.rect(q, LINE, 8.0) }
             self.draw_site(u, &t, q.x + 8.0, q.y + 5.0, 16.0);
+            if *love { self.icon("kalp", q.x + 24.0, q.y + 20.0, 11.0, red(), true) }
             self.label(R::new(q.x + 30.0, q.y, tw + 1.0, q.h), &t, 12.5, 400, if over { INK } else { Rgba(196, 196, 210, 255) }, false);
             self.hot.push((q, Act::Mark(i)));
             x += q.w + 2.0;
@@ -222,13 +236,13 @@ impl App {
     }
     /// Çubuğa sığmayan yer imleri
     pub(super) fn more_marks(&mut self) {
-        let l: Vec<_> = self.s.list("marks").into_iter().skip(self.cub.marks).map(|(u, t)| (if t.trim().is_empty() { raf::site_of(&u) } else { t }, Do::Site(u, false))).collect();
+        let l: Vec<_> = self.s.marks().into_iter().skip(self.cub.marks).map(|(u, t, _)| (if t.trim().is_empty() { raf::site_of(&u) } else { t }, Do::Site(u, false))).collect();
         self.menu = Some(Menu::new((self.size().0 - 290.0, top_h() - 2.0), 280.0, Look::Plain, l));
     }
     pub(super) fn mark_menu(&mut self, i: usize, at: (f32, f32)) {
-        let Some((u, _)) = self.s.list("marks").get(i).cloned() else { return };
+        let Some((u, _, love)) = self.s.marks().get(i).cloned() else { return };
         self.menu = Some(Menu::new(at, 250.0, Look::Plain, vec![
-            ("Yeni sekmede aç".into(), Do::Site(u.clone(), true)), ("Adresini kopyala".into(), Do::Copy(u.clone())), ("Yer imlerinden sil".into(), Do::Unmark(u)), (String::new(), Do::None), ("Bütün yer imleri".into(), Do::Own("kizil:yerimleri")), ("Çubuğu gizle".into(), Do::Act(Act::Band)),
+            ("Yeni sekmede aç".into(), Do::Site(u.clone(), true)), ("Adresini kopyala".into(), Do::Copy(u.clone())), (if love { "Favorilerden çıkar" } else { "Favorilere ekle" }.into(), Do::Love(u.clone())), ("Yer imlerinden sil".into(), Do::Unmark(u)), (String::new(), Do::None), ("Bütün yer imleri".into(), Do::Own("kizil:yerimleri")), ("Çubuğu gizle".into(), Do::Act(Act::Band)),
         ]));
     }
 
