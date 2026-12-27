@@ -273,7 +273,7 @@ impl App {
         if n == 0 { return }
         let q = R::new(w - 164.0, 8.0, 90.0, 26.0);
         let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
-        let top = self.s.str("ram", "0").parse::<u64>().unwrap_or(0) << 30;
+        let top = self.s.str("ram", crate::ui::RAM).parse::<u64>().unwrap_or(0) << 30;
         self.rect(q, if over { LINE } else { FIELD }, 13.0);
         self.icon("gosterge", q.x + 16.0, q.y + 13.5, 17.0, if top > 0 && n > top { red() } else { DIM }, false);
         self.label(R::new(q.x + 29.0, q.y, q.w - 36.0, q.h), &if n >= 1 << 30 { format!("{:.1} GB", n as f64 / 1073741824.0) } else { format!("{} MB", n >> 20) }, 12.0, 600, if over { INK } else { Rgba(196, 196, 210, 255) }, false);

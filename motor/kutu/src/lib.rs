@@ -97,6 +97,8 @@ pub fn thrift() {
 pub fn trim() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe { libc::malloc_trim(0); }
+    #[cfg(windows)]
+    os::trim();
 }
 
 /// Süreci kapatır; geri dönüşü yoktur, sonradan açılan iş parçacıkları da kapalı doğar
@@ -127,6 +129,8 @@ pub fn hold_sound() {
     }
 }
 
+/// Yalnızca bu sürecin kendine ait belleği (bayt)
+pub fn own() -> u64 { os_memory(std::process::id()) }
 /// Bu programın ve başlattığı bütün süreçlerin kendilerine ait belleği (bayt): (süreç, bellek). İlk sırada programın kendisi durur
 pub fn family() -> Vec<(u32, u64)> {
     let (all, me) = (os_table(), std::process::id());
