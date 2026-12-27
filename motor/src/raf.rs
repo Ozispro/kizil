@@ -159,6 +159,8 @@ pub(super) struct Shelf {
     news: bool,
     /// Sabitlenen sitelerin simgeleri
     pub(super) pics: HashMap<String, Vec<[u8; 4]>>,
+    /// Açık indirilenler sayfası en son ne zaman yenilendi
+    beat: Option<Instant>,
 }
 
 impl App {
@@ -266,7 +268,14 @@ impl App {
         self.shelf.news = false;
         for d in &mut self.downs { d.gone = d.done() && !d.path.exists() }
         let l: Vec<own::File> = self.downs.iter().rev().map(|d| { let (kind, color) = sort(&d.name); own::File { id: d.id, name: &d.name, state: if d.end.is_none() { d.state() } else { format!("{}{}", d.state(), ago(now(), d.when)) }, here: d.done() && !d.gone, busy: d.end.is_none(), stop: d.task.is_some(), again: d.again.is_some() && matches!(d.end, Some(Err(_))), share: d.share().filter(|_| d.end.is_none()), kind, color: surum::hex(color) } }).collect();
-        own::downloads(&l)
+        own::downloads(&l, self.s.on("akis", true))
+    }
+    /// Dosya inerken açık duran indirilenler sayfası saniyede bir yenilenir
+    pub(super) fn downs_beat(&mut self) {
+        const PAGE: &str = "kizil:indirilenler";
+        if self.shelf.beat.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) || !(0..self.tabs.len()).any(|i| self.seen(i) && self.tabs[i].url == PAGE) { return }
+        self.shelf.beat = Some(Instant::now());
+        self.refresh(PAGE);
     }
     /// Araç çubuğundaki düğmenin açtığı liste
     pub(super) fn tray(&mut self) {
@@ -334,8 +343,11 @@ impl App {
         let x = q.x + 56.0;
         let room = right - x - 6.0;
         self.label(R::new(x, q.y + 8.0, room, 20.0), t, 13.5, 600, tone, false);
-        self.label(R::new(x, q.y + if busy { 25.0 } else { 28.0 }, room, 18.0), &state, 12.0, 400, if bad { Rgba(255, 150, 130, 255) } else { DIM }, false);
+        let tw = self.label(R::new(x, q.y + if busy { 25.0 } else { 28.0 }, room, 18.0), &state, 12.0, 400, if bad { Rgba(255, 150, 130, 255) } else { DIM }, false);
         if busy {
+            // Yazının sağında soldan sağa akan noktalar; menü kaydırılınca kesilen satırda durur
+            let (l, clip) = (R::new((x + tw + 14.0).max(x + room - 116.0), q.y + 30.0, 0.0, 8.0), self.menu.as_ref().map(|m| menu_at(m, self.size().0, self.size().1)));
+            if clip.is_some_and(|c| l.y > c.y + 6.0 && l.y + l.h < c.y + c.h - 6.0) { self.lane(*id, R::new(l.x, l.y, x + room - l.x, l.h)) }
             self.rect(R::new(x, q.y + q.h - 11.0, room, 4.0), LINE, 2.0);
             if let Some(p) = share { self.rect(R::new(x, q.y + q.h - 11.0, room * p, 4.0), red(), 2.0) }
         }

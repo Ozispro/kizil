@@ -50,6 +50,9 @@ use cubuk::{menu_at, under, Cubuk, Look};
 #[path = "ozellik.rs"]
 mod ozellik;
 use ozellik::{Rest, X};
+#[path = "yumusak.rs"]
+mod yumusak;
+use yumusak::Smooth;
 
 const BAR: f32 = 46.0;
 const BG: Rgba = Rgba(13, 13, 18, 255);
@@ -422,6 +425,7 @@ struct App {
     /// Sekme grupları ve dikey sekmeler (sekme.rs), öteki özellikler (ozellik.rs)
     sek: Strip,
     cub: Cubuk,
+    fx: Smooth,
     ext: Rest,
 }
 
@@ -585,7 +589,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        sek: Strip::default(), cub: Cubuk::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
     let _ = ev.run_app(&mut a);
@@ -1307,7 +1311,7 @@ impl App {
                     if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
                     if let Some(v) = q.get("dns").filter(|v| **v != self.s.dns()) { self.s.v["dns"] = json!(v) }
                     for k in ["engine", "fps", "renk", "uyku", "ram"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
-                    for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update", "dikey", "cubuk", "koyu", "net", "stats"] { self.s.v[k] = json!(q.contains_key(k)) }
+                    for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update", "dikey", "cubuk", "akis", "koyu", "net", "stats"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     surum::set_accent(&self.s.str("renk", ""));
                     self.icons.clear();
@@ -1414,6 +1418,7 @@ impl App {
                 let y = t.y;
                 if let Some(h) = t.hist.get_mut(t.pos) { h.y = y }
                 let new = Past { url: u.clone(), y: 0.0, web: false, doc };
+                let same = matches!(t.nav, Nav::Same);
                 match std::mem::replace(&mut t.nav, Nav::New) {
                     Nav::To(p) if p < t.hist.len() => { t.pos = p; t.hist[p] = new }
                     Nav::Same if !t.hist.is_empty() => { let p = t.pos; t.hist[p] = new }
@@ -1425,8 +1430,9 @@ impl App {
                         t.pos = t.hist.len() - 1;
                     }
                 }
-                (t.url, t.own, t.scene, t.sel) = (u, own, None, None);
-                (t.y, t.to, t.x, t.offer) = (0.0, 0.0, 0.0, None);
+                // Kızıl'ın yenilenen sayfası yerinde kalır, arada boş görünmez
+                if own && t.own && same && t.url == u { t.seen = 0.0 } else { (t.scene, t.y, t.to, t.x) = (None, 0.0, 0.0, 0.0) }
+                (t.url, t.own, t.sel, t.offer) = (u, own, None, None);
                 t.rolls.clear();
                 t.icon = vec![];
                 self.later();
@@ -1751,6 +1757,8 @@ impl App {
         (self.live, self.strip, self.slide) = (live, strip, slide);
         let same = (self.cv.w, self.cv.h) == (s.width as usize, s.height as usize);
         self.cv.resize(s.width as usize, s.height as usize);
+        self.soften(w, h, same, !live);
+        let tick = std::mem::take(&mut self.fx.tick);
         // Harf belirirken yalnızca yazı alanı, sayfa değişince yalnızca değişen yerleri çizilir
         let whole = self.whole.replace(false);
         let calm = !whole && same && !live && self.intro.is_none() && self.lamp.is_none();
@@ -1764,16 +1772,22 @@ impl App {
             self.patch(&hurt, w, h);
             let few = if slid { both.into_iter().flatten().map(|i| self.seat(i).1).chain(hurt).collect() } else { hurt };
             self.present(&win, pw, ph, Some(few));
+            self.fx.settle();
             return clock(self.last, &format!("{n} parça {area}{}", if slid { " kaydı" } else { "" }));
         }
         // Pencerenin örtüsü kalktı: tuvaldeki görüntü olduğu gibi verilir
-        if part.is_none() && calm && film.is_none() && !self.webby() {
-            self.present(&win, pw, ph, None);
+        if part.is_none() && calm && film.is_none() && (tick || !self.webby()) {
+            // Geçişin sıradaki karesi: hiçbir şey yeniden çizilmez, yalnızca o yerler verilir
+            let few = (tick && !self.fx.whole_due()).then(Vec::new);
+            self.present(&win, pw, ph, few);
+            self.float_show();
+            self.fx.settle();
             return clock(self.last, "aynı");
         }
         if self.addr.is_none() && self.find.is_none() { self.glide = None }
         if let Some(r) = part { self.cv.push(r, [0.0; 4]) }
         self.hot.clear();
+        if part.is_none() { self.fx.no_lanes() }
         if film.is_none() && self.webby() {
             // Menü ve öneriler sayfanın üstüne çizilemez; açıkken sayfa aşağı kayar, boyu değişmez
             let float = self.float(ev, w, h);
@@ -1808,6 +1822,7 @@ impl App {
         let k = self.k;
         let few = part.map(|r| { let (x, y) = ((r.x * k).floor() - 1.0, (r.y * k).floor() - 1.0); hurt.into_iter().chain([R::new(x, y, (r.w * k).ceil() + 3.0, (r.h * k).ceil() + 3.0)]).collect() });
         self.present(&win, pw, ph, few);
+        self.fx.settle();
         clock(self.last, "bütün");
     }
     /// Sayfaların verilen yerlerini (pencerenin pikselleriyle) yeniden çizer; üstlerindeki menü ve iletiler de yenilenir
@@ -1828,11 +1843,13 @@ impl App {
     }
     /// Tuvali pencereye aktarır; `few`: yalnızca bu yerler değişti
     fn present(&mut self, win: &Window, pw: std::num::NonZeroU32, ph: std::num::NonZeroU32, few: Option<Vec<R>>) {
+        self.fx.begin();
         let (cw, ch) = (self.cv.w, self.cv.h);
         if let Some(mut b) = self.surf.as_mut().and_then(|s| { s.resize(pw, ph).ok()?; s.buffer_mut().ok() }) {
             if b.len() == self.cv.px.len() {
                 let all = R::new(0.0, 0.0, cw as f32, ch as f32);
-                let l: Vec<softbuffer::Rect> = few.filter(|_| b.age() == 1).unwrap_or_default().iter().map(|r| r.and(&all)).filter_map(|r| {
+                let few = few.filter(|_| b.age() == 1).map(|mut l| { l.extend(self.fx.areas()); l });
+                let l: Vec<softbuffer::Rect> = few.unwrap_or_default().iter().map(|r| r.and(&all)).filter_map(|r| {
                     Some(softbuffer::Rect { x: r.x as u32, y: r.y as u32, width: std::num::NonZeroU32::new(r.w as u32)?, height: std::num::NonZeroU32::new(r.h as u32)? })
                 }).collect();
                 for r in &l {
@@ -1840,6 +1857,7 @@ impl App {
                     for y in r.y as usize..(r.y + r.height.get()) as usize { let i = y * cw + x; b[i..i + w].copy_from_slice(&self.cv.px[i..i + w]) }
                 }
                 if l.is_empty() { b.copy_from_slice(&self.cv.px) }
+                self.fx.lay(&mut b, cw, (0.0, 0.0));
                 win.pre_present_notify();
                 let _ = if l.is_empty() { b.present() } else { b.present_with_damage(&l) };
             }
@@ -1922,6 +1940,7 @@ impl App {
                     b[y * bw + x] = if x0 + x < cv.w { cv.px.get((y0 + y) * cv.w + x0 + x).copied().unwrap_or(0) } else { 0 };
                 }
             }
+            self.fx.lay(&mut b, bw, (x0 as f32, y0 as f32));
             let _ = b.present();
         }
         if !p.on { p.on = true; p.win.set_visible(true) }
@@ -2421,6 +2440,11 @@ impl App {
         self.cv.pop();
     }
 
+    /// "Bu sayfa öteki motorla açılsın mı" sorusu görünür mü
+    fn offers(&self) -> bool {
+        let t = &self.tabs[self.cur];
+        t.offer.is_some() && t.load >= 1.0 && t.web.is_none()
+    }
     fn draw_over(&mut self, w: f32, h: f32) {
         let (mx, my) = self.mouse;
         // Üzerinde durulan bağlantının gerçek adresi
@@ -2446,8 +2470,7 @@ impl App {
             self.pill(R::new(w - 214.0, y + 14.0, 92.0, 34.0), "İndir", red(), Act::Yes);
             self.pill(R::new(w - 112.0, y + 14.0, 94.0, 34.0), "Vazgeç", LINE, Act::No);
         } else {
-            let t = &self.tabs[self.cur];
-            if let Some(m) = t.offer.clone().filter(|_| t.load >= 1.0 && t.web.is_none()) {
+            if let Some(m) = self.tabs[self.cur].offer.clone().filter(|_| self.offers()) {
                 y -= 54.0;
                 let r = self.pane(self.cur);
                 let w = r.x + r.w;
@@ -2461,7 +2484,9 @@ impl App {
             let f = if d.size > 0 { d.got as f32 / d.size as f32 } else { 0.3 };
             let t = format!("{}  {}", d.name, mb(d.got));
             self.rect(R::new(w - 300.0, y - 52.0, 286.0, 40.0), Rgba(32, 32, 43, 250), 10.0);
-            self.label(R::new(w - 286.0, y - 50.0, 258.0, 26.0), &t, 13.0, 400, INK, false);
+            let tw = self.label(R::new(w - 286.0, y - 50.0, 190.0, 26.0), &t, 13.0, 400, INK, false);
+            let x = w - 286.0 + tw + 14.0;
+            self.lane(u64::MAX, R::new(x.max(w - 128.0), y - 41.0, w - 28.0 - x.max(w - 128.0), 8.0));
             self.rect(R::new(w - 286.0, y - 22.0, 258.0 * f.min(1.0), 3.0), red(), 1.5);
         }
         if let Some((e, at)) = self.find.clone() {
@@ -3564,7 +3589,7 @@ impl ApplicationHandler<Msg> for App {
         match m {
             Msg::Page(id, e) => self.event(id, e),
             Msg::Web(id, e) => self.web_event(id, e),
-            Msg::Down(i, n, t) => { if let Some(d) = self.downs.iter_mut().find(|d| d.id == i) { d.feed(n, t) } self.paint() }
+            Msg::Down(i, n, t) => { if let Some(d) = self.downs.iter_mut().find(|d| d.id == i) { d.feed(n, t) } self.downs_beat(); self.paint() }
             Msg::Memory(n) => self.weigh(n),
             Msg::Saved(i, r) => self.end_down(i, r),
             Msg::Ready => {}
@@ -3700,9 +3725,11 @@ impl ApplicationHandler<Msg> for App {
         self.hold();
         let note = self.note_step();
         web::pump();
+        let flow = self.flow();
         if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
             ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
+            if let Some(t) = flow { ev.set_control_flow(ControlFlow::WaitUntil(t.min(Instant::now() + Duration::from_millis(8)))) }
             if self.live || self.slide || self.strip || self.say.is_some() { self.paint() } else if self.typing.is_some() { self.redraw() }
             return;
         }
@@ -3734,6 +3761,7 @@ impl ApplicationHandler<Msg> for App {
         }
         // Basılı tutma süresi dolunca uyanılmalı
         if self.finger.as_ref().is_some_and(|f| matches!(f.how, Use::Wait | Use::Page(_, false))) { ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8))) }
+        if let Some(t) = flow { ev.set_control_flow(ControlFlow::WaitUntil(match ev.control_flow() { ControlFlow::WaitUntil(u) => u.min(t), _ => t })) }
         }
     }
 }
