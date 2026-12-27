@@ -111,7 +111,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
     shell("Ayarlar", &format!("<div class=\"wrap\"><h1>Ayarlar</h1><form action=\"kizil:kaydet\">
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; {} yalnızca KızılFire'ın açamadığı sitede devreye girer</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
-<h2>Video</h2><div class=\"set\"><div>Akıcı video<p>Yapay zekâ, 30 kareli videoların arasına yeni kareler üretir. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>
+<h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 60 kareden az olan videoların arasına yeni kareler üretir; 8 kareli video da olur. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>{}{}
 <h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}
 <h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
@@ -125,7 +125,9 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.search(), &[("google", "Google"), ("ddg", "DuckDuckGo"), ("mojeek", "Mojeek"), ("wiki", "Vikipedi")]),
         chk("restore", true, "Açık sekmeleri hatırla", "Açılışta kaldığın yerden devam eder"),
         chk("dark", true, "Koyu sayfaları iste", "Koyu görünümü olan siteler koyu açılır"),
-        opt(&s.str("fps", "0"), &[("0", "Kapalı"), ("45", "45 FPS"), ("60", "60 FPS")]),
+        opt(&s.str("fps", "0"), &[("0", "Kapalı"), ("30", "30 FPS"), ("45", "45 FPS"), ("60", "60 FPS")]),
+        chk("net", false, "Yapay zekâyla görüntü kalitesini yükselt (Open BETA)", "Ekranda kendi boyundan büyük duran videoları netleştirir: 720p videodan 1080p, 1080p videodan 2K. Bilgisayar yetişemezse kendiliğinden durur"),
+        chk("stats", false, "Video istatistiklerini göster", "Videonun sol üst köşesinde FPS, gecikme, atlanan ve üretilen kareler yazar; YouTube'da da çalışır"),
         opt(&s.str("renk", ""), &surum::COLORS.map(|c| (c.0, c.1))),
         chk("dikey", false, "Sekmeler solda dursun", "Çok sekme açınca adları okunur kalır"),
         chk("koyu", false, "Aydınlık siteleri de koyulaştır", "Koyu görünümü olmayan sitelerin renkleri Kızıl'da çevrilir. Beğenmediğin siteyi Sayfa araçları'ndan kendi rengine döndürebilirsin"),

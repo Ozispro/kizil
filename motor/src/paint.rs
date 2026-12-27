@@ -1161,7 +1161,8 @@ pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
-    clip: Vec<(R, Rad)>,
+    /// (alan, köşeleri bu alana giren yuvarlak kutular)
+    clip: Vec<(R, Vec<(R, Rad)>)>,
     /// İçteki sayfa çizilirken onun görünen aralığı: yapışkan öğeler buna yapışır
     /// Sayfanın göründüğü üst ve alt sınır; yalnızca bir parça çizilirken yapışkan öğeler buna göre durur
     pub span: Option<(f32, f32)>,
@@ -1325,17 +1326,20 @@ impl Canvas {
     /// Etkin yuvarlak köşeli kırpmanın bu pikseldeki payı
     #[inline]
     fn cover(&self, x: usize, y: usize) -> u32 {
-        match self.clip.last() {
-            Some((r, rad)) if *rad != [0.0; 4] => ((0.5 - sdf(r, rad, x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) * 255.0) as u32,
-            _ => 255,
-        }
+        let Some((_, l)) = self.clip.last() else { return 255 };
+        l.iter().fold(255, |k, (r, rad)| (k as f32 * (0.5 - sdf(r, rad, x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0)) as u32)
     }
+    /// Kırpma alanı ekler. Yuvarlak köşeler alanın kendi köşeleridir: yalnızca bir parçası çizilirken de yerleri değişmez
     pub fn push(&mut self, r: R, rad: Rad) {
-        let (r, rad) = match self.clip.last() {
-            Some(c) => (r.and(&c.0), if rad == [0.0; 4] && c.0.and(&r) == c.0 { c.1 } else { rad }),
-            None => (r.and(&R::new(0.0, 0.0, self.w as f32, self.h as f32)), rad),
-        };
-        self.clip.push((r, rad));
+        let (in_, mut l) = self.clip.last().map_or((r.and(&R::new(0.0, 0.0, self.w as f32, self.h as f32)), vec![]), |c| (r.and(&c.0), c.1.clone()));
+        if rad != [0.0; 4] { l.push((r, rad)) }
+        // Çizilecek yer köşelerin uzağındaysa hesap gerekmez
+        l.retain(|(s, rad)| {
+            let m = deep(s, rad) + 1.0;
+            let far = |a: f32, b: f32| in_.x >= s.x + a && in_.x + in_.w <= s.x + s.w - a && in_.y >= s.y + b && in_.y + in_.h <= s.y + s.h - b;
+            !far(m, 1.0) && !far(1.0, m)
+        });
+        self.clip.push((in_, l));
     }
     pub fn pop(&mut self) {
         self.clip.pop();
@@ -1358,7 +1362,7 @@ impl Canvas {
             let (x0, y0) = (r.x.round(), r.y.round());
             let q = R::new(x0, y0, ((r.x + r.w).round() - x0).max(1.0), ((r.y + r.h).round() - y0).max(1.0));
             let Some((x0, y0, x1, y1)) = self.bounds(&q) else { return };
-            let round = self.clip.last().is_some_and(|c| c.1 != [0.0; 4]);
+            let round = self.clip.last().is_some_and(|c| !c.1.is_empty());
             for y in y0..y1 {
                 if round {
                     for x in x0..x1 {
@@ -1374,7 +1378,7 @@ impl Canvas {
         }
         let Some((x0, y0, x1, y1)) = self.bounds(&r) else { return };
         let m = deep(&r, &rad) + 1.0;
-        let plain = self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = self.clip.last().is_none_or(|c| c.1.is_empty());
         let solid = (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32;
         for y in y0..y1 {
             let (i0, i1) = if plain { core(&r, m, &[0.0; 4], y) } else { (0, 0) };
@@ -1559,7 +1563,7 @@ impl Canvas {
         let Some((x0, y0, x1, y1)) = self.bounds(&big) else { return };
         // Köşelerden uzakta gölge yalnızca tek yönde değişir: her satırın ortası tek renk, ortadaki satırlar birbirinin aynıdır
         let m = b.max(0.5) + round + rad.iter().fold(0f32, |a, v| a.max(v.abs())) + 2.0;
-        let plain = !s.under && own.iter().chain(&rad).all(|v| *v >= 0.0) && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = !s.under && own.iter().chain(&rad).all(|v| *v >= 0.0) && self.clip.last().is_none_or(|c| c.1.is_empty());
         let mid = |a: f32, l: f32, a2: f32, l2: f32| { let (p, q) = (a.max(a2) + m, (a + l).min(a2 + l2) - m); if p + 4.0 < q { (p.max(0.0).ceil() as usize, q.max(0.0).floor() as usize) } else { (0, 0) } };
         let (across, down) = if plain { (mid(q.x, q.w, r.x, r.w), mid(q.y, q.h, r.y, r.h)) } else { ((0, 0), (0, 0)) };
         let across = (across.0.clamp(x0, x1), across.1.clamp(x0, x1));
@@ -1660,12 +1664,12 @@ impl Canvas {
         let fold = |t: f32| if rep { ((t - from) / span).rem_euclid(1.0) } else { t };
         let at = |t: f32| at(if rep { from + t * span } else { t });
         let lut: Vec<Rgba> = (0..=N).map(|i| at(i as f32 / N as f32)).collect();
-        let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1.is_empty());
         let line = rep2.is_none() && !g.radial && !g.conic;
         let full = lut.iter().all(|c| c.3 == 255);
         let flat = plain && line && full;
         // Yuvarlak köşeli kutunun içinde köşe hesabı gerekmez
-        let inner = (line && !rep && full && self.clip.last().is_none_or(|c| c.1 == [0.0; 4])).then(|| deep(&r, &rad) + 1.0);
+        let inner = (line && !rep && full && self.clip.last().is_none_or(|c| c.1.is_empty())).then(|| deep(&r, &rad) + 1.0);
         let solid: Vec<u32> = lut.iter().map(|c| (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32).collect();
         for y in y0..y1 {
             let mut fy = y as f32 + 0.5 - q.y;
@@ -1720,7 +1724,7 @@ impl Canvas {
         // Sayfa ölçeğine ek olarak sığdırma: alan, çizimin kendi alanından farklı olabilir
         let (kx, ky) = if a.w > 0.0 && a.h > 0.0 { (r.w / a.w, r.h / a.h) } else { (k, k) };
         a.draw(&mut pm, tiny_skia::Transform::from_row(kx, 0.0, 0.0, ky, r.x - x0 as f32, r.y - y0 as f32), sh);
-        let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = rad == [0.0; 4] && self.clip.last().is_none_or(|c| c.1.is_empty());
         for y in 0..h {
             let row = &pm.data()[y * w * 4..(y + 1) * w * 4];
             let at = (y0 + y) * self.w + x0;
@@ -1745,7 +1749,7 @@ impl Canvas {
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
         let (x0, x1) = ((x0 as i64).max(ox), (x1 as i64).min(ox + w.min(img.width() as u32) as i64));
         if x0 >= x1 { return }
-        let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1.is_empty());
         for y in y0..y1 {
             let Some(sy) = usize::try_from(y as i64 - oy).ok().filter(|s| *s < h as usize) else { continue };
             let (s0, s1, at) = ((x0 - ox) as usize, (x1 - ox) as usize, y * self.w + x0 as usize);
@@ -1768,7 +1772,7 @@ impl Canvas {
         let (ox, oy) = (r.x.round() as i64, r.y.round() as i64);
         let (x0, x1) = ((x0 as i64).max(ox), (x1 as i64).min(ox + w as i64));
         if x0 >= x1 { return }
-        let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1 == [0.0; 4]);
+        let plain = rad == [0.0; 4] && op > 0.996 && self.clip.last().is_none_or(|c| c.1.is_empty());
         for y in y0..y1 {
             let Some(row) = usize::try_from(y as i64 - oy).ok().and_then(|j| px.get(j * w..(j + 1) * w)) else { continue };
             let s = &row[(x0 - ox) as usize..(x1 - ox) as usize];
@@ -1781,6 +1785,17 @@ impl Canvas {
                 mix(&mut self.px[at + i], Rgba((c >> 16) as u8, (c >> 8) as u8, *c as u8, 255), k);
             }
         }
+    }
+    /// Videonun sol üst köşesinde istatistik panosu; sığmadığı küçük videoda görünmez
+    #[inline(never)]
+    fn meter(&mut self, r: &R, l: &[String], k: f32, sh: &mut Shaper) {
+        let (px, step, pad) = (12.0 * k, 17.0 * k, 8.0 * k);
+        let f = sh.pick(&"sans-serif".into(), 400, false);
+        let w = l.iter().map(|t| sh.width(f, px, 0.0, t)).fold(0f32, f32::max) + 2.0 * pad;
+        let q = R::new(r.x + pad, r.y + pad, w, l.len() as f32 * step + 2.0 * pad);
+        if q.w + 2.0 * pad > r.w || q.h + 2.0 * pad > r.h { return }
+        self.rect(q, Rgba(0, 0, 0, 170), [6.0 * k; 4]);
+        for (i, t) in l.iter().enumerate() { self.text(sh, q.x + pad, q.y + pad + step * (i as f32 + 0.75), t, f, px, 0.0, Rgba(255, 255, 255, 255)) }
     }
     pub fn stamp(&mut self, p: &[[u8; 4]], w: usize, x: i64, y: i64) {
         // Simge de kırpma alanının dışına taşmaz
@@ -1803,7 +1818,7 @@ impl Canvas {
         }
         let (cx0, cy0, cx1, cy1) = (clip.x.floor().max(0.0) as i64, clip.y.floor().max(0.0) as i64, ((clip.x + clip.w).ceil() as i64).min(self.w as i64), ((clip.y + clip.h).ceil() as i64).min(self.h as i64));
         let by = base.round() as i64;
-        let round = self.clip.last().is_some_and(|c| c.1 != [0.0; 4]);
+        let round = self.clip.last().is_some_and(|c| !c.1.is_empty());
         let (mut x, mut last) = (x, None);
         for ch in t.chars() {
             let g = sh.glyph(face, ch);
@@ -1906,6 +1921,7 @@ impl Canvas {
                     if !seen(&r) { continue }
                     if let Some(p) = pics.frames.get(key) { self.nested(key, p, r, m(vis), rad.map(|v| v * k), k, sh); continue }
                     match pics.arts.get(key) { Some(a) => self.art(a, r, m(vis), rad.map(|v| v * k), *op, k, sh), None => self.image(r, key, m(vis), rad.map(|v| v * k), *op, pics) }
+                    if key.starts_with(FILM) && crate::film::WISH.stats.load(std::sync::atomic::Ordering::Relaxed) { if let Some(f) = pics.films.get(key) { self.meter(&r, &crate::film::board(&f.meter()), k, sh) } }
                 }
                 It::Text { x, base, text, face, size, spacing, c, .. } => self.text(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c),
                 It::Glow { x, base, text, face, size, spacing, c, blur } => self.glow(sh, x * k + dx, base * k + dy, text, *face, size * k, spacing * k, *c, blur * k),
@@ -2303,6 +2319,26 @@ pub fn merged(l: impl IntoIterator<Item = R>, most: usize) -> Vec<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Yuvarlak köşeli kutunun içindeki küçük bir yer yeniden çizilince (video oynarken ilerleme çubuğu) köşeler yerinde kalır
+    #[test]
+    fn corners_stay_when_a_part_is_drawn_again() {
+        let mut sh = Shaper::new(crate::text::Fonts::load());
+        let (red, blue) = (Rgba(255, 0, 0, 255), Rgba(0, 0, 255, 255));
+        let l = [It::Clip(R::new(5.0, 5.0, 90.0, 70.0), [12.0; 4]), It::Rect(R::new(0.0, 0.0, 100.0, 80.0), red, [0.0; 4]), It::Clip(R::new(0.0, 40.0, 60.0, 60.0), [0.0, 0.0, 20.0, 0.0]), It::Rect(R::new(0.0, 0.0, 100.0, 100.0), blue, [0.0; 4]), It::Unclip, It::Unclip];
+        let mut all = Canvas::new(100, 80);
+        all.draw(&l, &mut sh, &Pics::default(), 1.0, 0.0, 0.0);
+        assert_eq!((all.px[5 * 100 + 5], all.px[40 * 100 + 50]), (0xffffff, 0xff));
+        for (x, y) in [(40.0, 30.0), (0.0, 0.0), (80.0, 60.0), (30.0, 45.0), (4.0, 60.0), (50.0, 66.0), (50.0, 3.0)] {
+            let mut c = Canvas::new(100, 80);
+            c.px.clone_from(&all.px);
+            let r = R::new(x, y, 20.0, 14.0);
+            c.push(r, [0.0; 4]);
+            for y in y as usize..(y as usize + 14).min(80) { c.px[y * 100 + x as usize..][..20].fill(0xffffff) }
+            c.draw(&l, &mut sh, &Pics::default(), 1.0, 0.0, 0.0);
+            c.pop();
+            assert!(c.px == all.px, "{x} {y}");
+        }
+    }
     const INK: Rgba = Rgba(0, 0, 0, 255);
     fn dark(c: &Canvas, x: usize, y: usize) -> bool { c.px[y * c.w + x] & 255 < 128 }
     /// Satırda renk kaç kez değişiyor
