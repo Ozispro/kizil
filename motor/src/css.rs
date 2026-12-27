@@ -905,6 +905,14 @@ fn editable(d: &Dom, n: Id) -> bool {
         && !disabled(d, n)
 }
 
+/// Sınıf listesinde bu ad var mı
+fn has_class(l: &str, x: &str) -> bool {
+    match l.len().cmp(&x.len()) {
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => l == x,
+        _ => l.split_ascii_whitespace().any(|y| x == y),
+    }
+}
 impl Compound {
     fn matches(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         self.slotted.is_empty() && self.part.is_empty() && self.bare(d, n, c)
@@ -929,7 +937,7 @@ impl Compound {
         }
         if !self.classes.is_empty() {
             let Some(l) = d.attr(n, "class") else { return false };
-            if !self.classes.iter().all(|x| l.split_ascii_whitespace().any(|y| x == y)) {
+            if !self.classes.iter().all(|x| has_class(l, x)) {
                 return false;
             }
         }
@@ -1020,6 +1028,11 @@ impl Selector {
     /// `matches`, izleriyle
     pub fn fits(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         self.parts[0].0.matches(d, n, c) && self.rest(d, n, 0, None, c)
+    }
+    /// Yalnızca `#kimlik` ise o kimlik
+    pub fn plain_id(&self) -> Option<&str> {
+        let [(c, _)] = &self.parts[..] else { return None };
+        c.id.as_deref().filter(|_| c.tag.is_none() && c.classes.is_empty() && c.attrs.is_empty() && c.pseudos.is_empty() && c.slotted.is_empty() && c.part.is_empty())
     }
     /// Bu seçici hiçbir zaman tutmaz (`:active`, `::selection` …)
     pub fn never(&self) -> bool { self.parts.iter().any(|(c, _)| c.pseudos.contains(&Pseudo::Never)) }
