@@ -54,6 +54,7 @@ use cubuk::{menu_at, under, Cubuk, Look};
 #[path = "ozellik.rs"]
 mod ozellik;
 use ozellik::{Rest, X};
+pub use ozellik::{RAM, SLEEP};
 #[path = "yumusak.rs"]
 mod yumusak;
 use yumusak::Smooth;
@@ -775,6 +776,7 @@ impl App {
         self.tabs[i].scene = None;
         self.tabs[i].used = Instant::now();
         self.send(i, Cmd::Show(false));
+        ozellik::spare();
     }
 
     // ---- gizli sekmeler ----

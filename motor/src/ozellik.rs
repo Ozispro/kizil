@@ -12,7 +12,11 @@ const READER: &str = include_str!("../assets/okuma.js");
 /// Aydınlık sayfayı koyulaştıran betik (sistem motorunda)
 const NIGHT: &str = include_str!("../assets/koyu.js");
 /// Arka plandaki sekme bu kadar dakika sonra uyur (ayar yoksa)
-pub const SLEEP: &str = "60";
+pub const SLEEP: &str = "30";
+/// Seçim yapılmadıysa bellek sınırı, GB
+pub const RAM: &str = "1";
+/// Sınır aşılsa da yeni bırakılan sekme uyutulmaz
+const FRESH: Duration = Duration::from_secs(120);
 const CHECK: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -118,10 +122,20 @@ fn shelf_of(k: &str, site: &str) -> bool {
 }
 fn enc(u: &str) -> String { url::form_urlencoded::byte_serialize(u.as_bytes()).collect() }
 
+/// Simülasyonun durumu ve videonun kaldığı yer uykuda kaybolur. YouTube'un listelerinde kaybolacak bir şey yoktur
+fn busy(u: &Url) -> bool {
+    web::fire(u) && !(net::site(u.host_str().unwrap_or("")) == "youtube.com" && !["/watch", "/shorts", "/live", "/embed"].iter().any(|p| u.path().starts_with(p)))
+}
+/// Arkaya geçen ya da uyuyan sekmenin pencerede bıraktığı boş yer az sonra bilgisayara geri verilir
+pub(super) fn spare() {
+    static SOON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SOON.swap(true, std::sync::atomic::Ordering::Relaxed) { return }
+    std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(2)); SOON.store(false, std::sync::atomic::Ordering::Relaxed); kutu::trim() });
+}
 /// Sınır aşıldıysa ya da süresi dolduysa uyuyacak sekme: en uzun süredir bakılmayan. `l`: (sırası, bakılmadığı süre)
 fn drowsy(l: &[(usize, Duration)], after: Option<Duration>, over: bool) -> Vec<usize> {
     let mut o: Vec<usize> = l.iter().filter(|t| after.is_some_and(|a| t.1 >= a)).map(|t| t.0).collect();
-    if o.is_empty() && over { o.extend(l.iter().max_by_key(|t| t.1).map(|t| t.0)) }
+    if o.is_empty() && over { o.extend(l.iter().filter(|t| t.1 >= FRESH).max_by_key(|t| t.1).map(|t| t.0)) }
     o
 }
 
@@ -266,7 +280,7 @@ impl App {
     /// Sekme uyutulabilir mi? Yarım yazı, ses, indirme ve simülasyonun durumu kaybolmasın
     fn restful(&self, i: usize) -> bool {
         let t = &self.tabs[i];
-        self.awake(i) && !self.seen(i) && !t.pin && !t.quiet && !t.posted && !t.typed && t.load >= 1.0 && t.url != HOME && !t.web.as_ref().is_some_and(|v| v.sound) && !self.loading(t.id) && !Url::parse(&t.url).is_ok_and(|u| web::fire(&u))
+        self.awake(i) && !self.seen(i) && !t.pin && !t.quiet && !t.posted && !t.typed && t.load >= 1.0 && t.url != HOME && !t.web.as_ref().is_some_and(|v| v.sound) && !self.loading(t.id) && !Url::parse(&t.url).is_ok_and(|u| busy(&u))
     }
     fn sleep(&mut self, i: usize) {
         let t = &mut self.tabs[i];
@@ -279,7 +293,7 @@ impl App {
         let now = Instant::now();
         if self.ext.next.is_some_and(|t| t > now) { return }
         let mins = self.s.str("uyku", SLEEP).parse::<u64>().unwrap_or(0);
-        let ram = self.s.str("ram", "0").parse::<u64>().unwrap_or(0) << 30;
+        let ram = self.s.str("ram", RAM).parse::<u64>().unwrap_or(0) << 30;
         let l: Vec<(usize, Duration)> = if mins == 0 && ram == 0 { vec![] } else { (0..self.tabs.len()).filter(|i| self.restful(*i)).map(|i| (i, now - self.tabs[i].used)).collect() };
         // Uyuyacak sekme yoksa saat de kurulmaz; ilk kez kuruluyorsa henüz bakılmaz
         let due = self.ext.next.take().is_some();
@@ -290,6 +304,7 @@ impl App {
         let l = drowsy(&l, (mins > 0).then(|| Duration::from_secs(mins * 60)), over);
         if l.is_empty() { return }
         for i in l { self.sleep(i) }
+        spare();
         // Boşalan bellek hemen görünmez; sınır için az sonra yeniden bakılır
         if over { self.ext.next = Some(now + Duration::from_secs(5)) }
         self.paint();
@@ -346,7 +361,7 @@ impl App {
         let boxes: u64 = rows.iter().filter_map(|r| r.bytes).sum();
         rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
         let engine = self.tabs.iter().any(|t| t.web.is_some()).then(|| total.saturating_sub(own + boxes));
-        performance(total, own, engine, &rows, self.s.str("ram", "0").parse().unwrap_or(0))
+        performance(total, own, engine, &rows, self.s.str("ram", RAM).parse().unwrap_or(0))
     }
     /// Sitenin bıraktığı her şeyi siler; silinen çerez sayısını döndürür
     fn forget(&mut self, site: &str, me: u64) -> usize {
@@ -474,11 +489,18 @@ mod tests {
         assert!(!shelf_of("https://ornek.com.tr", "ornek.com") && !shelf_of("https://ornek.com|https://baska.com", "ornek.com") && !shelf_of("", "ornek.com"));
     }
     #[test]
+    fn videos_stay_awake() {
+        let b = |u: &str| busy(&Url::parse(u).unwrap());
+        assert!(b("https://www.youtube.com/watch?v=a") && b("https://www.youtube.com/shorts/a") && b("https://phet.colorado.edu/sims/a.html"));
+        assert!(!b("https://www.youtube.com/") && !b("https://www.youtube.com/results?search_query=a") && !b("https://ornek.com/"));
+    }
+    #[test]
     fn who_sleeps() {
         let m = |n: u64| Duration::from_secs(n * 60);
         let l = [(1, m(5)), (2, m(90)), (4, m(61))];
         assert_eq!(drowsy(&l, Some(m(60)), false), [2, 4]);
         assert_eq!(drowsy(&l, None, true), [2]);
+        assert!(drowsy(&[(1, m(1))], None, true).is_empty());
         assert!(drowsy(&l, None, false).is_empty() && drowsy(&l, Some(m(100)), false).is_empty() && drowsy(&[], Some(m(1)), true).is_empty());
     }
     #[test]
