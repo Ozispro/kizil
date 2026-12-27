@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: c55153f4fc18f0226a8ecb6cdb16dfa4edbee1e8
+          ref: e77cd9d7006d4280c9c56e4dc12ea1bacd0a9180
           path: k
       - uses: actions/cache@v4
         with:
@@ -25,7 +25,6 @@ jobs:
       - run: cargo build --release
         working-directory: k/motor
       - name: Olc
-        if: false  # testler geçince açılacak
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
