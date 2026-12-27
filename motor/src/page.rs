@@ -112,6 +112,23 @@ fn multipart(q: &[(String, String)], sent: &[(usize, &[Doc])]) -> (Vec<u8>, Stri
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pick { Only, On, Off, Clear }
 
+/// Değeri yazılmaz, açılan pencereden seçilir
+fn picks(kind: &str) -> bool { matches!(kind, "date" | "month" | "week" | "time" | "datetime-local" | "color") }
+/// Tarih ve saat değerinin kutuda görünen hâli; değer yoksa biçimi
+pub fn dated(kind: &str, v: &str) -> Option<(String, bool)> {
+    let form = match kind { "date" => "gg.aa.yyyy", "month" => "aa.yyyy", "week" => "Hafta --, ----", "time" => "--:--", "datetime-local" => "gg.aa.yyyy --:--", _ => return None };
+    let day = |v: &str| { let p: Vec<&str> = v.split('-').collect(); match p[..] { [y, m, d] if p.iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())) => Some(format!("{d}.{m}.{y}")), _ => None } };
+    let clock = |v: &str| (v.len() >= 5 && v.bytes().all(|b| b.is_ascii_digit() || matches!(b, b':' | b'.')) && v.as_bytes()[2] == b':').then(|| v.to_string());
+    let t = match kind {
+        "date" => day(v),
+        "time" => clock(v),
+        "month" => v.split_once('-').map(|(y, m)| format!("{m}.{y}")),
+        "week" => v.split_once("-W").map(|(y, w)| format!("Hafta {w}, {y}")),
+        _ => v.split_once(['T', ' ']).and_then(|(d, t)| Some(format!("{} {}", day(d)?, clock(t)?))),
+    };
+    Some(t.map_or((form.into(), true), |t| (t, false)))
+}
+
 pub enum Cmd {
     Go(Req),
     /// Programın kendi sayfası
@@ -1177,6 +1194,7 @@ impl Page {
             Cmd::Bye => {}
             Cmd::Key(k) => if self.scripting { self.meet(); self.jobs.push_back(Job::Key(k)) } else { self.key(k) },
             Cmd::Text(t) => if crate::noisy() && !self.scripting && t.starts_with('\u{1}') { eprintln!("betik kapalı: aşama {} iş {}", self.phase, self.jobs.len()) } else if self.scripting { self.meet(); self.jobs.push_back(Job::Text(t)) } else { self.type_in(&t) },
+            Cmd::Choose(n, v) if self.tag(n) == "input" => if picks(&self.kind(n)) && v.len() < 40 && self.value(n) != v { self.store(n, v); self.changed(n); self.soon(0) },
             Cmd::Choose(n, v) => if let Some(o) = v.parse::<Id>().ok().filter(|o| self.has(*o) && self.tag(*o) == "option" && self.tag(n) == "select") {
                 if self.d().picked(n) == [o] { return }
                 self.pick(n, Some(o), Pick::Only);
@@ -2419,9 +2437,17 @@ impl Page {
     fn editable(&self, n: Id) -> bool {
         match self.tag(n).as_str() {
             "textarea" => true,
-            "input" => !matches!(self.kind(n).as_str(), "submit" | "button" | "reset" | "checkbox" | "radio" | "file" | "image" | "hidden" | "range" | "color"),
+            "input" => !matches!(self.kind(n).as_str(), "submit" | "button" | "reset" | "checkbox" | "radio" | "file" | "image" | "hidden" | "range") && !picks(&self.kind(n)),
             _ => false,
         }
+    }
+    /// Tarih, saat ve renk kutusunun seçme penceresini açar (`takvim.rs`)
+    pub fn picker(&mut self, n: Id) {
+        if self.tag(n) == "select" { return self.click(n, 0.0, false) }
+        if self.tag(n) != "input" || !picks(&self.kind(n)) || self.attr(n, "disabled").is_some() || self.attr(n, "readonly").is_some() { return }
+        let g = |a: &str| self.attr(n, a).unwrap_or_default().replace('|', "");
+        let ask = format!("\u{1}{}|{}|{}|{}", self.kind(n), self.value(n).replace('|', ""), g("min"), g("max"));
+        if let Some(at) = self.last.as_ref().and_then(|l| l.1.list.hits.iter().find(|h| h.1 == n)).map(|h| h.0) { (self.out)(Ev::Menu { node: n, at, opts: vec![(ask, String::new())] }) }
     }
     /// Alanın değerini değiştirir; seçiciler (`:checked`) de görür
     fn store(&mut self, n: Id, v: String) {
@@ -2715,6 +2741,7 @@ impl Page {
                     "checkbox" | "radio" => drop(self.toggle(n)),
                     "file" => if self.touched() || !self.scripting { (self.out)(Ev::Pick { node: n, accept: self.attr(n, "accept").unwrap_or_default(), multi: self.attr(n, "multiple").is_some() }) },
                     "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.unstore(v); if self.docs.contains_key(&v) { self.put_files(v, vec![]) } } self.soon(0) }
+                    k if picks(k) => { self.focus = Some((n, 0)); self.picker(n); self.soon(0) }
                     _ if self.editable(n) => {
                         let v = self.value(n);
                         // Tıklanan harfin yanına imleç koy

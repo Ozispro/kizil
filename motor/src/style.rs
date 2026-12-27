@@ -1832,6 +1832,8 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
                 ("img" | "table" | "iframe" | "object" | "embed" | "applet" | "input", x @ ("left" | "right")) => put("float", x.into()),
                 ("table" | "hr", "center") => { put("margin-left", "auto".into()); put("margin-right", "auto".into()) }
                 ("hr", x) => put(if x == "right" { "margin-right" } else { "margin-left" }, "0".into()),
+                ("legend", "center") => { put("margin-left", "auto".into()); put("margin-right", "auto".into()) }
+                ("legend", "right") => put("margin-left", "auto".into()),
                 ("caption", "bottom") => put("caption-side", "bottom".into()),
                 ("img" | "iframe" | "object" | "embed" | "input" | "applet", x) => put("vertical-align", match x { "absmiddle" | "abscenter" | "middle" | "center" => "middle", "absbottom" => "bottom", "texttop" => "text-top", x => x }.into()),
                 ("table", _) => {}
@@ -1841,6 +1843,7 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
                 (_, x) => put("text-align", x.into()),
             },
             "valign" => put("vertical-align", v.to_ascii_lowercase()),
+            "clear" if t == "br" => put("clear", match &*v.to_ascii_lowercase() { x @ ("left" | "right") => x.into(), _ => "both".into() }),
             "nowrap" if cellish => put("white-space", "nowrap".into()),
             "cellspacing" if t == "table" => put("border-spacing", size(v)),
             "border" if t == "table" && v != "0" => put("border", format!("{} solid gray", size(if v.is_empty() { "1" } else { v }))),

@@ -636,6 +636,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("sound", |a| { let i = id(a, 0); page(|p| V::from(if p.has(i) { p.d().sound(i).map_or(-1.0, |v| v as u8 as f32) } else { -1.0 })) }),
     ("warn", |a| { let t = text(a, 0)?; page(|p| if p.says < 30 { p.says += 1; (p.out)(Ev::Say(t.chars().take(160).collect())) })?; ok!(true) }),
     ("toast", |a| { let t = text(a, 0)?; page(|p| if p.says < 5 { p.says += 1; (p.out)(Ev::Say(format!("Sayfa diyor ki: {}", t.chars().take(160).collect::<String>()))) })?; ok!(true) }),
+    ("picker", |a| { let n = id(a, 0); page(|p| if p.touched() && p.has(n) { p.picker(n) })?; ok!(true) }),
     ("copyText", |a| { let t = text(a, 0)?; page(|p| if p.touched() { (p.out)(Ev::Copy(t.chars().take(100_000).collect())) })?; ok!(true) }),
     ("need", |a| { let (t, sure) = (text(a, 0)?, num(a, 1) == 1.0); page(|p| if sure { if crate::noisy() { eprintln!("motor değişiyor: {t}") } (p.out)(Ev::Need(t, true)) } else if p.touched() { p.needs(&t) })?; ok!(true) }),
     ("inlineOk", |_| ok!(page(|p| p.csp.inline(""))?)),

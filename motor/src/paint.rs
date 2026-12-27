@@ -696,7 +696,17 @@ impl<'a> Builder<'a> {
                 if q.w > 0.0 && q.h > 0.0 { out.push(It::Clip(q, [0.0; 4])); self.wash(s, g, &BgSize::Auto, &(crate::css::ZERO, crate::css::ZERO), (false, false), r, [0.0; 4], out); out.push(It::Unclip) }
             }
         } else if bw.iter().any(|w| *w > 0.0) {
-            out.push(frame(s, r, bw, rad));
+            let it = frame(s, r, bw, rad);
+            match b.node.filter(|n| bw[0] > 0.0 && self.dom.tag(*n) == "fieldset").and_then(|_| b.legend(self.dom)).map(|i| &b.kids[i]) {
+                // Alanın adı çerçevenin üst çizgisini böler
+                Some(l) => {
+                    let (a, z, top) = (x + l.x, x + l.x + l.w, bw[0].max(rad[0]).max(rad[1]).min(r.h));
+                    for q in [R::new(r.x, r.y, a - r.x, top), R::new(z, r.y, r.x + r.w - z, top), R::new(r.x, r.y + top, r.w, r.h - top)] {
+                        if q.w > 0.0 && q.h > 0.0 { out.extend([It::Clip(q, [0.0; 4]), it.clone(), It::Unclip]) }
+                    }
+                }
+                None => out.push(it),
+            }
         }
         if let Some((w, gap, c, dash)) = s.ring {
             // `outline`: kutunun dışında, yer kaplamadan
@@ -883,6 +893,19 @@ impl<'a> Builder<'a> {
                 }
                 return;
             }
+            ("input", k) if !s.raw && !matches!(k, "color" | "") && crate::page::dated(k, "").is_some() && r.w > 60.0 => {
+                // Sağda küçük takvim ya da saat: basınca seçme penceresi açılır
+                let q = R::new(r.x + r.w - 14.0, r.y + (r.h - 12.0) / 2.0, 12.0, 12.0);
+                let c = Rgba(ink.0, ink.1, ink.2, (ink.3 as f32 * 0.7) as u8);
+                if k == "time" {
+                    out.push(It::Border(q, [1.3; 4], [c; 4], [6.0; 4]));
+                    out.push(It::Rect(R::new(q.x + 5.4, q.y + 3.0, 1.2, 3.8), c, [0.0; 4]));
+                    out.push(It::Rect(R::new(q.x + 5.4, q.y + 5.6, 3.4, 1.2), c, [0.0; 4]));
+                } else {
+                    out.push(It::Border(q, [4.0, 1.3, 1.3, 1.3], [c; 4], [1.5; 4]));
+                    for x in [3.6, 7.0] { out.push(It::Rect(R::new(q.x + x, q.y + 6.4, 1.6, 1.6), c, [0.0; 4])) }
+                }
+            }
             ("input", "range") => {
                 if s.raw { return }
                 let f = slide(self.dom, n, self.values.get(&n)).0;
@@ -907,7 +930,7 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         out.push(It::Clip(R::new(r.x - 1.0, r.y - 2.0, r.w + 2.0, r.h + 4.0), [0.0; 4]));
-        let focus = self.focus.filter(|f| f.0 == n);
+        let focus = self.focus.filter(|f| f.0 == n && crate::page::dated(ty, "").is_none());
         if let Some((t, hint)) = &b.label {
             let c = if *hint { b.hint.map_or(fade(ink, 0.55), |c| fade(c, s.opacity)) } else { ink };
             let f = self.sh.suit(&s);

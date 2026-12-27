@@ -142,6 +142,8 @@ impl Bx {
             match f { Frag::Text { base, .. } => *base += d, Frag::Box { y, .. } => *y += d }
         }
     }
+    /// `<fieldset>`in adı hangi kutuda?
+    pub fn legend(&self, d: &Dom) -> Option<usize> { self.kids.iter().position(|k| k.flow() && k.node.is_some_and(|n| d.tag(n) == "legend")) }
     /// İçinde kaydırılabilen kutu
     pub fn rolls(&self) -> bool {
         self.s.roll.0 || self.s.roll.1
@@ -557,8 +559,12 @@ impl Layouter<'_> {
                 Data::Elem { tag, .. } => {
                     let tag = tag.clone();
                     if tag == "br" {
-                        if self.looks.get(self.css, self.dom, k, s).s.display == Display::None { continue }
-                        out.push(Node::Br(s.clone()));
+                        let own = self.looks.get(self.css, self.dom, k, s).s.clone();
+                        if own.display == Display::None { continue }
+                        // `<br clear=all>`: sonraki satır yandaki resmin altından başlar
+                        let mut t = s.clone();
+                        if t.clear != own.clear { Arc::make_mut(&mut t).clear = own.clear }
+                        out.push(Node::Br(t));
                         continue;
                     }
                     if tag == "wbr" {
@@ -907,6 +913,8 @@ impl Layouter<'_> {
             "canvas" => image(self, &format!("tuval:{n}")),
             "iframe" | "frame" => image(self, &format!("{}{n}", crate::paint::FRAME)),
             "embed" | "object" => match crate::dom::embed(d, n) {
+                // Gelmeyen resmin yerine `<object>`in içindeki yedek görünür
+                Embed::Image(k) if tag == "object" && self.images.get(&(self.key)(&k)).is_some_and(|n| n.w <= 0.0 && !n.loose) => return None,
                 Embed::Image(k) => image(self, &k),
                 Embed::Page => image(self, &format!("{}{n}", crate::paint::FRAME)),
                 Embed::Empty => return None,
@@ -922,6 +930,7 @@ impl Layouter<'_> {
                     "checkbox" | "radio" | "range" | "color" => control(String::new(), false),
                     "image" => image(self, &d.attr(n, "src").unwrap_or("").to_string()),
                     "password" if v.as_ref().is_some_and(|v| !v.is_empty()) => control("•".repeat(v.unwrap_or_default().chars().count()), false),
+                    k if crate::page::dated(k, "").is_some() => { let (t, no) = crate::page::dated(k, &v.unwrap_or_default()).unwrap_or_default(); let mut b = control(t, false); if no { b.hint = Some(s.color) } b }
                     _ => match v.filter(|v| !v.is_empty()) {
                         Some(v) => control(v, false),
                         None => control(d.attr(n, "placeholder").unwrap_or("").into(), true),
@@ -1540,6 +1549,17 @@ impl Layouter<'_> {
             Some(h) => h,
             None => (inner + py).min(maxh).max(minh),
         };
+        // Çerçeve, alanın adının ortasından geçer
+        if b.k == Kind::Block && b.node.is_some_and(|n| self.dom.tag(n) == "fieldset") {
+            b.caps[0] = 0.0;
+            if let Some(i) = b.legend(self.dom) {
+                let (h, line) = (b.kids[i].h, s.border(0));
+                b.kids[i].y = 0.0;
+                b.kids.iter_mut().enumerate().filter(|k| k.0 != i).for_each(|k| k.1.y -= line.min(h));
+                b.caps[0] = ((h - line) / 2.0).max(0.0);
+                if fixed.is_none() { b.h = (b.h - line.min(h)).max(minh) }
+            }
+        }
         // Düğmenin içeriği dikeyde ortalanır
         let d = (b.h - inner - py) / 2.0;
         if d > 0.0 && button && b.k == Kind::Block {
@@ -1856,6 +1876,7 @@ impl Layouter<'_> {
                     let (a, d) = self.strut(s, f);
                     st.push(Piece { k: P::Word(String::new(), s.clone(), 0), x: 0.0, w: 0.0, a, d, shift: 0.0 });
                     self.finish(&mut st, b, iw, fl, ox, oy, e, true);
+                    if s.clear > 0 { st.y = st.y.max(fl.clear(oy + st.y, s.clear) - oy) }
                     space = true;
                 }
                 Inl::Atom(k) => {

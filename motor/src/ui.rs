@@ -46,6 +46,8 @@ mod sekme;
 use sekme::{side, tabs_h, top_h, Strip, G};
 #[path = "cubuk.rs"]
 mod cubuk;
+#[path = "takvim.rs"]
+mod takvim;
 use cubuk::{menu_at, under, Cubuk, Look};
 #[path = "ozellik.rs"]
 mod ozellik;
@@ -269,13 +271,13 @@ enum Act {
     Ydkos,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), /** Videonun öteki seçenekleri: aç ya da kapat */ Film(&'static str), Find, Reopen, Fill(String), Beside(u64), Restart,
+enum Do { Choose(Id, String), /** tarih seçme penceresi */ Cal(takvim::Go), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), /** Videonun öteki seçenekleri: aç ya da kapat */ Film(&'static str), Find, Reopen, Fill(String), Beside(u64), Restart,
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
     Group(G), Extra(X),
     File(u64), Site(String, bool), Unpin(String), Unmark(String), Shift(String, isize), None }
 /// `top`: kaydırılınca en üstte kalan öğe, `pick`: klavyeyle seçilen. Yerleşimi ve çizimi cubuk.rs'dedir
-struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize, look: Look, pick: Option<usize> }
+struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize, look: Look, pick: Option<usize>, cal: Option<takvim::Cal> }
 /// Sistem motorunun üstünde duran küçük pencere: menü, öneriler ve arama kutusu burada görünür.
 /// Kendi çizimi yoktur; ana tuvalin `at` bölümünü gösterir, fare de ana pencereye taşınır.
 struct Pop { win: Rc<Window>, surf: softbuffer::Surface<Rc<Window>, Rc<Window>>, at: R, on: bool, key: bool, over: bool }
@@ -1555,6 +1557,9 @@ impl App {
                 if !here { return }
                 let (z, r) = (self.tabs[i].zoom, self.pane(i));
                 let y = r.y + (at.y + at.h - self.tabs[i].y) * z;
+                // Saat farkı Türkiye'ninkidir: yalnızca "Bugün" düğmesi buna bakar
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) + 3 * 3600;
+                if let Some(c) = opts.first().and_then(|o| takvim::open(node, (r.x + (at.x - self.tabs[i].x) * z, y + 2.0), &o.0, now)) { self.menu = Some(c.menu()); return self.paint() }
                 self.menu = Some(Menu::new((r.x + (at.x - self.tabs[i].x) * z, y), (at.w * z).max(160.0), Look::Plain, opts.into_iter().map(|(v, n)| (n, if v.is_empty() { Do::None } else { Do::Choose(node, v) })).collect()));
             }
             Ev::Pick { node, accept, multi } => if here {
@@ -3149,6 +3154,7 @@ impl App {
     fn run_do(&mut self, d: Do) {
         match d {
             Do::Choose(n, v) => self.send(self.cur, Cmd::Choose(n, v)),
+            Do::Cal(g) => self.calendar(g),
             Do::Open(u, new) => if new { let q = self.tabs[self.cur].quiet; self.open_as(&u, false, None, q) } else { self.go(&u) },
             Do::Copy(t) => { self.copy(t); self.tell("Kopyalandı") }
             Do::CopySel => { let t = self.selected(); self.copy(t) }
@@ -3270,6 +3276,10 @@ impl App {
         let (k, text) = (&e.logical_key, e.text.as_deref());
         if self.lamp.take().is_some() { self.menu = None; return self.paint() }
         let h = self.size().1;
+        if let Some(c) = self.menu.as_ref().and_then(|m| m.cal.as_ref()) {
+            let g = match k { WKey::Named(NamedKey::Backspace) => c.key(None), WKey::Character(s) if !self.mods.control_key() => s.chars().next().and_then(|k| c.key(Some(k))), _ => None };
+            if let Some(g) = g { return self.calendar(g) }
+        }
         if let (Some(m), WKey::Named(n)) = (&mut self.menu, k) {
             match n {
                 NamedKey::ArrowDown | NamedKey::ArrowUp => { m.step(*n == NamedKey::ArrowUp, h); return self.paint() }

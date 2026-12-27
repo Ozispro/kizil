@@ -22,7 +22,7 @@ const TALL: f32 = 680.0;
 
 /// Menünün görünüşü: sıradan liste, son indirilenler, üç çizgili ana menü
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Look { Plain, Tray, Main }
+pub(super) enum Look { Plain, Tray, Main, /** tarih, saat ve renk seçme: sütun sayısı */ Cal(u8) }
 
 /// Boyut satırındaki düğmelerin ve yüzdenin eni
 const STEP: f32 = 38.0;
@@ -34,11 +34,12 @@ pub(super) struct Cubuk { marks: usize, bytes: u64, at: Option<Instant> }
 
 impl Menu {
     pub(super) fn new(at: (f32, f32), w: f32, look: Look, items: Vec<(String, Do)>) -> Self {
-        Menu { at, w, items, top: 0, look, pick: None }
+        Menu { at, w, items, top: 0, look, pick: None, cal: None }
     }
     /// Satırların menü içindeki yerleri. Aynı satırda birden çok öğe durabilir
     pub(super) fn cells(&self) -> Vec<R> {
         let w = self.w.max(190.0) - PAD * 2.0;
+        if let Look::Cal(n) = self.look { return takvim::cells(n.into(), self.items.len(), w).into_iter().map(|r| R::new(r.x + PAD, r.y + PAD, r.w, r.h)).collect() }
         let mut l = Vec::with_capacity(self.items.len());
         let (mut x, mut y) = (0.0, 0.0);
         for (i, (t, d)) in self.items.iter().enumerate() {
@@ -330,6 +331,7 @@ impl App {
     }
     #[allow(clippy::too_many_arguments)]
     fn draw_item(&mut self, q: R, i: usize, t: &str, d: &Do, look: Look, pick: bool, gutter: f32) {
+        if let Look::Cal(n) = look { return self.draw_day(q, i, t, d, n.into(), pick) }
         let dead = matches!(d, Do::None);
         if dead && t.is_empty() { return self.rect(R::new(q.x + 6.0, q.y + 4.0, q.w - 12.0, 1.0), LINE, 0.0) }
         if look == Look::Tray { return self.draw_tray(q, i, t, d, pick) }
