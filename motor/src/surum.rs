@@ -49,10 +49,12 @@ fn text(key: &str, plain: &'static str) -> &'static str {
     skin().and_then(|v| v[key].as_str()).unwrap_or(plain)
 }
 pub fn name() -> &'static str { text("ad", "Kızıl") }
+/// Ekranda sürümün yanında yazan ek
+const FIX: &str = "Hotfix #1";
 /// Ekranda görünen sürüm. Dosyalara yazılan ve karşılaştırılan sürüm her zaman `crate::VERSION`
 pub fn version() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| match text("sade", "") { "" => crate::VERSION.into(), n => format!("{n} V.{}", env!("CARGO_PKG_VERSION")) })
+    V.get_or_init(|| match text("sade", "") { "" => format!("{} {FIX}", crate::VERSION), n => format!("{n} V.{}", env!("CARGO_PKG_VERSION")) })
 }
 /// Veri klasörünün ve anahtarlıktaki kaydın adı: özel sürüm sıradan Kızıl'la aynı bilgisayarda durabilir
 pub fn data() -> &'static str { text("veri", "Kizil-Motor") }
