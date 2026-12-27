@@ -53,7 +53,7 @@ takilan() {
 izle() {
   local s=${1#\~} q= d K; case $s in *@*) q=${s#*@}; s=${s%%@*}; esac; d=$(mktemp -d); K=$(dirname "$Y")
   # "~site@+x:y": ortası yerine o noktaya iki motorda da gerçek fareyle basılır (çerçevenin içine de ulaşır), on beş saniye beklenir
-  local o=620,392 z=; case $q in +*) o=$(echo "${q#+}" | tr : ,); q=; z=';@6,5;@7,5;@8,5;@9,5';; esac
+  local o=620,392 z=; case $q in +*) o=$(echo "${q#+}" | tr : ,); q=; z=';@6,5';; esac
   echo "'$q'.replace(/\\^/g,' ').split(',').filter(Boolean).forEach((q,i)=>setTimeout(()=>{const n=/^([0-9]+):([0-9]+)\$/.exec(q),t=n&&document.elementFromPoint(+n[1],+n[2]),e=n?t&&(t.closest('button,a')||t):document.querySelector(q);(console.timeLog||console.log).call(console,'? bas '+q+' '+!!e);e&&e.click()},i*1500))" >"$d/bas.js"
   cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
   # Kutu diskteki betiği okuyamaz
