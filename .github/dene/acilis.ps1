@@ -13,10 +13,12 @@ Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class V {
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 }
 '@
-$px = New-Object Drawing.Bitmap 1, 1; $g = [Drawing.Graphics]::FromImage($px)
-foreach ($n in 1..4) { foreach ($k in 'A', 'B') {
+$px = New-Object Drawing.Bitmap 1, 90; $g = [Drawing.Graphics]::FromImage($px)
+foreach ($n in 1..6) { foreach ($k in 'A', 'B') {
   $d = "$env:RUNNER_TEMP\ac-$k-$n"; New-Item -ItemType Directory $d | Out-Null
   $env:KIZIL_DATA = "$d\veri"; New-Item -ItemType Directory $env:KIZIL_DATA | Out-Null
   [IO.File]::WriteAllText("$env:KIZIL_DATA\kizil.json", '{"seen":"Kizil V.0.4.7","tabs":[]}')
@@ -24,12 +26,17 @@ foreach ($n in 1..4) { foreach ($k in 'A', 'B') {
   $w = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process "$d\Kizil.exe" -PassThru; $win = 0; $draw = 0
   while ($w.ElapsedMilliseconds -lt 15000) {
     $p.Refresh()
-    if (-not $win -and $p.MainWindowHandle -ne 0) { $win = $w.ElapsedMilliseconds; [V]::SetWindowPos($p.MainWindowHandle, [IntPtr](-1), 0, 0, 0, 0, 1) | Out-Null }
-    # Araç çubuğunun alt boşluğu: çizilince arka plandan açık renklidir (PANEL)
-    if ($win) { $g.CopyFromScreen(60, 111, 0, 0, $px.Size); $c = $px.GetPixel(0, 0); if ($c.B -ge 28 -and $c.R -le 40) { $draw = $w.ElapsedMilliseconds; break } }
+    if (-not $win -and $p.MainWindowHandle -ne 0) { $win = $w.ElapsedMilliseconds; [V]::SetWindowPos($p.MainWindowHandle, [IntPtr](-1), 0, 0, 0, 0, 3) | Out-Null }
+    # Pencerenin sol kenarından bir şerit: araç çubuğu (PANEL) görününce çizilmiş demektir
+    if ($win) {
+      $r = New-Object V+R; [V]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
+      $g.CopyFromScreen($r.L + 20, $r.T + 40, 0, 0, $px.Size)
+      $c = @(0..89 | Where-Object { $q = $px.GetPixel(0, $_); $q.R -eq 23 -and $q.G -eq 23 -and $q.B -eq 31 }).Count
+      if ($c -ge 8) { $draw = $w.ElapsedMilliseconds; break }
+    }
     Start-Sleep -Milliseconds 15
   }
-  "### $k$n pencere $win ms, ilk çizim $draw ms, renk $c"
-  if ($n -ge 3) { Shot "$k${n}a"; Start-Sleep -Milliseconds 700; Shot "$k${n}b"; Start-Sleep 2; Shot "$k${n}c" }
+  "### $k$n pencere $win ms, ilk çizim $draw ms, çubuk $c"
+  if ($n -eq 1 -or -not $draw) { Shot "$k${n}a"; Start-Sleep -Milliseconds 700; Shot "$k${n}b"; Start-Sleep 2; Shot "$k${n}c" }
   Stop-Process $p -Force; Start-Sleep 1
 } }
