@@ -113,9 +113,10 @@ fn note(why: &str) { if crate::noisy() { eprintln!("betik durdu: {why}") } }
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
     let r = HERE.with(|h| h.borrow().upgrade()).ok_or(Halt::Stop)?;
     let Ok(mut p) = r.try_borrow_mut() else { note("sayfa kilitli"); return Err(Halt::Stop) };
-    // Saat, küçük işlerin kendisinden uzun sürer: her çağrıda değil, arada bir bakılır
+    // Saat, küçük işlerin kendisinden uzun sürer: her çağrıda değil, arada bir bakılır. V8'i süresi dolunca ayrıca
+    // bekçisi durdurur; Boa ise yalnızca burada durabilir
     p.calls = p.calls.wrapping_add(1);
-    if p.calls % 32 == 0 && (Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY) {
+    if crate::MEM.allocated() > p.mem0 + MEMORY || (!p.fire || p.calls % 32 == 0) && Instant::now() > p.until {
         note(if Instant::now() > p.until { "süre bitti" } else { "bellek bitti" });
         return Err(Halt::Stop);
     }
