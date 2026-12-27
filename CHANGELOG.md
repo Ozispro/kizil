@@ -16,6 +16,8 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 **Hız ve bellek**
 
+- **Simülasyonlar büyük tahtada akıcı:** 3840x2160 ekranda ve zayıf işlemcide PhET simülasyonları denemelerimizde 20 ile 42 kare arasından 60 kareye çıktı. Bilgisayar yetişemezse çizim çözünürlüğü kendiliğinden düşer. Gerçek bir akıllı tahtada henüz denenmedi.
+- **Sayfalar daha hızlı değişir:** Uzun bir listede tek öğe değişince bütün liste yeniden kurulmaz.
 - **Uyuyan sekmeler** (Edge): Bir saat bakmadığın sekme uyur ve bellek kullanmaz, tıklayınca yeniden açılır.
 - **Bellek sınırı ve Performans sayfası** (Opera GX): Hangi sekmenin ne kadar bellek kullandığını gör, sınır koy, tek düğmeyle arkadakileri uyut.
 
@@ -31,13 +33,14 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 - **Yeni logo:** Daha modern bir K. Bacağı halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
 - **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+- **Güncelleme sol üstte görünür:** Her açılışta "Güncellemeler taranıyor" yazar; yeni sürüm inerken ve kurulurken ilerleme çubuğu çıkar.
 - **Üst çubuk:** Yer imlerin araç çubuğunun altında durur (Ctrl+Shift+B ile gizlenir). Sekmelerin sağında bellek göstergesi, gizli sekme ve sekmelerde arama düğmeleri, adres kutusunda sayfa araçları düğmesi var.
 - **Eklentiler düğmesi (BETA):** Yapboz simgesi eklentiler sayfasını açar.
 - **Üç çizgili menü:** Simgeler ve kısayollar, üstte üç büyük düğme, tek satırda yakınlaştırma. Ok tuşları ve Enter ile de gezilir.
 - **İndirilenler:** Dosya türüne göre renkli simge, hız ve kalan süre, yarıda kalanı yeniden deneme. Dosya inerken üç nokta soldan sağa akar.
 - **Yumuşak geçişler:** Menüler, kutular ve düğmeler yumuşak açılıp kapanır. Ayarlar'dan kapatılabilir.
 
-**Düzeltme**
+**Düzelen**
 
 - Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
 

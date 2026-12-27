@@ -4978,6 +4978,20 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         assert!(t.contains("1|true|navigate|function|denied|1|Ocak|3|Europe/Istanbul|NetworkError|error bitti"), "{t}");
     }
 
+    /// Oynamayan YouTube videosu üç kez kaldığı yerden yüklenir, sonra öteki motor önerilir; video yürüyünce öneri kalkar
+    #[test]
+    fn heals_video() {
+        let h = "<div id=movie_player><video></video></div><p id=o></p><script>const b=movie_player,v=b.querySelector('video');let t=40,n=0,e={code:3};\
+            Object.defineProperties(v,{currentTime:{get:()=>t},paused:{get:()=>false},readyState:{get:()=>4},error:{get:()=>e}});\
+            b.getPlayerResponse=()=>({playabilityStatus:{status:'OK'},videoDetails:{videoId:'abc'}});\
+            b.loadVideoById=(x)=>{o.textContent+=x.videoId+' '+x.startSeconds+' ';if(++n==3)setTimeout(()=>{e=null;setInterval(()=>t++,500);setTimeout(()=>o.textContent+='bitti',3000)},5000);e=null;t++;setTimeout(()=>{if(n<3||t<50)e={code:3}},1500)};\
+            e=null;t=41;setTimeout(()=>e={code:3},1500)</script>";
+        let (t, o) = play("https://www.youtube.com/watch?v=abc", &[], h, &[], "bitti", 40);
+        let need: Vec<_> = o.iter().filter(|x| x.starts_with("öneri") || x.starts_with("gerek")).collect();
+        assert_eq!((t.matches("abc 4").count(), need.len()), (3, 2), "{t} {o:?}");
+        assert!(need[1].split_whitespace().count() == 1 && need[0].contains("oynatılamadı"), "{o:?}");
+    }
+
     #[test]
     fn text_shadow() {
         let red = |css: &str| {

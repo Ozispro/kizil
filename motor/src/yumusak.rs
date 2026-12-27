@@ -115,12 +115,6 @@ impl Lane {
 }
 
 impl Smooth {
-    pub(super) fn clear(&mut self) {
-        self.veils.clear();
-        self.lanes.clear();
-        self.boxes.clear();
-        self.over = None;
-    }
     pub(super) fn rests(&self) -> bool { self.veils.is_empty() && self.lanes.is_empty() }
     /// Bu kareyle değişecek yerler
     pub(super) fn areas(&self) -> impl Iterator<Item = R> + '_ {
