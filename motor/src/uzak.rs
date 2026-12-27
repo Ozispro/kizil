@@ -158,10 +158,18 @@ impl Kutu {
             let mut b = vec![];
             if skip(&mut r).is_some() { 
                 let mut r = BufReader::with_capacity(CHUNK, r);
-                while read(&mut r, &mut b).is_some() && if b[0] == PATCH { g.patch(&b, &mut r) } else { g.heed(&b) }.is_some() {}
+                while read(&mut r, &mut b).is_some() {
+                    if if b[0] == PATCH { g.patch(&b, &mut r) } else { g.heed(&b) }.is_some() { continue }
+                    if g.url().is_some() { crate::store::log(&format!("kutu: anlaşılmayan ileti {}/{}, {} bayt", b[0], b.get(1).copied().unwrap_or(0), b.len())) }
+                    hold(&k).stop();
+                    break
+                }
             }
             // Süreç bitti ya da anlaşılmaz bir şey söyledi
             hold(&g.asks).drain().for_each(|a| a.1.abort());
+            #[cfg(windows)]
+            // 0 ve 1: süreç işini bitirdi ya da sekme kapatıldı. Ötekiler çökmedir (bellek, yığın, geçersiz erişim)
+            if let Some(c) = hold(&k).code().filter(|c| *c > 1) { crate::store::log(&format!("kutu: süreç {c:#x} ile kapandı")) }
             hold(&k).end();
             let _ = g.back.send(Cmd::Kutu(News::Lost(g.id)));
         }).ok()?;
@@ -355,7 +363,8 @@ impl Gate {
         if let Some(l) = Tel::get(&mut i)? { self.view.links = Arc::new(l) }
         let (h, w, k, back, focus): Look = Tel::get(&mut i)?;
         let (live, risky, raw) = Tel::get(&mut i)?;
-        if !(h.is_finite() && w.is_finite() && k.is_finite() && k > 0.0) { return None }
+        if !(w.is_finite() && k.is_finite() && k > 0.0) { return None }
+        let h = if h.is_finite() { h } else { 0.0 };
         // Listede olmayan resimler artık kullanılmıyor
         let keys: Vec<(Arc<str>, u32, u32)> = Tel::get(&mut i)?;
         self.view.shots = keys.into_iter().filter_map(|k| self.view.shots.remove(&k).map(|p| (k, p))).collect();
@@ -403,6 +412,64 @@ fn sound(l: &List) -> bool {
 }
 
 // ---- kutunun içi ----
+
+/// Sayfa sonsuz büyütme ya da milyarlarca nokta kaydırma isteyebilir. Böyle ölçüler pencereye çizilebilir hâle getirilip
+/// gönderilir; yoksa pencere listeyi geri çevirir ve sekme kapanır
+fn tame(l: &mut List) {
+    fn num(v: &mut f32) { *v = if v.is_nan() { 0.0 } else { v.clamp(-9e7, 9e7) } }
+    fn rect(r: &mut R) { [&mut r.x, &mut r.y, &mut r.w, &mut r.h].into_iter().for_each(num) }
+    fn edge(a: &mut [f32; 4]) { a.iter_mut().for_each(num) }
+    fn upto(v: &mut f32, most: f32) { *v = if v.is_nan() { 0.0 } else { v.clamp(0.0, most) } }
+    fn stick(s: &mut crate::paint::Stick, areas: usize) {
+        [Some(&mut s.y), Some(&mut s.h), s.top.as_mut(), s.bottom.as_mut()].into_iter().flatten().for_each(num);
+        upto(&mut s.up, 9e7);
+        upto(&mut s.down, 9e7);
+        s.area = s.area.filter(|a| *a < areas);
+    }
+    fn area(a: &mut Arc<crate::paint::Area>) {
+        let a = Arc::make_mut(a);
+        rect(&mut a.r);
+        rect(&mut a.vis);
+        [&mut a.at.0, &mut a.at.1, &mut a.max.0, &mut a.max.1].into_iter().for_each(num);
+    }
+    let (areas, sticks) = (l.areas.len(), l.sticks.len());
+    l.sticks.iter_mut().for_each(|s| stick(s, areas));
+    l.areas.iter_mut().for_each(area);
+    for h in &mut l.hits { rect(&mut h.0); h.3 = h.3.filter(|s| *s < sticks) }
+    for i in l.items.iter_mut().chain(&mut l.fixed) {
+        match i {
+            It::Rect(r, _, q) | It::Clip(r, q) => { rect(r); edge(q) }
+            It::Grad(r, g, q) => {
+                rect(r);
+                edge(q);
+                let g = Arc::make_mut(g);
+                num(&mut g.angle);
+                g.stops.truncate(4000);
+                if let Some(t) = &mut g.tile { edge(&mut t.0) }
+                if g.stops.is_empty() || g.tile.is_some_and(|t| t.0[2] <= 0.0 || t.0[3] <= 0.0) { *i = It::Rect(R::new(0.0, 0.0, 0.0, 0.0), Rgba(0, 0, 0, 0), [0.0; 4]) }
+            }
+            It::Border(r, a, _, q) | It::Dash(r, a, _, _, q) => { rect(r); edge(a); edge(q) }
+            It::Shadow(r, q, s) => { rect(r); edge(q); let s = Arc::make_mut(s); [&mut s.x, &mut s.y, &mut s.spread].into_iter().for_each(num); upto(&mut s.blur, 1e4) }
+            It::Img(r, _, v, q, o) => { rect(r); rect(v); edge(q); num(o) }
+            It::Text { x, base, w, size, spacing, .. } => { [x, base, w, spacing].into_iter().for_each(num); upto(size, 9e4) }
+            It::Glow { x, base, size, spacing, blur, .. } => { [x, base, spacing].into_iter().for_each(num); upto(size, 9e4); upto(blur, 1e4) }
+            It::Roll(a) => area(a),
+            It::Stick(s) => stick(s, areas),
+            It::Warp(r, m, p) => { rect(r); edge(m); num(&mut p.0); num(&mut p.1) }
+            It::Group(r, g) => {
+                rect(r);
+                let g = Arc::make_mut(g);
+                rect(&mut g.at);
+                g.path.truncate(500);
+                for p in &mut g.path { num(&mut p.0); num(&mut p.1) }
+                g.drops.truncate(4);
+                for s in &mut g.drops { num(&mut s.x); num(&mut s.y); upto(&mut s.blur, 1e3) }
+            }
+            It::Frost(r, q, b) => { rect(r); edge(q); upto(b, 1e3) }
+            It::Unclip | It::Unstick | It::Unwarp | It::Masked | It::Ungroup => {}
+        }
+    }
+}
 
 enum Wait { Net(oneshot::Sender<Result<Resp, String>>, Option<Live>), Text(Sender<Vec<String>>) }
 /// Kutudan pencereye giden yol: ağ, çerezler ve saklanan bilgiler pencerededir
@@ -483,6 +550,8 @@ impl Export {
     }
     fn scene(&mut self, s: &Scene) {
         let list = self.list.as_ref().is_none_or(|l| !Arc::ptr_eq(l, &s.list)).then_some(&s.list);
+        let mild = list.filter(|l| !sound(l)).map(|l| { let mut l = List::clone(l); tame(&mut l); Arc::new(l) });
+        let list = mild.as_ref().or(list);
         let links = self.links.as_ref().is_none_or(|l| !Arc::ptr_eq(l, &s.links)).then_some(&s.links);
         if let Some(l) = list {
             let mut last = None;
@@ -615,6 +684,20 @@ mod tests {
         for x in ["8,harita,true,dosya,undefined,/w/a.js", "modül46", "bekledi16", "TypeError:_eyvah", "yok", "durdu", "DataCloneError", "SecurityError"] { assert!(t.contains(x), "{x}: {t}") }
     }
 
+    /// Sayfanın aşırı ölçüleri kutuyu kapattırmaz
+    #[test]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
+    fn wild_sizes() {
+        for css in ["border-radius:calc(infinity * 1px)", "border-radius:3e38px;background:red", "box-shadow:0 0 99999px red", "box-shadow:0 0 1px 1e30px red", "backdrop-filter:blur(5000px)", "filter:drop-shadow(0 0 5000px red)",
+            "filter:drop-shadow(0 0 1px red) drop-shadow(0 0 1px red) drop-shadow(0 0 1px red) drop-shadow(0 0 1px red) drop-shadow(0 0 1px red)", "position:absolute;left:-999999999px", "transform:translateX(1e30px) scale(1e30)", "transform:rotate(1deg) scale(1e30)",
+            "font-size:200000px", "letter-spacing:1e12px", "text-shadow:0 0 1e6px red", "border:1e12px solid red", "width:1e30px;background:red", "width:calc(infinity * 1px);background:red", "margin-left:-1e20px;background:red", "background:linear-gradient(red,blue) 0 0/0 0", "background:linear-gradient(red,blue) 0 0/1e30px 1px",
+            "position:sticky;top:1e30px", "position:sticky;bottom:-1e30px", "opacity:1e9", "overflow:auto;height:1e30px", "outline:1e30px solid red", "zoom:1e20", "perspective:1px;transform:rotateX(89deg) translateZ(1e20px)"] {
+            let h = format!("<p>üst</p><div style='height:20px;{css}'>yazı</div><p id=o></p><script>setTimeout(()=>o.textContent='bitti',150)</script>");
+            let (t, l) = play_in(ctx(), "http://127.0.0.1:9/", &[], &h, &[], "bitti", 10);
+            assert!(t.contains("bitti"), "{css}: {t:?} {l:?}");
+        }
+    }
+
     /// İçteki sayfalar: iletiler doğru adresle damgalanır, başka sitenin içindeki sayfa kendi sitesindeki çerezleri göremez,
     /// kısıtlara ve sitenin iznine uyulur, tıklama içeri geçer
     #[test]
@@ -646,6 +729,27 @@ mod tests {
         let (t, _) = play_in(c, &format!("{far}/"), &[], read, &[], "bitti", 20);
         assert!(t.contains("[0] bitti"), "{t}");
         assert!(log.lock().unwrap().iter().any(|q| q.starts_with("GET /ic ") && !q.contains("Cookie:")), "{log:?}");
+    }
+
+    /// Aynı sayfanın içindeki iki sayfa dıştakine uğramadan konuşur: adıyla bulunur, kapı (MessagePort) iki yönde çalışır,
+    /// kaynağı başka olanın belgesine bakılamaz, hedefi tutmayan ileti gitmez, dıştaki sayfa hiçbirini görmez
+    #[test]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
+    fn siblings() {
+        let (p, _) = serve(|q| {
+            let t = |x: &str| ("Content-Type: text/html\r\n".into(), format!("<body><script>const say=t=>parent.postMessage(t,'*');{x}</script>"));
+            match q {
+                "/a" => t("addEventListener('message',e=>{if(e.ports[0]){e.ports[0].onmessage=x=>e.ports[0].postMessage(x.data+1);e.ports[0].postMessage('kapı '+e.data+(e.origin===location.origin))}else{say('a '+e.data);e.source.postMessage('geri '+(e.source===parent.frames['c-1']),'*')}})"),
+                "/c" => t("onload=()=>setTimeout(()=>{const a=parent.frames['a-1'],c=new MessageChannel,see=n=>{try{return !!parent.frames[n].document}catch(e){return e.name}};say('belge '+see('a-1')+see('u-1')+see('yok')+(parent.frames['c-1']===window));\
+                    c.port1.onmessage=e=>{if(typeof e.data==='number')say('sayı '+e.data);else{say(e.data);c.port1.postMessage(41)}};addEventListener('message',e=>say(e.data+(e.source===a)));\
+                    a.postMessage('gitmez','https://baska.test');a.postMessage('selam',location.origin,[c.port2]);a.postMessage('düz','/');parent.frames['u-1'].postMessage('dışarı','*')},600)"),
+                _ => t("addEventListener('message',e=>say('u '+e.data+(e.origin!==location.origin)))"),
+            }
+        });
+        let html = format!("<p id=o></p><script>addEventListener('message',e=>o.textContent+=e.data+'; ')</script><iframe name=a-1 src=/a></iframe><iframe name=u-1 src=http://localhost:{p}/u></iframe><iframe name=c-1 src=/c></iframe><script>setTimeout(()=>o.textContent+='bitti',5000)</script>");
+        let (t, l) = play_in(ctx(), &format!("http://127.0.0.1:{p}/"), &[], &html, &[], "bitti", 20);
+        for x in ["belge trueSecurityErrorSecurityErrortrue;", "kapı selamtrue;", "sayı 42;", "a düz;", "geri truetrue;", "u dışarıtrue;"] { assert!(t.contains(x), "{x}: {t} {l:?}") }
+        assert!(!t.contains("gitmez") && !t.contains("; selam") && !t.contains("; düz"), "{t}");
     }
 
     /// Kutu yokken (Boa) içteki sayfa yine açılır, betiği çalışır, kısıtlara uyulur. Sayfalar arası ileti orada yoktur

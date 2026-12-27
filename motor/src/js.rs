@@ -483,8 +483,9 @@ impl Js {
                 let mut p = me.borrow_mut();
                 // Az büyümüş belleği yeniden taramaya değmez
                 if now > p.lean + p.lean / 4 + (4 << 20) || !p.shown && now > p.lean + (1 << 20) { drop(p); self.d.slim(); me.borrow_mut().lean = self.d.heap() } else { p.lean = p.lean.max(1); drop(p) }
+                let was = if crate::noisy() { kutu::own() } else { 0 };
                 kutu::trim();
-                if crate::noisy() { let h = self.d.heap() >> 20; eprintln!("dinlenme: betik {h} MB, {}", me.borrow().weight()) }
+                if crate::noisy() { eprintln!("boş yer: süreç {} MB, geri verince {} MB", was >> 20, kutu::own() >> 20); let h = self.d.heap() >> 20; eprintln!("dinlenme: betik {h} MB, {}", me.borrow().weight()) }
             }
         }
         Ok(())
@@ -707,6 +708,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("go", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); page(|p| p.navigate(&u, r))?; ok!(true) }),
     ("push", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); ok!(page(|p| p.push(&u, r))?) }),
+    ("entry", |_| page(|p| V::List(vec![V::Num(p.trail.get(p.step).copied().unwrap_or(0) as f64), V::Num(p.trail.len() as f64)]))),
     ("back", |a| { let d = num(a, 0) as i32; page(|p| (p.out)(Ev::Hop(d)))?; ok!(true) }),
     ("pop", |a| { let u = text(a, 0)?; page(|p| if p.touched() { if let Ok(u) = Url::parse(&u) { p.gesture = Instant::now() - Duration::from_secs(60); p.follow(u.as_str(), true) } })?; ok!(true) }),
     ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
@@ -790,6 +792,10 @@ pub const NATIVE: &[(&str, Native)] = &[
             "say" => { let (n, to, b) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| p.say_in(n, to, b))?; ok!(true) }
             // (kime, ileti, en dıştakine mi)
             "up" => { let (to, b, top) = (text(a, 1)?, a.pack(2)?, yes(a, 3)); page(|p| (p.out)(Ev::Up(Up::Say { from: String::new(), to, body: b, top })))?; ok!(true) }
+            // Kendi numarası, sonra aynı sayfanın içindekiler: numarası, adı, kaynağı bizimkiyle aynı mı
+            "kin" => page(|p| p.perch.as_ref().map_or(V::Null, |w| V::List([V::Num(w.me as f64)].into_iter().chain(w.kin.iter().flat_map(|k| [V::Num(k.0 as f64), s(&k.1), V::from(k.2)])).collect()))),
+            // (hangisine, kime, ileti)
+            "beside" => { let (who, to, body) = (id(a, 1), text(a, 2)?, a.pack(3)?); page(|p| (p.out)(Ev::Up(Up::Beside { from: String::new(), to, body, who })))?; ok!(true) }
             "html" => { let (n, h) = (id(a, 1), text(a, 2)?); page(|p| p.write_in(n, h))?; ok!(true) }
             "go" => { let (u, top) = (text(a, 1)?, yes(a, 2)); page(|p| if let Some(u) = p.resolve(&u) { p.go_up(u, top) })?; ok!(true) }
             _ => Ok(V::Undef),

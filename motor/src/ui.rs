@@ -54,6 +54,7 @@ use cubuk::{menu_at, under, Cubuk, Look};
 #[path = "ozellik.rs"]
 mod ozellik;
 use ozellik::{Rest, X};
+pub use ozellik::{RAM, SLEEP};
 #[path = "yumusak.rs"]
 mod yumusak;
 use yumusak::Smooth;
@@ -437,6 +438,8 @@ struct App {
     ext: Rest,
     /// Chrome eklentileri (BETA)
     adds: ekler::Addons,
+    /// Son saniyelerde yakalanan hatalar
+    falls: Vec<Instant>,
 }
 
 pub fn svg_icon(n: &str) -> &'static str {
@@ -601,7 +604,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.model();
     a.recall();
@@ -775,6 +778,7 @@ impl App {
         self.tabs[i].scene = None;
         self.tabs[i].used = Instant::now();
         self.send(i, Cmd::Show(false));
+        ozellik::spare();
     }
 
     // ---- gizli sekmeler ----
@@ -1185,8 +1189,8 @@ impl App {
             '+' => self.zoom(self.tabs[self.cur].zoom * 1.1),
             '-' => self.zoom(self.tabs[self.cur].zoom / 1.1),
             '0' => self.zoom(1.0),
-            '<' => self.hop(-1),
-            '>' => self.hop(1),
+            '<' => self.hop_over(-1),
+            '>' => self.hop_over(1),
             '\t' => self.turn_tab(shift),
             'A' if shift => self.seek_tab(),
             'O' => self.extra(X::Read),
@@ -1265,6 +1269,15 @@ impl App {
         self.tabs[c].nav = Nav::New;
         self.load(c, &u);
     }
+    /// Kullanıcının geri/ileri düğmesi: sayfanın aynı adresle açtığı ara kayıtlar tek basışta geçilir
+    fn hop_over(&mut self, d: isize) {
+        let t = self.tab();
+        let Some(h) = t.hist.get(t.pos) else { return };
+        let same = |p: &usize| t.hist.get(*p).is_some_and(|x| h.doc != 0 && x.doc == h.doc && x.url == h.url);
+        let mut n = d;
+        while t.pos.checked_add_signed(n).as_ref().is_some_and(same) && t.pos.checked_add_signed(n + d).is_some_and(|p| p < t.hist.len()) { n += d }
+        self.hop(n)
+    }
     fn hop(&mut self, d: isize) {
         let c = self.cur;
         let t = &mut self.tabs[c];
@@ -1274,8 +1287,9 @@ impl App {
         let Ok(url) = Url::parse(&crate::dosya::live(&u)) else { return };
         if !t.eng && !web && doc != 0 && doc == t.hist[t.pos].doc {
             // Aynı belge: yeniden yüklenmez, sayfaya haber verilir
+            let by = p as i32 - t.pos as i32;
             (t.pos, t.url) = (p, u);
-            return self.send(c, Cmd::Pop(url));
+            return self.send(c, Cmd::Pop(url, by));
         }
         t.nav = Nav::To(p);
         t.back_to = Some(t.hist[p].y);
@@ -1484,7 +1498,7 @@ impl App {
                 if let Some(h) = t.hist.get_mut(t.pos) {
                     let (y, doc) = (t.y, h.doc);
                     h.y = y;
-                    if new && h.url != u {
+                    if new {
                         t.hist.truncate(t.pos + 1);
                         t.hist.push(Past { url: u.clone(), y, web: false, doc });
                         if t.hist.len() > 100 { t.hist.remove(0); }
@@ -2901,8 +2915,8 @@ impl App {
             }
             MouseButton::Middle => if let Some(n) = self.hit(c, x, y) { let q = self.spot(c, x, y, false); self.send(c, Cmd::Click { node: Some(n), x: q.0, y: q.1, new: true }) },
             MouseButton::Right => self.context(c, x, y),
-            MouseButton::Back => self.hop(-1),
-            MouseButton::Forward => self.hop(1),
+            MouseButton::Back => self.hop_over(-1),
+            MouseButton::Forward => self.hop_over(1),
             _ => {}
         }
         self.paint();
@@ -3165,8 +3179,8 @@ impl App {
                     self.menu = Some(Menu::new((x - 180.0, under() - 4.0), 240.0, Look::Plain, l.into_iter().map(|u| (if u.is_empty() { "(kullanıcı adı yok)".into() } else { u.clone() }, Do::Fill(u))).collect()))
                 }
             }
-            Act::Back => self.hop(-1),
-            Act::Fwd => self.hop(1),
+            Act::Back => self.hop_over(-1),
+            Act::Fwd => self.hop_over(1),
             Act::Reload => self.reload(),
             Act::Halt => self.halt(),
             Act::Home => self.go(HOME),
@@ -3432,10 +3446,10 @@ impl App {
             Some(NamedKey::F9) => { if !e.repeat { self.extra(X::Read) } return }
             Some(NamedKey::F5) => { if !e.repeat { self.reload() } return }
             Some(NamedKey::F4) if ctrl => return self.close(c),
-            Some(NamedKey::ArrowLeft) if self.mods.alt_key() => return self.hop(-1),
-            Some(NamedKey::ArrowRight) if self.mods.alt_key() => return self.hop(1),
-            Some(NamedKey::BrowserBack) => return self.hop(-1),
-            Some(NamedKey::BrowserForward) => return self.hop(1),
+            Some(NamedKey::ArrowLeft) if self.mods.alt_key() => return self.hop_over(-1),
+            Some(NamedKey::ArrowRight) if self.mods.alt_key() => return self.hop_over(1),
+            Some(NamedKey::BrowserBack) => return self.hop_over(-1),
+            Some(NamedKey::BrowserForward) => return self.hop_over(1),
             Some(NamedKey::F11) if self.wide.is_some() => return self.narrow(),
             Some(NamedKey::F11) => return self.fill_screen(),
             Some(NamedKey::Escape) => {
@@ -3612,6 +3626,13 @@ fn shrink(p: &[[u8; 4]], n: u32, d: u32) -> Vec<[u8; 4]> {
     o
 }
 
+/// On saniyede sekizden çok hata olursa false
+fn stumble(l: &mut Vec<Instant>, now: Instant) -> bool {
+    l.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(10));
+    l.push(now);
+    l.len() <= 8
+}
+
 impl ApplicationHandler<Msg> for App {
     fn resumed(&mut self, ev: &ActiveEventLoop) {
         if self.win.is_some() { return }
@@ -3646,7 +3667,7 @@ impl ApplicationHandler<Msg> for App {
         self.read_groups();
         // Bu sürümün ilk açılışı
         if self.s.str("seen", "") != VERSION {
-            let v = env!("CARGO_PKG_VERSION");
+            let v = surum::SHOWN;
             self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else if surum::special() { surum::hint().into() } else { format!("Hoş geldin. Sürüm {v}") }));
             self.s.v["seen"] = json!(VERSION);
             self.s.save();
@@ -3661,7 +3682,20 @@ impl ApplicationHandler<Msg> for App {
         let first = self.first.take().filter(|u| u.starts_with("http") || crate::dosya::typed(u).is_some()).map_or(HOME.to_string(), |u| go_to(&u, &e));
         self.open(&first, true, None);
     }
-    fn user_event(&mut self, _: &ActiveEventLoop, m: Msg) {
+    fn user_event(&mut self, _: &ActiveEventLoop, m: Msg) { self.safe(|a| a.on_msg(m)) }
+    fn window_event(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) { self.safe(|a| a.on_window(ev, id, e)) }
+    fn about_to_wait(&mut self, ev: &ActiveEventLoop) { self.safe(|a| a.on_idle(ev)) }
+}
+
+impl App {
+    /// Pencerenin bir işinde çıkan hata bütün sekmeleri kapatmaz: iş bırakılır, pencere baştan çizilir. Hata durmadan
+    /// yinelenirse program eskisi gibi kapanır
+    fn safe(&mut self, f: impl FnOnce(&mut Self)) {
+        let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) else { return };
+        if !stumble(&mut self.falls, Instant::now()) { std::panic::resume_unwind(e) }
+        self.paint();
+    }
+    fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Page(id, e) => self.event(id, e),
             Msg::Web(id, e) => self.web_event(id, e),
@@ -3715,7 +3749,7 @@ impl ApplicationHandler<Msg> for App {
             }
         }
     }
-    fn window_event(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
+    fn on_window(&mut self, ev: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
         #[cfg(feature = "cek")]
         let Some(e) = finger(e) else { return };
         // Animasyon tıklama ya da tuşla geçilir
@@ -3791,7 +3825,7 @@ impl ApplicationHandler<Msg> for App {
             _ => {}
         }
     }
-    fn about_to_wait(&mut self, ev: &ActiveEventLoop) {
+    fn on_idle(&mut self, ev: &ActiveEventLoop) {
         if self.again { return ev.exit() }
         self.nap();
         if self.dirty.is_some_and(|d| d <= Instant::now()) { self.keep() }
@@ -3849,6 +3883,11 @@ impl ApplicationHandler<Msg> for App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stumbles() {
+        let (mut l, t) = (vec![], Instant::now());
+        assert!((0..8).all(|_| stumble(&mut l, t)) && !stumble(&mut l, t) && stumble(&mut l, t + Duration::from_secs(11)));
+    }
     #[test]
     fn halves() {
         for (w, at) in [(1240.0, 0.5), (481.0, 0.2), (1001.0, 0.8)] {

@@ -160,19 +160,36 @@
     Object.defineProperty(G, 'length', { get: () => all().length, configurable: true });
     Object.defineProperty(G, 'frames', { value: new Proxy(G, { get: (t, k) => { if (typeof k === 'string' && (/^\d+$/.test(k) || !(k in G))) { const e = named(k); return e ? e.contentWindow : undefined; } const v = G[k]; return typeof v === 'function' && /^[a-z]/.test(String(k)) ? v.bind(G) : v; }, set: (t, k, v) => { G[k] = v; return true; } }), writable: true, configurable: true });
     let above = null;
+    // Dıştaki sayfanın içindeki öteki sayfalar (`parent.frames.ad`): iletileri dıştaki sayfaya uğramadan gider. Google'ın robot
+    // denetiminde kutucuk ile resimli soru böyle konuşur
+    const beside = new Map(), kin = () => { const [me, ...l] = N.nest('kin') || [], o = []; for (let i = 0; i < l.length; i += 3) o.push({ id: l[i], name: l[i + 1], near: l[i + 2] }); return { me, all: o }; };
+    const sib = (id) => {
+      let b = beside.get(id); if (b) return b; b = { win: null, way: null, doc: null }; beside.set(id, b);
+      const near = () => kin().all.some((k) => k.id === id && k.near);
+      b.way = new Way((to, m) => N.nest('beside', id, to, m), `b${kin().me}.`, () => b.win);
+      const own = {
+        postMessage(d, o, l) { b.way.post(arguments.length, 0, d, o, l); }, length: 0, opener: null, focus() {}, blur() {}, close() {}, get closed() { return !kin().all.some((k) => k.id === id); }, get window() { return b.win; }, get self() { return b.win; }, get frames() { return b.win; }, get parent() { return above.win; }, get top() { return G.top; },
+        // Kaynağı aynı olanın belgesine bakılabilir ama içeriği burada yoktur
+        get document() { return near() ? b.doc ??= document.implementation.createHTMLDocument('') : barred(); },
+      };
+      b.win = new Proxy({}, { get: (t, k) => k in own ? own[k] : typeof k === 'symbol' || k === 'then' ? undefined : near() ? undefined : barred(), set: () => barred(), has: (t, k) => k in own });
+      return b;
+    };
+    const beyond = (k) => { if (typeof k !== 'string' || !k) return null; if (k === G.name) return G; const x = kin().all.find((x) => x.name === k); return x ? sib(x.id).win : null; };
     if (NEST) {
       const [name, lone, ...ups] = NEST, outer = (top) => {
         const way = new Way((to, m) => N.nest('up', to, m, top), top ? 't' : 'u', () => win), go = (u) => N.nest('go', new URL(String(u), document.baseURI).href, top);
         const own = { postMessage(d, o, l) { way.post(arguments.length, 0, d, o, l); }, closed: false, length: 1, opener: null, focus() {}, blur() {}, close() {}, get window() { return win; }, get self() { return win; }, get frames() { return win; }, get parent() { return G.top; }, get top() { return G.top; }, get location() { return { replace: go, assign: go, set href(u) { go(u); }, get href() { return barred(); }, toString: barred }; } };
-        const win = new Proxy({}, { get: (t, k) => k in own ? own[k] : typeof k === 'symbol' || k === 'then' ? undefined : barred(), set: (t, k, v) => { if (k !== 'location') barred(); go(v); return true; }, has: (t, k) => k in own }); return { win, way };
+        const win = new Proxy({}, { get: (t, k) => k in own ? own[k] : typeof k === 'symbol' || k === 'then' ? undefined : !top && beyond(k) || barred(), set: (t, k, v) => { if (k !== 'location') barred(); go(v); return true; }, has: (t, k) => k in own }); return { win, way };
       };
       above = outer(false); const top = ups.length > 1 ? outer(true) : above; give({ name, parent: above.win, top: top.win }); Object.defineProperty(G, 'frameElement', { get: () => null, configurable: true });
       Object.defineProperty(location, 'ancestorOrigins', { value: Object.assign([...ups], { item: (i) => ups[i] ?? null, contains: (u) => ups.includes(u) }), configurable: true }); if (lone) give({ origin: 'null' });
     }
     // Öteki dünyada iç sayfanın penceresi düğümüyle, dıştakiler adıyla anılır
-    whose = (w) => { for (const f of kids.values()) if (f.win === w) return f.el.$kz; return above && w === above.win ? 'u' : above && w === G.top ? 't' : null; };
-    whom = (x) => (typeof x === 'number' ? wrap(x)?.contentWindow ?? null : x === 'u' ? above?.win : x === 't' ? above && G.top : null);
+    whose = (w) => { for (const f of kids.values()) if (f.win === w) return f.el.$kz; for (const [id, b] of beside) if (b.win === w) return 'b' + id; return above && w === above.win ? 'u' : above && w === G.top ? 't' : null; };
+    whom = (x) => (typeof x === 'number' ? wrap(x)?.contentWindow ?? null : typeof x === 'string' && x[0] === 'b' ? above && sib(+x.slice(1)).win : x === 'u' ? above?.win : x === 't' ? above && G.top : null);
     nested = (n, kind, from, m) => {
+      if (kind === 'beside') { const b = sib(n); b.way.from = from; b.way.got(m); return; }
       if (n < 0) { if (kind === 'say') { above.way.from = from; above.way.got(m); } else if (kind === 'back') dispatch(G, new FocusEvent('focus')); return; }
       const e = wrap(n); if (!e) return;
       if (kind === 'load') { talls.set(e, +from || 0); dispatch(e, new Event('load')); }

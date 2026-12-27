@@ -8,8 +8,12 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b, kutu, cokme, mac]
+        options: [hepsi, windows-3b, kutu, cokme, mac, site]
         default: hepsi
+      siteler:
+        description: "site için adresler, boşlukla ayrılır"
+        type: string
+        default: ''
   pull_request:
     paths: ['motor/**', '.github/dene/**', '.github/workflows/dene.yml']
 permissions:
@@ -19,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: inputs.ne != 'mac'
+    if: inputs.ne != 'mac' && inputs.ne != 'site'
     runs-on: windows-latest
     env:
       # İşlev adları ayrı .pdb dosyasında kalır; program aynıdır, çökerse yeri okunabilir
@@ -85,6 +89,36 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: ../.github/dene/windows.ps1 target/release/kizil-motor.exe
+  # Verilen siteler hem yayındaki hem buradaki programla açılır. Yalnızca istenince
+  site:
+    if: inputs.ne == 'site'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        surum: [yayin, yeni]
+    env:
+      SITELER: ${{ inputs.siteler }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        if: matrix.surum == 'yeni'
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: win-
+      - if: matrix.surum == 'yeni'
+        working-directory: motor
+        run: |
+          rustup update stable --no-self-update
+          cargo build --release
+          copy target/release/kizil-motor.exe ../kizil-deneme.exe
+      - if: matrix.surum == 'yayin'
+        run: gh release download --pattern '*Windows.exe' --output kizil-deneme.exe
+      - run: .github/dene/site.ps1 "$PWD/kizil-deneme.exe" "$env:SITELER"
   # Kızıl 0.5'e kadar Mac sürümü çıkmıyor: yalnızca istenince denenir
   mac:
     if: inputs.ne == 'mac'

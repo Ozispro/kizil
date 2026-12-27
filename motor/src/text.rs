@@ -663,7 +663,8 @@ impl Shaper {
         let f = self.face(a.face).clone();
         let n = self.index(&f);
         let v = f.pair(n, a.id, b.id);
-        self.pairs[at] = (key, v);
+        // `face` o arada kapanan başka bir sayfanın yazı tiplerini atarken bu listeyi de boşaltmış olabilir
+        if let Some(p) = self.pairs.get_mut(at) { *p = (key, v) }
         v
     }
     /// `n` harflik yazı kutusunun eni; `wide`: tek satırlık kutuda en geniş harfe de yer kalır
@@ -831,6 +832,22 @@ mod tests {
         let red = (0..b.a.len()).filter(|i| b.a[*i] > 200 && b.tint[*i][0] as i32 - b.tint[*i][2] as i32 > 80).count();
         assert!(b.tint.len() == b.w * b.h && red > 40, "{red}");
         for c in ['1', 'a', '©'] { let g = sh.glyph(f, c); assert!(sh.bitmap(g, 20.0, 0).tint.is_empty(), "{c}") }
+    }
+    /// Başka bir sayfa kapanıp yazı tipini bırakırken yazı ölçülebilir
+    #[test]
+    fn fonts_leave_midway() {
+        let fonts = Fonts::load();
+        let mut sh = Shaper::new(fonts.clone());
+        let f = sh.pick(&"Arial".into(), 400, false);
+        let (a, v) = (sh.glyph(f, 'A'), sh.glyph(f, 'V'));
+        let gap = sh.near(Some(a), v);
+        let x = fonts.face(f);
+        let web = fonts.put(Face { font: x.font.clone(), units: x.units, asc: x.asc, desc: x.desc, gap: x.gap, fake: x.fake, more: vec![], icons: x.icons.clone(), src: x.src.clone(), pairs: Default::default(), cols: Default::default() }).unwrap();
+        sh.glyph(web.id, 'A');
+        drop(web);
+        let w = sh.glyphs[&(f, 'V')];
+        assert!(sh.near(Some(w), a).is_finite());
+        assert_eq!(sh.near(Some(a), v), gap);
     }
     /// Harf çiftlerinin aralığı ölçüye ve satır bölmeye aynı girer; boşluğun iki yanı da sayılır
     #[test]

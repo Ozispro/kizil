@@ -153,7 +153,8 @@ pub enum Cmd {
     /// Ham klavye: `Scene::raw` olan sayfalarda Key ve Text yerine bu gönderilir
     Press(Press),
     /// Aynı belge içinde geri/ileri (history.pushState)
-    Pop(Url),
+    /// Kaç kayıt geri ya da ileri gidildiğiyle
+    Pop(Url, i32),
     /// Sayfa Chromium'da açılsın mı kararı kullanıcıya kaldı; bir daha önerme
     Settle,
     Key(Key),
@@ -182,6 +183,8 @@ pub enum Cmd {
     Nest(Id, Down),
     /// Dıştaki sayfadan ileti: gönderenin kaynağı ve içerik
     Above(String, Vec<u8>),
+    /// Aynı sayfanın içindeki başka bir sayfadan ileti: onun numarası, kaynağı, içerik
+    Beside(Id, String, Vec<u8>),
     /// Kutudaki işçiye: sayfa başka bir sayfanın içinde açılacak
     Perch(Option<Perch>),
     #[cfg(test)]
@@ -708,6 +711,9 @@ struct Page {
     /// Başka sayfaya geçiliyor: eski sayfa için karar verilmez
     leaving: bool,
     judged: bool,
+    /// Bu belgenin geçmiş kayıtları (betiğin durumlarının anahtarları) ve şu anki yeri
+    pub trail: Vec<u32>,
+    pub step: usize,
     typed: bool,
     over: Option<Id>,
     heavy: usize,
@@ -868,7 +874,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { crowd: Arc::default(), invited: vec![], stirred: 0, came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), spares: HashMap::new(), boards: HashMap::new(), pace: Pace::default(), sums: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), stepped: 0.0, toil: 0.0, shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), calls: 0, gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, aloft: 0, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { crowd: Arc::default(), invited: vec![], stirred: 0, came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), spares: HashMap::new(), boards: HashMap::new(), pace: Pace::default(), sums: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), stepped: 0.0, toil: 0.0, shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), calls: 0, gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, trail: vec![0], step: 0, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, aloft: 0, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1120,7 +1126,7 @@ impl Page {
         Ok(())
     }
     fn hand(&mut self, r: Resp) {
-        let (perch, part) = (self.role.as_ref().map(|r| r.perch()), self.role.as_ref().and_then(|w| w.part(Some(&r.url))));
+        let (perch, part) = (self.role.as_ref().map(|w| w.perch(&r.url)), self.role.as_ref().and_then(|w| w.part(Some(&r.url))));
         let Some(k) = &mut self.far else { return };
         k.send(&Cmd::Size(self.vw, self.vh, self.k));
         k.send(&Cmd::Dark(self.dark));
@@ -1152,6 +1158,7 @@ impl Page {
             Cmd::Ext(id, t) => if self.scripting { self.jobs.push_back(Job::Ext(id, t)) },
             Cmd::Paint(css, on, _) => if !self.own && self.dom.is_some() { self.overlay(&css, on) },
             Cmd::Above(from, b) => if self.scripting { self.jobs.push_back(Job::Nest(None, "say", from, b)) },
+            Cmd::Beside(n, from, b) => if self.scripting { self.jobs.push_back(Job::Nest(Some(n), "beside", from, b)) },
             Cmd::Nest(n, d) => self.inner(n, d),
             Cmd::Leave => (self.judge, self.glance, self.leaving) = (None, None, true),
             Cmd::Go(r) => {
@@ -1251,7 +1258,7 @@ impl Page {
                 self.heat(n);
                 if self.scripting && n != self.over { let o = std::mem::replace(&mut self.over, n); self.jobs.push_back(Job::Hover(o.filter(|o| self.has(*o)), n)) }
             },
-            Cmd::Pop(u) => { self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
+            Cmd::Pop(u, d) => { self.step = self.step.saturating_add_signed(d as isize).min(self.trail.len().saturating_sub(1)); self.shift(u); if self.scripting { self.jobs.push_back(Job::Pop) } }
             Cmd::Settle => self.judged = true,
             Cmd::Fill(l) => self.fill(&l),
             Cmd::Read => self.article(),
@@ -1607,7 +1614,7 @@ impl Page {
                 (self.far, self.next) = (None, None);
                 return self.open(r.url, &t, true);
             }
-            (self.part, self.perch) = (w.part(Some(&r.url)), Some(w.perch()));
+            (self.part, self.perch) = (w.part(Some(&r.url)), Some(w.perch(&r.url)));
             self.plain |= !w.scripts;
         }
         if !self.boxed { self.invited = if self.plain { vec![] } else { self.ctx.net.kit().guests(&r.url, self.role.is_none()) } }
@@ -1659,6 +1666,7 @@ impl Page {
         self.bare_page();
         self.own = own;
         self.addr = url.clone();
+        (self.trail, self.step) = (vec![0], 0);
         self.url = dom.find("base").and_then(|b| dom.attr(b, "href")).and_then(|h| url.join(h).ok()).filter(|b| !own && matches!(b.scheme(), "http" | "https") && url.scheme().starts_with("http")).unwrap_or(url.clone());
         let page = url.clone();
         (self.out)(Ev::Commit { url, own, swap: std::mem::take(&mut self.swap) });
@@ -3375,8 +3383,18 @@ impl Page {
         let Ok(u) = self.url.join(u.trim()) else { return false };
         if u.origin() != self.addr.origin() { return false }
         self.shift(u.clone());
+        self.mark(replace);
         (self.out)(Ev::Moved(u, !replace));
         true
+    }
+    /// Belgenin geçmişine kayıt ekler; ileridekiler silinir
+    fn mark(&mut self, replace: bool) {
+        if replace { return }
+        self.trail.truncate(self.step + 1);
+        self.trail.push(self.trail.iter().max().map_or(0, |n| n + 1));
+        // Pencere de sekme başına yüz kayıt tutar
+        if self.trail.len() > 100 { self.trail.remove(0); }
+        self.step = self.trail.len() - 1;
     }
     fn shift(&mut self, u: Url) {
         if u.origin() != self.addr.origin() { return }
@@ -3387,6 +3405,7 @@ impl Page {
         let old = self.addr.to_string();
         self.shift(u.clone());
         self.aimed();
+        self.mark(replace);
         if self.scripting { self.jobs.push_back(Job::Hash(old, u.to_string())) }
         (self.out)(Ev::Moved(u, !replace));
     }
@@ -4089,6 +4108,7 @@ pub(crate) mod tests {
                 Ev::Need(w, must) => { if !must { other.push(format!("öneri {w}")); continue } other.push(format!("gerek {w}")); if until == "gerek" { break } }
                 Ev::Open(r, n) => { other.push(format!("aç {} {n}", r.url)); if until == "aç" { break } }
                 Ev::Moved(u, n) => other.push(format!("adres {u} {n}")),
+                Ev::Hop(d) => { other.push(format!("geç {d}")); p.send(Cmd::Pop(Url::parse(addr).unwrap(), d)).unwrap() }
                 Ev::Title(t) => other.push(format!("başlık {t}")),
                 Ev::Say(t) => other.push(format!("ileti {t}")),
                 Ev::Keep { name, data } => other.push(format!("dosya {name} {data:?}")),
@@ -4644,6 +4664,9 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         let (t, o) = play("https://deneme.test/a/", &[], "<title>ilk</title><button id=b>bas</button><p id=o>boş</p><noscript>betiksiz</noscript><script>let n=0;b.onclick=e=>{n++;o.textContent='sayı '+n;if(n==1)setTimeout(()=>{document.title='yeni';history.pushState({},'','?s=2');o.textContent='bitti '+location.search},50)}</script>", &["bas"], "bitti ?s=2", 10);
         assert!(t.contains("bitti ?s=2") && !t.contains("betiksiz"), "{t} {o:?}");
         assert!(o.contains(&"başlık yeni".to_string()) && o.contains(&"adres https://deneme.test/a/?s=2 true".to_string()), "{o:?}");
+        // Adres vermeden açılan kayıt da kayıttır: geri gidince önceki siteye değil ilk duruma dönülür
+        let (t, o) = play("https://deneme.test/a/", &[], "<p id=o>boş</p><script>history.replaceState({k:1},'');history.pushState({k:2},'');const n=history.length;onpopstate=e=>o.textContent=['durum',e.state.k,history.state.k,n].join(' ');history.back()</script>", &[], "durum", 10);
+        assert!(t.contains("durum 1 1 2") && o.contains(&"adres https://deneme.test/a/ true".to_string()) && o.contains(&"geç -1".to_string()), "{t} {o:?}");
         // Dinleyici engellerse bağlantı açılmaz; engellemezse açılır
         let (_, o) = play("https://deneme.test/", &[], "<a href=/x onclick='return false'>dur</a><br><a href=/y>geç</a>", &["dur", "geç"], "aç", 10);
         assert_eq!(o.iter().filter(|x| x.starts_with("aç")).collect::<Vec<_>>(), ["aç https://deneme.test/y false"]);

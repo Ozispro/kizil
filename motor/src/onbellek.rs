@@ -17,7 +17,11 @@ const GUESS: i64 = 86_400;
 #[derive(Default)]
 struct Shelf { dir: Option<PathBuf>, files: HashMap<String, (u64, SystemTime)>, total: u64 }
 #[derive(Default)]
-pub struct Store { shelf: Mutex<Shelf>, turn: AtomicU64 }
+pub struct Store {
+    shelf: Mutex<Shelf>, turn: AtomicU64,
+    /// Kalıcı yönlendirmeler (site.com → www.site.com): adres → (yenisi, ne zamana kadar). Diske yazılmaz, gizli sekmede tutulmaz
+    moves: Mutex<HashMap<String, (Url, i64)>>,
+}
 
 /// Saklanan dosya
 pub struct Kept {
@@ -56,6 +60,13 @@ fn until(h: &HashMap<String, String>, now: i64) -> Option<i64> {
     Some(now + left.max(0))
 }
 
+/// Kalıcı yönlendirme (301, 308) ne zamana kadar sorulmadan izlenir? Site süre vermediyse bir gün.
+fn moved(h: &HashMap<String, String>) -> Option<i64> {
+    let timed = h.contains_key("expires") || h.get("cache-control").is_some_and(|c| { let c = c.to_ascii_lowercase(); c.contains("max-age") || c.contains("no-") });
+    let end = if timed { until(h, unix())? } else { let mut h = h.clone(); h.insert("cache-control".into(), format!("max-age={GUESS}")); until(&h, unix())? };
+    Some(end.min(unix() + GUESS)).filter(|e| *e > unix())
+}
+
 impl Store {
     /// Dosyaların duracağı yer. Söylenmezse hiçbir şey saklanmaz
     pub fn open(&self, dir: PathBuf) {
@@ -74,7 +85,15 @@ impl Store {
         }
         *self.shelf.lock().unwrap() = Shelf { dir: Some(dir), files, total };
     }
+    pub fn gone(&self, u: &Url) -> Option<Url> { self.moves.lock().unwrap().get(u.as_str()).filter(|m| m.1 > unix()).map(|m| m.0.clone()) }
+    pub fn went(&self, u: &Url, to: &Url, h: &HashMap<String, String>) {
+        let Some(end) = moved(h).filter(|_| self.on()) else { return };
+        let mut m = self.moves.lock().unwrap();
+        if m.len() >= 500 { m.clear() }
+        m.insert(u.as_str().into(), (to.clone(), end));
+    }
     pub fn clear(&self) {
+        self.moves.lock().unwrap().clear();
         let mut s = self.shelf.lock().unwrap();
         if let Some(d) = &s.dir { for n in s.files.keys() { let _ = fs::remove_file(d.join(n)); } }
         s.files.clear();
@@ -178,6 +197,13 @@ mod tests {
         assert_eq!(u(&[("expires", "0"), ("etag", "a")]), Some(1000));
     }
     #[test]
+    fn lasting_moves() {
+        let m = |l: &[(&str, &str)]| moved(&h(l)).map(|e| e - unix());
+        assert!(m(&[]).is_some_and(|s| s > GUESS - 5) && m(&[("cache-control", "max-age=60")]).is_some_and(|s| (50..=60).contains(&s)));
+        assert!(m(&[("cache-control", "public, max-age=99999999")]).is_some_and(|s| s <= GUESS));
+        for l in [("cache-control", "no-store"), ("cache-control", "no-cache"), ("cache-control", "max-age=0"), ("vary", "Cookie")] { assert_eq!(m(&[l]), None, "{l:?}") }
+    }
+    #[test]
     fn shelf() {
         let d = std::env::temp_dir().join(format!("kizil-onbellek-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -201,7 +227,11 @@ mod tests {
         // Bozulan dosya kullanılmaz
         fs::write(d.join(&a), b"\x05\0\0\0bozuk").unwrap();
         assert!(s.read(&a).is_none() && s.has(&a).is_none());
+        let to = Url::parse("https://www.cdn.test/").unwrap();
+        s.went(&u, &to, &h(&[]));
+        assert!(s.gone(&u) == Some(to.clone()) && s.gone(&to).is_none());
         s.clear();
+        assert!(s.gone(&u).is_none());
         assert!(s.read(&b).is_none() && fs::read_dir(&d).unwrap().count() == 0);
         let _ = fs::remove_dir_all(&d);
     }

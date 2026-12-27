@@ -3,7 +3,7 @@
 //! CSS okuyucu: kurallar, seçiciler, ortam sorguları ve değerler.
 use crate::dom::SHADE;
 use crate::dom::{Dom, Id};
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 // ---- değerler ----
 
@@ -483,11 +483,37 @@ pub enum Pseudo {
     Host(Vec<Selector>), HostIn(Vec<Selector>),
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct Attr { name: String, op: char, val: String, nocase: bool }
+pub struct Attr { name: Arc<str>, op: char, val: Arc<str>, nocase: bool }
+/// Çoğu zaman boş olan liste: boşken tek bir işaretçi kadar yer tutar
+#[derive(Debug, Clone, PartialEq)]
+pub struct Few<T>(Option<Box<Vec<T>>>);
+impl<T> Default for Few<T> { fn default() -> Self { Self(None) } }
+impl<T> std::ops::Deref for Few<T> { type Target = [T]; fn deref(&self) -> &[T] { self.0.as_ref().map_or(&[], |v| v) } }
+impl<T> From<Vec<T>> for Few<T> { fn from(mut v: Vec<T>) -> Self { v.shrink_to_fit(); Self((!v.is_empty()).then(|| Box::new(v))) } }
+impl<T> Few<T> { fn push(&mut self, t: T) { self.0.get_or_insert_with(|| Box::new(Vec::with_capacity(1))).push(t) } }
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Compound { pub tag: Option<String>, pub id: Option<String>, pub classes: Vec<String>, attrs: Vec<Attr>, pseudos: Vec<Pseudo>, /// `::slotted(…)`
-    pub slotted: Vec<Selector>, /// `::part(…)`
-    pub part: Vec<String> }
+pub struct Compound { pub tag: Option<Arc<str>>, pub id: Option<Arc<str>>, pub classes: Vec<Arc<str>>, attrs: Few<Attr>, pseudos: Few<Pseudo>, /// `::slotted(…)`
+    pub slotted: Few<Selector>, /// `::part(…)`
+    pub part: Few<Arc<str>> }
+
+thread_local! {
+    /// Stil sayfası okunurken geçen adlar ve kısa değerler. Aynı sınıf ve özellik yüzlerce kuralda yinelenir; bellekte bir kez durur
+    /// Yeri addan bulunur; aynı yere düşen yeni ad eskisinin yerini alır
+    static WORDS: RefCell<Vec<Option<Arc<str>>>> = const { RefCell::new(vec![]) };
+}
+fn word(s: &str) -> Arc<str> {
+    if s.len() > 64 { return s.into() }
+    WORDS.with_borrow_mut(|w| {
+        if w.is_empty() { return s.into() }
+        let mut h = s.len() as u64;
+        for c in s.as_bytes().chunks(8) { let mut b = [0; 8]; b[..c.len()].copy_from_slice(c); h = (h.rotate_left(5) ^ u64::from_le_bytes(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15); }
+        let at = &mut w[(h >> 51) as usize];
+        if let Some(a) = at.as_ref().filter(|a| ***a == *s) { return a.clone() }
+        let a: Arc<str> = s.into();
+        *at = Some(a.clone());
+        a
+    })
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum El { None, Before, After, Marker, Placeholder, Backdrop }
 #[derive(Debug, Clone, PartialEq)]
@@ -588,11 +614,12 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                 if n == 0 {
                     return None;
                 }
-                let v = unesc(&r[1..1 + n]);
+                let v = word(&unesc(&r[1..1 + n]));
                 if ch == '#' {
                     c.id = Some(v);
                     spec += 1 << 16;
                 } else {
+                    if c.classes.is_empty() { c.classes.reserve_exact(1) }
                     c.classes.push(v);
                     spec += 1 << 8;
                 }
@@ -616,7 +643,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                 let (val, nocase) = val.strip_suffix(" i").map_or((val, false), |v| (v.trim(), true));
                 let val = val.strip_suffix(" s").unwrap_or(val).trim();
                 let val = val.strip_prefix(['"', '\'']).and_then(|v| v.strip_suffix(['"', '\''])).unwrap_or(val);
-                c.attrs.push(Attr { name: name.trim().to_ascii_lowercase(), op, val: unesc(val), nocase });
+                c.attrs.push(Attr { name: word(&name.trim().to_ascii_lowercase()), op, val: word(&unesc(val)), nocase });
                 spec += 1 << 8;
             }
             ':' => {
@@ -646,8 +673,8 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                     "marker" => { el = El::Marker; continue }
                     "placeholder" => { el = El::Placeholder; continue }
                     "backdrop" => { el = El::Backdrop; continue }
-                    "slotted" if two => { c.slotted = sub(&mut spec)?; if c.slotted.is_empty() { return None } spec += 1; continue }
-                    "part" if two => { c.part = arg.split_whitespace().map(String::from).collect(); if c.part.is_empty() { return None } spec += 1; continue }
+                    "slotted" if two => { c.slotted = sub(&mut spec)?.into(); if c.slotted.is_empty() { return None } spec += 1; continue }
+                    "part" if two => { c.part = arg.split_whitespace().map(word).collect::<Vec<_>>().into(); if c.part.is_empty() { return None } spec += 1; continue }
                     // Geçerli ama çizmediğimiz sözde öğeler listeyi bozmaz, yalnızca eşleşmez
                     n if two && (n.starts_with("-webkit-") || matches!(n, "selection" | "file-selector-button" | "first-line" | "first-letter" | "cue" | "details-content" | "highlight" | "target-text" | "spelling-error" | "grammar-error" | "view-transition" | "scroll-marker" | "scroll-button" | "checkmark" | "picker-icon")) => Pseudo::Never,
                     _ if two => return None,
@@ -706,7 +733,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
                 if n == 0 || c.tag.is_some() {
                     return None;
                 }
-                c.tag = Some(unesc(&r[..n]).to_ascii_lowercase());
+                c.tag = Some(word(&unesc(&r[..n]).to_ascii_lowercase()));
                 spec += 1;
                 r = r[n..].strip_prefix('|').unwrap_or(&r[n..]);
             }
@@ -716,6 +743,7 @@ fn selector(s: &str, depth: u32) -> Option<Selector> {
         return None;
     }
     parts.push((c, comb));
+    parts.shrink_to_fit();
     parts.reverse();
     Some(Selector { parts, spec: spec + (el != El::None) as u32, el })
 }
@@ -932,7 +960,7 @@ impl Compound {
     /// `::slotted` ve `::part` dışındaki koşullar
     fn bare(&self, d: &Dom, n: Id, c: Ctx) -> bool {
         if d.tag(n) == SHADE { return self.host(d, n, c) }
-        if self.tag.as_ref().is_some_and(|t| t != d.tag(n) && !d.tag(n).eq_ignore_ascii_case(t)) || self.id.as_ref().is_some_and(|i| d.attr(n, "id") != Some(i)) {
+        if self.tag.as_ref().is_some_and(|t| &**t != d.tag(n) && !d.tag(n).eq_ignore_ascii_case(t)) || self.id.as_ref().is_some_and(|i| d.attr(n, "id") != Some(i)) {
             return false;
         }
         if !self.classes.is_empty() {
@@ -944,7 +972,7 @@ impl Compound {
         let at = |a: &Attr| {
             let Some(v) = d.attr(n, &a.name) else { return false };
             let (lv, lw);
-            let (v, w) = if a.nocase { (lv, lw) = (v.to_lowercase(), a.val.to_lowercase()); (lv.as_str(), lw.as_str()) } else { (v, a.val.as_str()) };
+            let (v, w) = if a.nocase { (lv, lw) = (v.to_lowercase(), a.val.to_lowercase()); (lv.as_str(), lw.as_str()) } else { (v, &*a.val) };
             match a.op {
                 'e' => true,
                 '=' => v == w,
@@ -1079,13 +1107,13 @@ impl Compound {
         let r = if self.slotted.is_empty() && self.part.is_empty() { r } else { Reach::All };
         if let Some(i) = &self.id { f(hash(b'#', i), r) }
         for c in &self.classes { f(hash(b'.', c), r) }
-        for a in &self.attrs { f(hash(b'[', &a.name), r) }
-        for s in &self.slotted { s.spread(Reach::All, f) }
+        for a in &*self.attrs { f(hash(b'[', &a.name), r) }
+        for s in &*self.slotted { s.spread(Reach::All, f) }
         if !self.part.is_empty() { f(hash(b'[', "part"), Reach::Own) }
         let mut say = |l: &[&str], r: Reach| l.iter().for_each(|a| f(hash(b'[', a), r));
         // Durumu üst öğesinden de gelebilen sözde sınıflar içindekilere de dokunur
         let down = if r == Reach::Own { Reach::Down } else { r };
-        for p in &self.pseudos {
+        for p in &*self.pseudos {
             match p {
                 Pseudo::Checked => say(&["checked", "selected", ":value"], r),
                 Pseudo::Hover => say(&[":hover"], r),
@@ -1104,7 +1132,7 @@ impl Compound {
                 _ => {}
             }
         }
-        for p in &self.pseudos {
+        for p in &*self.pseudos {
             match p {
                 Pseudo::Not(l) | Pseudo::Is(l) => l.iter().for_each(|s| s.spread(r, f)),
                 // Ev sahibi hem kendisidir hem de gölge ağacındaki her şeyin üstündedir
@@ -1125,7 +1153,7 @@ impl Selector {
     /// `::part`: `host` öğesinin gölgesinde bu adları taşıyan parça
     pub fn parts_of(&self, d: &Dom, host: Id, names: &[&str]) -> bool {
         let (c, z) = (&self.parts[0].0, Ctx::default());
-        c.part.iter().all(|p| names.contains(&p.as_str())) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
+        c.part.iter().all(|p| names.contains(&&**p)) && c.bare(d, host, z) && self.rest(d, host, 0, None, z)
     }
     /// `:has()` içi: en soldaki parça `from` öğesine baştaki bağlaçla (`>`, `+`, `~` ya da boşluk) bağlı olmalı
     fn matches_from(&self, d: &Dom, n: Id, from: Id) -> bool {
@@ -1431,11 +1459,12 @@ pub fn declarations(s: &str) -> Vec<Decl> {
             // Sayfanın içine gömülü yazı tipi ve resim uzun olabilir.
             // Boş değişken geçerlidir: `--koyu: ;` ile `var(--koyu, #000)` hiçbir şey yazmaz (Lightning CSS, Tailwind)
             if (!v.is_empty() || k.starts_with("--")) && k.len() < 80 && v.len() < if v.contains("data:") { 16 << 20 } else { 60_000 } {
-                out.push((k.into(), v.into(), imp));
+                out.push((word(&k), word(v), imp));
             }
         }
         r = &r[(e + 1).min(r.len())..];
     }
+    out.shrink_to_fit();
     out
 }
 
@@ -1443,7 +1472,10 @@ pub const MAX_RULES: usize = 60_000;
 
 pub fn sheet(src: &str, m: Media, out: &mut Sheet) {
     let s = strip_comments(src);
+    WORDS.set(vec![None; 1 << 13]);
     inner(&s, m, out, In { parent: None, layer: "", scope: None }, 0);
+    WORDS.set(vec![]);
+    out.rules.shrink_to_fit();
 }
 /// Kuralın içinde bulunduğu yer: üst kuralın seçicisi, katmanın adı, `@scope` kökü ve sınırı
 #[derive(Clone, Copy)]
@@ -1794,9 +1826,9 @@ mod tests {
         }
         assert!(selectors("a:bilinmeyen", 0).is_none() && selectors("> a", 0).is_none() && selectors("a >", 0).is_none());
         assert_eq!(selectors("#a .b c", 0).unwrap()[0].spec, 0x10101);
-        assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0], "2xl:a");
+        assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0].as_ref(), "2xl:a");
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
-        assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
+        assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0].as_ref(), "sm:flex");
     }
     /// Sıra önbelleği sonucu değiştirmemeli
     #[test]

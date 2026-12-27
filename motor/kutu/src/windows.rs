@@ -27,7 +27,7 @@ use windows_sys::Win32::{
         },
         JobObjects::*,
         LibraryLoader::{GetProcAddress, LoadLibraryW},
-        Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY},
+        Memory::{CreateFileMappingW, GetProcessHeap, HeapCompact, HeapSetInformation, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY},
         Pipes::CreatePipe,
         ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
         Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CURRENT_USER, KEY_READ},
@@ -235,6 +235,18 @@ pub fn memory(id: u32) -> u64 {
         let n = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
         m.cb = n;
         if K32GetProcessMemoryInfo(p.as_raw_handle(), (&raw mut m).cast(), n) == 0 { 0 } else { m.PrivateUsage as u64 }
+    }
+}
+
+/// Windows'un yığını boşalan yeri kendiliğinden bırakmaz: sayfa açılırken gereken bellek, sekme arkada dururken de tutulurdu
+pub fn trim() {
+    #[repr(C)]
+    struct Ask { version: u32, flags: u32 }
+    let a = Ask { version: 1, flags: 0 };
+    // HeapOptimizeResources: önbelleğe alınmış boş parçalar bütün yığınlarda geri verilir
+    unsafe {
+        HeapSetInformation(null_mut(), 3, (&raw const a).cast(), size_of::<Ask>());
+        HeapCompact(GetProcessHeap(), 0);
     }
 }
 

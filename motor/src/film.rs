@@ -395,6 +395,10 @@ struct State {
     smooth: bool,
     tired: u32,
     rest: Option<Instant>,
+    /// Bilgisayar her kareye yetişemiyorsa bir ara kareye ayrılan süre (µs); 0: sınır yok
+    fit: f64,
+    /// Kuyruğa son giren karenin seyrek örneği ve zamanı: yinelenen kareler bununla bulunur
+    mark: (Vec<u8>, i64),
     /// Kalite yükseltme: kaç kez yetişemedi, ne zaman yeniden denenir
     dull: u32,
     nap: Option<Instant>,
@@ -437,7 +441,7 @@ impl Shared {
 
 impl State {
     fn new() -> Self {
-        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, pace: 0, smooth: false, tired: 0, rest: None, dull: 0, nap: None, made: 0, log: VecDeque::new(), toil: [0.0; 2], spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, drift: Drift(0.0), loud: false, wait: None }
+        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, pace: 0, smooth: false, tired: 0, rest: None, fit: 0.0, mark: (vec![], 0), dull: 0, nap: None, made: 0, log: VecDeque::new(), toil: [0.0; 2], spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, drift: Drift(0.0), loud: false, wait: None }
     }
     fn row(&self, k: usize) -> Option<&Row> { self.bufs.iter().map(|b| &b.rows[k]).find(|r| r.on) }
     fn rows(&self) -> impl Iterator<Item = &Row> { (0..2).filter_map(|k| self.row(k)) }
@@ -672,7 +676,7 @@ fn work(sh: &Shared) {
                 s.eye = Some(x.conf.clone());
                 // Ardı ardına çözülemeyen kareler: bir sonraki anahtar kareye atlanır, o da olmazsa hata verilir
                 if bad > 200 { s.fail = Some("görüntü çözülemedi".into()); drop(s); (sh.tell)(Note::State); continue }
-                queue(&mut s, got);
+                queue(&mut s, got, sh.wish.fps.load(Relaxed) > 0);
                 // Çok geride kalındı: araya giren anahtar kareye atla
                 if s.at.is_some() && !s.blank {
                     let now = s.now(sh);
@@ -690,21 +694,41 @@ fn work(sh: &Shared) {
                 let mut s = sh.lock();
                 if s.turns[0] != turns[0] { continue }
                 s.drained = true;
-                queue(&mut s, got);
+                queue(&mut s, got, sh.wish.fps.load(Relaxed) > 0);
                 drop(s);
                 sh.cv.notify_all();
             }
         }
     }
 }
-fn queue(s: &mut State, l: Vec<Yuv>) {
+/// Karenin seyrek örneği: dört pikselde bir, yalnızca ışıklılık
+fn sparse(y: &Yuv, o: &mut Vec<u8>) { o.clear(); for r in y.y.chunks(y.sy.max(1)).take(y.h).step_by(4) { o.extend(r.iter().take(y.w).step_by(4)) } }
+/// İki örnek aynı kareden mi: hiçbir yerinde sıkıştırma farkından büyük bir değişiklik yok. `w`: örneğin eni
+fn same(a: &[u8], b: &[u8], w: usize) -> bool {
+    a.len() == b.len() && !a.is_empty() && a.chunks(w * 8).zip(b.chunks(w * 8)).all(|(a, b)| {
+        let mut sum = vec![(0u32, 0u32); w.div_ceil(8)];
+        for (a, b) in a.chunks(w).zip(b.chunks(w)) { for ((a, b), s) in a.chunks(8).zip(b.chunks(8)).zip(&mut sum) { s.0 += a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>(); s.1 += a.len() as u32 } }
+        sum.iter().all(|s| s.0 < s.1 * 3)
+    })
+}
+/// `smooth`: ara kare isteniyor. 8 ya da 15 FPS'lik görüntü çoğu zaman 30 ya da 60 FPS'lik dosyada, aynı kare
+/// yinelenerek durur. Yinelenenler atılmazsa video zaten akıcı sanılır ve araya kare üretilmez
+fn queue(s: &mut State, l: Vec<Yuv>, smooth: bool) {
+    let mut thin = vec![];
     for mut y in l {
+        if smooth {
+            sparse(&y, &mut thin);
+            let gap = y.pts - s.mark.1;
+            // Duran görüntüde de arada bir kare kalır, yoksa kuyruk hiç dolmaz
+            if !s.blank && gap > 0 && ((gap + y.dur) as f64) < 1e6 / SLOW && same(&thin, &s.mark.0, y.w.div_ceil(4)) { s.skip = s.skip.max(y.pts + 1); s.keep(Arc::new(y)); continue }
+        }
         if y.pts + y.dur <= s.skip && !(s.end && y.pts + y.dur >= s.finish() - 1000) { s.keep(Arc::new(y)); continue }
         s.count += 1;
         (y.id, y.seen, y.skip) = (s.count, false, false);
         s.size = (y.w as u32, y.h as u32);
         if y.dur > 0 { s.pace = (1e6 / y.dur as f64).round() as u32 }
         s.skip = y.pts + 1;
+        if smooth { std::mem::swap(&mut s.mark.0, &mut thin); s.mark.1 = y.pts } else { s.mark.0.clear() }
         s.frames.push_back(Arc::new(y));
     }
 }
@@ -838,23 +862,25 @@ fn plan(dur: f64, goal: u32, odd: bool) -> (Vec<f32>, bool) {
         _ if fps < SLOW => (vec![], true),
         0 | 1 if fps * 1.5 <= most => if odd { (vec![1.0 / 3.0], false) } else { (vec![2.0 / 3.0], true) },
         0 | 1 => (vec![], true),
-        k => { let k = k.min(MANY); ((1..k).map(|i| i as f32 / k as f32).collect(), true) }
+        k => (even(k.min(MANY)), true),
     }
 }
+/// Aralığı `k` eşit parçaya bölen anlar
+fn even(k: u32) -> Vec<f32> { (1..k).map(|i| i as f32 / k as f32).collect() }
 /// Ara kareleri üreten iş parçacığı. Kareler gösterilmeden birkaç kare önce çözüldüğü için ses gecikmez.
 /// Bilgisayar yetişemiyorsa kendini kapatır: videonun kendisi her zaman önce gelir
 fn fill(sh: &Shared) {
     let (mut ara, mut closed): (Option<ara::Ara>, bool) = (None, false);
     // Kare başına süre (µs, yürüyen ortalama), ölçülen kare, bir önceki aralığın sonu, sırası
     let (mut cost, mut n, mut tail, mut odd) = (0f64, 0u32, 0u64, false);
-    // Son aralıklarda kaç kez geç kalındı (eskidikçe unutulur), atlanan kare sayısı
-    let (mut late, mut lost) = (0f64, 0u32);
+    // Son aralıklarda kaç kez geç kalındı (eskidikçe unutulur), atlanan kare sayısı, aralıkların ortalama süresi
+    let (mut late, mut lost, mut mean) = (0f64, 0u32, 0f64);
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     let mut s = sh.lock();
     loop {
         if s.quit { return }
         let goal = sh.wish.fps.load(Relaxed);
-        if goal == 0 && (s.tired, s.rest) != (0, None) { (s.tired, s.rest) = (0, None) }
+        if goal == 0 && (s.tired, s.rest, s.fit) != (0, None, 0.0) { (s.tired, s.rest, s.fit) = (0, None, 0.0) }
         if s.rest.is_some_and(|t| t <= Instant::now()) { s.rest = None; (cost, n, late) = (0.0, 0, 0.0) }
         s.smooth = goal > 0 && s.play && s.show && s.rest.is_none() && s.tired < 3;
         let i = if s.smooth { (1..s.frames.len()).find(|i| s.frames[i - 1].id > 0 && !s.frames[i - 1].seen && s.frames[*i].id > 0) } else { None };
@@ -867,12 +893,15 @@ fn fill(sh: &Shared) {
         let (a, b, turn) = (s.frames[i - 1].clone(), s.frames[i].clone(), s.turns[0]);
         let gap = b.pts - a.pts;
         odd = a.id == tail && odd;
-        let (at, stay) = plan(gap as f64 / s.rate, goal, odd);
+        let (mut at, stay) = plan(gap as f64 / s.rate, goal, odd);
+        // Aralıkların ortalama süresi; yavaş bilgisayarda aralığa sığdığı kadar kare üretilir
+        let room = gap as f64 / s.rate;
+        mean += (room - mean) / if mean == 0.0 { 1.0 } else { 12.0 };
+        if s.fit > 0.0 { let k = (room * 0.8 / s.fit) as usize; if at.len() > k { at = even(k as u32 + 1) } }
         (tail, odd) = (b.id, !stay || at.len() == 1 && at[0] != 0.5);
         if !stay { odd = false }
         let mut got = vec![];
         if !at.is_empty() && (a.w, a.h) == (b.w, b.h) && (gap as f64) < 1e6 / SLOW {
-            let room = gap as f64 / s.rate;
             let mut l: Vec<Yuv> = at.iter().map(|_| s.spare.pop().unwrap_or_default()).collect();
             drop(s);
             // Kapalı model oynarken indiyse ona geçilir
@@ -888,27 +917,36 @@ fn fill(sh: &Shared) {
                 o.dur = b.pts - o.pts;
                 got.push(o);
             }
-            let used = t0.elapsed().as_secs_f64() * 1e6;
+            // Aralıklar eşit olmayabilir: süre kare başına tutulur
+            let used = t0.elapsed().as_secs_f64() * 1e6 / at.len() as f64;
             if got.len() == at.len() { n += 1; cost += (used - cost) / n.min(12) as f64 }
             s = sh.lock();
             if s.turns[0] != turn { continue }
-            s.toil[0] = cost / at.len() as f64;
+            s.toil[0] = cost;
+            let need = cost * at.len() as f64;
             // Zamanı geçtikten sonra biten ya da videonun kendisini atlatan üretim işe yaramaz
             let now = s.now(sh);
             late = late * 0.95 + (s.lost > lost || got.last().is_some_and(|o| o.pts <= now)) as u8 as f64;
             lost = s.lost;
             // Yetişilemiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
-            if !g.light && (n >= 6 && cost > room * 0.75 || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && cost > room || late > 5.0 {
+            if !g.light && (n >= 6 && need > room * 0.75 || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && need > room || late > 5.0 {
                 // Kalite yükseltme de açıksa önce o bırakılır: kare hızı görüntünün inceliğinden önemlidir
                 if s.frame.as_ref().is_some_and(|f| f.fine) && s.nap.is_none() {
                     (cost, n, late) = (0.0, 0, 0.0);
                     if s.dim() { drop(s); (sh.tell)(Note::Tired(DIM)); s = sh.lock() }
                     continue;
                 }
+                // Yavaş videoda araya çok kare girer (15'ten 60'a üç, 8'den 60'a altı): bırakmadan önce yetişilebilecek kadarı üretilir
+                let fit = cost.max(s.fit * 1.3);
+                if mean * 0.8 >= fit {
+                    (s.fit, cost, n, late) = (fit, 0.0, 0, 0.0);
+                    continue;
+                }
+                s.fit = 0.0;
                 s.tired += 1;
                 s.rest = Some(Instant::now() + Duration::from_secs(20));
                 (s.smooth, got) = (false, vec![]);
-                if crate::noisy() { eprintln!("ara kare: yetişmedi, {:.1} ms / {:.1} ms", cost / 1e3, room / 1e3) }
+                if crate::noisy() { eprintln!("ara kare: yetişmedi, {:.1} ms / {:.1} ms", need / 1e3, room / 1e3) }
                 if s.tired == 3 { drop(s); (sh.tell)(Note::Tired(TIRED)); s = sh.lock() }
             }
         }
@@ -1313,6 +1351,15 @@ pub mod tests {
         d.sort_by(f64::total_cmp);
         let l = f.look();
         println!("{fps:.1} kare/sn; aralık ortanca {:.1} ms, yüzde 95 {:.1} ms, en uzun {:.1} ms; asıl {} (atlanan {}), üretilen {}", d[d.len() / 2], d[d.len() * 95 / 100], d[d.len() - 1], l.shown, l.lost, l.made);
+    }
+    /// Yinelenen kare küçük sıkıştırma farkıyla da tanınır, küçük bir yerdeki hareket ise yineleme sayılmaz
+    #[test]
+    fn knows_repeats() {
+        let pic = |f: &dyn Fn(usize, usize) -> u8| { let (w, h) = (64, 48); let mut o = vec![]; sparse(&Yuv { w, h, sy: 70, y: (0..70 * h).map(|i| f(i % 70, i / 70)).collect(), ..Default::default() }, &mut o); assert_eq!(o.len(), 16 * 12); o };
+        let a = pic(&|x, y| (x * 3 + y) as u8);
+        assert!(same(&a, &pic(&|x, y| (x * 3 + y + x % 3) as u8), 16));
+        assert!(!same(&a, &pic(&|x, y| if x > 40 && y > 36 { 255 } else { (x * 3 + y) as u8 }), 16));
+        assert!(!same(&a, &[], 16));
     }
     /// Veri bitince bekler, gelince sürer; silinen yer yeniden istenir
     #[test]

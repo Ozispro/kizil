@@ -1175,6 +1175,11 @@ impl Net {
         let mut body = r.body.clone();
         let top = r.from.clone();
         let mut refused = None;
+        // Yalnızca ilk adımda kullanılır: site yönlendirmeyi tersine çevirdiyse döngüye girilmez
+        let door = r.kind == Kind::Page && r.body.is_none() && !r.within.frame && r.extra.is_none();
+        if door {
+            if let Some(to) = self.kept.gone(&self.upgrade(&u)) { u = to }
+        }
         for _ in 0..12 {
             if !matches!(u.scheme(), "http" | "https") || crate::dosya::ours(&u) {
                 return Err(err("Bu adres türü açılamaz."));
@@ -1258,7 +1263,9 @@ impl Net {
                 let name = site(u.host_str().unwrap_or(""));
                 let odd = resp.odd();
                 if odd && crate::noisy() { eprintln!("sayfa yerine dosya: {name} {} {:?} {:?} bayt", resp.status, resp.mime(), resp.head.get("content-length")) }
-                if r.body.is_none() && (odd || matches!(resp.status, 403 | 406 | 429 | 503) || resp.head.contains_key("cf-mitigated")) {
+                // 429 "çok sık istedin" demektir, yeniden sorulmaz: Google'ın robot denetimi de böyle gelir. Aynı anda iki adla iki
+                // istek kuşkuyu artırır, gösterilen denetimin yerine de sunucuda yenisi açılırdı
+                if r.body.is_none() && resp.status != 429 && (odd || matches!(resp.status, 403 | 406 | 503) || resp.head.contains_key("cf-mitigated")) {
                     if let Some(first) = refused { self.short.lock().unwrap().remove(&name); return Ok(first) }
                     if self.short.lock().unwrap().insert(name.clone()) {
                         if crate::noisy() { eprintln!("kısa adla yeniden: {name} ({})", resp.status) }
@@ -1276,6 +1283,9 @@ impl Net {
             }
             if !is_local(&u) && is_local(&next) {
                 return Err(err("Site yerel ağınızdaki bir adrese yönlendirmek istedi; engellendi."));
+            }
+            if door && matches!(resp.status, 301 | 308) && u.scheme() == "https" && next.scheme() == "https" && next.fragment().is_none() && site(u.host_str().unwrap_or("")) == site(next.host_str().unwrap_or("")) {
+                self.kept.went(&u, &next, &resp.head);
             }
             if matches!(resp.status, 301..=303) {
                 body = None;
@@ -2045,6 +2055,26 @@ mod tests {
             });
         });
         p
+    }
+
+    /// Robot denetimi (429) bir kez istenir; uzun adı geri çeviren siteye (403) kısa adla bir kez daha sorulur
+    #[test]
+    fn asked_once() {
+        static LOG: Mutex<Vec<String>> = Mutex::new(vec![]);
+        let p = serve(|r| {
+            let path = r.split(' ').nth(1).unwrap();
+            LOG.lock().unwrap().push(format!("{path} {}", if r.contains("(compatible)") { "kisa" } else { "uzun" }));
+            match path {
+                "/ara" => b"HTTP/1.1 302 x\r\nLocation: /sorry/\r\nContent-Length: 0\r\n\r\n".to_vec(),
+                "/sorry/" => b"HTTP/1.1 429 x\r\nContent-Type: text/html\r\nContent-Length: 7\r\n\r\ncaptcha".to_vec(),
+                _ => b"HTTP/1.1 403 x\r\nContent-Type: text/html\r\nContent-Length: 1\r\n\r\nx".to_vec(),
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let n = Net::new("system");
+        let get = |path: &str| { LOG.lock().unwrap().clear(); let r = rt.block_on(n.get(Req::new(u(&format!("http://127.0.0.1:{p}{path}")), Kind::Page, None))).unwrap(); (r.status, LOG.lock().unwrap().join(", ")) };
+        assert_eq!(get("/ara"), (429, "/ara uzun, /sorry/ uzun".into()));
+        assert_eq!(get("/red"), (403, "/red uzun, /red kisa".into()));
     }
 
     #[test]

@@ -29,7 +29,7 @@ function Try-Page($name, $sec, $url) {
   Shot $name
   if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep 3; if (-not $p.HasExited) { $p.Kill() } }
   Get-Content "$name.txt" -ErrorAction SilentlyContinue | Select-Object -First 16
-  Get-Content "$name.txt" -ErrorAction SilentlyContinue | Select-String 'WebGL|motor de'
+  Get-Content "$name.txt" -ErrorAction SilentlyContinue | Select-String 'WebGL|motor de|boş yer'
 }
 "### boyut: $([math]::Round((Get-Item $Exe).Length / 1MB, 1)) MB"
 Try-Page 'ilk' 12 ''
