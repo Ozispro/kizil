@@ -57,6 +57,7 @@ pub enum News {
 pub struct Switch {
     pub on: AtomicBool,
     now: Notify,
+    seen: Notify,
     asked: AtomicBool,
     install: AtomicBool,
 }
@@ -69,6 +70,10 @@ impl Switch {
     /// Kızıl açıkken simgesine yeniden basıldı: kullanıcı için bu da açılıştır
     pub fn again(&self) {
         self.now.notify_one();
+    }
+    /// Pencere çizildi, açılış animasyonu da bitti: ileti artık görünür. Her çizimde çağrılabilir
+    pub fn seen(&self) {
+        self.seen.notify_one();
     }
     /// Kullanıcı "Yükle" dedi
     pub fn install(&self) {
@@ -394,6 +399,8 @@ pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: imp
         let mut job = Job { net, api: API.into(), spare: SPARE.into(), files: FILES.into(), place, have, swapped: false, met: false };
         let mut first = true;
         let (mut last, mut misses) = (None::<std::time::Instant>, 0);
+        // Tarama yazısı animasyonun arkasında kalmasın. Pencere hiç çizilmese de (küçültülmüş olabilir) denetim atlanmaz
+        let _ = timeout(Duration::from_secs(8), sw.seen.notified()).await;
         if sw.on.load(Relaxed) && allowed() { f(News::Look, false) }
         loop {
             let called = timeout(wait, sw.now.notified()).await.is_ok();
