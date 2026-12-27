@@ -115,7 +115,9 @@ mod tests {
     use super::*;
     #[test]
     fn local_pages() {
-        let d = std::env::temp_dir().join(format!("kizil-dosya-{}", std::process::id()));
+        // Windows'ta geçici klasör ev klasörünün derinindedir; orada bir üst klasör de verilir
+        let base = if cfg!(windows) { Path::new(env!("CARGO_MANIFEST_DIR")).join("target") } else { std::env::temp_dir() };
+        let d = base.join(format!("kizil-dosya-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("ödev 1/alt")).unwrap();
         for (n, b) in [("ödev 1/index.html", "<p>Ana"), ("ödev 1/stil.css", "p{}"), ("ödev 1/not.txt", "gizli"), ("ödev 1/.gizli.html", "x"), ("ödev 1/alt/index.html", "<p>Alt"), ("dis.html", "dış"), ("ödev 1/a.woff2", "y")] { std::fs::write(d.join(n), b).unwrap() }
