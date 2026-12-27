@@ -1286,6 +1286,9 @@ impl App {
                 std::thread::spawn(move || drop(p.send_event(Msg::Took(Box::new(import::take(&f))))));
                 return self.tell("Aktarılıyor…");
             }
+            "yarisma" if surum::special() => {
+                (&u.as_str()["kizil:".len()..], own::shell("Sınıf yarışması", &surum::contest(&q).unwrap_or_default()))
+            }
             _ if self.tabs[i].quiet => ("baslat", own::quiet()),
             _ => ("baslat", own::start(&self.s)),
         };
