@@ -3,35 +3,41 @@
 import WebKit
 
 /// Reklam engelleyici: masaüstü sürümüyle aynı listelerden üretilmiş kurallar, WebKit'in içinde çalışır.
-/// Kurallar ilk açılışta bir kez derlenir, sonrasında WebKit diskteki hâlini kullanır.
+/// Listeler GPL-3.0'dır ve uygulamanın parçası değildir: açık depodan indirilir, bir kez derlenir,
+/// sonrasında WebKit diskteki hâlini kullanır. Uygulama güncellenince yenisi alınır.
 final class Engelleyici {
     static let shared = Engelleyici()
     private(set) var list: WKContentRuleList?
     private(set) var durum = "Hazırlanıyor"
     var ready: (() -> Void)?
 
+    private static let adres = URL(string: "https://raw.githubusercontent.com/Ozispro/kizil/main/listeler/ios-kurallar.json")!
+
     func start() {
         guard let store = WKContentRuleListStore.default() else { return }
-        let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        let id = "kizil-" + version
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1"
+        let id = "kizil-liste-" + version
         store.lookUpContentRuleList(forIdentifier: id) { found, _ in
             DispatchQueue.main.async {
                 if let l = found { return self.done(l, nil) }
-                DispatchQueue.global(qos: .utility).async {
-                    guard let u = Bundle.main.url(forResource: "kurallar", withExtension: "json"), let text = try? String(contentsOf: u, encoding: .utf8) else { return }
+                self.durum = "Liste indiriliyor"
+                URLSession.shared.dataTask(with: Engelleyici.adres) { d, r, error in
+                    guard (r as? HTTPURLResponse)?.statusCode == 200, let text = d.flatMap({ String(data: $0, encoding: .utf8) }) else {
+                        return DispatchQueue.main.async { self.done(nil, error) }
+                    }
                     DispatchQueue.main.async {
                         store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: text) { made, error in
                             DispatchQueue.main.async { self.done(made, error) }
                         }
                     }
-                }
+                }.resume()
             }
         }
     }
 
     private func done(_ l: WKContentRuleList?, _ e: Error?) {
         list = l
-        durum = l == nil ? "Kurulamadı: \(e?.localizedDescription ?? "bilinmeyen hata")" : "Açık"
+        durum = l == nil ? "Liste alınamadı: \(e?.localizedDescription ?? "sunucu yanıt vermedi")" : "Açık"
         ready?()
     }
 

@@ -26,6 +26,7 @@ mod oncu;
 mod own;
 mod page;
 mod paint;
+mod siteler;
 mod store;
 mod style;
 mod secici;

@@ -1,6 +1,6 @@
-# Ara kare ağı
+# YDKOS: Yapay Destek ile Kare Oluşturma Sistemi
 
-Kızıl'ın "Akıcı video" özelliği iki video karesinin arasına yeni kare üretir. Ağ, bu klasördeki kodla sıfırdan eğitildi; hazır bir modelden türetilmedi.
+Kızıl'ın videoları akıcılaştıran yapay zekâsı YDKOS, iki video karesinin arasına yeni kare üretir. Ağ, bu klasördeki kodla sıfırdan eğitildi; hazır bir modelden türetilmedi.
 
 - `ag.py`: ağ. Kareyi 1/32'den 1/4'e dört düzeyde inceler; her düzeyde birkaç hareketi dener (`maliyet.cpp`), en iyi tutanı seçer ve düzeltir. 222 bin sayıdan oluşur, 446 KB yer tutar.
 - `getir.py`: eğitim videolarını indirir ve parçalar. Kaynak: YouTube UGC Dataset, CC BY 4.0. Kullanılan videolar ve sahipleri `KAYNAKLAR.txt` içinde.
@@ -17,4 +17,20 @@ python olc.py ag.pt
 python yaz.py ag.pt ../ag.bin
 ```
 
-Ağı çalıştıran iki eş kod vardır: `../src` (KızılFire, işlemcide) ve `../../assets/akis.js` (sistem motoru, ekran kartında). Ağın yapısı değişirse ikisi de değişmelidir.
+`olc.py`'ye ikinci sayı olarak 4 ya da 8 verilirse 15 ve 7,5 FPS'lik videolar ölçülür.
+
+# Kalite yükseltme
+
+Ekranda kendi boyundan büyük duran videonun parlaklığını iki katına çıkarırken kaybolan ayrıntıyı tahmin eder (720p videodan 1440p, oradan ekrandaki boya). Ağ küçüktür (828 sayı): video oynarken her kareye yetişmesi gerekir.
+
+- `getir_net.py`: 1080p ve daha büyük özgün videoları indirir; yarısına küçültülüp H.264 ile sıkıştırılmış halini girdi, özgün halini hedef yapar.
+- `net.py`: ağ, eğitim (`egit`), ölçüm (`olc`) ve `../net.bin` biçimine çevirme (`yaz`).
+
+```
+python getir_net.py
+VERI=veri python net.py egit net.pt 9000
+VERI=veri python net.py olc net.pt
+python net.py yaz net.pt ../net.bin
+```
+
+Ağları çalıştıran iki eş kod vardır: `../src` (KızılFire, işlemcide) ve `../../assets/akis.js` (sistem motoru, ekran kartında). Bir ağın yapısı değişirse ikisi de değişmelidir.

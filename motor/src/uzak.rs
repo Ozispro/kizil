@@ -19,7 +19,7 @@ use crate::{
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io::{self, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Write},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
@@ -34,6 +34,8 @@ use url::Url;
 
 /// Bir ileti en çok bu kadar olur (24 milyon piksellik resim)
 const MOST: usize = 100 << 20;
+/// Resimler borudan bu büyüklükte parçalarla geçer
+const CHUNK: usize = 256 << 10;
 /// Kutunun ilk sözü. Açılışta kitaplıkların yazdığı şeyler varsa atlanır
 const MARK: &[u8; 12] = b"\0KIZIL-KUTU\n";
 /// Programı kutu olarak başlatan bağımsız değişken
@@ -59,6 +61,8 @@ const FACE: u8 = 9;
 const SCENE: u8 = 10;
 const LOG: u8 = 11;
 const PUSH: u8 = 12;
+/// Çizim alanının değişen yerleri. Pikseller iletinin sonundadır ve ara belleğe alınmadan doğrudan yerine okunur
+const PATCH: u8 = 13;
 
 /// Kutudan gelen sayfa isteğinde yalnızca dosyalı formun türü geçerlidir; başlıkları ve yöntemi sayfa seçemez
 fn parts(r: &Req) -> Option<Box<net::Extra>> {
@@ -80,7 +84,8 @@ fn read(r: &mut impl Read, b: &mut Vec<u8>) -> Option<()> {
     r.read_exact(&mut n).ok()?;
     let n = u32::from_le_bytes(n) as usize;
     if n == 0 || n > MOST { return None }
-    if b.capacity() > 4 << 20 { *b = vec![] }
+    // Art arda gelen büyük iletilerde bellek her seferinde yeniden istenmez
+    if b.capacity() > 4 << 20 && n < b.capacity() / 8 { *b = vec![] }
     b.clear();
     (r.by_ref().take(n as u64).read_to_end(b).ok()? == n).then_some(())
 }
@@ -151,7 +156,10 @@ impl Kutu {
         let k = kid.clone();
         std::thread::Builder::new().name("kutudan".into()).stack_size(4 << 20).spawn(move || {
             let mut b = vec![];
-            if skip(&mut r).is_some() { while read(&mut r, &mut b).is_some() && g.heed(&b).is_some() {} }
+            if skip(&mut r).is_some() { 
+                let mut r = BufReader::with_capacity(CHUNK, r);
+                while read(&mut r, &mut b).is_some() && if b[0] == PATCH { g.patch(&b, &mut r) } else { g.heed(&b) }.is_some() {}
+            }
             // Süreç bitti ya da anlaşılmaz bir şey söyledi
             hold(&g.asks).drain().for_each(|a| a.1.abort());
             hold(&k).end();
@@ -189,7 +197,7 @@ fn skip(r: &mut impl Read) -> Option<()> {
 
 /// Son görüntünün pencerede kalan parçaları: kutu yalnızca değişeni gönderir
 #[derive(Default)]
-struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, guests: Guests }
+struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, /** çizim alanlarının bir önceki hâlleri: yeni kare onların üstüne yazılır */ spares: Shots, guests: Guests }
 
 struct Gate {
     ctx: Arc<Ctx>,
@@ -240,6 +248,19 @@ impl Gate {
         }
         Some(())
     }
+    /// `head`: anahtar, satırlar; pikseller ardından gelir
+    fn patch(&mut self, head: &[u8], r: &mut impl Read) -> Option<()> {
+        let mut i = In::new(head.get(1..)?);
+        let (key, lines): ((Arc<str>, u32, u32), Vec<(u32, u32, u32)>) = Tel::get(&mut i)?;
+        self.url()?;
+        // Yama yalnızca pencerenin elindeki çizim alanına yapılır
+        let old = self.view.shots.get(&key).filter(|_| key.0.starts_with("tuval:"))?.clone();
+        let spare = self.view.spares.remove(&key);
+        let s = Shot::patch(&old, crate::shot::back(spare), &lines, |p| r.read_exact(p).ok())?;
+        self.view.shots.insert(key.clone(), Arc::new(s));
+        self.view.spares.insert(key, old);
+        Some(())
+    }
     fn url(&self) -> Option<Url> { hold(&self.seat).url.clone() }
     fn within(&self) -> Within { Within { frame: false, part: hold(&self.seat).part.clone() } }
     fn tell(&self, n: u32, l: Vec<String>) { let _ = self.to.send(frame(TOLD, |o| { n.put(o); l.put(o) })); }
@@ -267,15 +288,19 @@ impl Gate {
             }
             Ev::Up(Up::Aim(r, name)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Aim(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, name)) }
             Ev::Up(Up::Go(r, top)) => { if !web(&r.url) || !touched { return Some(()) } Ev::Up(Up::Go(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, top)) }
-            Ev::Pic(k, p) => { if p.len() != k.1 as usize * k.2 as usize { return None } let s = Shot::new(p, k.1 as usize);
-                let s = match self.view.shots.get(&k) { Some(o) if k.0.starts_with("tuval:") => s.since(o), _ => s };
+            Ev::Pic(k, p) => {
+                // Çizim alanı yarı boyda da gelebilir
+                let small = (k.1.div_ceil(2) as usize, k.2.div_ceil(2) as usize);
+                let half = k.0.starts_with("tuval:") && p.len() != k.1 as usize * k.2 as usize && p.len() == small.0 * small.1;
+                if !half && p.len() != k.1 as usize * k.2 as usize { return None }
+                let s = Shot::new(p, if half { small.0 } else { k.1 as usize }).half(half);
                 self.view.shots.insert(k, Arc::new(s)); return Some(()) }
-            Ev::Bare => { self.view.shots.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
+            Ev::Bare => { self.view.shots.clear(); self.view.spares.clear(); (self.view.list, self.view.links, self.view.faces) = Default::default(); return Some(()) }
             Ev::Icon(p) => { if !p.is_empty() && p.len() != (page::ICON * page::ICON) as usize { return None } Ev::Icon(p) }
             Ev::Copy(_) | Ev::Keep { .. } | Ev::Pick { .. } if !touched => return Some(()),
             Ev::Error(_, t) => Ev::Error(url, t),
             // Bunlar kutudan gelmez
-            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) => return Some(()),
+            Ev::Own(..) | Ev::File { .. } | Ev::Film(_) | Ev::Scene(_) | Ev::Patch { .. } => return Some(()),
             e => e,
         };
         (self.out)(e);
@@ -325,6 +350,7 @@ impl Gate {
         // Listede olmayan resimler artık kullanılmıyor
         let keys: Vec<(Arc<str>, u32, u32)> = Tel::get(&mut i)?;
         self.view.shots = keys.into_iter().filter_map(|k| self.view.shots.remove(&k).map(|p| (k, p))).collect();
+        self.view.spares.retain(|k, _| self.view.shots.contains_key(k));
         let v = &self.view;
         (self.out)(Ev::Scene(Arc::new(Scene { list: v.list.clone(), pics: Pics { shots: v.shots.clone(), ..Default::default() }, links: v.links.clone(), h, w, k, back, focus, live, faces: v.faces.clone(), risky, raw })));
         Some(())
@@ -382,6 +408,14 @@ impl Link {
         // Pencere kapandıysa yapılacak iş kalmamıştır
         if hold(&self.to).write_all(&b).is_err() { kutu::quit(0) }
     }
+    fn patch(&self, key: &(Arc<str>, u32, u32), lines: &Vec<(u32, u32, u32)>, from: &resvg::tiny_skia::Pixmap) {
+        let (w, d) = (from.width() as usize * 4, from.data());
+        let mut to = hold(&self.to);
+        let mut o = BufWriter::with_capacity(CHUNK, &mut *to);
+        let mut ok = o.write_all(&frame(PATCH, |o| { key.put(o); lines.put(o) })).is_ok();
+        for &(y, a, b) in lines { ok = ok && o.write_all(&d[y as usize * w..][a as usize * 4..b as usize * 4]).is_ok() }
+        if !ok || o.flush().is_err() { kutu::quit(0) }
+    }
     pub async fn get(&self, mut r: Req) -> Result<Resp, String> {
         let live = r.extra.as_mut().and_then(|e| e.live.take());
         let (id, (tx, rx), on) = (self.last.fetch_add(1, Relaxed), oneshot::channel(), live.is_some());
@@ -430,6 +464,7 @@ impl Export {
     fn send(&mut self, e: Ev) {
         match e {
             Ev::Scene(s) => self.scene(&s),
+            Ev::Patch { key, lines, from } => self.link.patch(&key, &lines, &from),
             e => {
                 if matches!(e, Ev::Commit { .. }) { (self.list, self.links) = (None, None); self.faces.clear(); self.files.clear() }
                 if matches!(e, Ev::Bare) { (self.list, self.links) = (None, None) }

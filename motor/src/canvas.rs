@@ -5,10 +5,12 @@
 use crate::{css::{self, Rgba}, shot::Shot, text::Shaper};
 use resvg::tiny_skia::{self as sk, BlendMode, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Transform};
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
 
 /// Bir sayfanın bütün çizim alanlarının toplam pikseli
 pub const MOST: usize = 48_000_000;
+/// Ancak bundan büyük alanların çözünürlüğü düşürülebilir (2560×1200 dolayı)
+const LARGE: usize = 3_000_000;
 
 pub struct Board {
     pub pix: Arc<Pixmap>,
@@ -16,6 +18,16 @@ pub struct Board {
     /// Başka siteden resim çizildi: pikselleri betiğe verilmez
     pub taint: bool,
     pub dirty: bool,
+    /// Betiğin gördüğü boyut; `half` ise pikseller bunun yarısı kadardır
+    w: u32,
+    h: u32,
+    half: bool,
+    /// Pikselleri okunan ya da başka yerde kullanılan alan hep tam boyda kalır
+    whole: bool,
+    /// Yürürlükteki kırpma komutu
+    cut: Option<Value>,
+    /// Son resimden beri çizime harcanan süre
+    pub toil: Duration,
 }
 
 fn n(v: &Value) -> f32 {
@@ -28,6 +40,7 @@ fn at(v: &Value) -> Transform {
 fn rgba(c: Rgba, k: f32) -> sk::Color {
     sk::Color::from_rgba8(c.0, c.1, c.2, (c.3 as f32 * k).round().clamp(0.0, 255.0) as u8)
 }
+fn rule(v: &Value) -> FillRule { if v.as_str() == Some("evenodd") { FillRule::EvenOdd } else { FillRule::Winding } }
 /// [0,x,y] taşı, [1,x,y] çizgi, [2,…4] ve [3,…6] eğri, [4] kapat
 fn path(v: &Value) -> Option<Path> {
     let l: Vec<f32> = v.as_array()?.iter().map(n).collect();
@@ -83,22 +96,51 @@ pub fn measure(sh: &mut Shaper, f: &str, t: &str) -> [f32; 3] {
 
 impl Board {
     pub fn new(w: u32, h: u32) -> Option<Self> {
-        Some(Self { pix: Pixmap::new(w.clamp(1, 16384), h.clamp(1, 16384))?.into(), clip: None, taint: false, dirty: true })
+        let (w, h) = (w.clamp(1, 16384), h.clamp(1, 16384));
+        Some(Self { pix: Pixmap::new(w, h)?.into(), clip: None, taint: false, dirty: true, w, h, half: false, whole: false, cut: None, toil: Duration::ZERO })
     }
+    pub fn sides(&self) -> (u32, u32) { (self.w, self.h) }
+    /// Büyük alanı yarı çözünürlüğe indirir: işlemci ekranın karelerine yetişemiyorsa. Çizim komutları aynı kalır
+    pub fn halve(&mut self) {
+        if self.half || self.whole || self.len() < LARGE { return }
+        self.scaled(self.w.div_ceil(2), self.h.div_ceil(2), true);
+    }
+    /// Alanı tam boya döndürür ve orada tutar
+    pub fn full(&mut self) -> &mut Self {
+        self.whole = true;
+        if self.half { self.scaled(self.w, self.h, false) }
+        self
+    }
+    /// Her karesi baştan yazılan (WebGL) alanın boyu; çözünürlüğüne WebGL karar verir
+    pub fn fit(&mut self, half: bool) {
+        self.whole = true;
+        if self.half == half { return }
+        let (w, h) = if half { (self.w.div_ceil(2), self.h.div_ceil(2)) } else { (self.w, self.h) };
+        if let Some(p) = Pixmap::new(w, h) { (self.pix, self.half) = (p.into(), half) }
+    }
+    fn scaled(&mut self, w: u32, h: u32, half: bool) {
+        let Some(mut o) = Pixmap::new(w, h) else { return };
+        let k = if half { 0.5 } else { 2.0 };
+        o.draw_pixmap(0, 0, (*self.pix).as_ref(), &PixmapPaint { quality: sk::FilterQuality::Bilinear, ..PixmapPaint::default() }, Transform::from_scale(k, k), None);
+        (self.pix, self.half, self.dirty) = (o.into(), half, true);
+        if let Some(c) = self.cut.take() { self.cut(&c); }
+    }
+    fn zoom(&self) -> Transform { if self.half { Transform::from_scale(0.5, 0.5) } else { Transform::identity() } }
     pub fn len(&self) -> usize {
-        self.pix.width() as usize * self.pix.height() as usize
+        self.w as usize * self.h as usize
     }
     /// Komutları uygular. `pic`: resim kaynağı (öğe) → (pikseller, başka siteden mi)
     pub fn run(&mut self, cmds: &Value, sh: &mut Shaper, pic: &mut dyn FnMut(usize) -> Option<(Arc<Pixmap>, bool)>) {
         self.dirty = true;
+        let t = Instant::now();
         for c in cmds.as_array().into_iter().flatten() {
             // Çizim kitaplığını şaşırtan bir komut yalnızca kendisi atlanır
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.one(c, sh, pic)));
         }
+        self.toil += t.elapsed();
     }
     fn one(&mut self, c: &Value, sh: &mut Shaper, pic: &mut dyn FnMut(usize) -> Option<(Arc<Pixmap>, bool)>) -> Option<()> {
-        let id = Transform::identity();
-        let rule = |v: &Value| if v.as_str() == Some("evenodd") { FillRule::EvenOdd } else { FillRule::Winding };
+        let id = self.zoom();
         match c[0].as_str()? {
             // ["f", yol, boya, opaklık, karışım, kural]
             "f" => {
@@ -128,18 +170,7 @@ impl Board {
             }
             // ["k", [[yol, kural], …]]: kırpma alanı
             "k" => {
-                self.clip = None;
-                for x in c[1].as_array()? {
-                    let p = path(&x[0]);
-                    let mut m = self.clip.take();
-                    match (&mut m, p) {
-                        (Some(m), Some(p)) => m.intersect_path(&p, rule(&x[1]), true, id),
-                        (None, Some(p)) => { let mut a = Mask::new(self.pix.width(), self.pix.height())?; a.fill_path(&p, rule(&x[1]), true, id); m = Some(a) }
-                        // Boş yolla kırpma her şeyi gizler
-                        _ => m = Mask::new(self.pix.width(), self.pix.height()),
-                    }
-                    self.clip = m;
-                }
+                self.cut(c)?;
             }
             // ["t", yazı, biçim, x, y, dönüşüm, boya, opaklık, karışım, hiza, taban, en çok en, çizgi]
             "t" => {
@@ -168,7 +199,7 @@ impl Board {
                 let d: [f32; 4] = std::array::from_fn(|i| n(&c[3][i]));
                 if s[2] == 0.0 || s[3] == 0.0 || d[2] == 0.0 || d[3] == 0.0 { return None }
                 let (kx, ky) = (d[2] / s[2], d[3] / s[3]);
-                let m = at(&c[4]);
+                let m = at(&c[4]).post_concat(id);
                 if m.kx == 0.0 && m.ky == 0.0 && c[6].as_str().is_none_or(|b| matches!(b, "" | "source-over")) {
                     let to = [d[0] * m.sx + m.tx, d[1] * m.sy + m.ty, d[2] * m.sx, d[3] * m.sy];
                     if s[2] > 0.0 && s[3] > 0.0 && to[2] > 0.0 && to[3] > 0.0 { self.lay(&src, s, to, n(&c[5]), c[7].as_bool() != Some(false)); return Some(()) }
@@ -182,6 +213,23 @@ impl Board {
         }
         Some(())
     }
+    fn cut(&mut self, c: &Value) -> Option<()> {
+        let id = self.zoom();
+        self.clip = None;
+        self.cut = c[1].as_array().filter(|l| !l.is_empty()).map(|_| c.clone());
+        for x in c[1].as_array()? {
+            let p = path(&x[0]);
+            let mut m = self.clip.take();
+            match (&mut m, p) {
+                (Some(m), Some(p)) => m.intersect_path(&p, rule(&x[1]), true, id),
+                (None, Some(p)) => { let mut a = Mask::new(self.pix.width(), self.pix.height())?; a.fill_path(&p, rule(&x[1]), true, id); m = Some(a) }
+                // Boş yolla kırpma her şeyi gizler
+                _ => m = Mask::new(self.pix.width(), self.pix.height()),
+            }
+            self.clip = m;
+        }
+        Some(())
+    }
     /// Tam piksellere oturan dikdörtgeni doğrudan boyar; öyle değilse false
     fn block(&mut self, p: &Path, c: [u8; 4]) -> bool {
         if self.clip.is_some() { return false }
@@ -190,9 +238,11 @@ impl Board {
         let straight = matches!(l.len(), 4 | 5) && (l.len() == 4 || l[0] == l[4]) && p.segments().enumerate().all(|(i, s)| matches!((i, s), (0, sk::PathSegment::MoveTo(_)) | (1.., sk::PathSegment::LineTo(_) | sk::PathSegment::Close) | (5.., sk::PathSegment::MoveTo(_))));
         // Köşeler sırayla yatay ve dik kenarlarla bağlanır
         let boxed = straight && (0..4).all(|i| { let (a, b) = (l[i], l[(i + 1) % 4]); (a.x == b.x) != (a.y == b.y) }) && l[0].x != l[2].x && l[0].y != l[2].y;
-        let whole = |v: f32, m: f32| (v - v.round()).abs() < 0.002 || v < 0.0 || v > m;
+        let z = if self.half { 0.5 } else { 1.0 };
+        // Yarı boydaki alanın son sütunu ve satırı yarım kalabilir
+        let whole = |v: f32, m: f32| { let v = v * z; (v - v.round()).abs() < 0.002 || v < 0.0 || v > m - (1.0 - z) - 0.01 };
         if !boxed || !(whole(r.left(), w) && whole(r.right(), w) && whole(r.top(), h) && whole(r.bottom(), h)) { return false }
-        let at = |v: f32, m: f32| v.round().clamp(0.0, m) as usize;
+        let at = |v: f32, m: f32| (v * z).round().clamp(0.0, m) as usize;
         let (x0, x1, y0, y1, w) = (at(r.left(), w), at(r.right(), w), at(r.top(), h), at(r.bottom(), h), w as usize);
         let px = Arc::make_mut(&mut self.pix).data_mut().as_chunks_mut::<4>().0;
         if x0 == 0 && x1 == w { px[y0 * w..y1 * w].fill(c) } else { for y in y0..y1 { px[y * w + x0..y * w + x1].fill(c) } }
@@ -231,6 +281,8 @@ impl Board {
         };
         // Kaynağın yatayda ölçeklenmiş son iki satırı; büyütürken birçok satırda yeniden kullanılır
         let mut held: [(u32, Vec<u32>); 2] = [(u32::MAX, vec![0; cols.len()]), (u32::MAX, vec![0; cols.len()])];
+        let full = cols.iter().position(|c| c.3 == 255).map_or(0..0, |a| a..cols.iter().rposition(|c| c.3 == 255).map_or(a, |b| b + 1));
+        let mut row = vec![0u32; cols.len()];
         for (y, &(r0, r1, f, cy)) in rows.iter().enumerate() {
             for (i, r) in [r0, r1].into_iter().enumerate() {
                 if held[i].0 == r { continue }
@@ -244,8 +296,23 @@ impl Board {
             }
             let at = (y0 + y) * side + x0;
             let mask = clip.map(|m| &m[at..at + cols.len()]);
-            for (x, p) in to[at..at + cols.len()].iter_mut().enumerate() {
-                let mut c = if f == 0 { held[0].1[x] } else { mix(held[0].1[x], held[1].1[x], f) };
+            let to = &mut to[at..at + cols.len()];
+            let (l0, l1) = (&held[0].1[..], &held[1].1[..]);
+            // Kenarları dışında bütünüyle örtülen satır, işlemcinin bir kerede birçok piksel işleyebileceği yoldan geçer
+            let wide = if cy == 255 && op == 255 && mask.is_none() { full.clone() } else { 0..0 };
+            if !wide.is_empty() {
+                let row = &mut row[wide.clone()];
+                if f == 0 { row.copy_from_slice(&l0[wide.clone()]) } else { for ((o, a), b) in row.iter_mut().zip(&l0[wide.clone()]).zip(&l1[wide.clone()]) { *o = mix(*a, *b, f) } }
+                let to = &mut to[wide.clone()];
+                if row.iter().fold(u32::MAX, |a, c| a & c) >> 24 == 255 {
+                    for (p, c) in to.iter_mut().zip(row) { *p = c.to_le_bytes() }
+                } else {
+                    for (p, c) in to.iter_mut().zip(row) { *p = c.wrapping_add(part(u32::from_le_bytes(*p), 255 - (*c >> 24))).to_le_bytes() }
+                }
+            }
+            for x in (0..wide.start).chain(wide.end..cols.len()) {
+                let p = &mut to[x];
+                let mut c = if f == 0 { l0[x] } else { mix(l0[x], l1[x], f) };
                 if c == 0 { continue }
                 let mut k = cols[x].3;
                 if cy != 255 { k = k * cy / 255 }
@@ -291,12 +358,16 @@ impl Board {
     }
     /// Ekrandaki boyutta, çizime hazır pikseller. `old`: ekrandaki hâli, `spare`: ondan önceki
     pub fn shot(&self, w: u32, h: u32, old: Option<&Shot>, spare: Option<Shot>) -> Option<Shot> {
-        let next = |p: &Pixmap| Shot::next(p.data().as_chunks::<4>().0, w as usize, old, spare);
-        if (w, h) == (self.pix.width(), self.pix.height()) { return Some(next(&self.pix)) }
+        let p = self.sized(w, h)?;
+        Some(Shot::next(p.data().as_chunks::<4>().0, p.width() as usize, old, spare).half(p.width() < w))
+    }
+    /// Alanın ekrandaki boyuta getirilmiş hâli; boyutu zaten oysa kendisi
+    pub fn sized(&self, w: u32, h: u32) -> Option<Arc<Pixmap>> {
+        if (w, h) == (self.w, self.h) { return Some(self.pix.clone()) }
         let mut o = Pixmap::new(w, h)?;
         let q = PixmapPaint { quality: sk::FilterQuality::Bilinear, ..PixmapPaint::default() };
         o.draw_pixmap(0, 0, (*self.pix).as_ref(), &q, Transform::from_scale(w as f32 / self.pix.width() as f32, h as f32 / self.pix.height() as f32), None);
-        Some(next(&o))
+        Some(Arc::new(o))
     }
     /// toDataURL
     pub fn png(&self) -> Option<String> {
@@ -399,6 +470,20 @@ mod tests {
     #[test]
     fn draws() {
         let mut sh = Shaper::new(crate::text::Fonts::load());
+        // Yarı boydaki alana da aynı komutlar gider; sonuç yarısı kadardır, büyütülünce yerine oturur
+        let mut b = Board::new(2001, 1601).unwrap();
+        b.halve();
+        assert_eq!((b.half, b.pix.width(), b.pix.height(), b.sides()), (true, 1001, 801, (2001, 1601)));
+        b.run(&serde_json::json!([["f", [0, 0, 0, 1, 2001, 0, 1, 2001, 1601, 1, 0, 1601, 4], "#ffffff", 1, "source-over", ""], ["f", [0, 400, 400, 1, 800, 400, 1, 800, 800, 1, 400, 800, 4], "#ff0000", 1, "source-over", ""]]), &mut sh, &mut |_| None);
+        let s = b.shot(2001, 1601, None, None).unwrap();
+        let mut row = vec![0u32; 2001];
+        s.lay(600, 0, 2001, &mut row);
+        assert!(row[..399].iter().chain(&row[801..]).all(|c| *c == 0xffffff) && row[401..799].iter().all(|c| *c == 0xff0000), "{:x?}", &row[396..404]);
+        s.lay(1600, 0, 2001, &mut row);
+        assert!(row.iter().all(|c| *c == 0xffffff));
+        assert_eq!(b.full().read(600, 600, 1, 1), [255, 0, 0, 255]);
+        b.halve();
+        assert!(!b.half && b.pix.width() == 2001);
         let mut b = Board::new(20, 20).unwrap();
         let v: Value = serde_json::from_str(r##"[["f",[0,0,0,1,10,0,1,10,10,1,0,10,4],"#ff0000",1,"",""],["c",[0,0,0,1,5,0,1,5,5,1,0,5,4]],["k",[[[0,0,0,1,20,0,1,20,12,1,0,12,4],""]]],["f",[0,10,10,1,20,10,1,20,20,1,10,20,4],["l",[10,0,20,0],[1,0,0,1,0,0],[[0,"blue"],[1,"lime"]]],1,"",""],["x"],["f",null,3]]"##).unwrap();
         b.run(&v, &mut sh, &mut |_| None);

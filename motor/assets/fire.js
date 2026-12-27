@@ -5,7 +5,7 @@
   const tell = (o, m) => { for (const k of Object.getOwnPropertyNames(m)) Object.defineProperty(o, k, { ...Object.getOwnPropertyDescriptor(m, k), enumerable: false }); };
 
   // Program adıyla uyuşan ortam bilgisi
-  { const u = navigator.userAgent; navigator.platform = /Windows/.test(u) ? 'Win32' : /Mac OS/.test(u) ? 'MacIntel' : 'Linux x86_64'; if (/Chrome\//.test(u)) navigator.vendor = 'Google Inc.'; navigator.appVersion = u.replace(/^Mozilla\//, ''); }
+  { const u = navigator.userAgent; navigator.platform = /Windows/.test(u) ? 'Win32' : /iPhone/.test(u) ? 'iPhone' : /Mac OS/.test(u) ? 'MacIntel' : 'Linux x86_64'; if (/Chrome\//.test(u)) navigator.vendor = 'Google Inc.'; navigator.appVersion = u.replace(/^Mozilla\//, ''); }
 
   // ---- kareler ----
   let rafs = new Map(), rafNow = rafs, rafNo = 0;

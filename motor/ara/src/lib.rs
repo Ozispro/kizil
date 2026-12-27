@@ -7,6 +7,8 @@
 //! CC BY lisanslı videolarla sıfırdan eğitildi (`motor/ara/egitim`). Ekran kartı gerektirmez.
 mod ag;
 mod kaydir;
+mod net;
+pub use net::{Net, SHARP};
 use ag::{Conv, Map};
 
 /// Bir karenin renk düzlemleri: parlaklık tam, renkler yarı boyda
@@ -149,6 +151,7 @@ impl Ara {
 fn sigmoid(x: f32) -> f32 { 1.0 / (1.0 + (-x).exp()) }
 
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) enum Cpu { /** AVX2 ve FMA */ Best, /** Yalnızca AVX (2011-2012 işlemcileri) */ Avx, Any }
 pub(crate) fn kind() -> Cpu {
     #[cfg(target_arch = "x86_64")]
@@ -158,7 +161,7 @@ pub(crate) fn kind() -> Cpu {
             if is_x86_feature_detected!("avx") { return Cpu::Avx }
         }
     }
-    Cpu::Any
+    if cfg!(target_arch = "aarch64") { Cpu::Best } else { Cpu::Any }
 }
 /// İşi, işlemcinin bildiği en geniş komutlarla derlenmiş haliyle yapar
 #[inline(always)]
@@ -176,7 +179,7 @@ pub(crate) fn cpu<T>(f: impl FnOnce(Cpu) -> T) -> T {
             Cpu::Any => {}
         }
     }
-    f(Cpu::Any)
+    f(kind())
 }
 
 /// Parlaklığı `n` kat küçültür, kenarları 32'nin katına kadar uzatır, sonra üç kez yarıya indirir
@@ -245,7 +248,19 @@ fn near(a: &Gray, i: usize, b: &Gray, j: usize) -> u32 {
             (_mm_cvtsi128_si32(s) + _mm_cvtsi128_si32(_mm_srli_si128::<8>(s))) as u32
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::*;
+        // Okunan dört satır yukarıdaki dilimlerin içindedir
+        unsafe {
+            let load = |d: &[u8]| {
+                let r = |k: usize| (d.as_ptr().add(k * a.w) as *const u32).read_unaligned();
+                vreinterpretq_u8_u32(vld1q_u32([r(0), r(1), r(2), r(3)].as_ptr()))
+            };
+            vaddlvq_u8(vabdq_u8(load(p), load(q))) as u32
+        }
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     { (0..4).map(|k| p[k * a.w..][..4].iter().zip(&q[k * a.w..][..4]).map(|(p, q)| p.abs_diff(*q) as u32).sum::<u32>()).sum() }
 }
 /// Her hücre için denenen hareketlerin tutma derecesi: ağın girişinin başı. `flow` en iyi tutanların ağırlıklı ortalamasına

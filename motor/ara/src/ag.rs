@@ -95,6 +95,8 @@ fn sums<const FMA: bool, const P: usize, const R: usize>(d: &[f32], line: usize,
     assert!(w.len() == rows * n * R && d.len() >= (rows - 1) * line + n + (P - 1) * c);
     #[cfg(target_arch = "x86_64")]
     if FMA { return unsafe { wide::sums::<P, R>(d, line, w, rows, n, c) } }
+    #[cfg(target_arch = "aarch64")]
+    if FMA { return unsafe { neon::sums::<P, R>(d, line, w, rows, n, c) } }
     let mut s = [[[0.0f32; 8]; R]; P];
     for (row, w) in w.chunks_exact(n * R).enumerate() {
         let d = &d[row * line..][..n + (P - 1) * c];
@@ -106,6 +108,32 @@ fn sums<const FMA: bool, const P: usize, const R: usize>(d: &[f32], line: usize,
         }
     }
     s
+}
+/// Apple ve öteki 64 bitlik ARM işlemcileri: NEON hepsinde vardır
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use super::Eight;
+    use std::arch::aarch64::*;
+    /// Boylar çağıranda denetlenir
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub unsafe fn sums<const P: usize, const R: usize>(d: &[f32], line: usize, w: &[Eight], rows: usize, n: usize, c: usize) -> [[Eight; R]; P] {
+        let mut s = [[[vdupq_n_f32(0.0); 2]; R]; P];
+        let mut w = w.as_ptr() as *const f32;
+        for row in 0..rows {
+            let mut d = unsafe { d.as_ptr().add(row * line) };
+            for _ in 0..n {
+                for (p, s) in s.iter_mut().enumerate() {
+                    let v = unsafe { *d.add(p * c) };
+                    for (r, s) in s.iter_mut().enumerate() { for (i, s) in s.iter_mut().enumerate() { *s = vfmaq_n_f32(*s, unsafe { vld1q_f32(w.add(r * 8 + i * 4)) }, v) } }
+                }
+                unsafe { d = d.add(1); w = w.add(R * 8) }
+            }
+        }
+        let mut o = [[[0.0; 8]; R]; P];
+        for (o, s) in o.iter_mut().flatten().zip(s.iter().flatten()) { unsafe { vst1q_f32(o.as_mut_ptr(), s[0]); vst1q_f32(o.as_mut_ptr().add(4), s[1]) } }
+        o
+    }
 }
 #[cfg(target_arch = "x86_64")]
 mod wide {
