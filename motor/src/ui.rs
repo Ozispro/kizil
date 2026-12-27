@@ -1470,6 +1470,7 @@ impl App {
                 if r.body.is_none() && self.pick(&r.url, self.tabs[i].quiet) { self.to_web(i, &r.url) } else { self.send(i, Cmd::Go(r)) }
             }
             Ev::Own(u, new) => if new { let u = u.to_string(); self.open(&u, false, None) } else { self.tabs[i].nav = Nav::New; self.own(i, &u) },
+            Ev::Ext(id, url, t) => {let _ = (id, url, t);}
             Ev::Say(t) => self.tell(t),
             // Kutudaki işçinin kendi arasındaki haberler buraya ulaşmaz
             Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return,

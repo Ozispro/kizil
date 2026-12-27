@@ -157,7 +157,7 @@
   give({ MessagePort, MessageChannel, BroadcastChannel, structuredClone: (v) => clone(v) });
 
   // ---- ses (Web Audio): düğümler Rust'ta; buradakiler yalnızca numara taşır ----
-  const lost = new FinalizationRegistry((i) => N.au('free', i)), dropped = new FinalizationRegistry((i) => N.au('drop', i)), live = new Map(), hears = new Map(); let hearNo = 0;
+  const lost = new FinalizationRegistry((i) => N.au('free', i)), dropped = new FinalizationRegistry((i) => N.au('drop', i)), live = new Map(), hears = new Map(); let hearNo = FIRST_NO;
   const fin = (v, w = 'Değer') => { v = +v; if (!isFinite(v)) throw new TypeError(`${w} sonlu bir sayı olmalı`); return v; }, when = (t) => { if ((t = fin(t, 'Zaman')) < 0) throw new RangeError('Zaman eksi olamaz'); return t; };
   const f32 = (a) => new Float32Array(a);
   class AudioParam {
@@ -275,7 +275,7 @@
   Object.defineProperty(G, '$kizilSoz', { value: (promise, reason) => { dispatch(G, new PromiseRejectionEvent('unhandledrejection', { cancelable: true, promise, reason })); } });
 
   // PhET: simülasyon açılamazsa ya da durmadan hata verirse sayfa öbür motorda yeniden açılır
-  if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
+  if (!PART && location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
     let bad = 0, was = 0, sec = 0; for (const k of ['error', 'unhandledrejection']) addEventListener(k, () => { bad++; });
     const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
     const look = setInterval(() => {
@@ -285,7 +285,7 @@
   }
 
   // YouTube: video başlamıyorsa ya da ortasında takılıp kalıyorsa sayfa öbür motorda aynı saniyeden açılır
-  if (/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+  if (!PART && /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
     let still = 0, was = -1;
     const look = setInterval(() => {
       // Ana sayfadaki önizlemeler de oynatıcıdır; yalnızca açılan videonunki izlenir

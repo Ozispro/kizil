@@ -2,8 +2,17 @@
 // Sayfa betiklerinin gördüğü tarayıcı nesneleri. Belgenin kendisi Rust tarafında durur; buradaki
 // nesneler yalnızca düğüm numarası taşır. N: Rust'ın sunduğu işlevler (yalnızca bu sayfanın belgesine dokunur).
 // FIRE: dili V8 çalıştırıyor (+Fire); Boa için konmuş önlemler o zaman gerekmez.
-((N, G, FIRE) => {
+((N, G, FIRE, KIN) => {
   'use strict';
+  // ---- eklenti dünyaları (yalnız V8) ----
+  // Eklentinin içerik betikleri aynı belgeye başka bir dünyadan bakar: bu dosya orada bir kez daha çalışır, nesneler hiç karışmaz.
+  // Dünyalar yalnızca kopyalanan değerlerle ve düğüm numaralarıyla haberleşir. EXT: bu dünya kimin; PART: sırası (0 sayfanın kendisi);
+  // FIRST_NO: zamanlayıcı ve istek numaraları karışmasın diye her dünyada başka yerden başlar
+  const EXT = KIN ? JSON.parse(KIN) : null, PART = EXT?.part || 0, FIRST_NO = PART * 2 ** 25;
+  /** crowd: başka dünya var mı; far: onlardan biri değişiklikleri izliyor mu; away: dinledikleri olaylar */
+  let crowd = PART > 0, far = false; const away = new Set();
+  const cast = (...a) => N.cast(a), ask = (...a) => N.ask(a);
+  if (PART) { const l = N.listen; N.listen = (i, t) => { if (!away.has(t)) { away.add(t); cast('ear', t); } return l(i, t); }; }
   // Boa `source` içinde zaten kaçışlı `/` imini ikinci kez kaçırıyor
   if (!FIRE) { const g = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get, cache = new Map(); Object.defineProperty(RegExp.prototype, 'source', { configurable: true, get() { const s = g.call(this); if (!s.includes('\\\\/')) return s; let r = cache.get(s); if (r === undefined) { r = ''; const o = s.replaceAll('\\/', '/'); let c = false; for (let i = 0; i < o.length; i++) { const x = o[i]; if (x === '\\') { r += x + (o[++i] ?? ''); continue; } if (x === '[') c = true; else if (x === ']') c = false; r += x === '/' && !c ? '\\/' : x; } if (cache.size > 200) cache.clear(); cache.set(s, r); } return r; } }); }
   const { Promise } = G, first = Promise.prototype.then, settled = Promise.resolve();
@@ -11,8 +20,8 @@
   const str = (v) => (v === null || v === undefined ? String(v) : String(v));
   let mishap = null, keepFile = null, unseen = null;
   // Belge değiştikçe artar: canlı listeler kendini buna göre yeniler
-  let tick = 0; for (const k of ['put', 'off', 'fill', 'html', 'fold']) { const f = N[k]; N[k] = (a, b, c) => { tick++; return f(a, b, c); }; }
-  for (const k of ['set', 'del']) { const f = N[k], L = new Set(['class', 'id', 'name', 'type', 'form', 'href']); N[k] = (a, b, c) => { if (L.has(b)) tick++; return f(a, b, c); }; }
+  let tick = 0; const stir = () => { tick++; if (crowd) N.stir(true); }; for (const k of ['put', 'off', 'fill', 'html', 'fold']) { const f = N[k]; N[k] = (a, b, c) => { stir(); return f(a, b, c); }; }
+  for (const k of ['set', 'del']) { const f = N[k], L = new Set(['class', 'id', 'name', 'type', 'form', 'href']); N[k] = (a, b, c) => { if (L.has(b)) stir(); return f(a, b, c); }; }
   // Betiğin bastığı öğenin kendi işi; blob: bağlantısı dosya olarak verilir
   const press = (e) => { const b = e.closest('button,input'), f = b && !b.disabled && (b.type === 'submit' || b.type === 'image') && b.form; if (f) return f.requestSubmit(b); if (!(keepFile && e instanceof HTMLAnchorElement && keepFile(e))) N.act(e.$kz); };
   const report = (e) => { try { const m = e instanceof Error ? `${e.name}: ${e.message}` : '', s = e && e.stack || '', c = FIRE && N.near(e); N.log('Hata: ' + (m && !s.includes(m) ? m + '\n' + s : s || String(e)).replace('\n', () => (c ? '\n    kod: ' + c : '') + '\n')); } catch {} if (mishap) try { mishap(e); } catch {} };
@@ -82,25 +91,55 @@
       if (typeof h === 'function') try { const x = t === G && ev instanceof ErrorEvent, r = x ? h.call(t, ev.message, ev.filename, ev.lineno, ev.colno, ev.error) : h.call(t, ev); if (r === x) ev.preventDefault(); } catch (e) { report(e); }
     }
   }
-  function dispatch(t, ev) {
+  // Olayın sırası: 0…n-1 yakalama, n hedefin kendisi, sonrası kabarma. Başka dünyada durdurulan olay ($lim) burada da orada kesilir
+  function deliver(t, ev) {
     ev.target = ev.target || t; ev.$stop = ev.$now = false;
     const path = [], root = roots.size && t instanceof Node ? t.getRootNode() : null;
     for (let p = parentOf(t, ev, root); p; p = parentOf(p, ev, root)) path.push(p);
     ev.$path = [t, ...path];
+    const n = path.length, lim = ev.$lim ?? Infinity, cut = (q) => { if (!ev.$stop) return false; ev.$cut = q * 2 + (ev.$now ? 0 : 1); return true; };
     if (root instanceof ShadowRoot) {
       const at = path.map((p) => aim(t, p));
-      ev.eventPhase = 1; for (let i = path.length - 1; i >= 0; i--) { ev.target = at[i]; ev.eventPhase = at[i] === path[i] ? 2 : 1; call(path[i], ev, true); if (ev.$stop) return !ev.defaultPrevented; }
-      ev.target = t; ev.eventPhase = 2; call(t, ev, null);
-      for (let i = 0; i < path.length && !ev.$stop; i++) { ev.target = at[i]; if (at[i] === path[i]) ev.eventPhase = 2; else if (ev.bubbles) ev.eventPhase = 3; else continue; call(path[i], ev, false); }
+      ev.eventPhase = 1; for (let i = n - 1; i >= 0; i--) { const q = n - 1 - i; if (q * 2 >= lim) return !ev.defaultPrevented; ev.target = at[i]; ev.eventPhase = at[i] === path[i] ? 2 : 1; call(path[i], ev, true); if (cut(q)) return !ev.defaultPrevented; }
+      ev.target = t; ev.eventPhase = 2; if (n * 2 < lim) call(t, ev, null); cut(n);
+      for (let i = 0; i < n && !ev.$stop && (n + 1 + i) * 2 < lim; i++) { ev.target = at[i]; if (at[i] === path[i]) ev.eventPhase = 2; else if (ev.bubbles) ev.eventPhase = 3; else continue; call(path[i], ev, false); cut(n + 1 + i); }
       ev.eventPhase = 0; ev.currentTarget = null; ev.target = aim(t, document);
       return !ev.defaultPrevented;
     }
-    ev.eventPhase = 1; for (const p of [...path].reverse()) { call(p, ev, true); if (ev.$stop) return !ev.defaultPrevented; }
-    ev.eventPhase = 2; call(t, ev, null);
-    if (ev.bubbles && !ev.$stop) { ev.eventPhase = 3; for (const p of path) { call(p, ev, false); if (ev.$stop) break; } }
+    ev.eventPhase = 1; for (let i = n - 1; i >= 0; i--) { const q = n - 1 - i; if (q * 2 >= lim) return !ev.defaultPrevented; call(path[i], ev, true); if (cut(q)) return !ev.defaultPrevented; }
+    ev.eventPhase = 2; if (n * 2 < lim) call(t, ev, null); cut(n);
+    if (ev.bubbles && !ev.$stop) { ev.eventPhase = 3; for (let i = 0; i < n && (n + 1 + i) * 2 < lim; i++) { call(path[i], ev, false); if (cut(n + 1 + i)) break; } }
     ev.eventPhase = 0; ev.currentTarget = null;
     return !ev.defaultPrevented;
   }
+  /** Olay önce öteki dünyalara gider; orada engellenen ya da durdurulan burada da öyledir */
+  function dispatch(t, ev) {
+    if (crowd && (PART || away.has(ev.type))) spread(t, ev);
+    return deliver(t, ev);
+  }
+  let whose = null, whom = null; // iç sayfanın penceresi ⇄ düğümü (isci.js)
+  const DULL = new Set(['target', 'currentTarget', 'srcElement', 'view', 'eventPhase', 'ports', 'path']), LISTS = new Set(['touches', 'targetTouches', 'changedTouches']);
+  const spread = (t, ev) => {
+    const id = t === G ? -1 : t instanceof Node ? t.$kz : null; if (id === null) return;
+    const o = { __proto__: null }, refs = { __proto__: null }; let name = 'Event';
+    for (let p = ev; (p = Object.getPrototypeOf(p));) { const c = p.constructor?.name; if (/^[A-Z]\w*Event$/.test(c)) { name = c; break; } }
+    for (const k of Object.keys(ev)) {
+      if (k[0] === '$' || DULL.has(k)) continue; const v = ev[k], y = typeof v;
+      if (v === null || y !== 'object' && y !== 'function' && y !== 'symbol') o[k] = v;
+      else if (v instanceof Node) refs[k] = v.$kz;
+      else if (k === 'source') { if (v === G) refs[k] = -1; else o[k] = whose?.(v) ?? null; }
+      else if (LISTS.has(k)) o[k] = [...v].map((x) => ({ identifier: x.identifier, clientX: x.clientX, clientY: x.clientY, pageX: x.pageX, pageY: x.pageY, screenX: x.screenX, screenY: x.screenY, target: x.target instanceof Node ? x.target.$kz : -1 }));
+      else if (k === 'data' || k === 'detail') try { N.crew('copy', v); o[k] = v; } catch { o[k] = null; }
+    }
+    for (const r of cast('event', id, name, o, refs)) { if (r % 2 && ev.cancelable) ev.defaultPrevented = true; const c = (r >> 1) - 1; if (c >= 0) ev.$lim = Math.min(ev.$lim ?? Infinity, c); }
+  };
+  const felt = (id, name, o, refs) => {
+    const t = id < 0 ? G : wrap(id); if (!t) return 0; let ev; try { ev = new G[name](o.type, {}); } catch { ev = new Event(o.type); }
+    for (const k of Object.keys(o)) try { ev[k] = k === 'source' ? whom?.(o[k]) ?? null : LISTS.has(k) ? o[k].map((x) => ({ ...x, target: x.target < 0 ? null : wrap(x.target) })) : o[k]; } catch {}
+    for (const k of Object.keys(refs)) try { ev[k] = refs[k] < 0 ? G : wrap(refs[k]); } catch {}
+    deliver(t, ev); if (o.type === 'scroll' || o.type === 'resize') looks();
+    return (ev.defaultPrevented ? 1 : 0) + (ev.$cut === undefined ? 0 : (ev.$cut + 1) * 2);
+  };
   class Event {
     constructor(type, o = {}) { this.type = String(type); this.bubbles = !!o.bubbles; this.cancelable = !!o.cancelable; this.composed = !!o.composed; this.defaultPrevented = false; this.target = this.currentTarget = this.srcElement = null; this.timeStamp = N.now(); this.isTrusted = false; this.eventPhase = 0; }
     preventDefault() { if (this.cancelable && !this.$calm) this.defaultPrevented = true; }
@@ -162,7 +201,7 @@
   class HTMLFormControlsCollection extends HTMLCollection { get [Symbol.toStringTag]() { return 'HTMLFormControlsCollection'; } }
   class HTMLOptionsCollection extends HTMLCollection { get selectedIndex() { return this.$_s.selectedIndex; } set selectedIndex(i) { this.$_s.selectedIndex = i; } add(o, b) { this.$_s.add(o, b); } remove(i) { this.$_s.remove(i); } get [Symbol.toStringTag]() { return 'HTMLOptionsCollection'; } }
   const digits = /^\d+$/, live = (make, C = HTMLCollection, put = null) => {
-    let at = -1, l = []; const now = () => { if (at !== tick) { l = make(); at = tick; } return l; };
+    let at = -1, l = []; const now = () => { const t = crowd ? N.stir(false) : tick; if (at !== t) { l = make(); at = t; } return l; };
     return new Proxy(Object.create(C.prototype), {
       get(t, k, r) { if (typeof k !== 'string') return t[k]; const a = now(); if (k === 'length') return a.length; const c = k.charCodeAt(0); return c > 47 && c < 58 ? a[k] : k in t ? Reflect.get(t, k, r) : called(a, k); },
       has: (t, k) => k in t || typeof k === 'string' && (digits.test(k) ? +k < now().length : !!called(now(), k)),
@@ -179,10 +218,14 @@
   const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { const n = k.length; for (let j = l.length; j-- > n;) delete l[j]; for (let j = 0; j < n; j++) l[j] = wrap(k[j]); sized(l, n); } return l; };
   const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
   // MutationObserver: kayıt değişiklik anında, o sırada izleyenlere ve yalnız istedikleri türden yazılır
-  const obs = new Set(); let owed = false, hush = false;
+  const obs = new Set(); let owed = false, hush = false; const watched = () => obs.size > 0 || far;
   const wants = (c, r) => r.type === 'childList' ? c.childList : r.type === 'characterData' ? c.characterData : c.attributes && (!c.attributeFilter || c.attributeFilter.includes(r.attributeName));
   const note = (r) => {
-    if (!obs.size || hush) return;
+    if (hush) return; const ids = (l) => (l || []).map((x) => x.$kz);
+    if (far) cast('note', { type: r.type, target: r.target.$kz, attributeName: r.attributeName ?? null, oldValue: r.oldValue ?? null }, ids(r.addedNodes), ids(r.removedNodes), r.previousSibling?.$kz ?? -1, r.nextSibling?.$kz ?? -1);
+    if (obs.size) noted1(r);
+  };
+  const noted1 = (r) => {
     let up = null;
     for (const o of obs) {
       let hit = 0;
@@ -197,7 +240,7 @@
     }
   };
   // Değişen çocukların eski hâli; izleyen yoksa boşuna sayılmaz
-  const kidsOf = (n) => (obs.size ? [...n.childNodes] : []);
+  const kidsOf = (n) => (watched() ? [...n.childNodes] : []);
   const flush = () => { owed = false; for (const o of [...obs]) { const m = o.$_q; if (!m.length) continue; o.$_q = []; try { o.$_f.call(o, m, o); } catch (e) { report(e); } } };
   const toNode = (x) => (x instanceof Node ? x : document.createTextNode(str(x)));
   class Node extends EventTarget {
@@ -232,19 +275,19 @@
       if (n.contains(this)) throw new DOMException('Döngü', 'HierarchyRequestError');
       const add = n instanceof DocumentFragment ? [...n.childNodes] : [n];
       const last = !b && this.$cn && this.$cn.length;
-      const from = n.parentNode, after = obs.size ? b ? b.previousSibling : this.lastChild : null, near = obs.size && from ? [n.previousSibling, n.nextSibling] : null;
+      const from = n.parentNode, after = watched() ? b ? b.previousSibling : this.lastChild : null, near = watched() && from ? [n.previousSibling, n.nextSibling] : null;
       for (const x of add) { if (!N.put(this.$kz, x.$kz, b ? b.$kz : -1)) throw new RangeError('Belge çok büyük'); }
       if (from && from.$cn) relist(from); if (this.$cn) { if (!b && from === null && this.$cn.length === last) { let i = this.$cn.length; for (const x of add) this.$cn[i++] = x; sized(this.$cn, i); } else relist(this); }
       for (const x of add) born(x); if (this instanceof HTMLScriptElement) born(this);
       if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this);
-      if (obs.size) { if (from) note({ type: 'childList', target: from, removedNodes: [n], previousSibling: near[0], nextSibling: near[1] }); if (add.length) note({ type: 'childList', target: this, addedNodes: add, nextSibling: b || null, previousSibling: after === n ? null : after }); }
+      if (watched()) { if (from) note({ type: 'childList', target: from, removedNodes: [n], previousSibling: near[0], nextSibling: near[1] }); if (add.length) note({ type: 'childList', target: this, addedNodes: add, nextSibling: b || null, previousSibling: after === n ? null : after }); }
       return n;
     }
     appendChild(n) { return this.insertBefore(n, null); }
-    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); const [a, b] = obs.size ? [n.previousSibling, n.nextSibling] : []; N.off(n.$kz); if (this.$cn) { const l = this.$cn, e = l.length - 1; let i = Array.prototype.indexOf.call(l, n); if (i >= 0) { for (; i < e; i++) l[i] = l[i + 1]; delete l[e]; sized(l, e); } } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, removedNodes: [n], previousSibling: a, nextSibling: b }); return n; }
+    removeChild(n) { if (!n || n.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); const [a, b] = watched() ? [n.previousSibling, n.nextSibling] : []; N.off(n.$kz); if (this.$cn) { const l = this.$cn, e = l.length - 1; let i = Array.prototype.indexOf.call(l, n); if (i >= 0) { for (; i < e; i++) l[i] = l[i + 1]; delete l[e]; sized(l, e); } } gone(n); if (this.$sheet) this.$sheet.$_r = null; if (roots.size) slots(this); note({ type: 'childList', target: this, removedNodes: [n], previousSibling: a, nextSibling: b }); return n; }
     replaceChild(n, o) {
       if (!o || o.parentNode !== this) throw new DOMException('Alt öğe değil', 'NotFoundError'); if (n === o) return o;
-      if (!obs.size) { this.insertBefore(n, o); this.removeChild(o); return o; }
+      if (!watched()) { this.insertBefore(n, o); this.removeChild(o); return o; }
       const add = n instanceof DocumentFragment ? [...n.childNodes] : [n]; if (n.parentNode) n.parentNode.removeChild(n);
       hush = true; let a, b; try { this.insertBefore(n, o); a = add.length ? add[0].previousSibling : o.previousSibling; b = o.nextSibling; this.removeChild(o); } finally { hush = false; }
       note({ type: 'childList', target: this, addedNodes: add, removedNodes: [o], previousSibling: a, nextSibling: b }); return o;
@@ -259,13 +302,14 @@
   }
   Object.entries({ ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16 }).forEach(([k, v]) => { Node[k] = Node.prototype[k] = v; });
   // Belgeye giren betikler çalıştırılır, özel öğeler uyandırılır
-  const born = (x) => { if (!(x instanceof Element) || !N.live(x.$kz)) return; N.scripts(x.$kz); wake(x); };
+  // Eklentinin koyduğu betik de sayfanın dünyasında çalışır
+  const born = (x) => { if (!(x instanceof Element) || !N.live(x.$kz)) return; if (PART) return void cast('born', x.$kz); N.scripts(x.$kz); wake(x); };
   const raise = (e) => { const C = e.$raw && custom.get(e.$raw); if (C) upgrade(C, e.$kz); };
   const wake = (x) => { if (custom.size || roots.size) for (const e of [x, ...list(N.all(x.$kz, '*'))]) { if (e.$raw) raise(e); if (e.connectedCallback && !e.$on) { e.$on = true; try { e.connectedCallback(); } catch (r) { report(r); } } const s = roots.size ? shadeOf(e.$kz) : null; if (s !== null) for (const c of wrap(s).children) wake(c); } };
   const leaving = (n) => (custom.size && n.children ? [...n.children] : []);
-  const gone = (x) => { if (custom.size && x instanceof Element) for (const e of [x, ...list(N.all(x.$kz, '*'))]) if (e.$on) { e.$on = false; try { e.disconnectedCallback && e.disconnectedCallback(); } catch (r) { report(r); } if (e.$sr) for (const c of e.$sr.children) gone(c); } };
+  const gone = (x) => { if (PART) { if (x instanceof Element) cast('gone', x.$kz); return; } if (custom.size && x instanceof Element) for (const e of [x, ...list(N.all(x.$kz, '*'))]) if (e.$on) { e.$on = false; try { e.disconnectedCallback && e.disconnectedCallback(); } catch (r) { report(r); } if (e.$sr) for (const c of e.$sr.children) gone(c); } };
   class CharacterData extends Node {
-    get data() { return N.get(this.$kz); } set data(v) { const o = obs.size ? this.data : null; N.say(this.$kz, str(v)); note({ type: 'characterData', target: this, oldValue: o }); }
+    get data() { return N.get(this.$kz); } set data(v) { const o = watched() ? this.data : null; N.say(this.$kz, str(v)); note({ type: 'characterData', target: this, oldValue: o }); }
     get nodeValue() { return this.data; } set nodeValue(v) { this.data = v; } get textContent() { return this.data; } set textContent(v) { this.data = v; } get length() { return this.data.length; }
     appendData(s) { this.data += s; } get wholeText() { return this.data; }
     splitText(i) { const d = this.data, t = document.createTextNode(d.slice(i)); this.data = d.slice(0, i); this.parentNode && this.parentNode.insertBefore(t, this.nextSibling); return t; }
@@ -287,7 +331,7 @@
     constructor(e, a) { Object.defineProperty(this, 'e', { value: e }); Object.defineProperty(this, 'a', { value: a }); }
     get l() { return [...new Set((N.attr(this.e.$kz, this.a) || '').split(/\s+/).filter(Boolean))]; }
     // Değişmeyen liste yalnızca izleyen varsa yeniden yazılır (kayıt için); olmayan öznitelik boş yere açılmaz
-    w(l) { const v = l.join(' '), o = N.attr(this.e.$kz, this.a); if (o === null ? v : v !== o || obs.size) this.e.setAttribute(this.a, v); }
+    w(l) { const v = l.join(' '), o = N.attr(this.e.$kz, this.a); if (o === null ? v : v !== o || watched()) this.e.setAttribute(this.a, v); }
     contains(c) { const o = N.attr(this.e.$kz, this.a); return !!o && o.includes(c) && this.l.includes(String(c)); } add(...c) { this.w([...new Set([...this.l, ...c.map(String)])]); } remove(...c) { c = c.map(String); this.w(this.l.filter((x) => !c.includes(x))); }
     toggle(c, f) { const h = this.contains(c); if (h) { if (f) return true; this.remove(c); return false; } if (f === false) return false; this.add(c); return true; }
     replace(a, b) { if (!this.contains(a)) return false; this.w(this.l.map((x) => (x === a ? b : x))); return true; }
@@ -318,7 +362,7 @@
   };
   const EVS = ('click dblclick mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave keydown keyup keypress input change submit reset focus blur load error scroll resize touchstart touchend touchmove wheel contextmenu pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel gotpointercapture lostpointercapture touchcancel toggle select animationend transitionend DOMContentLoaded hashchange popstate message beforeunload unload pageshow pagehide readystatechange play pause ended' + (FIRE ? ' abort beforeinput beforematch beforetoggle cancel canplay canplaythrough close command cuechange drag dragend dragenter dragleave dragover dragstart drop durationchange emptied formdata invalid loadeddata loadedmetadata loadstart playing progress ratechange scrollend securitypolicyviolation seeked seeking slotchange stalled suspend timeupdate volumechange waiting auxclick selectstart selectionchange animationcancel animationiteration animationstart transitionrun transitionstart transitioncancel copy cut paste offline online storage unhandledrejection rejectionhandled languagechange messageerror afterprint beforeprint' : '')).split(' ');
   const handlers = (P) => EVS.forEach((t) => { const k = Symbol(t); def(P, 'on' + t, function () { if (this[k] === undefined && this instanceof Element) { const s = N.attr(this.$kz, 'on' + t); this[k] = s ? inline(s, this) : null; } return this[k] || null; }, function (f) { this[k] = typeof f === 'function' ? f : null; if (f) { N.listen(this instanceof Node ? this.$kz : -1, t); if (t === 'wheel' && this instanceof Element) N.listen(-1, '!wheel'); } }); });
-  const inline = (s) => { if (!N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
+  const inline = (s) => { if (PART || !N.inlineOk()) return null; try { return new Function('event', s); } catch (e) { report(e); return null; } };
   class DOMRect { constructor(x = 0, y = 0, w = 0, h = 0) { this.x = this.left = x; this.y = this.top = y; this.width = w; this.height = h; this.right = x + w; this.bottom = y + h; } toJSON() { return { ...this }; } }
   const box = (e) => (dirty.size && settle(), N.rect(e.$kz)) || [0, 0, 0, 0];
   // Öğenin kendi eni ve boyu: `transform` büyütmesi sayılmaz
@@ -338,7 +382,7 @@
     get tagName() { const t = N.tag(this.$kz); return N.space(this.$kz) ? t : t.toUpperCase(); } get nodeName() { return this.tagName; } get localName() { const t = N.tag(this.$kz); return N.space(this.$kz) === 3 ? t.slice(t.indexOf(':') + 1) : t; } get prefix() { const t = N.tag(this.$kz), i = N.space(this.$kz) ? t.indexOf(':') : -1; return i > 0 ? t.slice(0, i) : null; }
     get namespaceURI() { const s = N.space(this.$kz); if (s < 3) return SPACES[s]; if (this.$_ns !== undefined) return this.$_ns; const p = this.prefix, k = p ? 'xmlns:' + p : 'xmlns'; for (let e = this; e instanceof Element; e = e.parentNode) if (e.hasAttribute(k)) return e.getAttribute(k) || null; return null; }
     getAttribute(k) { return N.attr(this.$kz, String(k).toLowerCase()) ?? N.attr(this.$kz, String(k)); }
-    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (o === null && this.$at) attrs(this); if (k === 'src' || k === 'srcset') { /* Belgeye boş eklenip adresi sonradan verilen betik o anda yüklenir (iSpring sunuları) */ if (o === null && k === 'src' && this instanceof HTMLScriptElement) born(this); if (this instanceof HTMLImageElement) N.watch(this.$kz); else if (k === 'srcset' && this.localName === 'source' && this.parentNode?.localName === 'picture') for (const i of this.parentNode.children) if (i instanceof HTMLImageElement) N.watch(i.$kz); } if (k.startsWith('on') && EVS.includes(k.slice(2))) this[k] = inline(v); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
+    setAttribute(k, v) { k = this instanceof SVGElement ? String(k) : String(k).toLowerCase(); v = str(v); const o = N.attr(this.$kz, k); N.set(this.$kz, k, v); if (o === null && this.$at) attrs(this); if (k === 'src' || k === 'srcset') { /* Belgeye boş eklenip adresi sonradan verilen betik o anda yüklenir (iSpring sunuları) */ if (o === null && k === 'src' && this instanceof HTMLScriptElement) born(this); if (this instanceof HTMLImageElement) N.watch(this.$kz); else if (k === 'srcset' && this.localName === 'source' && this.parentNode?.localName === 'picture') for (const i of this.parentNode.children) if (i instanceof HTMLImageElement) N.watch(i.$kz); } if (k.startsWith('on') && EVS.includes(k.slice(2))) { if (PART) cast('on', this.$kz, k, v); else this[k] = inline(v); } if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, v, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
     removeAttribute(k) { k = String(k); if (!(this instanceof SVGElement)) k = k.toLowerCase(); const o = N.attr(this.$kz, k); if (o === null) return; const a = this.$at?.getNamedItem(k); if (a) owns(a, null, o); N.del(this.$kz, k); if (this.$at) attrs(this); if (this.attributeChangedCallback && this.constructor.$_o?.includes(k)) try { this.attributeChangedCallback(k, o, null, null); } catch (e) { report(e); } note({ type: 'attributes', target: this, attributeName: k, oldValue: o }); if (k === 'open' || k === 'popover') sprung(this, k, o); }
     hasAttribute(k) { return this.getAttribute(k) !== null; } hasAttributes() { return N.names(this.$kz).length > 0; } getAttributeNames() { return N.names(this.$kz); }
     toggleAttribute(k, f) { const h = this.hasAttribute(k); if (h && f) return true; if (f === undefined ? h : !f) { this.removeAttribute(k); return false; } this.setAttribute(k, ''); return true; }
@@ -372,7 +416,7 @@
       const r = this.getBoundingClientRect(), d = put(r, 0, innerHeight);
       if (d) N.scrollTo(Math.max(0, scrollY + d));
     }
-    attachShadow(o = {}) { const old = shadeOf(this.$kz); if (old !== null && this.$sr) throw new DOMException('Gölge kökü zaten var', 'NotSupportedError'); const s = wrap(N.shade(this.$kz, true)); if (!s) throw new RangeError('Belge çok büyük'); if (old !== null) s.textContent = ''; s.mode = o.mode || 'open'; s.delegatesFocus = !!o.delegatesFocus; return s; }
+    attachShadow(o = {}) { const old = shadeOf(this.$kz); if (old !== null && this.$sr) throw new DOMException('Gölge kökü zaten var', 'NotSupportedError'); const s = wrap(N.shade(this.$kz, true)); if (!s) throw new RangeError('Belge çok büyük'); if (old !== null) s.textContent = ''; s.mode = o.mode || 'open'; s.delegatesFocus = !!o.delegatesFocus; if (crowd) cast('root', this.$kz, s.mode); return s; }
     get shadowRoot() { if (!this.$sr) { const s = shadeOf(this.$kz); if (s === null) return null; wrap(s); } return this.$sr.mode === 'closed' ? null : this.$sr; } get assignedSlot() { return wrap(N.slot(this.$kz)); } get slot() { return this.getAttribute('slot') || ''; } set slot(v) { this.setAttribute('slot', v); }
     animate(k, o) { const a = new Animation(new KeyframeEffect(this, k, o), document.timeline); a.id = o && o.id || ''; a.play(); return a; } getAnimations() { return [...moving].filter((a) => a.effect && a.effect.target === this); }
     setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; } requestFullscreen() { return Promise.reject(new TypeError('Tam ekran yok')); }
@@ -709,7 +753,7 @@
   class CSSKeyframesRule extends CSSGroupingRule { get type() { return 7; } get name() { return this.$_q.replace(/^["']|["']$/g, ''); } $_new(t) { return new CSSKeyframeRule(t, this.parentStyleSheet, this); } appendRule(r) { this.insertRule(r, this.cssRules.length); } findRule(k) { return this.cssRules.find((r) => r.keyText === k) || null; } }
   const RULES = { media: CSSMediaRule, supports: CSSSupportsRule, container: CSSContainerRule, layer: CSSLayerBlockRule, keyframes: CSSKeyframesRule, '-webkit-keyframes': CSSKeyframesRule, 'font-face': CSSFontFaceRule, import: CSSImportRule, scope: CSSGroupingRule, 'starting-style': CSSGroupingRule };
   const ruleOf = (t, s, p = null) => { if (t[0] !== '@') return new CSSStyleRule(t, s, p); const C = RULES[/^@([\w-]*)/.exec(t)[1].toLowerCase()] || CSSRule; return new (C.prototype instanceof CSSGroupingRule && !t.includes('{') ? CSSRule : C)(t, s, p); };
-  let sheetNo = 0; const dirty = new Set();
+  let sheetNo = FIRST_NO; const dirty = new Set();
   // Betik ölçü sormadan ya da sayfa çizilmeden önce değişen kurallar motora geçer
   const settle = () => { for (const s of dirty) s.$push(); dirty.clear(); };
   class CSSStyleSheet {
@@ -725,7 +769,7 @@
   }
   // Sayfanın kendi listesinde görünmeyen biçimler (FontFace ile eklenen yazı tipleri)
   const underlay = [];
-  const adopt = (C) => def(C.prototype, 'adoptedStyleSheets', function () { return this.$ad || (this.adoptedStyleSheets = [], this.$ad); }, function (v) { const l = [...v], put = () => N.adopt(this.$kz, [...l.map((s) => s.$_i), ...(this === document ? underlay : [])].join()); if (l.some((s) => !(s instanceof CSSStyleSheet) || s.$_e)) throw new TypeError('CSSStyleSheet bekleniyordu'); for (const k of ['push', 'splice', 'unshift', 'pop', 'shift']) Object.defineProperty(l, k, { value: (...a) => { const r = Array.prototype[k].apply(l, a); put(); return r; } }); if (this.$ad || l.length) put(); this.$ad = l; }); adopt(ShadowRoot);
+  const adopt = (C) => def(C.prototype, 'adoptedStyleSheets', function () { return this.$ad || (this.adoptedStyleSheets = [], this.$ad); }, function (v) { const l = [...v], put = () => N.adopt(this.$kz, [...l.map((s) => s.$_i), ...(this === document ? underlay : [])].join(), PART); if (l.some((s) => !(s instanceof CSSStyleSheet) || s.$_e)) throw new TypeError('CSSStyleSheet bekleniyordu'); for (const k of ['push', 'splice', 'unshift', 'pop', 'shift']) Object.defineProperty(l, k, { value: (...a) => { const r = Array.prototype[k].apply(l, a); put(); return r; } }); if (this.$ad || l.length) put(); this.$ad = l; }); adopt(ShadowRoot);
 
   // ---- belge ----
   class TreeWalker {
@@ -776,7 +820,7 @@
     }
     $last() { const o = {}, k = this.$k || {}; if (typeof k[Symbol.iterator] === 'function') Object.assign(o, [...k].pop()); else for (const [p, v] of Object.entries(k)) o[p] = Array.isArray(v) ? v[v.length - 1] : v; for (const p of ['offset', 'easing', 'composite', 'computedOffset']) delete o[p]; return o; }
   }
-  let movers = 0;
+  let movers = FIRST_NO;
   class Animation extends EventTarget {
     constructor(e = null, t) { super(); Object.assign(this, { effect: e, timeline: t === undefined ? document.timeline : t, id: '', playState: 'idle', pending: false, replaceState: 'active', onfinish: null, oncancel: null, onremove: null }); Object.defineProperties(this, { $i: { value: ++movers }, $r: { value: 1, writable: true }, $z: { value: 0, writable: true }, $c: { value: null, writable: true } }); if (e) Object.defineProperty(e, '$a', { value: this, configurable: true }); this.$new(); }
     $new() { this.finished = new Promise((y, n) => { Object.defineProperties(this, { $y: { value: y, configurable: true }, $n: { value: n, configurable: true } }); }); this.finished.catch(() => {}); this.ready = Promise.resolve(this); }
@@ -917,7 +961,7 @@
   let hstate = null; const states = new Map(), history = { get state() { return hstate; }, get length() { return 1; }, scrollRestoration: 'auto', pushState(s, _, u) { states.set(N.url(), hstate); hstate = s; states.set(u === undefined || u === null ? N.url() : new URL(String(u), document.baseURI).href, s); if (u !== undefined && u !== null) { if (!N.push(str(u), false)) throw new DOMException('Başka sitenin adresi yazılamaz', 'SecurityError'); } }, replaceState(s, _, u) { hstate = s; states.set(u === undefined || u === null ? N.url() : new URL(String(u), document.baseURI).href, s); if (u !== undefined && u !== null && !N.push(str(u), true)) throw new DOMException('Başka sitenin adresi yazılamaz', 'SecurityError'); }, back() { N.back(-1); }, forward() { N.back(1); }, go(n) { n ? N.back(n | 0) : location.reload(); } };
 
   // ---- zaman ----
-  let tn = 0; const T = new Map();
+  let tn = FIRST_NO; const T = new Map();
   const timer = (f, ms, rep, a) => { const i = ++tn; T.set(i, { f: typeof f === 'function' ? f : () => (0, eval)(String(f)), a, rep }); N.timer(i, Math.max(rep ? 10 : 0, +ms || 0), rep); return i; };
   const setTimeout = (f, ms, ...a) => timer(f, ms, false, a), setInterval = (f, ms, ...a) => timer(f, ms, true, a), clear = (i) => { if (T.delete(i)) N.untimer(i); };
   const raf = (f) => timer(() => f(N.now()), 16, false, []);
@@ -951,7 +995,7 @@
   }
   for (const k of ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']) FileReader.prototype['on' + k] = null;
   Object.assign(FileReader, { EMPTY: 0, LOADING: 1, DONE: 2 });
-  let fn = 0; const F = new Map();
+  let fn = FIRST_NO; const F = new Map();
   const net = (method, url, headers, body, done) => { const i = ++fn; F.set(i, done); let ct = headers.get('content-type'); if (body instanceof URLSearchParams || body instanceof FormData) { ct ||= 'application/x-www-form-urlencoded'; body = new URLSearchParams([...body]).toString(); } else if (body instanceof Blob) body = body.$_t; else if (body !== null && body !== undefined) { body = String(body); ct ||= 'text/plain;charset=UTF-8'; } const h = []; headers.forEach((v, k) => { if (k !== 'content-type') h.push(k + ': ' + v); }); N.fetch(i, String(method).toUpperCase(), String(url), h.join('\n'), ct || '', body === null || body === undefined ? null : body); return i; };
   class Request { constructor(u, o = {}) { const r = u instanceof Request ? u : null; this.url = r ? r.url : new URL(String(u), document.baseURI).href; this.method = (o.method || r?.method || 'GET').toUpperCase(); this.headers = new Headers(o.headers || r?.headers); this.body = o.body ?? r?.body ?? null; this.signal = o.signal || r?.signal || null; this.credentials = 'same-origin'; } clone() { return new Request(this); } }
   class Response { constructor(b = '', o = {}) { this.$_b = b === null ? '' : String(b); this.status = o.status ?? 200; this.statusText = o.statusText || ''; this.headers = new Headers(o.headers); this.ok = this.status >= 200 && this.status < 300; this.url = o.url || ''; this.redirected = false; this.type = 'basic'; this.bodyUsed = false; this.body = null; } text() { this.bodyUsed = true; return Promise.resolve(this.$_b); } json() { return this.text().then((t) => JSON.parse(t)); } blob() { return this.text().then((t) => new Blob([t], { type: this.headers.get('content-type') || '' })); } arrayBuffer() { return this.text().then((t) => new TextEncoder().encode(t).buffer); } clone() { return new Response(this.$_b, this); } static json(v) { return new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } }); } static error() { return new Response('', { status: 0 }); } }
@@ -968,7 +1012,11 @@
 
   // ---- çeşitli ----
   class DOMException extends Error { constructor(m, n = 'Error') { super(m); Object.defineProperty(this, 'name', { value: n }); this.code = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 }[n] || 0; } }
-  const storage = (w) => { const l = N.seed(w), m = new Map(); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); N.keep(w, String(k), null); }, clear: () => { m.clear(); N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
+  // Kayıtların tek sahibi sayfanın dünyasıdır; eklenti onları oradan okur ve yazar
+  const STORES = [], lent2 = (w) => ({ get: (k) => ask('store', w, 'get', String(k)) ?? undefined, has: (k) => ask('store', w, 'has', String(k)), set: (k, v) => ask('store', w, 'set', k, v), delete: (k) => ask('store', w, 'delete', k), clear: () => ask('store', w, 'clear'), get size() { return ask('store', w, 'size'); }, keys: () => JSON.parse(ask('store', w, 'keys') || '[]') });
+  const stored = (w, op, k, v) => { const m = STORES[+w]; if (op === 'keys') return JSON.stringify([...m.keys()]); if (op === 'size') return m.size; const r = m[op](k, v); if (op === 'set') N.keep(w, k, v); if (op === 'delete' || op === 'clear') N.keep(w, k ?? '', null); return typeof r === 'object' ? undefined : r; };
+  const storage = (w) => { const m = PART ? lent2(w) : new Map(); if (!PART) { STORES[+w] = m; const l = N.seed(w); for (let i = 0; i < l.length; i += 2) m.set(l[i], l[i + 1]); } return new Proxy({ getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { k = String(k); v = String(v); if (m.size > 2000 || v.length > 2e6) throw new DOMException('Yer kalmadı', 'QuotaExceededError'); m.set(k, v); if (!PART) N.keep(w, k, v); }, removeItem: (k) => { m.delete(String(k)); if (!PART) N.keep(w, String(k), null); }, clear: () => { m.clear(); if (!PART) N.keep(w, '', null); }, key: (i) => [...m.keys()][i] ?? null }, { get: (t, k) => (k === 'length' ? m.size : k in t ? t[k] : m.get(k)), set: (t, k, v) => { t.setItem(k, v); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; }, has: (t, k) => k in t || m.has(k), ownKeys: () => [...m.keys()], getOwnPropertyDescriptor: (t, k) => (m.has(k) ? { enumerable: true, configurable: true, value: m.get(k) } : undefined) }); };
+  let gazing = false; // öteki dünyalara değişiklikleri izlediğimiz söylendi mi
   class MutationObserver {
     constructor(f) { if (typeof f !== 'function') throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'."); for (const [k, v] of [['$_f', f], ['$_t', []], ['$_q', []]]) Object.defineProperty(this, k, { value: v, writable: true }); }
     observe(n, o) {
@@ -978,7 +1026,7 @@
       if (c.attributes === undefined && (c.attributeOldValue !== undefined || c.attributeFilter)) c.attributes = true;
       if (c.characterData === undefined && c.characterDataOldValue !== undefined) c.characterData = true;
       if (!c.childList && !c.attributes && !c.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
-      const t = this.$_t.find((x) => x[0] === n); if (t) t[1] = c; else this.$_t.push([n, c]); obs.add(this);
+      const t = this.$_t.find((x) => x[0] === n); if (t) t[1] = c; else this.$_t.push([n, c]); obs.add(this); if (crowd && !gazing) { gazing = true; cast('gaze'); }
     }
     disconnect() { this.$_t = []; this.$_q = []; obs.delete(this); } takeRecords() { const q = this.$_q; this.$_q = []; return q; }
   }
@@ -1065,18 +1113,18 @@
   const LENT = 'load error blur focus resize scroll hashchange popstate beforeunload unload storage message messageerror pagehide pageshow online offline languagechange unhandledrejection rejectionhandled afterprint beforeprint'.split(' ');
   for (const C of [simple.HTMLBodyElement, simple.HTMLFrameSetElement]) if (C) for (const t of LENT) def(C.prototype, 'on' + t, () => G['on' + t] || null, (f) => { G['on' + t] = f; });
   let lent = false;
-  const lend = (at) => { const b = !lent && document.body; if (!b || at && !b.contains(at)) return; lent = true; for (const t of LENT) { const s = N.attr(b.$kz, 'on' + t); if (s) { const f = inline(s, b); if (f) G['on' + t] = (...a) => f.apply(G, a); } } };
+  const lend = (at) => { const b = !lent && !PART && document.body; if (!b || at && !b.contains(at)) return; lent = true; for (const t of LENT) { const s = N.attr(b.$kz, 'on' + t); if (s) { const f = inline(s, b); if (f) G['on' + t] = (...a) => f.apply(G, a); } } };
   // `document.form1`: adlı form, resim ve çerçeveler belgenin alanı gibi okunur
   const called2 = (k) => { const l = [...document.getElementsByName(k)].filter((e) => /^(form|img|iframe|embed|object)$/.test(e.localName)), i = document.getElementById(k); if (!l.length && i && (/^(iframe|embed|object)$/.test(i.localName) || i.localName === 'img' && i.getAttribute('name'))) l.push(i); return l.length > 1 ? l : l.length ? l[0].localName === 'iframe' ? l[0].contentWindow : l[0] : undefined; };
   Object.setPrototypeOf(Document.prototype, new Proxy(Object.create(Node.prototype), { get: (t, k, r) => (k in t || typeof k !== 'string' || k[0] === '$' || r !== document ? Reflect.get(t, k, r) : called2(k)), has: (t, k) => k in t || typeof k === 'string' && k[0] !== '$' && called2(k) !== undefined }));
   Object.setPrototypeOf(Window.prototype, new Proxy(EventTarget.prototype, { get: (t, k, r) => (k in t || typeof k !== 'string' ? Reflect.get(t, k, r) : wrap(N.byid(k)) ?? (unseen ? unseen(k) : undefined)), has: (t, k) => k in t || typeof k === 'string' && (N.byid(k) >= 0 || !!(unseen && unseen(k))) })); Object.setPrototypeOf(G, Window.prototype); const window = G; handlers(Window.prototype);
-  const add = { window: G, self: G, top: G, parent: G, frames: G, document, location, history, navigator, console, performance: perf, crypto, customElements, CSS, localStorage: storage(false), sessionStorage: storage(true), screen: { get width() { return N.size()[0]; }, get height() { return N.size()[1]; }, get availWidth() { return N.size()[0]; }, get availHeight() { return N.size()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } }, setTimeout, setInterval, clearTimeout: clear, clearInterval: clear, requestAnimationFrame: raf, cancelAnimationFrame: clear, requestIdleCallback: (f) => setTimeout(() => f({ didTimeout: false, timeRemaining: () => 10 }), 1), cancelIdleCallback: clear, queueMicrotask, fetch, atob, btoa, matchMedia: media, getComputedStyle: computed, getSelection: () => ({ toString: () => '', rangeCount: 0, isCollapsed: true, removeAllRanges() {}, addRange() {}, getRangeAt: () => new Range(), anchorNode: null, focusNode: null, type: 'None' }), alert: (s) => N.toast(str(s ?? '')), confirm: () => false, prompt: () => null, print() {}, open: (u) => { if (u) N.pop(String(new URL(String(u), document.baseURI))); return null; }, close() {}, stop() {}, focus() {}, blur() {}, postMessage(d) { setTimeout(() => dispatch(G, new MessageEvent('message', { data: d, origin: location.origin, source: G })), 0); }, scrollTo: (x, y) => N.scrollTo(typeof x === 'object' && x ? +x.top || 0 : +y || 0), scrollBy: (x, y) => N.scrollTo(N.scroll()[0] + (typeof x === 'object' && x ? +x.top || 0 : +y || 0)), structuredClone: (v) => clone(v, new Map()), reportError: report, origin: location.origin, isSecureContext: location.protocol === 'https:' || /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost)$/.test(location.hostname), name: '', closed: false, opener: null, frameElement: null, length: 0, status: '', NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
+  const add = { window: G, self: G, top: G, parent: G, frames: G, document, location, history, navigator, console, performance: perf, crypto, customElements: PART ? null : customElements, CSS, localStorage: storage(false), sessionStorage: storage(true), screen: { get width() { return N.size()[0]; }, get height() { return N.size()[1]; }, get availWidth() { return N.size()[0]; }, get availHeight() { return N.size()[1]; }, colorDepth: 24, pixelDepth: 24, orientation: { type: 'landscape-primary', angle: 0, addEventListener() {} } }, setTimeout, setInterval, clearTimeout: clear, clearInterval: clear, requestAnimationFrame: raf, cancelAnimationFrame: clear, requestIdleCallback: (f) => setTimeout(() => f({ didTimeout: false, timeRemaining: () => 10 }), 1), cancelIdleCallback: clear, queueMicrotask, fetch, atob, btoa, matchMedia: media, getComputedStyle: computed, getSelection: () => ({ toString: () => '', rangeCount: 0, isCollapsed: true, removeAllRanges() {}, addRange() {}, getRangeAt: () => new Range(), anchorNode: null, focusNode: null, type: 'None' }), alert: (s) => N.toast(str(s ?? '')), confirm: () => false, prompt: () => null, print() {}, open: (u) => { if (u) N.pop(String(new URL(String(u), document.baseURI))); return null; }, close() {}, stop() {}, focus() {}, blur() {}, postMessage(d) { setTimeout(() => dispatch(G, new MessageEvent('message', { data: d, origin: location.origin, source: G })), 0); }, scrollTo: (x, y) => N.scrollTo(typeof x === 'object' && x ? +x.top || 0 : +y || 0), scrollBy: (x, y) => N.scrollTo(N.scroll()[0] + (typeof x === 'object' && x ? +x.top || 0 : +y || 0)), structuredClone: (v) => clone(v, new Map()), reportError: report, origin: location.origin, isSecureContext: location.protocol === 'https:' || /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost)$/.test(location.hostname), name: '', closed: false, opener: null, frameElement: null, length: 0, status: '', NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
     Window, EventTarget, DocumentType, Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent, InputEvent, SubmitEvent, MessageEvent, ErrorEvent, PromiseRejectionEvent, ProgressEvent, HashChangeEvent, PopStateEvent, AnimationEvent, TransitionEvent, StorageEvent, TouchEvent, ToggleEvent, CommandEvent, Node, Element, SVGElement, MathMLElement, HTMLElement, CharacterData, Text, Comment, Document, HTMLDocument: Document, DocumentFragment, Attr, NamedNodeMap, TreeWalker, NodeIterator, ShadowRoot, CSSStyleSheet, StyleSheet: CSSStyleSheet, CSSRule, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule, CSSSupportsRule, CSSContainerRule, CSSLayerBlockRule, CSSKeyframesRule, CSSKeyframeRule, CSSFontFaceRule, CSSImportRule, File, FileList, StyleSheetList, FileReader, DOMTokenList, DOMRect, DOMException, DOMParser, XMLSerializer, Range, KeyframeEffect, Animation, NodeList, HTMLCollection, HTMLFormControlsCollection, HTMLOptionsCollection, DOMRectList, XMLHttpRequest, Headers, Request, Response, FormData, Blob, URL, URLSearchParams, MutationObserver, IntersectionObserver, ResizeObserver, PerformanceObserver, AbortController, AbortSignal, TextEncoder, TextDecoder, Image, Option, HTMLAnchorElement, HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLSelectElement, HTMLOptionElement, HTMLFormElement, HTMLImageElement, HTMLScriptElement, HTMLLinkElement, HTMLStyleElement, HTMLIFrameElement, HTMLMediaElement, CanvasRenderingContext2D, CanvasGradient, CanvasPattern, Path2D, ImageData, OffscreenCanvas, DOMMatrix, DOMMatrixReadOnly, HTMLVideoElement, HTMLAudioElement, HTMLCanvasElement, HTMLTemplateElement, HTMLDetailsElement, HTMLDialogElement, HTMLLabelElement, HTMLMetaElement, HTMLTableElement, HTMLTableRowElement, ...simple };
   // PhET bunu görünce konuşan bir ses var sanıp seslendirme düğmeleri gösterir
   if (location.hostname !== 'phet.colorado.edu') Object.assign(add, { speechSynthesis: speech, SpeechSynthesisUtterance });
   for (const k in add) Object.defineProperty(G, k, { value: add[k], writable: true, configurable: true, enumerable: false });
   def(G, 'event', () => nowEv);
-  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: !!N.crew('who') });
+  Object.defineProperty(G, 'location', { get: () => location, set: (v) => { location.href = v; }, configurable: !!N.crew('who') || EXT?.kind === 'worker' });
   // Tarayıcı nesnelerinin üyeleri sayılabilir: zone.js (Angular) ve benzerleri sarmalayacakları yöntemleri `for in` ile bulur
   const PLAIN = new Set(['constructor', 'prototype', 'name', 'length']);
   for (const C of new Set(Object.values(add))) if (typeof C === 'function' && C.prototype) for (const o of [C.prototype, C]) for (const k of Object.getOwnPropertyNames(o)) {
@@ -1145,7 +1193,7 @@
   }
 
   // ---- modüller: import() ve import.meta.resolve ----
-  let im = 0; const I = new Map();
+  let im = FIRST_NO; const I = new Map();
   Object.defineProperty(G, '$kizilAl', { value: (b, s) => new Promise((ok, no) => { I.set(++im, [ok, no]); N.bring(im, b, String(s)); }) });
   Object.defineProperty(G, '$kizilCoz', { value: (at) => (s) => { const u = N.locate(String(s), at); if (u === null) throw new TypeError(`Modül adresi çözülemedi: ${s}`); return u; } });
 
@@ -1153,9 +1201,32 @@
   const SKIP = Symbol('kapı değil'); let more = null;
   { /*+FIRE*/ }
 
+  // ---- öteki dünyalardan gelenler ----
+  // Odak bütün dünyalarda aynı öğededir
+  let act = null; Object.defineProperty(document, '$_a', { get: () => act, set: (e) => { act = e; if (crowd) cast('act', e ? e.$kz : -1); } });
+  const FAR = {
+    event: felt, ear: (t) => void away.add(t), gaze: () => { far = true; }, act: (i) => { act = i < 0 ? null : wrap(i); }, state: (v) => { state = v; },
+    note: (r, a, d, p, n) => { if (obs.size) noted1({ ...r, target: wrap(r.target), addedNodes: a.map(wrap), removedNodes: d.map(wrap), previousSibling: wrap(p), nextSibling: wrap(n) }); },
+    born: (i) => { if (!PART) born(wrap(i)); }, gone: (i) => { if (!PART) gone(wrap(i)); }, on: (i, k, v) => { if (!PART) wrap(i)[k] = inline(v); }, root: (i, mode) => { const s = wrap(N.shade(i, false)); if (s) s.mode = mode; },
+    win: (a) => gate('win', a), store: stored,
+    // Eklentinin sayfanın kendi dünyasında istediği kod
+    run: (src) => { let v = (0, eval)(src); if (v instanceof Promise) v = undefined; return JSON.stringify(v) ?? 'null'; },
+    // Videonun, sesin ve pencerelerin gerçek nesnesi sayfanın dünyasındadır
+    thing: (i, op, k, v) => {
+      const e = i < 0 ? document : wrap(i); if (!e) return; if (op === 'set') { e[k] = v; return; }
+      const r = op === 'call' ? e[k](...(v === undefined ? [] : [v])) : e[k]; if (r instanceof Promise) { r.catch(() => {}); return; }
+      if (r instanceof Node) return r.$kz; if (r && typeof r.start === 'function') return JSON.stringify(Array.from({ length: r.length }, (_, i) => [r.start(i), r.end(i)])); return typeof r === 'object' ? undefined : r;
+    },
+  };
+  const farGate = ([k, ...a]) => (Object.hasOwn(FAR, k) ? FAR[k](...a) : undefined);
+
   // ---- Rust'ın çağırdığı kapılar ----
   const mouse = (t, o) => new (/^pointer/.test(t) ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, view: G, ...o });
-  return (op, a, b, c, d) => {
+  const gate = (op, a, b, c, d) => {
+    if (op === 'far') { try { return farGate(a); } catch (e) { report(e); return; } }
+    // Sayfaya yeni bir dünya katıldı
+    if (op === 'crowd') { crowd = true; cast('state', state); cast('act', act ? act.$kz : -1); if (obs.size) { gazing = true; cast('gaze'); } for (const r of roots) if (r.mode !== 'open') cast('root', r.host.$kz, r.mode); return; }
+    if (crowd && !PART) { if (op === 'win' && a[0] === '$') cast('win', a); if (op === 'ready' || op === 'load') cast('state', op === 'load' ? 'complete' : 'interactive'); }
     if (more) { const r = more(op, a, b, c, d); if (r !== SKIP) return r; }
     if (op === 'brought') { const p = I.get(a); I.delete(a); if (!p) return; if (b) b.then(() => p[0](c), p[1]); else p[1](c instanceof Error ? c : new TypeError(String(c))); return; }
     if (op === 'await') { a.then(null, report); return; }
@@ -1180,4 +1251,5 @@
     if (op === 'hash') { dispatch(G, new HashChangeEvent('hashchange', { oldURL: a, newURL: b })); return; }
     if (op === 'pop') { hstate = states.get(N.url()) ?? null; dispatch(G, new PopStateEvent('popstate', { state: hstate })); return; }
   };
+  return gate;
 })

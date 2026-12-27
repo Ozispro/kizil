@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Ağ: şifreli DNS, HTTP/1.1, HTTP/2, TLS ve güvenlik kuralları. Bütün bağlantılar buradan geçer.
-use crate::{onbellek, oncu::Scout};
+use crate::{eklenti::{self, Kit}, onbellek, oncu::Scout};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read},
@@ -579,6 +579,8 @@ pub struct Net {
     pub blocked: AtomicU64,
     /// Aktarıcı reklam sunucularına bağlanmasın (eklenti çalışmayan görünümler için)
     strict: bool,
+    /// Açık eklentiler; gizli sekmelerin ağında ve kutuda hep boş
+    kit: RwLock<Arc<Kit>>,
     limit: tokio::sync::Semaphore,
     /// HTTP/2 isteklerinin sınırı
     broad: tokio::sync::Semaphore,
@@ -648,6 +650,9 @@ impl Net {
         if let Some(n) = Arc::get_mut(&mut n) { n.far = Some(l) }
         n
     }
+    /// Açık eklentiler
+    pub fn kit(&self) -> Arc<Kit> { self.kit.read().unwrap().clone() }
+    pub fn equip(&self, k: Kit) { *self.kit.write().unwrap() = k.into() }
     pub fn link(&self) -> Option<&Arc<crate::uzak::Link>> { self.far.as_ref() }
     /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
     pub fn quiet(&self, dns: &str) -> Arc<Self> {
@@ -701,6 +706,7 @@ impl Net {
             https_only: AtomicBool::new(false),
             blocked: AtomicU64::new(0),
             strict,
+            kit: RwLock::default(),
             far: None,
             limit: tokio::sync::Semaphore::new(24),
             broad: tokio::sync::Semaphore::new(100),
@@ -1119,6 +1125,8 @@ impl Net {
         self.fresh_get(r, None).await
     }
     async fn fresh_get(&self, r: Req, ahead: Option<&Scout>) -> Result<Resp, String> {
+        // Eklentinin dosyası bilgisayardadır, ağa çıkılmaz
+        if eklenti::ours(&r.url) { return self.kit().serve(&r) }
         let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
         let r = self.run(r, ahead).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
         if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
@@ -1340,6 +1348,9 @@ impl Net {
         e.heads.retain(|(k, v)| { let l = k.to_ascii_lowercase(); token(k) && !OWN.contains(&l.as_str()) && !l.starts_with("sec-") && !l.starts_with("proxy-") && !l.starts_with("access-control-") && v.len() < 8192 && v.bytes().all(|b| b >= 32 && b != 127) });
         e.ctype.retain(|c| c >= ' ' && c != '\u{7f}');
         if e.ctype.len() > 300 { e.ctype.clear() }
+        if eklenti::ours(&r.url) { return self.get(r).await }
+        // Eklentinin sayfası, izin verilen siteye o sitenin kendi sayfası gibi istek yapar
+        if r.from.as_ref().is_some_and(|f| self.kit().grants(f, &r.url)) { r.from = Some(r.url.clone()) }
         let cross = r.from.as_ref().is_some_and(|f| f.origin() != r.url.origin());
         if cross {
             let plain = |c: &str| matches!(c.split(';').next().unwrap_or("").trim().to_ascii_lowercase().as_str(), "" | "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain");

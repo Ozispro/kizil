@@ -39,7 +39,7 @@
   class TextDecoderStream extends TransformStream { constructor(l, o) { const d = new TextDecoder2(l, o); super({ transform: (v, c) => { const s = d.decode(v, { stream: true }); if (s) c.enqueue(s); }, flush: (c) => { const s = d.decode(); if (s) c.enqueue(s); } }); } }
 
   // ---- ağ ----
-  const flows = new Map(); let flowNo = 0;
+  const flows = new Map(); let flowNo = FIRST_NO;
   const bodyOf = (b) => {
     if (b === null || b === undefined) return [null, '']; if (typeof b === 'string') return [utf8.encode(b), 'text/plain;charset=UTF-8']; const v = view(b); if (v) return [v, '']; if (b instanceof Blob) return [b.$_b, b.type];
     if (b instanceof URLSearchParams) return [utf8.encode(b.toString()), 'application/x-www-form-urlencoded;charset=UTF-8'];

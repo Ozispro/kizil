@@ -5,6 +5,7 @@
 use crate::{
     cerceve::{Down, Nest, Perch, Up},
     css::{Fun, Len, Rgba, Unit},
+    eklenti::{Guest, Script},
     net::{Extra, Flow, Kind, Req, Resp, Within},
     page::{Act, Cmd, Doc, Ev, Key, Mouse, Press, CURSORS},
     paint::{Area, Group, It, List, Stick, R},
@@ -177,8 +178,13 @@ tel!(struct Login { host, https, user, pass });
 tel!(struct Doc { name, kind, time, data });
 tel!(enum Cmd {
     0 Take(a, b, c), 1 Leave, 2 Size(a, b, c), 3 View(a), 4 Roll(a, b, c), 5 Click { node, x, y, new }, 6 Hover(a, b), 7 Mouse(a), 8 Drawn, 9 Press(a),
-    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b)
+    10 Pop(a), 11 Settle, 12 Key(a), 13 Text(a), 14 Choose(a, b), 15 Fill(a), 16 Dark(a), 17 Show(a), 18 Full(a), 19 Stop, 20 Nest(a, b), 21 Above(a, b), 22 Perch(a), 23 Files(a, b), 24 Guests(a), 25 Visit(a, b, c), 26 Ext(a, b), 27 Paint(a, b, c)
 } else _);
+
+// ---- eklentiler ----
+
+tel!(struct Script { at, src, when, main });
+tel!(struct Guest { id, kin, js, css, page });
 
 // ---- sayfanın içindeki sayfalar ----
 
@@ -205,7 +211,7 @@ impl Tel for &'static str {
 tel!(enum Ev {
     0 Commit { url, own, swap }, 1 Title(a), 2 Icon(a), 3 Progress(a), 4 Scroll(a), 5 Error(a, b), 6 File { name, size, req, view }, 7 Keep { name, data },
     8 Menu { node, at, opts }, 9 Open(a, b), 10 Own(a, b), 11 Say(a), 12 Copy(a), 13 Moved(a, b), 14 Hop(a), 15 Need(a, b), 16 Film(a), 17 Full(a), 18 Cursor(a),
-    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }
+    19 Context, 20 Mine(a), 21 Turn(a, b), 22 Spare(a, b), 23 Crash, 24 Load(a, b, c), 25 Pic(a, b), 26 Bare, 27 Nest(a, b), 28 Up(a), 29 Pick { node, accept, multi }, 30 Ext(a, b, c)
 } else Self::Scene(_));
 
 #[cfg(test)]

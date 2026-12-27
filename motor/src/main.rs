@@ -9,6 +9,8 @@ mod canvas;
 mod cerceve;
 mod css;
 mod dom;
+mod ekl;
+mod eklenti;
 mod film;
 mod guide;
 mod hatir;
@@ -87,6 +89,61 @@ fn main() {
     ui::run(first);
 }
 
+/// EKLENTI=paket ya da klasör (birkaçı `;` ile): `--cek` sayfasını tek sekme sayıp eklentileri penceresiz çalıştırır
+#[cfg(feature = "cek")]
+struct Bench { hub: ekl::Hub, page: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<page::Worker>>>, backs: std::collections::HashMap<String, page::Worker>, ctx: std::sync::Arc<page::Ctx> }
+#[cfg(feature = "cek")]
+impl Bench {
+    fn new(ctx: std::sync::Arc<page::Ctx>, l: &str) -> std::sync::Arc<std::sync::Mutex<Self>> {
+        let root = std::env::temp_dir().join(format!("kizil-eklenti-{}", std::process::id()));
+        let mut hub = ekl::Hub::open(root);
+        for f in l.split(';') {
+            let b = eklenti::load(std::path::Path::new(f)).and_then(|b| hub.install(&b));
+            match b { Ok(id) => { let v = eklenti::verdict(&hub.item(&id).unwrap().pack.man); eprintln!("eklenti {id}: {:?}, eksik {:?}, erişim {:?}", v.level, v.lacks, v.sees); hub.turn(&id, true) } Err(e) => eprintln!("eklenti kurulamadı: {e}") }
+        }
+        hub.switch(true);
+        hub.sync(vec![ekl::Tab { id: 1, active: true, loading: true, ..Default::default() }]);
+        ctx.net.equip(hub.kit());
+        let b = std::sync::Arc::new(std::sync::Mutex::new(Self { hub, page: Default::default(), backs: Default::default(), ctx }));
+        let t = b.clone();
+        std::thread::spawn(move || loop { std::thread::sleep(std::time::Duration::from_millis(100)); let mut x = t.lock().unwrap(); x.hub.tick(); x.act(&t) });
+        b
+    }
+    fn hear(me: &std::sync::Arc<std::sync::Mutex<Self>>, at: ekl::Place, e: &page::Ev) {
+        let mut x = me.lock().unwrap();
+        match e {
+            page::Ev::Ext(id, url, t) => { if noisy() { eprintln!("  ← {at:?} {}", t.chars().take(300).collect::<String>()) } x.hub.hear(at, id, url, t) }
+            page::Ev::Commit { url, .. } => { x.hub.left(&at); if at == ekl::Place::Tab(1) { x.hub.sync(vec![ekl::Tab { id: 1, url: url.to_string(), active: true, loading: true, ..Default::default() }]) } }
+            page::Ev::Progress(p) if *p >= 1.0 && at == ekl::Place::Tab(1) => { let mut l = x.hub.tabs.clone(); l[0].loading = false; x.hub.sync(l) }
+            _ => return,
+        }
+        x.act(me)
+    }
+    fn act(&mut self, me: &std::sync::Arc<std::sync::Mutex<Self>>) {
+        for o in self.hub.take() {
+            match o {
+                ekl::Out::Send(at, c) => {
+                    if noisy() { if let page::Cmd::Ext(_, t) = &c { eprintln!("  → {at:?} {}", t.chars().take(300).collect::<String>()) } }
+                    if let Some(p) = match &at { ekl::Place::Tab(_) => self.page.get().map(|p| &**p), ekl::Place::Back(i) => self.backs.get(i) } { let _ = p.send(c); }
+                }
+                ekl::Out::Back(id, u) => {
+                    let (m, i) = (me.clone(), id.clone());
+                    let p = page::start(self.ctx.clone(), false, move |e| { if let page::Ev::Error(_, e) = &e { eprintln!("arka plan: {e}") } if matches!(e, page::Ev::Ext(..)) { Bench::hear(&m, ekl::Place::Back(i.clone()), &e) } });
+                    let _ = p.send(page::Cmd::Show(false));
+                    let _ = p.send(page::Cmd::Go(net::Req::new(u, net::Kind::Page, None)));
+                    self.backs.insert(id, p);
+                }
+                ekl::Out::Shut(ekl::Place::Back(i)) => { self.backs.remove(&i); }
+                ekl::Out::Kit => self.ctx.net.equip(self.hub.kit()),
+                ekl::Out::Tell(t) => eprintln!("ileti: {t}"),
+                ekl::Out::Open(u, _) => eprintln!("eklenti sekme açtı: {u}"),
+                ekl::Out::Go(_, u) => eprintln!("eklenti sekmeyi götürdü: {u}"),
+                _ => eprintln!("eklenti başka bir şey istedi"),
+            }
+        }
+    }
+}
+
 /// Pencere açmadan sayfanın görüntüsünü alır (Chrome ile karşılaştırma testleri için).
 #[cfg(feature = "cek")]
 fn shot(a: &[String]) {
@@ -96,10 +153,16 @@ fn shot(a: &[String]) {
     let ctx = Arc::new(page::Ctx { net: net::Net::new("system"), fonts: text::Fonts::load(), rt: rt.handle().clone(), js: std::sync::atomic::AtomicBool::new(std::env::var_os("BETIKSIZ").is_none()), shelf: Default::default(), kutu: uzak::able() });
     if let Some(d) = std::env::var_os("ONBELLEK") { ctx.net.kept.open(d.into()) }
     let (tx, rx) = mpsc::channel();
-    let p = page::start(ctx.clone(), false, move |e| drop(tx.send(e)));
+    let bench = std::env::var("EKLENTI").ok().map(|l| Bench::new(ctx.clone(), &l));
+    let b = bench.clone();
+    let p = page::start(ctx.clone(), false, move |e| { if let Some(b) = &b { Bench::hear(b, ekl::Place::Tab(1), &e) } drop(tx.send(e)) });
+    let p = Arc::new(p);
+    if let Some(b) = &bench { let _ = b.lock().unwrap().page.set(p.clone()); }
+    // `@kimlik/yol`: eklentinin kendi sayfası
+    let at = match &bench { Some(b) if a[0].starts_with('@') => { let x = b.lock().unwrap(); x.hub.items[0].pack.url(&a[0][1..]) } _ => a[0].clone() };
     let t = Instant::now();
     p.send(page::Cmd::Size(w, h, 1.0)).unwrap();
-    p.send(page::Cmd::Go(net::Req::new(url::Url::parse(&a[0]).unwrap(), net::Kind::Page, None))).unwrap();
+    p.send(page::Cmd::Go(net::Req::new(url::Url::parse(&at).unwrap(), net::Kind::Page, None))).unwrap();
     let (mut last, mut done) = (None, None);
     // TIKLA="x,y;x,y": sayfa oturduktan sonra sırayla tıklar; "=metin" yazar, "@x,y" fareyi oraya götürür, "^" Esc'e basar
     let mut todo: std::collections::VecDeque<String> = std::env::var("TIKLA").unwrap_or_default().split(';').filter(|s| !s.is_empty()).map(String::from).collect();
