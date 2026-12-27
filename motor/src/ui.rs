@@ -3719,7 +3719,7 @@ impl ApplicationHandler<Msg> for App {
         self.read_groups();
         // Bu sürümün ilk açılışı
         if self.s.str("seen", "") != VERSION {
-            let v = env!("CARGO_PKG_VERSION");
+            let v = surum::SHOWN;
             self.intro = Some(Intro::new(if self.s.v.get("tabs").is_some() { format!("{v} sürümüne güncellendi") } else if surum::special() { surum::hint().into() } else { format!("Hoş geldin. Sürüm {v}") }));
             self.s.v["seen"] = json!(VERSION);
             self.s.save();

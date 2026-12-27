@@ -1175,6 +1175,11 @@ impl Net {
         let mut body = r.body.clone();
         let top = r.from.clone();
         let mut refused = None;
+        // Yalnızca ilk adımda kullanılır: site yönlendirmeyi tersine çevirdiyse döngüye girilmez
+        let door = r.kind == Kind::Page && r.body.is_none() && !r.within.frame && r.extra.is_none();
+        if door {
+            if let Some(to) = self.kept.gone(&self.upgrade(&u)) { u = to }
+        }
         for _ in 0..12 {
             if !matches!(u.scheme(), "http" | "https") || crate::dosya::ours(&u) {
                 return Err(err("Bu adres türü açılamaz."));
@@ -1278,6 +1283,9 @@ impl Net {
             }
             if !is_local(&u) && is_local(&next) {
                 return Err(err("Site yerel ağınızdaki bir adrese yönlendirmek istedi; engellendi."));
+            }
+            if door && matches!(resp.status, 301 | 308) && u.scheme() == "https" && next.scheme() == "https" && next.fragment().is_none() && site(u.host_str().unwrap_or("")) == site(next.host_str().unwrap_or("")) {
+                self.kept.went(&u, &next, &resp.head);
             }
             if matches!(resp.status, 301..=303) {
                 body = None;
