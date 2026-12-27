@@ -40,6 +40,13 @@ pub enum Frag {
     Box { x: f32, y: f32, w: f32, h: f32, s: Arc<Style>, node: Id, first: bool, last: bool },
 }
 
+/// Bundan az çocuklu kutu parça parça değil bütünüyle yeniden kurulur. Sınamada o yol küçük kutularla da denensin
+const FEW: usize = if cfg!(test) { 1 } else { 4 };
+/// Reklam engeli açıkken aynı sınır: boşalan reklam kutuları her kuruluşta yeniden aranır
+const MANY: usize = if cfg!(test) { 1 } else { 16 };
+#[cfg(test)]
+pub static PATCHED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Üst ızgaradan alınan bölümler (eksi: boyu daha belli değil), aralarındaki boşluk, çizgilerin adları
 type Cut = (Vec<f32>, f32, Vec<(usize, String)>);
 #[derive(Debug, Clone)]
@@ -498,11 +505,11 @@ impl Layouter<'_> {
         for k in b.kids { match k.node.filter(|_| k.made.is_some()) { Some(n) => { self.kept.insert(n, k); } None => self.open(k) } }
     }
     /// Öğenin önceki kutusu hâlâ geçerliyse o. `inner`: içeride duran liste işareti; `flex`: esnek bir kutunun içinde
-    fn keep(&mut self, n: Id, look: &Arc<Look>, inner: &Option<String>, flex: bool) -> Option<Bx> {
-        let b = self.kept.remove(&n)?;
+    fn keep(&mut self, n: Id, look: &Arc<Look>, inner: &Option<String>, flex: bool, depth: u32) -> Option<Bx> {
+        let mut b = self.kept.remove(&n)?;
         // Form öğesinin yazısının rengi başka bir kuraldan (`::placeholder`) gelir: kuralları değiştiyse yeniden kurulur
         let same = |m: &Arc<Look>| if b.k == Kind::Control { Arc::ptr_eq(m, look) } else { m.same(look) };
-        if !b.tally && b.fc == flex && self.looks.clean(n) && b.made.as_ref().is_some_and(same) && b.inner == *inner { return Some(b) }
+        if !b.tally && b.fc == flex && b.made.as_ref().is_some_and(same) && b.inner == *inner && (self.looks.clean(n) || self.patch(n, &mut b, look, depth + 1)) { return Some(b) }
         self.open(b);
         None
     }
@@ -540,91 +547,12 @@ impl Layouter<'_> {
         if let Some(b) = before {
             pseudo(self, b, &mut out);
         }
-        let (mut count, step) = numbering(self.dom, n);
+        let mut no = numbering(self.dom, n);
         for k in self.dom.flat(n) {
             if self.budget == 0 {
                 break;
             }
-            self.budget -= 1;
-            match &self.dom.nodes[k].data {
-                // Kapalı <details> içindeki çıplak yazı da gizlidir
-                Data::Text(_) if self.dom.tag(n) == "details" && self.dom.attr(n, "open").is_none() => {}
-                Data::Text(t) => out.push(Node::Text(t.clone(), s.clone(), n)),
-                Data::Elem { tag, .. } => {
-                    let tag = tag.clone();
-                    if tag == "br" {
-                        if self.looks.get(self.css, self.dom, k, s).s.display == Display::None { continue }
-                        out.push(Node::Br(s.clone()));
-                        continue;
-                    }
-                    if tag == "wbr" {
-                        out.push(Node::Text("\u{200b}".into(), s.clone(), n));
-                        continue;
-                    }
-                    let look = self.looks.get(self.css, self.dom, k, s);
-                    let st = look.s.clone();
-                    if st.zero() { self.sh.zero(&st.family, st.weight, st.italic); }
-                    if st.display == Display::None {
-                        continue;
-                    }
-                    let mut mark = None;
-                    if st.display == Display::ListItem {
-                        if let Some(v) = self.dom.attr(k, "value").and_then(|v| v.parse().ok()) {
-                            count = v;
-                        }
-                        if &*st.list != "none" { mark = Some(marker(&st.list, count)) }
-                        count = count.saturating_add(step);
-                    }
-                    let inner = mark.as_ref().filter(|_| st.list_inside).map(|m| m.clone().unwrap_or("•".into()) + "\u{a0}");
-                    if let Some(mut b) = self.keep(k, &look, &inner, flex) {
-                        if let Some(m) = mark.filter(|_| !st.list_inside) { b.mark = Some((m, st.list.clone())) }
-                        out.push(Node::Box(b));
-                        continue;
-                    }
-                    if self.ads.as_ref().is_some_and(|a| a.gone(self.dom, k, &|i| img_pick(self.dom, i, self.view()).map(|s| (self.key)(&s.0)))) {
-                        continue;
-                    }
-                    let tally = self.tally;
-                    self.count(&st);
-                    if let Some(mut b) = self.special(k, &tag, &st) {
-                        if b.k == Kind::Control && b.label.as_ref().is_some_and(|l| l.1) {
-                            b.hint = self.css.hint(self.dom, k, &st);
-                        }
-                        (b.made, b.tally) = (Some(look), self.tally != tally);
-                        out.push(Node::Box(b));
-                        continue;
-                    }
-                    let open = st.display == Display::Contents;
-                    let mut kids = self.children(k, &st, look.before.clone(), look.after.clone(), depth + 1, if open { flex } else { matches!(st.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) });
-                    if open {
-                        out.append(&mut kids);
-                        continue;
-                    }
-                    let at = out.len();
-                    let st = if flex { st } else { self.outer(st, &mut kids) };
-                    self.wrap(k, st.clone(), kids, &mut out, Some(look));
-                    if let Some(Node::Inline(.., t)) = out.get_mut(at) { *t = self.tally != tally }
-                    if let Some(Node::Box(b)) = out.get_mut(at) {
-                        b.tally = self.tally != tally;
-                        if self.dom.tops.iter().any(|t| t.0 == k) { b.back = self.css.backdrop(self.dom, k, &st).map(Arc::new) }
-                        if let Some(t) = &inner {
-                            let t = Inl::Text(t.clone(), st.clone(), k);
-                            // İçi bloklardan oluşan satırda işaret kendi satırında durur
-                            if b.inl.is_empty() && !b.kids.is_empty() {
-                                let mut s = st.child();
-                                (s.display, s.opacity) = (Display::Block, st.opacity);
-                                let mut a = Bx::new(None, s.into(), Kind::Block);
-                                a.inl.push(t);
-                                b.kids.insert(0, a);
-                            } else { b.inl.insert(0, t) }
-                        } else if let Some(m) = mark {
-                            b.mark = Some((m, st.list.clone()));
-                        }
-                        b.inner = inner;
-                    }
-                }
-                Data::Doc | Data::Comment(_) => {}
-            }
+            self.child(n, s, k, &mut no, depth, flex, &mut out);
         }
         if let Some(a) = after {
             pseudo(self, a, &mut out);
@@ -633,6 +561,144 @@ impl Layouter<'_> {
             match v { Some(v) => self.counts.insert(n, v), None => self.counts.remove(&n) };
         }
         out
+    }
+
+    /// Tek çocuk. `at`: sıradaki liste numarası ve artışı
+    #[allow(clippy::too_many_arguments)]
+    fn child(&mut self, n: Id, s: &Arc<Style>, k: Id, at: &mut (i32, i32), depth: u32, flex: bool, out: &mut Vec<Node>) {
+        self.budget -= 1;
+        match &self.dom.nodes[k].data {
+            // Kapalı <details> içindeki çıplak yazı da gizlidir
+            Data::Text(_) if self.dom.tag(n) == "details" && self.dom.attr(n, "open").is_none() => {}
+            Data::Text(t) => out.push(Node::Text(t.clone(), s.clone(), n)),
+            Data::Elem { tag, .. } => {
+                let tag = tag.clone();
+                if tag == "br" {
+                    if self.looks.get(self.css, self.dom, k, s).s.display == Display::None { return }
+                    out.push(Node::Br(s.clone()));
+                    return;
+                }
+                if tag == "wbr" {
+                    out.push(Node::Text("\u{200b}".into(), s.clone(), n));
+                    return;
+                }
+                let look = self.looks.get(self.css, self.dom, k, s);
+                let st = look.s.clone();
+                if st.zero() { self.sh.zero(&st.family, st.weight, st.italic); }
+                if st.display == Display::None {
+                    return;
+                }
+                let mut mark = None;
+                if st.display == Display::ListItem {
+                    if let Some(v) = self.dom.attr(k, "value").and_then(|v| v.parse().ok()) {
+                        at.0 = v;
+                    }
+                    if &*st.list != "none" { mark = Some(marker(&st.list, at.0)) }
+                    at.0 = at.0.saturating_add(at.1);
+                }
+                let inner = mark.as_ref().filter(|_| st.list_inside).map(|m| m.clone().unwrap_or("•".into()) + "\u{a0}");
+                if let Some(mut b) = self.keep(k, &look, &inner, flex, depth) {
+                    if let Some(m) = mark.filter(|_| !st.list_inside) { b.mark = Some((m, st.list.clone())) }
+                    out.push(Node::Box(b));
+                    return;
+                }
+                if self.ads.as_ref().is_some_and(|a| a.gone(self.dom, k, &|i| img_pick(self.dom, i, self.view()).map(|s| (self.key)(&s.0)))) {
+                    return;
+                }
+                let tally = self.tally;
+                self.count(&st);
+                if let Some(mut b) = self.special(k, &tag, &st) {
+                    if b.k == Kind::Control && b.label.as_ref().is_some_and(|l| l.1) {
+                        b.hint = self.css.hint(self.dom, k, &st);
+                    }
+                    (b.made, b.tally) = (Some(look), self.tally != tally);
+                    out.push(Node::Box(b));
+                    return;
+                }
+                let open = st.display == Display::Contents;
+                let mut kids = self.children(k, &st, look.before.clone(), look.after.clone(), depth + 1, if open { flex } else { matches!(st.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) });
+                if open {
+                    out.append(&mut kids);
+                    return;
+                }
+                let at = out.len();
+                let st = if flex { st } else { self.outer(st, &mut kids) };
+                self.wrap(k, st.clone(), kids, out, Some(look));
+                if let Some(Node::Inline(.., t)) = out.get_mut(at) { *t = self.tally != tally }
+                if let Some(Node::Box(b)) = out.get_mut(at) {
+                    b.tally = self.tally != tally;
+                    if self.dom.tops.iter().any(|t| t.0 == k) { b.back = self.css.backdrop(self.dom, k, &st).map(Arc::new) }
+                    if let Some(t) = &inner {
+                        let t = Inl::Text(t.clone(), st.clone(), k);
+                        // İçi bloklardan oluşan satırda işaret kendi satırında durur
+                        if b.inl.is_empty() && !b.kids.is_empty() {
+                            let mut s = st.child();
+                            (s.display, s.opacity) = (Display::Block, st.opacity);
+                            let mut a = Bx::new(None, s.into(), Kind::Block);
+                            a.inl.push(t);
+                            b.kids.insert(0, a);
+                        } else { b.inl.insert(0, t) }
+                    } else if let Some(m) = mark {
+                        b.mark = Some((m, st.list.clone()));
+                    }
+                    b.inner = inner;
+                }
+            }
+            Data::Doc | Data::Comment(_) => {}
+        }
+    }
+    /// İçinde yalnızca birkaç öğesi değişen kutu: değişenler yeniden kurulur, ötekiler yerinden oynamaz. Kutunun
+    /// çocukları belgedekilerle bire bir eşleşmiyorsa false; o zaman bütünü yeniden kurulur
+    fn patch(&mut self, n: Id, b: &mut Bx, look: &Arc<Look>, depth: u32) -> bool {
+        let plain = matches!(b.k, Kind::Block | Kind::Flex | Kind::Grid) && b.inl.is_empty() && b.mark.is_none() && b.back.is_none() && look.before.is_none() && look.after.is_none();
+        if depth > 220 || !plain || b.kids.len() < FEW || self.ads.is_some() && b.kids.len() < MANY || !(n == 0 || Arc::ptr_eq(&b.s, &look.s)) || self.dom.tops.iter().any(|t| t.0 == n) { return false }
+        let flex = matches!(b.k, Kind::Flex | Kind::Grid);
+        if matches!(self.dom.tag(n), "details" | "select" | "fieldset") { return false }
+        let fit = |k: &Bx| !k.tally && k.mark.is_none() && k.inner.is_none() && blockish(&k.s) && !matches!(k.k, Kind::Row | Kind::Cell);
+        let (mut i, mut todo) = (0, vec![]);
+        for k in self.dom.flat(n) {
+            match &self.dom.nodes[k].data {
+                Data::Text(t) => if !t.trim_matches([' ', '\n', '\t', '\r', '\u{c}']).is_empty() || !flex && matches!(b.s.white, White::Pre | White::PreWrap) { return false },
+                Data::Elem { tag, .. } => {
+                    if tag == "br" || tag == "wbr" { return false }
+                    let l = self.looks.get(self.css, self.dom, k, &b.s);
+                    let old = b.kids.get(i).filter(|x| x.node == Some(k));
+                    if l.s.display == Display::None { if old.is_some() { return false } continue }
+                    let Some(old) = old.filter(|x| fit(x) && x.fc == flex) else { return false };
+                    if l.s.display == Display::ListItem || l.s.counts.is_some() { return false }
+                    if l.s.zero() { self.sh.zero(&l.s.family, l.s.weight, l.s.italic); }
+                    // Yazısı ayrı bir kuraldan renk alan form öğesi `keep`te sorulur
+                    if old.k == Kind::Control || !self.looks.clean(k) || !old.made.as_ref().is_some_and(|m| m.same(&l)) { todo.push((i, k)) }
+                    i += 1;
+                }
+                Data::Doc | Data::Comment(_) => {}
+            }
+        }
+        if i != b.kids.len() || todo.len() > 8 + i / 4 || (self.budget as usize) <= i { return false }
+        let (counts, tally, held) = (self.counts.clone(), self.tally, self.held.len());
+        for (i, k) in todo {
+            let old = std::mem::replace(&mut b.kids[i], Bx::new(None, b.s.clone(), Kind::Block));
+            self.kept.insert(k, old);
+            let mut out = vec![];
+            self.child(n, &b.s, k, &mut (1, 1), depth, flex, &mut out);
+            let new = match (out.pop(), out.is_empty()) { (Some(Node::Box(x)), true) if self.tally == tally => Some(x), _ => None };
+            let new = new.map(|mut x| { if flex && !x.fc { blockify(&mut x) } x }).filter(|x| fit(x) && x.node == Some(k));
+            let Some(mut x) = new else {
+                self.held.truncate(held);
+                (self.counts, self.tally) = (counts, tally);
+                return false;
+            };
+            x.fc = flex;
+            b.kids[i] = x;
+        }
+        // Akışta tek blok bile kalmadıysa içindekiler satıra dizilir
+        if !flex && !b.kids.iter().any(Bx::flow) { return false }
+        let mut f = Bx::new(b.node, b.s.clone(), b.k.clone());
+        (f.made, f.fc, f.span, f.kids) = (b.made.take(), b.fc, b.span, std::mem::take(&mut b.kids));
+        *b = f;
+        #[cfg(test)]
+        PATCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
     }
 
     /// Blok içeren satır içi öğe (`<a><div>…`) blok gibi yerleşir. Eni, boyu, zemini ve kenarları ise o bloğa değil,

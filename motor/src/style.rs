@@ -2346,11 +2346,20 @@ impl Looks {
             self.soil(d, x, true);
         }
         // Listeye giren, çıkan ya da özniteliği değişen seçenek, ötekilerin seçili olup olmadığını da değiştirir
-        let mut lists: Vec<Id> = log.kids.iter().chain(log.attrs.keys().filter(|k| matches!(&*k.1, "selected" | "disabled" | "multiple" | "size")).map(|k| &k.0))
-            .filter(|n| matches!(d.tag(**n), "select" | "optgroup" | "option")).filter_map(|n| d.up(*n, |d, x| d.tag(x) == "select")).collect();
+        let mut lists: Vec<Id> = log.attrs.keys().filter(|k| matches!(&*k.1, "selected" | "disabled" | "multiple" | "size")).map(|k| &k.0)
+            .filter(|n| matches!(d.tag(**n), "select" | "optgroup" | "option")).chain(&log.kids).filter_map(|n| d.up(*n, |d, x| d.tag(x) == "select")).collect();
         lists.sort_unstable();
         lists.dedup();
-        for s in lists { for o in d.options(s) { self.stale(d, o, RULES) } }
+        for s in lists {
+            let mut last = None;
+            for o in d.options(s) {
+                self.stale(d, o, RULES);
+                // `:has(:checked)` üsttekileri de ilgilendirir; aynı üstteki seçenekler için bir kez sorulur
+                let p = d.nodes[o].parent;
+                if has && p != last { self.above(c, d, p.unwrap_or(o)) }
+                last = p;
+            }
+        }
         let mut hosts = vec![];
         for &p in &log.kids {
             self.soil(d, p, true);

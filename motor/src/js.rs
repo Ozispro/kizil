@@ -104,7 +104,9 @@ fn note(why: &str) { if crate::noisy() { eprintln!("betik durdu: {why}") } }
 fn page<R>(f: impl FnOnce(&mut Page) -> R) -> Result<R, Halt> {
     let r = HERE.with(|h| h.borrow().upgrade()).ok_or(Halt::Stop)?;
     let Ok(mut p) = r.try_borrow_mut() else { note("sayfa kilitli"); return Err(Halt::Stop) };
-    if Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY {
+    // Saat, küçük işlerin kendisinden uzun sürer: her çağrıda değil, arada bir bakılır
+    p.calls = p.calls.wrapping_add(1);
+    if p.calls % 32 == 0 && (Instant::now() > p.until || crate::MEM.allocated() > p.mem0 + MEMORY) {
         note(if Instant::now() > p.until { "süre bitti" } else { "bellek bitti" });
         return Err(Halt::Stop);
     }
@@ -507,7 +509,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     // Belgenin ana öğeleri: 0 <html>, 1 <head>, 2 <body> ya da <frameset>
     ("main", |a| { let (i, k) = (id(a, 0), id(a, 1)); Ok(n(page(|p| { if !p.has(i) { return None } let d = p.d(); let h = d.elem_kids(i).find(|x| d.tag(*x) == "html").or_else(|| (i != 0).then(|| d.elem_kids(i).next())?)?; match k { 0 => Some(h), 1 => d.elem_kids(h).find(|x| d.tag(*x) == "head"), _ => d.elem_kids(h).find(|x| matches!(d.tag(*x), "body" | "frameset")) } })?)) }),
     // Bu ad ya da kimlik belgede hiç geçti mi? Geçmediyse belge taranmaz
-    ("named", |a| { let k = text(a, 0)?; ok!(page(|p| p.d().names.contains(&k) || p.byid(&k).is_some())?) }),
+    ("named", |a| { let k = text(a, 0)?; ok!(page(|p| p.d().names.contains(&k) || p.d().id(&k).is_some())?) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
     // <template> içeriği betiğin aldığı parçada durur; oradaki özel öğeler kurulmaz
@@ -530,17 +532,17 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("sheet", |a| { let (i, t) = (num(a, 0) as u32, text(a, 1)?); page(|p| { if p.made.len() < 20_000 || p.made.contains_key(&i) { p.made.insert(i, format!("s{t}").into()); } if p.adopted.values().any(|l| l.contains(&i)) { p.touch(true) } })?; ok!(true) }),
     ("adopt", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.adopted.insert(i, t.split(',').filter_map(|x| x.parse().ok()).collect()); p.touch(true) })?; ok!(true) }),
     ("frag", |_| new_node(Data::Elem { tag: FRAG.into(), attrs: vec![] })),
-    ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; if p.named(i) { p.ids = None } if !p.stain(i, Some("class")) || !quiet { p.touch(st) } true })?) }),
-    ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().detach(i); if p.named(i) { p.ids = None } if !quiet { p.touch(st) } })?; ok!(true) }),
+    ("put", |a| { let (u, i, b) = (id(a, 0), id(a, 1), id(a, 2)); ok!(page(|p| { if !p.has(u) || !p.has(i) || !p.d().fits(u, i) { return false } let was = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().insert(u, i, (b != usize::MAX).then_some(b)); let st = was || p.styled(i) || p.d().tag(u) == "style"; if !p.stain(i, Some("class")) || !quiet { p.touch(st) } true })?) }),
+    ("off", |a| { let i = id(a, 0); page(|p| if p.has(i) { let st = p.styled(i); let quiet = p.stain(i, Some("class")); p.dm().detach(i); if !quiet { p.touch(st) } })?; ok!(true) }),
     ("copy", |a| { let (i, d) = (id(a, 0), yes(a, 1)); Ok(n(page(|p| { let c = if p.has(i) { p.dm().copy(i, d) } else { None }; if let Some(c) = c.filter(|c| p.d().tag(*c) == FRAG) { p.kept.insert(c); } c })?)) }),
-    ("html", |a| { let (i, t) = (id(a, 0), text(a, 1)?); ok!(page(|p| { if !p.has(i) || p.d().full() { return false } let mut st = p.styled(i); p.empty(i); html::parse_into(p.dm(), i, &t); if t.contains("<style") || t.contains("<link") { st = true } if t.contains("<script") { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); p.ran.extend(l) } p.ids = None; p.altered(i, st, None); true })?) }),
+    ("html", |a| { let (i, t) = (id(a, 0), text(a, 1)?); ok!(page(|p| { if !p.has(i) || p.d().full() { return false } let mut st = p.styled(i); p.empty(i); html::parse_into(p.dm(), i, &t); if t.contains("<style") || t.contains("<link") { st = true } if t.contains("<script") { let mut l = vec![]; p.d().walk(i, &mut |d, x| { if d.tag(x) == "script" { l.push(x) } true }); p.ran.extend(l) } p.altered(i, st, None); true })?) }),
     ("inner", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { for k in &p.d().nodes[i].kids { html::write(p.d(), *k, &mut o, 0) } } o })?)) }),
     ("outer", |a| { let i = id(a, 0); Ok(s(&page(|p| { let mut o = String::new(); if p.has(i) { html::write(p.d(), i, &mut o, 0) } o })?)) }),
     ("attr", |a| { let (i, k) = (id(a, 0), text(a, 1)?); Ok(opt(page(|p| p.has(i).then(|| p.d().attr(i, &k).map(String::from)).flatten())?)) }),
-    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.unstore(i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
-    ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); if k == "id" { p.ids = None } let st = matches!(p.d().tag(i), "link" | "style"); p.altered(i, st, Some(&k)) })?; ok!(true) }),
+    ("set", |a| { let (i, k, v) = (id(a, 0), text(a, 1)?, text(a, 2)?); page(|p| if p.has(i) { if p.d().attr(i, &k) == Some(&v) { return } p.dm().set_attr(i, &k, Some(&v)); let st = matches!(p.d().tag(i), "link" | "style") && p.d().live(i); if p.d().tag(i) == "input" && matches!(k.as_str(), "value" | "checked") { p.unstore(i); } p.altered(i, st, Some(&k)) })?; ok!(true) }),
+    ("del", |a| { let (i, k) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { p.dm().set_attr(i, &k, None); let st = matches!(p.d().tag(i), "link" | "style"); p.altered(i, st, Some(&k)) })?; ok!(true) }),
     ("names", |a| { let i = id(a, 0); let l = page(|p| match p.d().nodes.get(i).map(|x| &x.data) { Some(Data::Elem { attrs, .. }) => attrs.iter().map(|x| s(&x.0)).collect(), _ => vec![] })?; list(l) }),
-    ("byid", |a| { let k = text(a, 0)?; Ok(n(page(|p| p.byid(&k))?)) }),
+    ("byid", |a| { let k = text(a, 0)?; Ok(n(page(|p| p.d().id(&k))?)) }),
     ("find", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.query(i, &q, true)).map(|l| l.map_or(V::Null, |l| n(l.first().copied()))) }),
     ("all", |a| { let (i, q) = (id(a, 0), text(a, 1)?); match page(|p| p.query(i, &q, false))? { Some(l) => list(l.into_iter().map(|x| n(Some(x)))), None => Ok(V::Null) } }),
     ("is", |a| { let (i, q) = (id(a, 0), text(a, 1)?); page(|p| p.selector(&q).map(|l| p.has(i) && p.d().is_elem(i) && l.iter().any(|x| x.matches(p.d(), i)))).map(|r| r.map_or(V::Null, V::from)) }),
