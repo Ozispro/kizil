@@ -663,7 +663,8 @@ impl Shaper {
         let f = self.face(a.face).clone();
         let n = self.index(&f);
         let v = f.pair(n, a.id, b.id);
-        self.pairs[at] = (key, v);
+        // `face` o arada kapanan başka bir sayfanın yazı tiplerini atarken bu listeyi de boşaltmış olabilir
+        if let Some(p) = self.pairs.get_mut(at) { *p = (key, v) }
         v
     }
     /// `n` harflik yazı kutusunun eni; `wide`: tek satırlık kutuda en geniş harfe de yer kalır
