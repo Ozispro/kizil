@@ -1187,8 +1187,8 @@ impl App {
             '+' => self.zoom(self.tabs[self.cur].zoom * 1.1),
             '-' => self.zoom(self.tabs[self.cur].zoom / 1.1),
             '0' => self.zoom(1.0),
-            '<' => self.hop(-1),
-            '>' => self.hop(1),
+            '<' => self.hop_over(-1),
+            '>' => self.hop_over(1),
             '\t' => self.turn_tab(shift),
             'A' if shift => self.seek_tab(),
             'O' => self.extra(X::Read),
@@ -1267,6 +1267,15 @@ impl App {
         self.tabs[c].nav = Nav::New;
         self.load(c, &u);
     }
+    /// Kullanıcının geri/ileri düğmesi: sayfanın aynı adresle açtığı ara kayıtlar tek basışta geçilir
+    fn hop_over(&mut self, d: isize) {
+        let t = self.tab();
+        let Some(h) = t.hist.get(t.pos) else { return };
+        let same = |p: &usize| t.hist.get(*p).is_some_and(|x| h.doc != 0 && x.doc == h.doc && x.url == h.url);
+        let mut n = d;
+        while t.pos.checked_add_signed(n).as_ref().is_some_and(same) && t.pos.checked_add_signed(n + d).is_some_and(|p| p < t.hist.len()) { n += d }
+        self.hop(n)
+    }
     fn hop(&mut self, d: isize) {
         let c = self.cur;
         let t = &mut self.tabs[c];
@@ -1276,8 +1285,9 @@ impl App {
         let Ok(url) = Url::parse(&crate::dosya::live(&u)) else { return };
         if !t.eng && !web && doc != 0 && doc == t.hist[t.pos].doc {
             // Aynı belge: yeniden yüklenmez, sayfaya haber verilir
+            let by = p as i32 - t.pos as i32;
             (t.pos, t.url) = (p, u);
-            return self.send(c, Cmd::Pop(url));
+            return self.send(c, Cmd::Pop(url, by));
         }
         t.nav = Nav::To(p);
         t.back_to = Some(t.hist[p].y);
@@ -1486,7 +1496,7 @@ impl App {
                 if let Some(h) = t.hist.get_mut(t.pos) {
                     let (y, doc) = (t.y, h.doc);
                     h.y = y;
-                    if new && h.url != u {
+                    if new {
                         t.hist.truncate(t.pos + 1);
                         t.hist.push(Past { url: u.clone(), y, web: false, doc });
                         if t.hist.len() > 100 { t.hist.remove(0); }
@@ -2903,8 +2913,8 @@ impl App {
             }
             MouseButton::Middle => if let Some(n) = self.hit(c, x, y) { let q = self.spot(c, x, y, false); self.send(c, Cmd::Click { node: Some(n), x: q.0, y: q.1, new: true }) },
             MouseButton::Right => self.context(c, x, y),
-            MouseButton::Back => self.hop(-1),
-            MouseButton::Forward => self.hop(1),
+            MouseButton::Back => self.hop_over(-1),
+            MouseButton::Forward => self.hop_over(1),
             _ => {}
         }
         self.paint();
@@ -3167,8 +3177,8 @@ impl App {
                     self.menu = Some(Menu::new((x - 180.0, under() - 4.0), 240.0, Look::Plain, l.into_iter().map(|u| (if u.is_empty() { "(kullanıcı adı yok)".into() } else { u.clone() }, Do::Fill(u))).collect()))
                 }
             }
-            Act::Back => self.hop(-1),
-            Act::Fwd => self.hop(1),
+            Act::Back => self.hop_over(-1),
+            Act::Fwd => self.hop_over(1),
             Act::Reload => self.reload(),
             Act::Halt => self.halt(),
             Act::Home => self.go(HOME),
@@ -3434,10 +3444,10 @@ impl App {
             Some(NamedKey::F9) => { if !e.repeat { self.extra(X::Read) } return }
             Some(NamedKey::F5) => { if !e.repeat { self.reload() } return }
             Some(NamedKey::F4) if ctrl => return self.close(c),
-            Some(NamedKey::ArrowLeft) if self.mods.alt_key() => return self.hop(-1),
-            Some(NamedKey::ArrowRight) if self.mods.alt_key() => return self.hop(1),
-            Some(NamedKey::BrowserBack) => return self.hop(-1),
-            Some(NamedKey::BrowserForward) => return self.hop(1),
+            Some(NamedKey::ArrowLeft) if self.mods.alt_key() => return self.hop_over(-1),
+            Some(NamedKey::ArrowRight) if self.mods.alt_key() => return self.hop_over(1),
+            Some(NamedKey::BrowserBack) => return self.hop_over(-1),
+            Some(NamedKey::BrowserForward) => return self.hop_over(1),
             Some(NamedKey::F11) if self.wide.is_some() => return self.narrow(),
             Some(NamedKey::F11) => return self.fill_screen(),
             Some(NamedKey::Escape) => {

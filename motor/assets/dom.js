@@ -960,7 +960,8 @@
     const at = N.near(e).trim(); if (at.length > 20) for (const s of document.scripts) { const t = s.src ? '' : s.textContent, i = t.indexOf(at.slice(0, 200)); if (i >= 0) { N.log('yönlendirme öncesi ' + t.slice(Math.max(0, i - 800), i).replace(/\s+/g, ' ')); break; } } } };
   const location = { assign(u) { this.href = u; }, replace(u) { trail(); N.go(str(u), true); }, reload() { N.go(N.url(), true); }, toString() { return N.url(); }, ancestorOrigins: [] };
   PARTS.forEach((k, i) => def(location, k, () => (N.parse(N.url(), '') || [])[i] ?? '', i === 8 ? undefined : (x) => { if (k === 'href') { trail(); return N.go(str(x), false); } const v = setPart(N.parse(N.url(), ''), k, x); if (v) N.go(v[0], false); }));
-  let hstate = null; const states = new Map(), history = { get state() { return hstate; }, get length() { return 1; }, scrollRestoration: 'auto', pushState(s, _, u) { states.set(N.url(), hstate); hstate = s; states.set(u === undefined || u === null ? N.url() : new URL(String(u), document.baseURI).href, s); if (u !== undefined && u !== null) { if (!N.push(str(u), false)) throw new DOMException('Başka sitenin adresi yazılamaz', 'SecurityError'); } }, replaceState(s, _, u) { hstate = s; states.set(u === undefined || u === null ? N.url() : new URL(String(u), document.baseURI).href, s); if (u !== undefined && u !== null && !N.push(str(u), true)) throw new DOMException('Başka sitenin adresi yazılamaz', 'SecurityError'); }, back() { N.back(-1); }, forward() { N.back(1); }, go(n) { n ? N.back(n | 0) : location.reload(); } };
+  // Durumlar adrese değil geçmiş kaydına bağlıdır: pushState aynı adresle de yeni kayıt açar, history.back() önce oraya döner
+  let hstate = null; const states = new Map(), saveState = (s, u, replace) => { if (!N.push(u === undefined || u === null ? N.url() : new URL(String(u), document.baseURI).href, replace)) throw new DOMException('Başka sitenin adresi yazılamaz', 'SecurityError'); hstate = s === undefined ? null : s; states.set(N.entry()[0], hstate); }, history = { get state() { return hstate; }, get length() { return N.entry()[1]; }, scrollRestoration: 'auto', pushState(s, _, u) { saveState(s, u, false); }, replaceState(s, _, u) { saveState(s, u, true); }, back() { N.back(-1); }, forward() { N.back(1); }, go(n) { n ? N.back(n | 0) : location.reload(); } };
 
   // ---- zaman ----
   let tn = FIRST_NO; const T = new Map();
@@ -1250,8 +1251,8 @@
     if (a === '$bak') return looks();
     if (op === 'win') { const v = new Event(a); dispatch(a === 'scroll' ? document : G, a === 'scroll' ? new Event('scroll', { bubbles: true }) : v); looks(); return; }
     if (op === 'roll') { dispatch(wrap(a), new Event('scroll')); looks(); return; }
-    if (op === 'hash') { dispatch(G, new HashChangeEvent('hashchange', { oldURL: a, newURL: b })); return; }
-    if (op === 'pop') { hstate = states.get(N.url()) ?? null; dispatch(G, new PopStateEvent('popstate', { state: hstate })); return; }
+    if (op === 'hash') { hstate = states.get(N.entry()[0]) ?? null; dispatch(G, new HashChangeEvent('hashchange', { oldURL: a, newURL: b })); return; }
+    if (op === 'pop') { hstate = states.get(N.entry()[0]) ?? null; dispatch(G, new PopStateEvent('popstate', { state: hstate })); return; }
   };
   return gate;
 })
