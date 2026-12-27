@@ -707,6 +707,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     }),
     ("go", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); page(|p| p.navigate(&u, r))?; ok!(true) }),
     ("push", |a| { let (u, r) = (text(a, 0)?, yes(a, 1)); ok!(page(|p| p.push(&u, r))?) }),
+    ("entry", |_| page(|p| V::List(vec![V::Num(p.trail.get(p.step).copied().unwrap_or(0) as f64), V::Num(p.trail.len() as f64)]))),
     ("back", |a| { let d = num(a, 0) as i32; page(|p| (p.out)(Ev::Hop(d)))?; ok!(true) }),
     ("pop", |a| { let u = text(a, 0)?; page(|p| if p.touched() { if let Ok(u) = Url::parse(&u) { p.gesture = Instant::now() - Duration::from_secs(60); p.follow(u.as_str(), true) } })?; ok!(true) }),
     ("cookie", |_| Ok(s(&page(|p| p.ctx.net.cookie(&p.addr, &p.within()))?))),
