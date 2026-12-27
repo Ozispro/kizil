@@ -512,6 +512,13 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         }
     }
 
+    func goster(_ ne: String) {
+        switch ne {
+        case "ydkos": Sayfa.goster(ydkos(), self, yarim: false)
+        case "ayarlar": Sayfa.goster(ayarlar(), self, yarim: false)
+        default: showMenu()
+        }
+    }
     private func showMenu() {
         Sayfa.goster(Sayfa("Kızıl") { [weak self] in self?.menu() ?? [] }, self, yarim: true)
     }

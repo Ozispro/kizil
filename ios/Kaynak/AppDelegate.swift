@@ -24,6 +24,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Engelleyici.shared.start()
         // Deneme: simctl launch … -ac https://ornek.com. Telefonda dışarıdan verilemez
         if let u = UserDefaults.standard.string(forKey: "ac").flatMap(URL.init(string:)) { browser.newTab(u) }
+        // Deneme: -goster menu, ydkos ya da ayarlar o ekranı açar
+        if let g = UserDefaults.standard.string(forKey: "goster") { DispatchQueue.main.asyncAfter(deadline: .now() + 12) { self.browser.goster(g) } }
         return true
     }
 
