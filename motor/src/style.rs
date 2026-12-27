@@ -1801,6 +1801,7 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
     for (k, v) in attrs {
         match k.as_str() {
             "width" | "height" if from.is_some() => {}
+            "mathcolor" => put("color", v.into()), "mathbackground" => put("background-color", v.into()), "mathsize" if v.ends_with(|c: char| c.is_ascii_alphabetic() || c == '%') => put("font-size", v.into()),
             "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "iframe" | "hr" | "svg" | "embed" | "object" | "col" | "marquee" | "tr") || t == "input" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("image")) => put("width", size(v)),
             "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "iframe" | "svg" | "embed" | "object" | "marquee") || t == "input" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("image")) => put("height", size(v)),
             "bgcolor" => put("background-color", tint(v)),

@@ -9,6 +9,8 @@ use crate::{
     text::Shaper,
 };
 use std::{collections::HashMap, sync::Arc};
+#[path = "mat.rs"]
+mod mat;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -22,6 +24,8 @@ pub enum Kind {
     Image(Arc<str>),
     /// Form öğesi ya da içeriği olmayan gömülü öğe
     Control,
+    /// Formül öğesi (`mat.rs`) ya da okunuşuyla birlikte yazılan harfler
+    Math,
 }
 
 #[derive(Debug, Clone)]
@@ -659,6 +663,7 @@ impl Layouter<'_> {
             Display::Inline => {
                 // Satır içi öğe blok içeriyorsa blok gibi davranır (<a><div>…)
                 if !kids.iter().any(|k| matches!(k, Node::Box(b) if b.flow() && blockish(&b.s))) {
+                    let kids = if look.is_some() && self.dom.tag(n) == "ruby" { self.ruby(&s, kids) } else { kids };
                     out.push(Node::Inline(s, n, kids, look, false));
                     return;
                 }
@@ -681,6 +686,7 @@ impl Layouter<'_> {
             }
             Display::Row => Kind::Row,
             Display::Cell => Kind::Cell,
+            Display::InlineBlock | Display::Block if look.is_some() && mat::math(self.dom.tag(n)) && !(self.dom.tag(n) == "mtext" && self.dom.elem_kids(n).next().is_some()) => Kind::Math,
             _ => Kind::Block,
         };
         let mut b = Bx::new(Some(n), if s.display == Display::Inline { let mut t = (*s).clone(); t.display = Display::Block; Arc::new(t) } else { s }, k);
@@ -717,6 +723,7 @@ impl Layouter<'_> {
             t.opacity = s.opacity;
             Arc::new(t)
         };
+        if b.k == Kind::Math { return self.formula(b, kids) }
         let blank = |k: &Node| matches!(k, Node::Text(t, s, _) if t.trim_matches([' ', '\n', '\t', '\r', '\u{c}']).is_empty() && !matches!(s.white, White::Pre | White::PreWrap));
         // Tablosuz satır ve hücreler adsız bir tablonun içine girer
         let part = |k: &Node| matches!(k, Node::Box(x) if matches!(x.k, Kind::Row | Kind::Cell) && !x.out());
@@ -1080,6 +1087,7 @@ impl Layouter<'_> {
                 let (w, _) = self.natural(b, None, (ch >= 0.0).then_some(ch));
                 return (w, w);
             }
+            Kind::Math => { let w = self.math(b, 0.0, &[0.0; 4]).0; return (w, w) }
             Kind::Flex if !b.s.column => {
                 let gap = self.or0(&b.s, &b.s.gap.1, 0.0);
                 let (mut lo, mut hi, mut n) = (0f32, 0f32, 0);
@@ -1503,6 +1511,7 @@ impl Layouter<'_> {
             Kind::Flex => self.flex(b, iw, ih, (minh - py).max(0.0), &e),
             Kind::Grid => self.grid(b, iw, ih, &e),
             Kind::Table => self.table(b, iw, ih, &e),
+            Kind::Math => self.math(b, iw, &e).1,
             _ if root && s.multicol != (0, None) => self.multicol(b, iw, &e, cw),
             _ if root => {
                 let mut f = Floats::default();
