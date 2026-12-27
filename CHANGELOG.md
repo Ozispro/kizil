@@ -29,11 +29,20 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 **Görünüm**
 
+- **Yeni logo:** Daha modern bir K. Bacağı halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
 - **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
 
 **Düzeltme**
 
 - Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
+
+**Siteler ve HTML**
+
+- **Kaynak kodu görünen sayfalar düzeldi:** Sunucusu sayfanın türünü alışılmadık yazan sitelerde sayfa yerine kaynak kodu görünüyordu.
+- **Bilgisayardaki sayfalar:** `index.html` dosyası çift tıklayınca ya da yolu adres çubuğuna yazılınca açılır; stilleri, resimleri, betikleri ve bağlantılarıyla. Siteler bu dosyalara ulaşamaz.
+- **Tarih, saat, ay, hafta ve renk kutuları:** Basınca takvim, saat ya da renk penceresi açılır. Tarihi klavyeden `27122026` gibi de yazabilirsin.
+- **Matematik formülleri (MathML):** Kesirler, kökler, üsler, toplamlar ve matrisler gerçek formül olarak çizilir.
+- Çince ve Japonca yazıların üstündeki okunuşlar (ruby), kayan yazılar (marquee), çerçeve adları (fieldset), XHTML ve XML sayfaları.
 
 **Videolar**
 
