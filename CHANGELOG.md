@@ -4,7 +4,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 ## Kizil V.0.5.1
 
-**0.5.0 Hotfix #1.** Yeni özellik yok, yalnızca düzeltmeler. Motorun sürümü **KızılFire v2.4.1 KızılAsh**.
+**0.5.0 Hotfix #1.** Yeni özellik yok, yalnızca düzeltmeler. Kızıl kendini güncelleyebilsin diye dosyalarda 0.5.1 yazar. Motorun sürümü **KızılFire v2.4.1 KızılAsh**.
 
 - **Sekme değiştirince çökme:** Kapanan bir sayfanın yazı tipleri bırakılırken program kapanabiliyordu. Artık kapanmıyor. Pencerede bundan sonra çıkabilecek tek bir çizim hatası da bütün sekmeleri kapatmıyor, pencere yeniden çiziliyor.
 - **"Bu sayfa motorda bir hataya yol açtı":** Çok büyük ölçüler kullanan sayfalarda sekme duruyordu, artık açık kalıyor. Bir sayfa yine de durursa nedeni hata kaydına yazılıyor.
