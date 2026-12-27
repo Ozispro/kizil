@@ -311,6 +311,7 @@ impl App {
         // Simgesi olan satır varsa bütün yazılar aynı hizadan başlar
         let gutter = if items.iter().any(|x| !face(&x.1).0.is_empty()) { 38.0 } else { 12.0 };
         self.hot.clear();
+        self.fx.cover(&R::new(at.x * k, at.y * k, at.w * k, at.h * k));
         for (d, a) in [(5.0, 26), (3.0, 34), (1.0, 46)] { self.rect(R::new(at.x - d, at.y - d + 2.0, at.w + d * 2.0, at.h + d * 2.0), Rgba(0, 0, 0, a), 11.0 + d) }
         self.rect(R::new(at.x - 1.0, at.y - 1.0, at.w + 2.0, at.h + 2.0), LINE, 13.0);
         self.rect(at, Rgba(25, 25, 34, 255), 12.0);

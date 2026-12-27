@@ -31,6 +31,11 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 - **Yeni logo:** Daha modern bir K. Bacağı halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
 - **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+- **Üst çubuk:** Yer imlerin araç çubuğunun altında durur (Ctrl+Shift+B ile gizlenir). Sekmelerin sağında bellek göstergesi, gizli sekme ve sekmelerde arama düğmeleri, adres kutusunda sayfa araçları düğmesi var.
+- **Eklentiler düğmesi (BETA):** Yapboz simgesi eklentiler sayfasını açar.
+- **Üç çizgili menü:** Simgeler ve kısayollar, üstte üç büyük düğme, tek satırda yakınlaştırma. Ok tuşları ve Enter ile de gezilir.
+- **İndirilenler:** Dosya türüne göre renkli simge, hız ve kalan süre, yarıda kalanı yeniden deneme. Dosya inerken üç nokta soldan sağa akar.
+- **Yumuşak geçişler:** Menüler, kutular ve düğmeler yumuşak açılıp kapanır. Ayarlar'dan kapatılabilir.
 
 **Düzeltme**
 
