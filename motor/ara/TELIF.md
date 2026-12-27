@@ -5,11 +5,11 @@ Copyright (C) 2026 Ozispro (https://github.com/Ozispro)
 
 YDKOS iki parçadır ve lisansları farklıdır.
 
-## 1. Model: `YDKOS.model`
+## 1. Model: `kapali/YDKOS.model`
 
 Copyright (C) 2026 Ozispro. Tüm hakları saklıdır.
 
-0.5.0 ile gelen eğitilmiş yapay zekâ modeli bu depoda yer almaz ve GPL ile dağıtılmaz. Kızıl onu ayrı bir veri dosyası olarak indirir ve onsuz da çalışır.
+0.5.0 ile gelen eğitilmiş yapay zekâ modeli GPL kapsamında değildir; deponun `motor/ara/kapali/` klasörü bu lisansın dışındadır. Kızıl modeli ayrı bir veri dosyası olarak indirir ve onsuz da çalışır.
 
 - Modeli yalnızca Kızıl'ın resmi sürümleriyle çalıştırabilirsin. Okulda ve işte kullanmak da serbesttir.
 - Ozispro'nun yazılı izni olmadan modeli kopyalayıp dağıtamaz, satamaz, başka bir programda ya da hizmette kullanamaz, değiştiremez, ondan yeni model türetemezsin.

@@ -1,0 +1,9 @@
+YDKOS.model
+Copyright (C) 2026 Ozispro (https://github.com/Ozispro). Tüm hakları saklıdır. All rights reserved.
+
+Bu klasör, deponun kalanının aksine GPL-3.0 kapsamında DEĞİLDİR.
+This folder is NOT covered by the GPL-3.0 licence of the rest of this repository.
+
+Modeli yalnızca Kızıl'ın resmi sürümleriyle çalıştırabilirsin. Ozispro'nun yazılı izni olmadan kopyalayıp
+dağıtamaz, satamaz, başka bir programda ya da hizmette kullanamaz, değiştiremez, ondan yeni model türetemezsin.
+Koşulların tamamı: ../TELIF.md

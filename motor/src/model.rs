@@ -60,6 +60,9 @@ mod tests {
         let sha: String = ring::digest::digest(&ring::digest::SHA256, d).as_ref().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(super::open(d, &sha).as_deref(), Some(&b"\x04\x00ag"[..]));
         assert_eq!(super::open(&d[1..], &sha), None);
+        // Sürüme konacak dosya, programın beklediği dosyadır
+        let real = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/ara/kapali/YDKOS.model")).unwrap();
+        assert!(super::open(&real, super::SHA).is_some_and(|m| m.starts_with(&[4, 0, 6, 0])));
         assert!(super::SHA.len() == 64 && super::get().is_none() && super::net() == ara::NET);
     }
 }
