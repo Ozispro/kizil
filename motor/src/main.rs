@@ -12,6 +12,7 @@ mod dom;
 mod dosya;
 mod film;
 mod guide;
+mod haber;
 mod hatir;
 mod hareket;
 mod html;

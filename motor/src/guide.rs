@@ -166,7 +166,7 @@ fn fill(s: &str) -> String {
         .replace("__KASA__", if win { "Anahtarı Windows Kimlik Bilgisi Yöneticisi'nde saklanır." } else if mac { "Anahtarı Mac'in Anahtar Zinciri'nde saklanır." } else { "Anahtarı sistemin anahtarlığında saklanır; anahtarlık yoksa şifre kaydedilemez." })
         .replace("__REKLAM__", if win { "Kapatıp açtıysan Kızıl'ı yeniden başlat." } else if mac { "WebKit ile açılan sitelerde yalnızca YouTube reklamları kesilir." } else { "" })
         .replace("__DNS__", if mac { "WebKit, Mac'in kendi DNS'ini kullanır." } else { "" })
-        .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar ve indirir. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
+        .replace("__YUKLE__", if cfg!(target_os = "macos") { "Yeni sürüm çıkınca üstte bir pencere açılır. <b>Sayfayı aç</b>'a bas, yeni sürümü oradan indirip kur." } else { "Kızıl her açılışta yeni sürüme kendisi bakar; sol üstte <b>Güncellemeler taranıyor</b> yazar. Yeni sürüm varsa inişini oradaki çubuktan izlersin, basınca yazı kapanır. Üstte pencere çıkınca <b>Yeniden başlat</b>'a bas; sekmelerin geri açılır." })
 }
 
 fn keys() -> String {
