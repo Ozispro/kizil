@@ -1,0 +1,37 @@
+# Geçici: 0.5.0 tanıtım videosunun çizelgeleri. Hiçbir şey yayınlamaz
+name: Video olcumu
+on:
+  push:
+    branches: [claude/project-thread-8abdas]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: c55153f4fc18f0226a8ecb6cdb16dfa4edbee1e8
+          path: k
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            k/motor/target
+          key: video-${{ hashFiles('k/motor/Cargo.lock') }}
+      - run: rustup update stable --no-self-update
+      - run: cargo build --release
+        working-directory: k/motor
+      - name: Olc
+        if: false  # testler geçince açılacak
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.4.7 -R Ozispro/kizil -p '*.exe' -D eski
+          Get-ChildItem eski | Format-Table Name, Length
+          $e = (Get-ChildItem eski -Filter *.exe | Sort-Object Length -Descending | Select-Object -First 1).FullName
+          Copy-Item $e kizil-eski.exe
+          ./.github/video/olcum.ps1 (Resolve-Path k/motor/target/release/kizil-motor.exe) (Resolve-Path kizil-eski.exe)
