@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Ozispro
 # Yayındaki eski bir sürümü açar, yeni sürüme kendisinin geçip geçmediğine bakar
 # Own: "Yeniden başlat"a basılınca açılacak program; yayınlanmamış sürümün açılışını denemek için
-param([string]$From, [string]$To, [string]$Own)
+# Start: yayındaki eski sürüm yerine açılacak program; yeni güncelleyicinin kendisini denemek için
+param([string]$From, [string]$To, [string]$Own, [string]$Start)
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -44,13 +45,14 @@ function Ver($f) { (& $f --surum | Out-String).Trim() }
 $d = New-Item -ItemType Directory "$env:RUNNER_TEMP\kizil-gecis-$(Get-Random)"
 $env:KIZIL_DATA = "$d-veri"
 $exe = "$d\Kizil.exe"
-Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$From/Kizil-V.$From-Windows.exe" -OutFile $exe
+if ($Start) { Copy-Item $Start $exe } else { Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$From/Kizil-V.$From-Windows.exe" -OutFile $exe }
 Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v$To/Kizil-V.$To-Windows.exe" -OutFile "$env:RUNNER_TEMP\yeni.exe"
 $old = Sum $exe; $want = Sum "$env:RUNNER_TEMP\yeni.exe"
 "### başlangıç: $From $old"
 $p = Start-Process $exe -PassThru -RedirectStandardError ilk.txt
 if ($From -eq '0.4.4') { Start-Sleep 25; Shot 'soru'; Press $p }
 $t = Get-Date; $ok = $false
+if ($Start) { 1..12 | ForEach-Object { Start-Sleep -Milliseconds 350; Shot "inis$_" } }
 while (((Get-Date) - $t).TotalSeconds -lt 240) { Start-Sleep 2; if ((Test-Path $exe) -and -not (Test-Path "$exe.yeni") -and (Sum $exe) -eq $want) { $ok = $true; break } }
 "### dosya yeni sürümle birebir aynı: $ok, $([int]((Get-Date) - $t).TotalSeconds) saniyede"
 Start-Sleep 4; $p.Refresh()

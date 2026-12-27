@@ -1,28 +1,27 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 Ozispro
-# Yayındaki bir sürümden ötekine gerçek güncelleme denemesi (Windows). Yeni sürüm çıkınca elle başlatılır, hiçbir şey yayınlamaz
 name: Gecis
 on:
-  workflow_dispatch:
-    inputs:
-      eski:
-        description: Hangi sürümden
-        required: true
-      yeni:
-        description: Hangi sürüme (yayındaki son sürüm)
-        required: true
+  push:
+    branches: [claude/project-thread-01mwdr]
 permissions:
   contents: read
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
     env:
-      # Sekme çubuğu ile adres çubuğunun boyu (motor/src/ui.rs, TOP)
-      UST: '86'
-      ESKI: ${{ inputs.eski }}
-      YENI: ${{ inputs.yeni }}
+      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: gecis-win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: gecis-win-
+      - run: rustup update stable --no-self-update
+      - run: cargo build --release
+        working-directory: motor
       - shell: pwsh
-        run: ./.github/dene/gecis.ps1 -From $env:ESKI -To $env:YENI
+        run: |
+          Invoke-WebRequest "https://github.com/Ozispro/kizil/releases/download/v0.4.7/Kizil-V.0.4.7-Windows.exe" -OutFile a.exe
+          ./.github/dene/acilis.ps1 -A (Resolve-Path a.exe) -B (Resolve-Path motor/target/release/kizil-motor.exe)

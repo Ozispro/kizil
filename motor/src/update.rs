@@ -35,12 +35,16 @@ type Ver = [u32; 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
+    /// Açılışta bakılıyor
+    Look,
     /// Daha yeni sürüm yok
     Latest,
     /// Yeni sürüm var; kullanıcı isterse kurulur
     Offer(String),
     /// İniyor (yüzde)
     Load(String, u64),
+    /// İndi; doğrulanıp yerine konuyor
+    Set(String),
     /// Yeni sürüm yerine kondu; yeniden başlatınca açılır
     Ready(String),
     /// Yeni sürüm var ama elle kurulmalı
@@ -53,17 +57,23 @@ pub enum News {
 pub struct Switch {
     pub on: AtomicBool,
     now: Notify,
+    asked: AtomicBool,
     install: AtomicBool,
 }
 impl Switch {
     /// "Şimdi denetle"
     pub fn check(&self) {
+        self.asked.store(true, Relaxed);
+        self.now.notify_one();
+    }
+    /// Kızıl açıkken simgesine yeniden basıldı: kullanıcı için bu da açılıştır
+    pub fn again(&self) {
         self.now.notify_one();
     }
     /// Kullanıcı "Yükle" dedi
     pub fn install(&self) {
         self.install.store(true, Relaxed);
-        self.now.notify_one();
+        self.check();
     }
 }
 
@@ -280,6 +290,8 @@ struct Job {
     /// Yerinde duran sürüm
     have: Ver,
     swapped: bool,
+    /// Son denemede sürüm bilgisi alınabildi mi
+    met: bool,
 }
 impl Job {
     /// Yalnızca bakar, bir şey indirmez
@@ -319,7 +331,10 @@ impl Job {
     }
     async fn run(&mut self, tell: &(dyn Fn(News) + Send + Sync)) -> Result<News, String> {
         // Soru ekranda beklerken dosyalar değişmiş olabilir; bilgi yeniden alınır
-        let (new, part) = match self.find().await? { Ok(x) => x, Err(n) => return Ok(n) };
+        self.met = false;
+        let found = self.find().await?;
+        self.met = true;
+        let (new, part) = match found { Ok(x) => x, Err(n) => return Ok(n) };
         let ver = show(new.ver);
         tell(News::Load(ver.clone(), 0));
         let from = Req::new(Url::parse(&format!("{}/v{ver}/{}", self.files, new.name)).map_err(|e| e.to_string())?, Kind::Page, None);
@@ -330,6 +345,7 @@ impl Job {
             if last.swap(p, Relaxed) != p { tell(News::Load(ver.clone(), p.min(100))) }
             n <= size
         })).await.unwrap_or_else(|_| Err("indirme çok uzun sürdü".into()));
+        if got.is_ok() { tell(News::Set(ver.clone())) }
         let (running, place, file) = (!self.swapped, self.place.clone(), part.clone());
         let end = match got {
             Err(e) => Err(e),
@@ -360,6 +376,10 @@ pub fn exe() -> Option<PathBuf> {
     std::env::current_exe().ok().filter(|p| cfg!(all(any(windows, target_os = "linux"), target_arch = "x86_64")) && !cfg!(debug_assertions) && !p.with_file_name(".cargo-lock").exists())
 }
 
+/// Bilgi alınamadıysa (bilgisayar yeni açılmış, ağ daha bağlanmamış olabilir) kaç saniye sonra yeniden bakılır; sonra saatte bir
+const RETRY: [u64; 4] = [15, 45, 120, 600];
+fn retry(misses: usize) -> Duration { Duration::from_secs(RETRY.get(misses).copied().unwrap_or(3600)) }
+
 /// Her açılışta ve 6 saatte bir bakar; ayar açıksa yeni sürümü sormadan kurar. `f(haber, kullanıcı mı istedi)`
 pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: impl Fn(News, bool) + Send + Sync + 'static) {
     let place = match exe() { Some(x) if cfg!(windows) => Place::Swap(x), Some(_) => Place::Shelf(Shelf::home()), None => Place::Hand };
@@ -370,11 +390,14 @@ pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: imp
     });
     rt.spawn(async move {
         // Önce açılan sayfa yüklensin
-        let mut wait = Duration::from_secs(3);
-        let mut job = Job { net, api: API.into(), spare: SPARE.into(), files: FILES.into(), place, have, swapped: false };
+        let mut wait = Duration::from_millis(1500);
+        let mut job = Job { net, api: API.into(), spare: SPARE.into(), files: FILES.into(), place, have, swapped: false, met: false };
         let mut first = true;
+        let (mut last, mut misses) = (None::<std::time::Instant>, 0);
+        if sw.on.load(Relaxed) && allowed() { f(News::Look, false) }
         loop {
-            let asked = timeout(wait, sw.now.notified()).await.is_ok();
+            let called = timeout(wait, sw.now.notified()).await.is_ok();
+            let asked = sw.asked.swap(false, Relaxed);
             // Yeni sürüm açılıp çalıştığına göre eskisi silinebilir
             if std::mem::take(&mut first) {
                 match &job.place {
@@ -383,15 +406,26 @@ pub fn start(rt: &tokio::runtime::Handle, net: Arc<Net>, sw: Arc<Switch>, f: imp
                     Place::Hand => {}
                 }
             }
+            // Art arda basılınca GitHub'a her seferinde sorulmaz
+            let again = called && !asked;
+            if again && last.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue }
             wait = Duration::from_secs(6 * 3600);
             let install = sw.install.swap(false, Relaxed);
             let on = sw.on.load(Relaxed);
             if !asked && !(on && allowed()) { continue }
+            if again && last.is_some() {
+                f(News::Look, false);
+                // Yanıt çok çabuk gelir, yazı okunabilsin
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+            }
             let n = if !allowed() { News::Failed("bu bilgisayarın yöneticisi kapatmış".into()) } else if install || on { job.install(&|n| f(n, asked)).await } else { job.check().await };
             if let News::Failed(e) = &n {
-                wait = Duration::from_secs(3600);
+                // İndirme ya da kurulum bozulduysa sık denemek boşuna veri harcar
+                wait = if job.met { Duration::from_secs(3600) } else { retry(misses) };
+                misses += 1;
                 crate::store::log(&format!("güncelleme: {e}"));
-            }
+            } else { misses = 0 }
+            last = Some(std::time::Instant::now());
             f(n, asked);
         }
     });
@@ -472,9 +506,11 @@ mod tests {
         let exe = d.join("Kizil.exe");
         fs::write(&exe, "eski program").unwrap();
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let mut j = Job { net: Net::with_roots("system", roots), api: format!("{at}/sahte"), spare: format!("{at}/yok"), files: at.clone(), place: Place::Swap(exe.clone()), have: [0, 4, 1], swapped: false };
-        let go = |j: &mut Job, a: &str| { j.api = format!("{at}/{a}"); rt.block_on(j.install(&|_| {})) };
+        let mut j = Job { net: Net::with_roots("system", roots), api: format!("{at}/sahte"), spare: format!("{at}/yok"), files: at.clone(), place: Place::Swap(exe.clone()), have: [0, 4, 1], swapped: false, met: false };
+        let told = std::sync::Mutex::new(vec![]);
+        let go = |j: &mut Job, a: &str| { j.api = format!("{at}/{a}"); told.lock().unwrap().clear(); rt.block_on(j.install(&|n| told.lock().unwrap().push(n))) };
         assert!(matches!(go(&mut j, "sahte"), News::Failed(e) if e.contains("doğrulanamadı")));
+        assert!(j.met, "bozuk indirme sık sık yinelenmez");
         assert_eq!(fs::read(&exe).unwrap(), b"eski program");
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "sahte dosya silinir");
         // Sormadan hiçbir şey inmez
@@ -482,6 +518,7 @@ mod tests {
         assert_eq!(rt.block_on(j.check()), News::Offer("9.0.1".into()));
         assert_eq!((fs::read(&exe).unwrap(), fs::read_dir(&d).unwrap().count()), (b"eski program".to_vec(), 1));
         assert_eq!(go(&mut j, "iyi"), News::Ready("9.0.1".into()));
+        { let t = told.lock().unwrap(); assert_eq!((&t[0], &t[t.len() - 2..]), (&News::Load("9.0.1".into(), 0), &[News::Load("9.0.1".into(), 100), News::Set("9.0.1".into())][..])); }
         assert_eq!(fs::read(&exe).unwrap(), b"yeni program");
         assert_eq!(fs::read(beside(&exe, ".eski")).unwrap(), b"eski program");
         assert_eq!(go(&mut j, "iyi"), News::Ready("9.0.1".into()), "ikinci kez indirilmez");
@@ -499,6 +536,8 @@ mod tests {
         // Tanınmayan sertifika: hiçbir şey indirilmez
         j.net = Net::new("system");
         assert!(matches!(go(&mut j, "iyi"), News::Failed(_)));
+        assert!(!j.met, "ağ yoksa az sonra yeniden bakılır");
+        assert_eq!([0, 3, 4, 90].map(|n| retry(n).as_secs()), [15, 600, 3600, 3600]);
         let _ = fs::remove_dir_all(d);
     }
 
@@ -510,7 +549,7 @@ mod tests {
         let exe = d.join("Kizil.exe");
         fs::write(&exe, "eski").unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let mut j = Job { net: Net::new("system"), api: API.into(), spare: SPARE.into(), files: FILES.into(), place: Place::Swap(exe.clone()), have: [0, 0, 1], swapped: false };
+        let mut j = Job { net: Net::new("system"), api: API.into(), spare: SPARE.into(), files: FILES.into(), place: Place::Swap(exe.clone()), have: [0, 0, 1], swapped: false, met: false };
         let n = rt.block_on(j.install(&|_| {}));
         assert!(matches!(n, News::Ready(_)), "{n:?}");
         assert!(fs::metadata(&exe).unwrap().len() > 1 << 20);

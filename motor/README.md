@@ -45,7 +45,7 @@ Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi 
 
 ## Güncelleme
 
-Program her açılışta ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). GitHub'ın istek sınırı dolmuşsa yayındaki `guncelleme.json` dosyasına bakılır. Yeni sürüm sormadan iner; boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Hazır olunca üstte yeniden başlatma sorulur, "Sonra" denirse sonraki açılışta gelir. Ayarlar'dan kapatılabilir; kapalıyken "Şimdi denetle" önce sorar.
+Program her açılışta, açıkken simgesine yeniden basılınca ve 6 saatte bir GitHub'daki son sürüme bakar (`api.github.com`; kimlik ya da çerez gönderilmez). GitHub'ın istek sınırı dolmuşsa yayındaki `guncelleme.json` dosyasına bakılır. Bakarken sol üstte "Güncellemeler taranıyor" yazar; ağ daha bağlanmamışsa 15 saniye sonra yeniden denenir (sonra 45 saniye, 2 ve 10 dakika, ardından saatte bir). İnişi ve kurulumu aynı yerdeki çubuk gösterir. Yeni sürüm sormadan iner; boyutu ve SHA-256 kodu GitHub'ın bildirdiğiyle aynı değilse silinir. Hazır olunca üstte yeniden başlatma sorulur, "Sonra" denirse sonraki açılışta gelir. Ayarlar'dan kapatılabilir; kapalıyken "Şimdi denetle" önce sorar.
 
 - **Windows:** yeni exe programın yerine konur. Dosyanın adı değişmez, kısayollar bozulmaz. Yazma izni olmayan klasörde yalnızca haber verilir.
 - **Linux (Pardus):** yönetici parolası gerekmez. `.deb` bir kez kurulur; yeni sürümler `-Linux.tar.gz` dosyasından kullanıcının `~/.local/share/Kizil-Motor/surum` klasörüne açılır ve sistemdeki `kizil` işi ona devreder. Her hesap kendi kopyasını indirir. Yeni sürüm önce denenir; çalışmazsa ya da iki kez açılırken kapanırsa eldeki sürümle devam edilir. Yeni bir sistem kütüphanesi gerekirse `.deb` yeniden kurulmalıdır. Yönetici `/etc/kizil/guncelleme-yok` dosyasını koyarsa güncelleme kapanır.
@@ -84,7 +84,7 @@ Windows'ta `%LOCALAPPDATA%\Kizil-Motor`, Linux'ta `~/.local/share/Kizil-Motor`. 
 | `net.rs` | HTTP, TLS, DNS, çerez, engelleyici |
 | `page.rs` | Sekme işçisi: yükleme, form, tıklama, betik sırası |
 | `web.rs`, `assets/web.js` | Sistem motoru |
-| `update.rs`, `intro.rs` | Güncelleme ve yeni sürümün açılış animasyonu |
+| `update.rs`, `haber.rs`, `intro.rs` | Güncelleme, sol üstteki iletisi ve yeni sürümün açılış animasyonu |
 | `guide.rs` | Kullanım kılavuzu: konular, arama, "Yerini göster" |
 | `ui.rs`, `own.rs`, `store.rs` | Pencere, kendi sayfalarımız, kayıtlar |
 | `vault.rs`, `assets/fill.js` | Kayıtlı şifreler ve giriş kutularını doldurma |
