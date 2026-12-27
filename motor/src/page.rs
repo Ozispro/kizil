@@ -1521,12 +1521,20 @@ impl Page {
         let r = if !self.plain && self.boxable(&r.url) && !mime.starts_with("image/") && active(&r.body) { match self.put(r) { Ok(()) => return, Err(r) => r } } else { r };
         (self.far, self.next) = (None, None);
         let text = |b: &[u8]| decode_text(b, r.head.get("content-type").map(String::as_str).unwrap_or(""));
+        let plain = |s: &str| format!("<pre style=\"white-space:pre-wrap;overflow-wrap:break-word\">{}</pre>", html_escape(s));
         let src = if mime.starts_with("image/") || mime.is_empty() && image::guess_format(&r.body).is_ok() {
             format!("<title>{0}</title><body style=\"margin:0;background:#0e0e12;display:flex;align-items:center;justify-content:center;min-height:100vh\"><img src=\"{0}\" style=\"max-width:100%\">", html_escape(r.url.as_str()))
+        } else if mime.ends_with("/xml") || mime.ends_with("+xml") {
+            let t = text(&r.body);
+            html::from_xml(&t).unwrap_or_else(|| if looks_html(&t) || mime.contains("html") { t } else { plain(&t) })
         } else if mime.starts_with("text/") && mime != "text/html" || mime.contains("json") || mime.contains("javascript") {
-            format!("<pre style=\"white-space:pre-wrap;overflow-wrap:break-word\">{}</pre>", html_escape(&text(&r.body)))
+            plain(&text(&r.body))
         } else {
-            text(&r.body)
+            let t = text(&r.body);
+            if mime.is_empty() || mime.contains("unknown") {
+                let strict = r.head.get("x-content-type-options").is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff"));
+                if t.trim_start().starts_with("<?xml") { html::from_xml(&t).unwrap_or(t) } else if looks_html(&t) && !strict { t } else { plain(&t) }
+            } else { t }
         };
         // Robot denetimi yapan ara sayfalar yalnızca tam bir tarayıcıyı geçirir
         let guard = r.head.contains_key("cf-mitigated") || matches!(r.status, 403 | 429 | 503) && (r.head.get("server").is_some_and(|s| s.to_ascii_lowercase().contains("cloudflare")) || src.contains("captcha") || src.contains("challenge"));
@@ -2991,7 +2999,7 @@ impl Page {
         if !self.has(n) || n == me { return None }
         if self.tag(n) == "canvas" { let b = self.boards.get(&n)?; return Some((b.pix.clone(), b.taint)) }
         let k = self.picture(n)?;
-        let far = !k.starts_with("data:") && Url::parse(&k).ok().is_none_or(|u| u.origin() != self.addr.origin());
+        let far = !k.starts_with("data:") && Url::parse(&k).ok().is_none_or(|u| u.origin() != self.addr.origin() || crate::dosya::ours(&u));
         if let Some(p) = self.stock.get(&k) { return Some((p.clone(), far)) }
         let (s, b) = (self.sizes.get(&k)?, self.bytes.get(&k)?.clone());
         let (w, h) = (s.w.round() as u32, s.h.round() as u32);
@@ -3688,16 +3696,22 @@ pub fn data_url(s: &str) -> Option<Vec<u8>> {
 }
 
 fn decode_text(b: &[u8], ctype: &str) -> String {
-    let low = ctype.to_ascii_lowercase();
-    let named = low.split("charset=").nth(1).map(|c| c.trim_matches(['"', '\'', ' ', ';']).to_string());
+    let named = net::mime_of(ctype).1.or_else(|| ctype.strip_prefix("charset=").map(String::from));
+    let known = |n: &str| encoding_rs::Encoding::for_label(n.as_bytes());
+    // Belgenin içinde yazan ad. Onu okuyabildiysek belge UTF-16 değildir
     let sniff = || {
-        let h = String::from_utf8_lossy(&b[..b.len().min(2048)]).to_ascii_lowercase();
-        let i = h.find("charset")? + 7;
-        let v: String = h[i..].trim_start_matches([' ', '=', '"', '\'']).chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
-        Some(v)
+        let h = String::from_utf8_lossy(&b[..b.len().min(4096)]).to_ascii_lowercase();
+        h.split("charset").skip(1).find_map(|p| known(&p.trim_start_matches([' ', '=', '"', '\'']).chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>()))
+            .map(|e| if e == encoding_rs::UTF_16LE || e == encoding_rs::UTF_16BE { encoding_rs::UTF_8 } else { e })
     };
-    let e = named.or_else(sniff).and_then(|n| encoding_rs::Encoding::for_label(n.as_bytes())).unwrap_or_else(|| if std::str::from_utf8(b).is_ok() { encoding_rs::UTF_8 } else { encoding_rs::WINDOWS_1254 });
+    let e = named.and_then(|n| known(&n)).or_else(sniff).unwrap_or_else(|| if std::str::from_utf8(b).is_ok() { encoding_rs::UTF_8 } else { encoding_rs::WINDOWS_1254 });
     e.decode(b).0.into_owned()
+}
+/// Türü yazılmamış yanıt sayfa mı, düz yazı mı?
+fn looks_html(s: &str) -> bool {
+    let s = s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let top: String = s.chars().take(1024).collect::<String>().to_ascii_lowercase();
+    s.starts_with('<') && s[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '!') || ["<!doctype html", "<html", "<head", "<body"].iter().any(|t| top.contains(t))
 }
 
 /// Resim adreslerini tam adrese çevirir

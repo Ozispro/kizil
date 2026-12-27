@@ -416,6 +416,7 @@ pub fn svg_icon(n: &str) -> &'static str {
 /// Yazılanı adrese çevirir; adres değilse arama yapar
 pub fn go_to(t: &str, engine: &str) -> String {
     let t = t.trim();
+    if let Some(f) = crate::dosya::typed(t) { return f }
     if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("kizil:") {
         if let Ok(u) = Url::parse(t) {
             return u.to_string();
@@ -1098,7 +1099,7 @@ impl App {
     }
 
     fn load(&mut self, i: usize, u: &str) {
-        let Ok(url) = Url::parse(u) else { return };
+        let Ok(url) = Url::parse(&crate::dosya::live(u)) else { return };
         if url.scheme() == "kizil" {
             self.worker(i);
             return self.own(i, &url);
@@ -1110,7 +1111,7 @@ impl App {
         self.load_own(i, url.as_str());
     }
     fn load_own(&mut self, i: usize, u: &str) {
-        let Ok(url) = Url::parse(u) else { return };
+        let Ok(url) = Url::parse(&crate::dosya::live(u)) else { return };
         if url.scheme() == "kizil" { return self.own(i, &url) }
         let t = &mut self.tabs[i];
         (t.load, t.shown, t.posted) = (0.05, 0.0, false);
@@ -1131,7 +1132,7 @@ impl App {
         let Some(p) = t.pos.checked_add_signed(d).filter(|p| *p < t.hist.len()) else { return };
         if let Some(v) = t.web.as_ref().filter(|_| t.eng && t.hist[p].web && p >= t.base) { return v.hop(p as i32 - t.pos as i32) }
         let (u, web, doc) = (t.hist[p].url.clone(), t.hist[p].web, t.hist[p].doc);
-        let Ok(url) = Url::parse(&u) else { return };
+        let Ok(url) = Url::parse(&crate::dosya::live(&u)) else { return };
         if !t.eng && !web && doc != 0 && doc == t.hist[t.pos].doc {
             // Aynı belge: yeniden yüklenmez, sayfaya haber verilir
             (t.pos, t.url) = (p, u);
@@ -1302,7 +1303,7 @@ impl App {
         match e {
             Ev::Commit { url, own, swap } => {
                 if self.wide.is_some_and(|q| q.0 == id) { self.narrow() }
-                let u = url.to_string();
+                let u = crate::dosya::shown(url.as_str());
                 self.docs += 1;
                 let doc = self.docs;
                 let t = &mut self.tabs[i];
@@ -1328,7 +1329,7 @@ impl App {
             }
             Ev::Moved(u, new) => {
                 let t = &mut self.tabs[i];
-                let u = u.to_string();
+                let u = crate::dosya::shown(u.as_str());
                 if let Some(h) = t.hist.get_mut(t.pos) {
                     let (y, doc) = (t.y, h.doc);
                     h.y = y;
@@ -1366,7 +1367,8 @@ impl App {
             Ev::Copy(x) => if here { self.copy(x); self.tell("Kopyalandı") },
             Ev::Need(..) if self.tabs[i].eng => {}
             Ev::Need(why, must) => {
-                let Ok(u) = Url::parse(&self.tabs[i].url) else { return };
+                // Bilgisayardaki sayfa yalnızca bizim motorda açılır
+                let Some(u) = Url::parse(&self.tabs[i].url).ok().filter(|u| u.scheme() != "file") else { return };
                 let u = web::asked(&u);
                 let site = web::key(&u);
                 let quiet = self.tabs[i].quiet;
@@ -2164,6 +2166,9 @@ impl App {
             let rest = url.split_once(&host).map_or("", |x| x.1).to_string();
             let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
             self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
+        } else if let Some(p) = Url::parse(&url).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()) {
+            x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), "Dosya", 13.0, 600, DIM, false);
+            self.label(R::new(x, bar.y, (bar.x + bar.w - tail - x).max(0.0), bar.h), &p.to_string_lossy(), 14.0, 400, INK, false);
         } else {
             self.label(inner, surum::hint(), 14.0, 400, DIM, false);
         }
@@ -2272,6 +2277,7 @@ impl App {
         if let Some(i) = self.pane_at(mx, my).filter(|_| self.menu.is_none() && self.bar.is_none()) {
             let r = self.pane(i);
             if let Some(u) = self.hit(i, mx, my).and_then(|n| self.tabs[i].scene.as_ref()?.links.get(&n).cloned()).filter(|u| !u.is_empty() && !u.starts_with("kizil:")) {
+                let u = crate::dosya::shown(&u);
                 let f = self.sh.pick(&"system-ui".into(), 400, false);
                 let tw = self.sh.width(f, 12.5, 0.0, &u).min(r.w * 0.7) + 20.0;
                 self.rect(R::new(r.x, h - 25.0, tw, 25.0), Rgba(26, 26, 36, 245), 0.0);
@@ -3361,7 +3367,7 @@ impl ApplicationHandler<Msg> for App {
         }
         self.cur = usize::MAX;
         let e = self.s.search();
-        let first = self.first.take().filter(|u| u.starts_with("http")).map_or(HOME.to_string(), |u| go_to(&u, &e));
+        let first = self.first.take().filter(|u| u.starts_with("http") || crate::dosya::typed(u).is_some()).map_or(HOME.to_string(), |u| go_to(&u, &e));
         self.open(&first, true, None);
     }
     fn user_event(&mut self, _: &ActiveEventLoop, m: Msg) {
@@ -3402,7 +3408,7 @@ impl ApplicationHandler<Msg> for App {
                 if let Some(t) = t { self.tell(t) }
             }
             Msg::Again(u) => {
-                if u.starts_with("http") { let u = go_to(&u, store::SEARCH); self.open(&u, true, None) }
+                if u.starts_with("http") || crate::dosya::typed(&u).is_some() { let u = go_to(&u, store::SEARCH); self.open(&u, true, None) }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
             }
         }
