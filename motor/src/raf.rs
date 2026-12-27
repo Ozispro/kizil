@@ -157,7 +157,7 @@ pub(super) struct Shelf {
     next: u64,
     /// Biten dosya var ve liste henüz açılmadı
     news: bool,
-    /// Sabitlenen sitelerin simgeleri
+    /// Sitelerin logoları
     pub(super) pics: HashMap<String, Vec<[u8; 4]>>,
     /// Açık indirilenler sayfası en son ne zaman yenilendi
     beat: Option<Instant>,
@@ -475,24 +475,34 @@ impl App {
         }
         if more { self.button(R::new(x, tabs_h() + 7.0, 32.0, 32.0), "asagi", Act::More, true) }
     }
-    /// Sabitlenenlerin simgelerini hatırlar, artık gerekmeyenleri siler
+    /// Sabitlenen, yer iminde ve geçmişte olan sitelerin logolarını hatırlar (gizli sekmeninkini asla), artık gerekmeyenleri siler
     pub(super) fn note_icons(&mut self) {
-        let mut need: Vec<String> = self.s.list("pins").iter().map(|p| site_of(&p.0)).collect();
-        // Yer imleri çubuğuna sığabilecekler
-        need.extend(self.s.marks().iter().take(40).map(|p| site_of(&p.0)));
-        need.extend(self.tabs.iter().filter(|t| t.pin).map(|t| site_of(&t.url)));
-        self.shelf.pics.retain(|h, _| need.contains(h));
-        for t in &self.tabs {
-            let h = site_of(&t.url);
-            if t.icon.len() == (page::ICON * page::ICON) as usize && need.contains(&h) { self.shelf.pics.insert(h, t.icon.clone()); }
+        let mut need: std::collections::HashSet<String> = self.s.list("pins").iter().map(|p| site_of(&p.0)).collect();
+        need.extend(self.tabs.iter().filter(|t| t.pin && !t.quiet).map(|t| site_of(&t.url)));
+        need.extend(self.s.marks().iter().take(80).map(|p| site_of(&p.0)));
+        // Kalan yer geçmişteki en yeni sitelerindir; ayar dosyası şişmez
+        for (u, _) in self.s.list("visits") {
+            if need.len() >= LOGOS { break }
+            need.insert(site_of(&u));
         }
-        self.s.v["icons"] = json!(self.shelf.pics.iter().filter_map(|(h, p)| Some((h.clone(), pack(p)?))).collect::<HashMap<_, _>>());
+        let mut kept = std::mem::take(&mut self.s.v["icons"]).as_object().cloned().unwrap_or_default();
+        self.shelf.pics.retain(|h, _| need.contains(h));
+        for t in self.tabs.iter().filter(|t| !t.quiet && t.icon.len() == (page::ICON * page::ICON) as usize) {
+            let h = site_of(&t.url);
+            // Değişmeyen logo yeniden sıkıştırılmaz
+            if h.is_empty() || !need.contains(&h) || self.shelf.pics.get(&h) == Some(&t.icon) { continue }
+            if let Some(s) = pack(&t.icon) { kept.insert(h.clone(), s.into()); self.shelf.pics.insert(h, t.icon.clone()); }
+        }
+        kept.retain(|h, _| self.shelf.pics.contains_key(h));
+        self.s.v["icons"] = kept.into();
     }
     /// Uyuyan sabit sekme de simgesiyle görünür
     pub(super) fn icon_for(&self, u: &str) -> Vec<[u8; 4]> {
         self.shelf.pics.get(&site_of(u)).cloned().unwrap_or_default()
     }
 }
+/// Saklanan logo sayısı
+const LOGOS: usize = 120;
 /// Kullanıcının durdurduğu indirme
 const HALTED: &str = "durduruldu";
 

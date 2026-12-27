@@ -1663,14 +1663,14 @@ impl Page {
         let page = url.clone();
         (self.out)(Ev::Commit { url, own, swap: std::mem::take(&mut self.swap) });
         self.tr = dom.elem_kids(0).next().and_then(|h| dom.attr(h, "lang")).is_some_and(|l| l.to_ascii_lowercase().starts_with("tr"));
-        let (mut icon, mut go) = (None, None);
+        let (mut icons, mut go) = (vec![], None);
         dom.walk(0, &mut |d, n| {
             match d.tag(n) {
                 "link" => {
                     let rel = d.attr(n, "rel").unwrap_or("").to_ascii_lowercase();
                     let href = d.attr(n, "href").unwrap_or("");
                     if rel.split_whitespace().any(|r| r == "icon") && !href.is_empty() {
-                        icon = Some(href.to_string());
+                        icons.push(href.to_string());
                     }
                 }
                 "meta" if d.attr(n, "http-equiv").is_some_and(|h| h.eq_ignore_ascii_case("content-security-policy")) && self.csp.0.is_none() => self.csp = Csp::new(d.attr(n, "content").unwrap_or("")),
@@ -1703,16 +1703,26 @@ impl Page {
         self.styles();
         if self.scripting { self.collect() }
         if !own && self.boss.is_none() && self.perch.is_none() && page.scheme().starts_with("http") {
-            if let Some(u) = page.join(icon.as_deref().unwrap_or("/favicon.ico")).ok().filter(|u| u.scheme().starts_with("http")) {
+            // Sonuncusu en büyüğüdür; açılamazsa öncekiler, en son sitenin kökündeki denenir
+            icons.reverse();
+            icons.truncate(3);
+            let from = self.url.clone();
+            let mut l: Vec<Url> = icons.iter().filter_map(|h| from.join(h).ok()).collect();
+            l.extend(page.join("/favicon.ico"));
+            let mut met = HashSet::new();
+            l.retain(|u| matches!(u.scheme(), "http" | "https" | "data") && met.insert(u.to_string()));
+            if !l.is_empty() {
                 let (n, db) = (self.ctx.net.clone(), self.ctx.fonts.db.clone());
                 let w = self.within();
                 self.task(async move {
-                    let r = n.get(Req { url: u, kind: Kind::Image, body: None, from: Some(page), extra: None, within: w.clone() }).await;
-                    let p = match r {
-                        Ok(r) if r.status == 200 && r.body.len() < 1 << 20 => tokio::task::spawn_blocking(move || paint::decode(&r.body, ICON, ICON, &db)).await.ok().flatten(),
-                        _ => None,
-                    };
-                    What::Icon(p.unwrap_or_default())
+                    for u in l {
+                        let b = if u.scheme() == "data" { data_url(u.as_str()) } else {
+                            n.get(Req { url: u, kind: Kind::Image, body: None, from: Some(page.clone()), extra: None, within: w.clone() }).await.ok().filter(|r| r.status == 200).map(|r| r.body.to_vec())
+                        };
+                        let (Some(b), db) = (b.filter(|b| b.len() < 1 << 20), db.clone()) else { continue };
+                        if let Some(p) = tokio::task::spawn_blocking(move || paint::decode(&b, ICON, ICON, &db)).await.ok().flatten() { return What::Icon(p) }
+                    }
+                    What::Icon(vec![])
                 });
             }
         }

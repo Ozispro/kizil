@@ -18,17 +18,37 @@ pub fn shell(title: &str, body: &str) -> String {
 fn host(u: &str) -> String {
     url::Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
 }
+/// Sayfada geçen sitelerin saklanmış logoları; her logo bir kez yazılır
+#[derive(Default)]
+struct Logos { css: String, seen: std::collections::HashMap<String, Option<usize>> }
+impl Logos {
+    /// Logosu varsa onu gösteren sınıfın adı
+    fn of(&mut self, s: &Store, h: &str) -> Option<String> {
+        let n = self.seen.len();
+        let css = &mut self.css;
+        let i = *self.seen.entry(h.into()).or_insert_with(|| {
+            let x = s.v["icons"][h].as_str()?;
+            let b = x.as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+            css.push_str(&format!(".l{n}{{background-image:url(data:image/png;base64,{})!important}}", crate::canvas::base64(&b)));
+            Some(n)
+        });
+        i.map(|n| format!("l{n}"))
+    }
+}
 
 pub fn start(s: &Store) -> String {
     const C: [&str; 8] = ["#ff3355", "#ff7a2f", "#8b5cf6", "#2f9bff", "#17b890", "#e0457b", "#d9a514", "#5b6bff"];
+    let mut logos = Logos::default();
     let tiles: String = s.marks().iter().take(18).map(|(u, n, _)| {
         let h = host(u);
         let n = if n.is_empty() { &h } else { n };
         let k = h.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % 8;
+        if let Some(l) = logos.of(s, &h) { return format!("<a class=\"d\" href=\"{}\"><b class=\"lg {l}\"></b><span>{}</span></a>", e(u), e(n)) }
         format!("<a class=\"d\" href=\"{}\"><b style=\"background:{}\">{}</b><span>{}</span></a>", e(u), C[k], e(&h.chars().next().unwrap_or('?').to_uppercase().to_string()), e(n))
     }).collect();
     let turn = s.v["kose"].as_u64().unwrap_or(0);
-    shell("Hızlı erişim", &format!("<style>html{{background:#0d0d12 linear-gradient(180deg,{} 0,#0d0d12 420px) no-repeat}}
+    let css = logos.css;
+    shell("Hızlı erişim", &format!("<style>{css}.d b.lg{{background-color:#23232e;background-repeat:no-repeat;background-position:center;background-size:28px 28px}}html{{background:#0d0d12 linear-gradient(180deg,{} 0,#0d0d12 420px) no-repeat}}
 .top{{text-align:center;padding:60px 20px 0}}.top svg{{width:92px;height:92px}}.top h1{{font-size:30px;letter-spacing:.5px;margin:10px 0 2px}}
 form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;border:1px solid #34343f;border-radius:26px;padding:5px 5px 5px 8px}}form input{{flex:1;min-width:0;background:none!important;border:0!important}}form button{{border-radius:22px}}
 .g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
@@ -83,11 +103,20 @@ pub fn import(l: Option<&[Profile]>) -> String {
     shell("Başka tarayıcıdan aktar", &format!("<div class=\"wrap\"><h1>Başka tarayıcıdan aktar</h1>{body}<h2>Şifreler</h2><p>Tarayıcılar şifreleri kendileri kilitlediği için buradan alınamaz. <a href=\"kizil:sifreler\">Kayıtlı şifreler</a> sayfasında dosyayla aktarabilirsin.</p></div>"))
 }
 
+/// Listedeki satırın başı: logo, yoksa alan adının ilk harfi
+fn letter(l: &mut Logos, s: &Store, h: &str) -> String {
+    match l.of(s, h) {
+        Some(c) => format!("<div class=\"lo {c}\" style=\"background-color:transparent\"></div>"),
+        None => format!("<div class=\"lo\">{}</div>", e(&h.chars().next().unwrap_or('?').to_uppercase().to_string())),
+    }
+}
 pub fn links(s: &Store, key: &str, title: &str, empty: &str, drop: &str) -> String {
     let l = if key == "marks" { s.marks() } else { s.list(key).into_iter().map(|(u, n)| (u, n, false)).collect() };
-    let rows: String = l.iter().take(600).map(|(u, n, love)| format!("<div class=\"row\"><a class=\"t\" href=\"{0}\">{1}</a><small>{2}</small><a class=\"x\" href=\"kizil:{drop}?u={3}\">Sil</a></div>", e(u), e(if n.is_empty() { u } else { n }), if *love { format!("Favori · {}", e(&host(u))) } else { e(&host(u)) }, url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>())).collect();
+    let mut logos = Logos::default();
+    let rows: String = l.iter().take(600).map(|(u, n, love)| format!("<div class=\"row\">{4}<a class=\"t\" href=\"{0}\">{1}</a><small>{2}</small><a class=\"x\" href=\"kizil:{drop}?u={3}\">Sil</a></div>", e(u), e(if n.is_empty() { u } else { n }), if *love { format!("Favori · {}", e(&host(u))) } else { e(&host(u)) }, url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>(), letter(&mut logos, s, &host(u)))).collect();
+    let css = logos.css;
     let clear = if key == "visits" && !l.is_empty() { "<p><a class=\"btn g\" href=\"kizil:gecmisi-sil\">Geçmişi temizle</a></p>" } else { "" };
-    shell(title, &format!("<div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
+    shell(title, &format!("<style>.lo{{width:20px;height:20px;line-height:20px;border-radius:5px;text-align:center;font-size:12px;font-weight:700;color:white;background-color:#32323f;background-repeat:no-repeat;background-position:center;background-size:20px 20px}}{css}</style><div class=\"wrap\"><h1>{title}</h1>{clear}{}</div>", if rows.is_empty() { format!("<p>{empty}</p>") } else { rows }))
 }
 
 pub struct File<'a> {

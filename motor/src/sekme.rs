@@ -355,7 +355,7 @@ impl App {
     pub(super) fn draw_mark(&mut self, i: usize, x: f32, cy: f32) {
         let t = &self.tabs[i];
         let asleep = t.tx.is_none() && t.web.is_none();
-        let (busy, icon, own, title, quiet) = (t.load < 1.0, if t.icon.is_empty() && t.pin { self.icon_for(&t.url) } else { t.icon.clone() }, t.own, t.title.clone(), t.quiet);
+        let (busy, icon, own, title, quiet) = (t.load < 1.0, if t.icon.is_empty() && !t.quiet { self.icon_for(&t.url) } else { t.icon.clone() }, t.own, t.title.clone(), t.quiet);
         if busy {
             // Dönen nokta
             let a = self.last.elapsed().as_secs_f32() + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 100_000) as f32 / 1000.0);

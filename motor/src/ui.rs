@@ -1141,10 +1141,22 @@ impl App {
     fn icon_of(&self, i: usize, u: &str) {
         let (n, db, p, id) = (self.ctx(self.tabs[i].quiet).net.clone(), self.ctx.fonts.db.clone(), self.proxy.clone(), self.tabs[i].id);
         let (data, url, from) = (page::data_url(u), Url::parse(u).ok().filter(|u| u.scheme().starts_with("http")), Url::parse(&self.tabs[i].url).ok());
+        // Sayfanın söylediği açılamazsa sitenin kökündeki denenir
+        let root = from.as_ref().filter(|u| u.scheme().starts_with("http")).and_then(|u| u.join("/favicon.ico").ok()).filter(|r| url.as_ref() != Some(r));
         self.ctx.rt.spawn(async move {
-            let b = match (data, url) { (Some(d), _) => d, (_, Some(u)) => match n.get(Req::new(u, Kind::Image, from)).await { Ok(r) if r.status == 200 => r.body, _ => return }, _ => return };
-            if b.len() > 1 << 20 { return }
-            if let Some(q) = tokio::task::spawn_blocking(move || paint::decode(&b, page::ICON, page::ICON, &db)).await.ok().flatten() { let _ = p.send_event(Msg::Page(id, Ev::Icon(q))); }
+            let mut l = vec![];
+            if data.is_none() { l.extend(url) }
+            l.extend(root);
+            let mut b = data;
+            let mut l = l.into_iter();
+            loop {
+                if let Some(b) = b.take().filter(|b| b.len() <= 1 << 20) {
+                    let db = db.clone();
+                    if let Some(q) = tokio::task::spawn_blocking(move || paint::decode(&b, page::ICON, page::ICON, &db)).await.ok().flatten() { let _ = p.send_event(Msg::Page(id, Ev::Icon(q))); return }
+                }
+                let Some(u) = l.next() else { return };
+                b = n.get(Req::new(u, Kind::Image, from.clone())).await.ok().filter(|r| r.status == 200).map(|r| r.body.to_vec());
+            }
         });
     }
     /// Klavye sayfadan pencereye geçer
@@ -1515,7 +1527,7 @@ impl App {
                 self.tabs[i].title = n;
                 if here { self.name() }
             }
-            Ev::Icon(p) => self.tabs[i].icon = p,
+            Ev::Icon(p) => { self.tabs[i].icon = p; if !self.tabs[i].quiet { self.note_icons() } }
             Ev::Progress(p) => {
                 let t = &mut self.tabs[i];
                 // Yükleme sürerken yalnızca üstteki çizgi ilerler
