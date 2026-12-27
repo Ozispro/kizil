@@ -11,6 +11,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Her şey ayarlanır:** Zemin, vurgu ve yazı rengi, saydamlık, bulanıklık, köşe yuvarlaklığı, kenar ışığı ve arka planın koyuluğu.
 - **Arka planlar:** Kendi çizdiğimiz sekiz arka plan var. İstersen kendi resmini de koyabilirsin; resim bilgisayarından çıkmaz.
 - **Yavaş bilgisayarlar ve akıllı tahtalar:** Cam yavaş çizilirse Kızıl kendiliğinden sade cama geçer. Bunu Temalar sayfasından elle de seçebilirsin.
+- **YouTube açılırken takılma:** YouTube'un büyük betiği ilk açılışta derleniyor ve saklanıyor, sonraki açılışlarda sayfa daha az donuyor. Linux denememizde donma 0,55 saniyeden 0,30 saniyeye indi. İlk açılış değişmedi. Gizli sekmede saklanmaz, geçmiş silinince silinir.
 
 ## Kizil V.0.5.1
 
