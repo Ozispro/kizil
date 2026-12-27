@@ -6,7 +6,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 
 **Yeni**
 
-- **Yeni logo:** K'nin bacağı artık halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
+- **Yeni logo:** Daha modern bir K. Bacağı halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
 
 ## Kizil V.0.4.7
 
