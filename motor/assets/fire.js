@@ -157,7 +157,7 @@
   give({ MessagePort, MessageChannel, BroadcastChannel, structuredClone: (v) => clone(v) });
 
   // ---- ses (Web Audio): düğümler Rust'ta; buradakiler yalnızca numara taşır ----
-  const lost = new FinalizationRegistry((i) => N.au('free', i)), dropped = new FinalizationRegistry((i) => N.au('drop', i)), live = new Map(), hears = new Map(); let hearNo = 0;
+  const lost = new FinalizationRegistry((i) => N.au('free', i)), dropped = new FinalizationRegistry((i) => N.au('drop', i)), live = new Map(), hears = new Map(); let hearNo = FIRST_NO;
   const fin = (v, w = 'Değer') => { v = +v; if (!isFinite(v)) throw new TypeError(`${w} sonlu bir sayı olmalı`); return v; }, when = (t) => { if ((t = fin(t, 'Zaman')) < 0) throw new RangeError('Zaman eksi olamaz'); return t; };
   const f32 = (a) => new Float32Array(a);
   class AudioParam {
@@ -275,7 +275,7 @@
   Object.defineProperty(G, '$kizilSoz', { value: (promise, reason) => { dispatch(G, new PromiseRejectionEvent('unhandledrejection', { cancelable: true, promise, reason })); } });
 
   // PhET: simülasyon açılamazsa ya da durmadan hata verirse sayfa öbür motorda yeniden açılır
-  if (location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
+  if (!PART && location.host === 'phet.colorado.edu' && /^\/sims\/html\//.test(location.pathname)) {
     let bad = 0, was = 0, sec = 0; for (const k of ['error', 'unhandledrejection']) addEventListener(k, () => { bad++; });
     const up = () => { try { const s = G.phet.joist.sim; return !!s && (!s.isConstructionCompleteProperty || s.isConstructionCompleteProperty.value) && !document.getElementById('progressBarForeground'); } catch { return false; } };
     const look = setInterval(() => {
@@ -284,20 +284,29 @@
     }, 1000);
   }
 
-  // YouTube: video başlamıyorsa ya da ortasında takılıp kalıyorsa sayfa öbür motorda aynı saniyeden açılır
-  if (/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
-    let still = 0, was = -1;
-    const look = setInterval(() => {
+  // YouTube: takılan video olduğu yerden yeniden yüklenir. Üç denemede de yürümezse öteki motor önerilir; video sonradan
+  // yürürse öneri kalkar
+  if (!PART && /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
+    let still = 0, was = -1, tries = 0, fine = 0, told = false, name = '', good = 0;
+    setInterval(() => {
       // Ana sayfadaki önizlemeler de oynatıcıdır; yalnızca açılan videonunki izlenir
       const path = location.pathname, box = /^\/(watch|shorts\/|live\/|embed\/)/.test(path) ? document.getElementById(path.startsWith('/shorts/') ? 'shorts-player' : 'movie_player') : null, v = box && box.querySelector('video');
-      if (document.hidden || !box) { still = 0; return; }
-      let says = ''; try { says = box.getPlayerResponse().playabilityStatus.status; } catch {}
-      const t = v ? v.currentTime : -1, stuck = says === 'LOGIN_REQUIRED' || !/ERROR|UNPLAYABLE/.test(says) && v && (v.error || !v.paused && !v.ended && v.readyState < 3 && t === was);
-      was = t; still = stuck ? still + 1 : 0;
-      if (still < (says === 'LOGIN_REQUIRED' || v && v.error ? 3 : 12)) return;
-      clearInterval(look);
-      if (t > 5 && path === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(t) + 's'); history.replaceState(history.state, '', u.href); } catch {}
-      N.need('Video KızılFire\'da oynatılamadı', 1);
+      const quiet = () => { if (told) { told = false; N.need('', 1); } };
+      if (!box) { still = 0; quiet(); return; } if (document.hidden) { still = 0; return; }
+      let r = null; try { r = box.getPlayerResponse(); } catch {} const says = r?.playabilityStatus?.status || '', id = r?.videoDetails?.videoId || '';
+      if (id !== name) { name = id; still = tries = fine = good = 0; was = -1; quiet(); }
+      const t = v ? v.currentTime : -1, ad = box.classList.contains('ad-showing'), sign = says === 'LOGIN_REQUIRED', moved = t !== was && !v?.error, wait = v && (v.error || !v.paused && !v.ended && v.readyState < 3 && !moved);
+      was = t; if (v && moved && t > 0 && !ad) good = t;
+      if (!(sign || !/ERROR|UNPLAYABLE/.test(says) && wait)) { still = 0; if (v && !v.paused && moved) { quiet(); if (++fine > 30) tries = 0; } return; }
+      fine = 0; if (told || ++still < (sign || v?.error ? 3 : 12)) return; still = 0;
+      if (!sign && id && tries < 3 && navigator.onLine) {
+        tries++; const at = good > 1 ? good : 0;
+        // Tamponda bir sonraki parça hazırsa küçük boşluğun üstünden atlamak yeter
+        if (tries === 1 && !v.error) { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) > t && b.start(i) - t < 2) { v.currentTime = b.start(i) + 0.05; return; } }
+        try { if (r.videoDetails.isLive) box.loadVideoById(id); else box.loadVideoById({ videoId: id, startSeconds: at }); return; } catch {}
+      }
+      told = true; if (good > 5 && path === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(good) + 's'); history.replaceState(history.state, '', u.href); } catch {}
+      N.need(sign ? 'YouTube bu video için oturum açmanı istiyor' : 'Video KızılFire\'da oynatılamadı', 1);
     }, 1000);
   }
 

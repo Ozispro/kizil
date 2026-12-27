@@ -28,6 +28,15 @@ pub struct Node {
     pub ns: Ns,
 }
 
+/// Okuma modundaki bölümlerin türleri
+pub const HEAD: u8 = 0;
+pub const SMALL: u8 = 1;
+pub const TEXT: u8 = 2;
+pub const ITEM: u8 = 3;
+pub const QUOTE: u8 = 4;
+pub const CODE: u8 = 5;
+pub const PICTURE: u8 = 6;
+
 #[derive(Debug, Clone)]
 pub struct Dom {
     pub nodes: Vec<Node>,
@@ -58,6 +67,10 @@ pub struct Dom {
     /// Belge türü yok ya da çok eski: eski tarayıcıların kuralları geçer
     pub quirks: bool,
     pub log: Log,
+    /// Öğelere verilmiş bütün `name` değerleri; silinenler de kalır
+    pub names: HashSet<String>,
+    /// Kimlik → onu bir ara taşımış öğeler; hâlâ taşıyıp taşımadığına bakılırken karar verilir
+    ids: HashMap<String, Vec<Id>>,
     /// Ağaç, sınıf ya da kimlik her değiştiğinde artar
     pub ver: u64,
 }
@@ -87,18 +100,25 @@ impl Log {
 pub const MAX_NODES: usize = 250_000;
 pub const DEEPEST: usize = 260;
 
+fn has_id(n: &Node, k: &str) -> bool { matches!(&n.data, Data::Elem { attrs, .. } if attrs.iter().any(|a| a.0 == "id" && a.1 == k)) }
+
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, ver: 0 }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, names: HashSet::new(), ids: HashMap::new(), ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
-        if let Some(i) = self.free.pop() {
-            self.nodes[i] = Node { parent: None, kids: vec![], data, ns: Ns::Html };
-            return i;
-        }
-        self.nodes.push(Node { parent: None, kids: vec![], data, ns: Ns::Html });
-        self.nodes.len() - 1
+        let i = self.free.pop().unwrap_or(self.nodes.len());
+        if let Data::Elem { attrs, .. } = &data { for a in attrs { match a.0.as_str() { "name" => self.name(&a.1), "id" => self.known(&a.1, i), _ => {} } } }
+        let n = Node { parent: None, kids: vec![], data, ns: Ns::Html };
+        if i < self.nodes.len() { self.nodes[i] = n } else { self.nodes.push(n) }
+        i
     }
+    fn known(&mut self, k: &str, n: Id) {
+        let Some(l) = self.ids.get_mut(k) else { self.ids.insert(k.into(), vec![n]); return };
+        if l.len() >= 16 && l.len().is_power_of_two() { let nodes = &self.nodes; l.retain(|x| has_id(&nodes[*x], k)) }
+        if l.last() != Some(&n) && (l.len() > 64 || !l.contains(&n)) { l.push(n) }
+    }
+    fn name(&mut self, v: &str) { if !self.names.contains(v) { self.names.insert(v.into()); } }
     /// Düğümün çocuksuz eşi
     pub fn twin(&mut self, n: Id) -> Id {
         let r = self.make(self.nodes[n].data.clone());
@@ -223,6 +243,7 @@ impl Dom {
     }
     pub fn set_attr(&mut self, n: Id, name: &str, v: Option<&str>) {
         if matches!(name, "class" | "id") { self.ver += 1 }
+        match (name, v) { ("name", Some(v)) => self.name(v), ("id", Some(v)) => self.known(v, n), _ => {} }
         if !self.log.full() {
             let old = self.attr(n, name).map(String::from);
             self.log.attrs.entry((n, name.into())).or_insert(old);
@@ -256,10 +277,10 @@ impl Dom {
         if !far.is_empty() { l.extend(far); l.sort_by_cached_key(|n| self.path(*n)); }
         l
     }
-    /// Seçim kutusunun seçenekleri
+    /// Seçim kutusunun seçenekleri. İçine betikle konmuş başka bir kutununkiler ona aittir
     pub fn options(&self, s: Id) -> Vec<Id> {
         let mut l = vec![];
-        self.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
+        self.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } x == s || d.tag(x) != "select" });
         l
     }
     /// Açılır kutu değil, satırları görünen liste mi?
@@ -351,6 +372,54 @@ impl Dom {
         }
         out.truncate(out.trim_end_matches(' ').len());
         out
+    }
+    /// Sayfanın asıl yazısı: başlığı ve sırayla bölümleri (tür, yazı). Yazı bulunamazsa bölüm yoktur.
+    /// En çok paragraf yazısı taşıyan öğe aranır; paragrafın uzunluğu üst öğelerine azalarak eklenir
+    pub fn article(&self) -> (String, Vec<(u8, String)>) {
+        const SKIP: [&str; 20] = ["nav", "aside", "footer", "form", "script", "style", "noscript", "template", "button", "select", "textarea", "iframe", "svg", "canvas", "video", "audio", "object", "input", "dialog", "head"];
+        let one = |n: Id| self.shown(n).split_whitespace().collect::<Vec<_>>().join(" ");
+        let gone = |n: Id| SKIP.contains(&self.tag(n)) || self.attr(n, "hidden").is_some() || self.attr(n, "aria-hidden") == Some("true") || matches!(self.attr(n, "role"), Some("navigation" | "banner" | "complementary" | "contentinfo"));
+        let mut score: HashMap<Id, f32> = HashMap::new();
+        let mut first = None;
+        self.walk(0, &mut |d, n| {
+            if n != 0 && gone(n) { return false }
+            if d.tag(n) == "h1" && first.is_none() { first = Some(one(n)).filter(|t| !t.is_empty()) }
+            if d.tag(n) != "p" { return true }
+            let len = one(n).chars().count();
+            let (mut up, mut share) = (d.nodes[n].parent, 1.0);
+            while let Some(x) = up.filter(|_| len >= 40 && share > 0.2) {
+                *score.entry(x).or_default() += len as f32 * share;
+                (up, share) = (d.nodes[x].parent, share / 2.0);
+            }
+            false
+        });
+        let title = first.or_else(|| self.find("title").map(|n| one(n))).unwrap_or_default();
+        // Eşitlikte belgede önce gelen seçilir
+        let Some(best) = score.into_iter().filter(|s| s.1 >= 200.0).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|s| s.0) else { return (title, vec![]) };
+        let (mut out, mut size) = (vec![], 0);
+        self.walk(best, &mut |d, n| {
+            if gone(n) || out.len() >= 5000 || size > 2 << 20 { return false }
+            let tag = d.tag(n);
+            let kind = match tag { "h1" | "h2" => HEAD, "h3" | "h4" | "h5" | "h6" => SMALL, "p" | "figcaption" | "tr" | "dt" | "dd" => TEXT, "li" => ITEM, "blockquote" => QUOTE, "pre" => CODE, "img" => PICTURE, _ => return true };
+            // İçinde yine bölümler olan madde ve alıntı parça parça alınır
+            let mut deep = false;
+            if matches!(kind, ITEM | QUOTE) { d.walk(n, &mut |d, x| { deep |= x != n && matches!(d.tag(x), "p" | "ul" | "ol" | "pre" | "h2" | "h3" | "h4"); !deep }) }
+            if deep { return true }
+            let t = match kind {
+                PICTURE => {
+                    let small = ["width", "height"].iter().any(|k| d.attr(n, k).and_then(|v| v.trim_end_matches("px").parse::<f32>().ok()).is_some_and(|v| v < 80.0));
+                    let src = d.attr(n, "data-src").or(d.attr(n, "src")).unwrap_or("");
+                    if small || src.starts_with("data:") { String::new() } else { src.into() }
+                }
+                CODE => d.shown(n),
+                _ => one(n),
+            };
+            if !t.is_empty() && !(kind == HEAD && t == title) { size += t.len(); out.push((kind, t)) }
+            // Paragrafın içindeki resimler de kalsın
+            if kind == TEXT { d.walk(n, &mut |d, x| { if let Some(s) = d.attr(x, "src").filter(|s| d.tag(x) == "img" && !s.starts_with("data:")) { if d.attr(x, "width").and_then(|v| v.parse::<f32>().ok()).is_none_or(|v| v >= 80.0) { out.push((PICTURE, s.into())) } } true }) }
+            false
+        });
+        (title, out)
     }
     /// Belge sırasıyla gezer; `f` false dönerse alt ağaca inilmez. Özyineleme yok: derin belge yığını taşıramaz.
     pub fn walk(&self, n: Id, f: &mut dyn FnMut(&Dom, Id) -> bool) {
@@ -447,8 +516,17 @@ impl Dom {
         });
         r
     }
+    /// Belgede bu kimliği taşıyan ilk öğe; gölge ağaçları ve ağaca takılmamış öğeler sayılmaz
+    pub fn id(&self, id: &str) -> Option<Id> {
+        let mut l = self.ids.get(id)?.iter().copied().filter(|n| has_id(&self.nodes[*n], id) && self.live(*n));
+        let a = l.next()?;
+        // Aynı kimlik birden çok öğedeyse belge sırası geçerlidir
+        let rest: Vec<Id> = l.filter(|b| *b != a).collect();
+        if rest.is_empty() { Some(a) } else { rest.into_iter().chain([a]).min_by_key(|n| self.path(*n)) }
+    }
+    /// `id` gibi, ama belgede yoksa ağaca takılmamış olanı da verir
     pub fn by_id(&self, id: &str) -> Option<Id> {
-        (0..self.nodes.len()).find(|n| self.attr(*n, "id") == Some(id))
+        self.id(id).or_else(|| self.ids.get(id)?.iter().copied().filter(|n| has_id(&self.nodes[*n], id)).min())
     }
     pub fn up(&self, mut n: Id, f: impl Fn(&Dom, Id) -> bool) -> Option<Id> {
         loop {

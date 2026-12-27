@@ -7,6 +7,9 @@
 //! CC BY lisanslı videolarla sıfırdan eğitildi (`motor/ara/egitim`). Ekran kartı gerektirmez.
 mod ag;
 mod kaydir;
+mod duz;
+mod net;
+pub use net::{Net, SHARP};
 use ag::{Conv, Map};
 
 /// Bir karenin renk düzlemleri: parlaklık tam, renkler yarı boyda
@@ -41,6 +44,7 @@ pub struct Ara {
     /// İkinci karenin payı (0-1), tam boyda
     mask: Vec<f32>,
     grid: (usize, usize),
+    work: Vec<f32>,
     pub threads: usize,
     /// Zayıf bilgisayar: kareler daha çok küçültülür. Ağ yaklaşık iki kat hızlanır, küçük nesnelerin hareketi kaçabilir
     pub light: bool,
@@ -71,7 +75,7 @@ impl Ara {
         let mut r = Read(net);
         let n = r.u16();
         let net = (0..n).map(|_| { let (r0, k) = (r.u16(), r.u16()); Level { r: r0, sharp: r.half(), first: r.conv(), mid: (0..k).map(|_| r.conv()).collect(), last: r.conv() } }).collect();
-        Ara { net, n: 1, pics: Default::default(), ids: [0; 2], maps: Default::default(), flow: vec![], mask: vec![], grid: (0, 0), threads: 1, light: false }
+        Ara { net, n: 1, pics: Default::default(), ids: [0; 2], maps: Default::default(), flow: vec![], mask: vec![], grid: (0, 0), work: vec![], threads: 1, light: false }
     }
     /// `a` ile `b` arasındaki `t` (0-1) anının karesini `out` düzlemlerine yazar. `ids`: karelerin değişmeyen numaraları,
     /// aynı kare yeniden küçültülmesin diye. `false`: kareler birbirinin devamı değil, ara kare üretilmedi
@@ -101,15 +105,13 @@ impl Ara {
             }
             let fine = i + 1 == self.net.len();
             x.fit(gw, gh, l.first.from);
-            let e = costs(&self.pics[0][i], &self.pics[1][i], l.r, l.sharp, t, &mut flow, fine, x);
+            // Küçük düzeylerde iş parçacığı açmak hesaptan uzun sürer
+            let k = if gw * gh < 1500 { 1 } else { self.threads.clamp(1, 4) };
+            let e = costs([&self.pics[0][i], &self.pics[1][i]], l, t, &mut flow, fine, (i > 0).then_some(&*prev), x, k);
             if fine { off = e }
-            if i > 0 {
-                let at = x.c - prev.c - if fine { 16 } else { 0 };
-                for y in 0..gh { for c in 0..gw { let p = prev.at(c / 2, y / 2); x.px_mut(c, y)[at..at + prev.c].copy_from_slice(&prev.d[p..p + prev.c]) } }
-            }
-            l.first.run::<FMA, WIDE>(x, m, true, false);
-            for (k, c) in l.mid.iter().enumerate() { c.run::<FMA, WIDE>(m, tmp, true, k == 1); std::mem::swap(m, tmp) }
-            l.last.run::<FMA, WIDE>(m, tmp, false, false);
+            l.first.run::<FMA, WIDE>(x, m, true, false, k);
+            for (j, c) in l.mid.iter().enumerate() { c.run::<FMA, WIDE>(m, tmp, true, j == 1, k); std::mem::swap(m, tmp) }
+            l.last.run::<FMA, WIDE>(m, tmp, false, false, k);
             if !fine { for (c, v) in flow.iter_mut().enumerate() { let o = tmp.px(c % gw, c / gw); *v = [v[0] + o[0], v[1] + o[1]] } }
             std::mem::swap(m, prev);
         }
@@ -126,6 +128,8 @@ impl Ara {
             for k in 0..4 { self.flow[(y * 2 + k / 2) * fw + c * 2 + k % 2] = [v[0] + o[k], v[1] + o[4 + k]] }
             for k in 0..16 { self.mask[(y * 4 + k / 4) * mw + c * 4 + k % 4] = sigmoid(o[8 + k] + lean) }
         } }
+        duz::calm(&mut self.flow, fw, &mut self.work);
+        duz::still(&mut self.flow, fw, &self.pics[0][3].d, &self.pics[1][3].d, t, &mut self.work);
         true
     }
     /// Kareleri harekete göre ortada buluşturur
@@ -177,6 +181,17 @@ pub(crate) fn cpu<T>(f: impl FnOnce(Cpu) -> T) -> T {
         }
     }
     f(Cpu::Any)
+}
+
+/// Parçaları iş parçacıklarına dağıtır; ilki çağıranın kendisindedir
+#[inline(always)]
+pub(crate) fn split<T: Send>(mut l: impl Iterator<Item = T>, f: impl Fn(T) + Sync) {
+    let Some(first) = l.next() else { return };
+    let Some(second) = l.next() else { return f(first) };
+    std::thread::scope(|s| {
+        for x in std::iter::once(second).chain(l) { let f = &f; s.spawn(move || cpu(#[inline(always)] |_| f(x))); }
+        f(first)
+    })
 }
 
 /// Parlaklığı `n` kat küçültür, kenarları 32'nin katına kadar uzatır, sonra üç kez yarıya indirir
@@ -252,18 +267,31 @@ fn near(a: &Gray, i: usize, b: &Gray, j: usize) -> u32 {
 /// çekilir, ağ onu düzeltir. Sonuç: en iyi tahminle kalan ortalama fark
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn costs(a: &Gray, b: &Gray, r: usize, sharp: f32, t: f32, flow: &mut [[f32; 2]], fine: bool, x: &mut Map) -> f32 {
-    let (side, r) = (2 * r + 1, r as i32);
+fn costs(p: [&Gray; 2], l: &Level, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut Map, k: usize) -> f32 {
+    let (w, h, n) = (x.w, x.h, x.c);
+    let (part, line) = (h.div_ceil(k), (w + 2) * n);
+    let total = std::sync::atomic::AtomicU64::new(0);
+    split(flow.chunks_mut(part * w).zip(x.d[line..][..h * line].chunks_mut(part * line)).enumerate(), #[inline(always)] |(i, (flow, x))| {
+        total.fetch_add(tries(p, l, t, flow, fine, prev, x, (w, n), i * part), std::sync::atomic::Ordering::Relaxed);
+    });
+    total.into_inner() as f32 / (w * h * 16) as f32
+}
+/// `costs`un `from` satırından başlayan bölümü. `(w, n)`: satırdaki hücre, hücredeki değer
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn tries([a, b]: [&Gray; 2], l: &Level, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut [f32], (w, n): (usize, usize), from: usize) -> u64 {
+    let (side, r, sharp) = (2 * l.r + 1, l.r as i32, l.sharp);
     let count = side * side;
     let mut total = 0u64;
     let part = |d: i32| (d as f32 * t + 0.5).floor() as i32;
-    let w = x.w;
-    for y in 0..x.h { for c in 0..w {
-        let v = flow[y * w + c];
+    for (row, x) in x.chunks_exact_mut((w + 2) * n).enumerate() { for c in 0..w {
+        let y = from + row;
+        let v = flow[row * w + c];
         let (bx, by) = ((v[0] + 0.5).floor(), (v[1] + 0.5).floor());
         let (px, py) = (c as i32 * 4, y as i32 * 4);
-        let n = x.c;
-        let o = x.px_mut(c, y);
+        let o = &mut x[(c + 1) * n..][..n];
+        // Bir önceki düzeyin söyledikleri
+        if let Some(p) = prev { let at = n - p.c - if fine { 16 } else { 0 }; o[at..at + p.c].copy_from_slice(p.px(c / 2, y / 2)) }
         let mut sum = 0u32;
         for k in 0..count {
             let (dx, dy) = (bx as i32 + (k % side) as i32 - r, by as i32 + (k / side) as i32 - r);
@@ -293,8 +321,8 @@ fn costs(a: &Gray, b: &Gray, r: usize, sharp: f32, t: f32, flow: &mut [[f32; 2]]
             my += p * ((i / side) as i32 - r) as f32;
         }
         let d = [mx / all, my / all];
-        flow[y * w + c] = [bx + d[0], by + d[1]];
+        flow[row * w + c] = [bx + d[0], by + d[1]];
         (o[count + 1], o[count + 2], o[count + 3]) = (d[0], d[1], t);
     } }
-    total as f32 / (x.w * x.h * 16) as f32
+    total
 }

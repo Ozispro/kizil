@@ -1801,6 +1801,7 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
     for (k, v) in attrs {
         match k.as_str() {
             "width" | "height" if from.is_some() => {}
+            "mathcolor" => put("color", v.into()), "mathbackground" => put("background-color", v.into()), "mathsize" if v.ends_with(|c: char| c.is_ascii_alphabetic() || c == '%') => put("font-size", v.into()),
             "width" if matches!(t, "table" | "td" | "th" | "img" | "video" | "iframe" | "hr" | "svg" | "embed" | "object" | "col" | "marquee" | "tr") || t == "input" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("image")) => put("width", size(v)),
             "height" if matches!(t, "table" | "td" | "th" | "tr" | "img" | "video" | "iframe" | "svg" | "embed" | "object" | "marquee") || t == "input" && d.attr(n, "type").is_some_and(|t| t.eq_ignore_ascii_case("image")) => put("height", size(v)),
             "bgcolor" => put("background-color", tint(v)),
@@ -1831,6 +1832,8 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
                 ("img" | "table" | "iframe" | "object" | "embed" | "applet" | "input", x @ ("left" | "right")) => put("float", x.into()),
                 ("table" | "hr", "center") => { put("margin-left", "auto".into()); put("margin-right", "auto".into()) }
                 ("hr", x) => put(if x == "right" { "margin-right" } else { "margin-left" }, "0".into()),
+                ("legend", "center") => { put("margin-left", "auto".into()); put("margin-right", "auto".into()) }
+                ("legend", "right") => put("margin-left", "auto".into()),
                 ("caption", "bottom") => put("caption-side", "bottom".into()),
                 ("img" | "iframe" | "object" | "embed" | "input" | "applet", x) => put("vertical-align", match x { "absmiddle" | "abscenter" | "middle" | "center" => "middle", "absbottom" => "bottom", "texttop" => "text-top", x => x }.into()),
                 ("table", _) => {}
@@ -1840,6 +1843,7 @@ fn hints(d: &Dom, n: Id, m: crate::css::Media) -> Vec<Decl> {
                 (_, x) => put("text-align", x.into()),
             },
             "valign" => put("vertical-align", v.to_ascii_lowercase()),
+            "clear" if t == "br" => put("clear", match &*v.to_ascii_lowercase() { x @ ("left" | "right") => x.into(), _ => "both".into() }),
             "nowrap" if cellish => put("white-space", "nowrap".into()),
             "cellspacing" if t == "table" => put("border-spacing", size(v)),
             "border" if t == "table" && v != "0" => put("border", format!("{} solid gray", size(if v.is_empty() { "1" } else { v }))),
@@ -2346,11 +2350,20 @@ impl Looks {
             self.soil(d, x, true);
         }
         // Listeye giren, çıkan ya da özniteliği değişen seçenek, ötekilerin seçili olup olmadığını da değiştirir
-        let mut lists: Vec<Id> = log.kids.iter().chain(log.attrs.keys().filter(|k| matches!(&*k.1, "selected" | "disabled" | "multiple" | "size")).map(|k| &k.0))
-            .filter(|n| matches!(d.tag(**n), "select" | "optgroup" | "option")).filter_map(|n| d.up(*n, |d, x| d.tag(x) == "select")).collect();
+        let mut lists: Vec<Id> = log.attrs.keys().filter(|k| matches!(&*k.1, "selected" | "disabled" | "multiple" | "size")).map(|k| &k.0)
+            .filter(|n| matches!(d.tag(**n), "select" | "optgroup" | "option")).chain(&log.kids).filter_map(|n| d.up(*n, |d, x| d.tag(x) == "select")).collect();
         lists.sort_unstable();
         lists.dedup();
-        for s in lists { for o in d.options(s) { self.stale(d, o, RULES) } }
+        for s in lists {
+            let mut last = None;
+            for o in d.options(s) {
+                self.stale(d, o, RULES);
+                // `:has(:checked)` üsttekileri de ilgilendirir; aynı üstteki seçenekler için bir kez sorulur
+                let p = d.nodes[o].parent;
+                if has && p != last { self.above(c, d, p.unwrap_or(o)) }
+                last = p;
+            }
+        }
         let mut hosts = vec![];
         for &p in &log.kids {
             self.soil(d, p, true);

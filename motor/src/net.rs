@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Ağ: şifreli DNS, HTTP/1.1, HTTP/2, TLS ve güvenlik kuralları. Bütün bağlantılar buradan geçer.
-use crate::{onbellek, oncu::Scout};
+use crate::{eklenti::{self, Kit}, onbellek, oncu::Scout};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read},
@@ -440,6 +440,11 @@ impl Jar {
         self.0.clear();
         KEPT.fetch_add(1, Relaxed);
     }
+    /// Sitenin çerezlerini siler; kaç tane olduğunu döndürür
+    pub fn forget(&mut self, site: &str) -> usize {
+        KEPT.fetch_add(1, Relaxed);
+        self.0.remove(site).map_or(0, |l| l.len())
+    }
     pub fn count(&self) -> usize {
         self.0.values().map(|v| v.len()).sum()
     }
@@ -535,9 +540,7 @@ impl Resp {
         self.file.as_ref().is_some_and(|f| f.1 < 64 << 10) && !self.head.contains_key("content-disposition") && !self.url.path().rsplit('/').next().unwrap_or("").contains('.')
             && matches!(self.mime().as_str(), "application/octet-stream" | "binary/octet-stream" | "application/x-binary" | "application/x-unknown-content-type" | "application/force-download")
     }
-    pub fn mime(&self) -> String {
-        self.head.get("content-type").map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default()
-    }
+    pub fn mime(&self) -> String { mime_of(self.head.get("content-type").map_or("", String::as_str)).0 }
 }
 
 pub struct Net {
@@ -579,6 +582,8 @@ pub struct Net {
     pub blocked: AtomicU64,
     /// Aktarıcı reklam sunucularına bağlanmasın (eklenti çalışmayan görünümler için)
     strict: bool,
+    /// Açık eklentiler; gizli sekmelerin ağında ve kutuda hep boş
+    kit: RwLock<Arc<Kit>>,
     limit: tokio::sync::Semaphore,
     /// HTTP/2 isteklerinin sınırı
     broad: tokio::sync::Semaphore,
@@ -648,6 +653,9 @@ impl Net {
         if let Some(n) = Arc::get_mut(&mut n) { n.far = Some(l) }
         n
     }
+    /// Açık eklentiler
+    pub fn kit(&self) -> Arc<Kit> { self.kit.read().unwrap().clone() }
+    pub fn equip(&self, k: Kit) { *self.kit.write().unwrap() = k.into() }
     pub fn link(&self) -> Option<&Arc<crate::uzak::Link>> { self.far.as_ref() }
     /// Gizli sekmelerin ağı: çerezi, bağlantısı ve belleği ayrıdır, yalnızca reklam listesi ortaktır
     pub fn quiet(&self, dns: &str) -> Arc<Self> {
@@ -701,6 +709,7 @@ impl Net {
             https_only: AtomicBool::new(false),
             blocked: AtomicU64::new(0),
             strict,
+            kit: RwLock::default(),
             far: None,
             limit: tokio::sync::Semaphore::new(24),
             broad: tokio::sync::Semaphore::new(100),
@@ -803,6 +812,19 @@ impl Net {
         Some(s)
     }
 
+    /// Bilgisayarın kendi DNS'i. Linux yanıtları saklamaz: aynı siteye açılan her bağlantı yeniden sorardı. Chrome gibi bir
+    /// dakika saklanır; adrese bağlanılamazsa unutulur
+    async fn plain(&self, name: &str) -> R<Vec<IpAddr>> {
+        let key = format!("={name}");
+        let known = self.cache.lock().unwrap().get(&key).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
+        if let Some(v) = known { return Ok(v) }
+        let v = system(name).await?;
+        let mut c = self.cache.lock().unwrap();
+        if c.len() > 4000 { c.clear() }
+        if !v.is_empty() { c.insert(key, (v.clone(), Instant::now() + Duration::from_secs(60))); }
+        Ok(v)
+    }
+
     /// `tls`: bağlantı sertifikayla doğrulanacak
     async fn resolve(&self, name: &str, tls: bool) -> R<Vec<IpAddr>> {
         if let Ok(ip) = name.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -811,7 +833,7 @@ impl Net {
         let name = name.to_ascii_lowercase();
         let four = self.four.lock().unwrap().get(&site(&name)).is_some_and(|t| *t > Instant::now());
         let sv = self.server.read().unwrap().clone();
-        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return Ok(arrange(system(&name).await?, six(), four)) };
+        let Some(sv) = sv.filter(|_| !local_name(&name)) else { return Ok(arrange(self.plain(&name).await?, six(), four)) };
         let known = self.cache.lock().unwrap().get(&name).filter(|c| c.1 > Instant::now()).map(|c| c.0.clone());
         let mut v = if let Some(v) = known { v } else {
             // Şifreli DNS'e ulaşılamıyorsa internetsiz bırakma
@@ -898,6 +920,7 @@ impl Net {
             let tunnel = test_tunnel(host, port).await;
             #[cfg(not(feature = "cek"))]
             let tunnel: Option<TcpStream> = None;
+            let from = Instant::now();
             let ips = if tunnel.is_some() { vec![IpAddr::from([1, 1, 1, 1])] } else { self.resolve(host, tls).await? };
             let near = ips.iter().any(private);
             // İnternetteki bir sayfa yerel ağdaki cihazlara istek gönderemez
@@ -907,13 +930,26 @@ impl Net {
             if ips.is_empty() {
                 return Err(err(format!("{host} bulunamadı. Adresi doğru yazdığından emin ol.")));
             }
-            let s = match tunnel { Some(s) => s, None => self.connect(host, ips, port).await.ok_or_else(|| err(format!("{host} adresine bağlanılamadı.")))? };
+            let found = from.elapsed();
+            let s = match tunnel {
+                Some(s) => s,
+                None => match self.connect(host, ips, port).await {
+                    Some(s) => s,
+                    None => {
+                        self.cache.lock().unwrap().remove(&format!("={}", host.to_ascii_lowercase()));
+                        return Err(err(format!("{host} adresine bağlanılamadı.")));
+                    }
+                },
+            };
+            let joined = from.elapsed();
+            let tell = || if crate::noisy() { eprintln!("bağlantı {host} ad {:?} yol {:?} şifre {:?}", found, joined - found, from.elapsed() - joined) };
             if !tls { return Ok((Line::One(Box::new(s)), near)) }
             use io::ErrorKind::*;
             let key = place(u);
             let how = if old || self.single.lock().unwrap().contains(&key) { &self.tls } else { &self.tls2 };
             match Self::shake(how, host, s, wait).await {
                 Ok(s) if s.get_ref().1.alpn_protocol() == Some(b"h2") => {
+                    tell();
                     let mut b = h2::client::Builder::new();
                     b.initial_window_size(4 << 20).initial_connection_window_size(12 << 20).max_header_list_size(256 << 10).enable_push(false);
                     let (m, c) = timeout(Duration::from_secs(wait), b.handshake(s)).await.map_err(|_| err("Site yanıt vermedi."))?.map_err(|_| err("Site hatalı yanıt verdi."))?;
@@ -923,7 +959,7 @@ impl Net {
                     self.fresh.notify_waiters();
                     return Ok((Line::Many(m), near));
                 }
-                Ok(s) => return Ok((Line::One(Box::new(s)), near)),
+                Ok(s) => { tell(); return Ok((Line::One(Box::new(s)), near)) }
                 Err(e) if matches!(e.kind(), TimedOut | ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof) => last = tls_error(e),
                 Err(e) => return Err(tls_error(e)),
             }
@@ -1076,6 +1112,13 @@ impl Net {
             None => f(&mut self.jar.lock().unwrap()),
         }
     }
+    /// Bir sitenin çerezlerini, başka sitelerin içinde bıraktıkları ve kendi içindekilerle birlikte siler
+    pub fn forget_site(&self, site: &str) -> usize {
+        let n = self.jar.lock().unwrap().forget(site);
+        let mut p = self.parts.lock().unwrap();
+        p.retain(|k, _| &**k != site);
+        n + p.values_mut().map(|j| j.forget(site)).sum::<usize>()
+    }
     pub fn clear_cookies(&self) {
         self.jar.lock().unwrap().clear();
         self.parts.lock().unwrap().clear();
@@ -1119,6 +1162,9 @@ impl Net {
         self.fresh_get(r, None).await
     }
     async fn fresh_get(&self, r: Req, ahead: Option<&Scout>) -> Result<Resp, String> {
+        if crate::dosya::ours(&r.url) { return crate::dosya::serve(&r) }
+        // Eklentinin dosyası bilgisayardadır, ağa çıkılmaz
+        if eklenti::ours(&r.url) { return self.kit().serve(&r) }
         let at = crate::noisy().then(|| r.url.as_str().chars().take(160).collect::<String>());
         let r = self.run(r, ahead).await.map_err(|e| { let s = e.to_string(); if s.is_empty() { "Bağlantı kurulamadı.".into() } else { s } });
         if let (Some(at), Err(e)) = (at, &r) { eprintln!("alınamadı: {at}: {e}") }
@@ -1130,7 +1176,7 @@ impl Net {
         let top = r.from.clone();
         let mut refused = None;
         for _ in 0..12 {
-            if !matches!(u.scheme(), "http" | "https") {
+            if !matches!(u.scheme(), "http" | "https") || crate::dosya::ours(&u) {
                 return Err(err("Bu adres türü açılamaz."));
             }
             let _ = u.set_username("");
@@ -1340,6 +1386,9 @@ impl Net {
         e.heads.retain(|(k, v)| { let l = k.to_ascii_lowercase(); token(k) && !OWN.contains(&l.as_str()) && !l.starts_with("sec-") && !l.starts_with("proxy-") && !l.starts_with("access-control-") && v.len() < 8192 && v.bytes().all(|b| b >= 32 && b != 127) });
         e.ctype.retain(|c| c >= ' ' && c != '\u{7f}');
         if e.ctype.len() > 300 { e.ctype.clear() }
+        if eklenti::ours(&r.url) { return self.get(r).await }
+        // Eklentinin sayfası, izin verilen siteye o sitenin kendi sayfası gibi istek yapar
+        if r.from.as_ref().is_some_and(|f| self.kit().grants(f, &r.url)) { r.from = Some(r.url.clone()) }
         let cross = r.from.as_ref().is_some_and(|f| f.origin() != r.url.origin());
         if cross {
             let plain = |c: &str| matches!(c.split(';').next().unwrap_or("").trim().to_ascii_lowercase().as_str(), "" | "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain");
@@ -1516,12 +1565,29 @@ fn data(u: &Url) -> Result<Resp, String> {
     Ok(Resp { url: u.clone(), status: 200, head: [("content-type".to_string(), t)].into(), body, file: None })
 }
 
+/// `Content-Type` değerinden tür ve karakter kümesi. Sunucular bunu çok çeşitli yazar: `text/html charset=utf-8`,
+/// `text/html, text/html`, iki ayrı başlık… Öteki tarayıcılardaki gibi geçerli olanların sonuncusu sayılır; anlaşılmazsa tür boştur
+pub fn mime_of(v: &str) -> (String, Option<String>) {
+    let (mut kind, mut set) = (String::new(), None);
+    let mut quoted = false;
+    for p in v.split(|c| { quoted ^= c == '"'; c == ',' && !quoted }) {
+        let p = p.trim().to_ascii_lowercase();
+        let k = &p[..p.find([';', ' ', '\t', '(']).unwrap_or(p.len())];
+        let token = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if k == "*/*" || !k.split_once('/').is_some_and(|(a, b)| token(a) && token(b)) { continue }
+        let c = p.split("charset").nth(1).and_then(|c| c.trim_start().strip_prefix('=')).map(|c| c.trim_start().trim_start_matches(['"', '\'']).chars().take_while(|c| !matches!(c, '"' | '\'' | ';' | ' ' | '\t')).collect::<String>()).filter(|c| !c.is_empty());
+        if c.is_some() || kind != k { set = c }
+        kind = k.into();
+    }
+    (kind, set)
+}
+
 /// Sayfa olarak gösterilemeyen yanıt indirme sayılır
 fn as_file(h: &HashMap<String, String>) -> bool {
     if h.get("content-disposition").is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment")) {
         return true;
     }
-    let t = h.get("content-type").map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
+    let t = mime_of(h.get("content-type").map_or("", String::as_str)).0;
     // Türü yazmayan ya da anlaşılmaz yazan yanıt sayfa sayılır
     !(!t.contains('/') || t.contains("unknown") || t.starts_with('*') || t.starts_with("text/") || t.starts_with("image/") || t.contains("html") || t.contains("xml") || t.contains("json") || t.contains("javascript"))
 }
@@ -1567,9 +1633,22 @@ pub fn clean_name(n: &str) -> String {
     if n.is_empty() { "indirilen".into() } else if bad { format!("_{n}") } else { n }
 }
 
+/// Son sunucu yanıtının ne kadar sürdüğü (ms); video istatistiklerinde yazar
+pub static LAG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn lag(sent: Instant) { LAG.store(sent.elapsed().as_millis().clamp(1, 60_000) as u32, std::sync::atomic::Ordering::Relaxed) }
+
 type Head = (u16, HashMap<String, String>, Vec<String>);
 
+/// Yinelenen başlıkta ilki geçerlidir; tür ve sıkıştırma birleştirilir, hangisinin sayılacağına `mime_of` ve `unpack` bakar
+fn keep(h: &mut HashMap<String, String>, k: String, v: String) {
+    let joins = matches!(&*k, "content-type" | "content-encoding");
+    match h.entry(k) {
+        std::collections::hash_map::Entry::Occupied(mut o) => if joins { *o.get_mut() = format!("{}, {v}", o.get()) },
+        std::collections::hash_map::Entry::Vacant(e) => { e.insert(v); }
+    }
+}
 async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
+    let sent = Instant::now();
     loop {
         let mut from = 0;
         let end = loop {
@@ -1584,6 +1663,7 @@ async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
                 return Err(err("Site bağlantıyı kapattı."));
             }
         };
+        lag(sent);
         let text: String = buf[..end].iter().map(|b| *b as char).collect();
         buf.drain(..end);
         let mut l = text.split("\r\n");
@@ -1596,7 +1676,7 @@ async fn header(s: &mut Stream, buf: &mut Vec<u8>) -> R<Head> {
             let raw: Vec<u8> = v.trim().chars().map(|c| c as u8).collect();
             let v = String::from_utf8(raw).unwrap_or_else(|_| v.trim().into());
             let k = k.trim().to_ascii_lowercase();
-            if k == "set-cookie" { c.push(v) } else { h.entry(k).or_insert(v); }
+            if k == "set-cookie" { c.push(v) } else { keep(&mut h, k, v) }
         }
         if st == 101 || !(100..200).contains(&st) {
             return Ok((st, h, c));
@@ -1740,6 +1820,7 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
         q = q.header(&k[..], l[i + 1..].trim_ascii());
     }
     let q = q.body(()).map_err(|_| odd())?;
+    let sent = Instant::now();
     let (back, mut out) = m.send_request(q, body.is_none_or(<[u8]>::is_empty))?;
     // Gövde, sitenin alabildiği kadar gönderilir; yanıt gövde bitmeden de gelebilir
     let push = async {
@@ -1756,11 +1837,12 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
         if body.is_some_and(|b| b.len() > 1 << 16) { timeout(LULL + first, back).await } else { timeout(first, back).await }.map_err(late)?.map_err(Slip::from)
     };
     let back = either(back, push).await?;
+    lag(sent);
     let st = back.status().as_u16();
     let (mut h, mut c) = (HashMap::new(), vec![]);
     for (k, v) in back.headers() {
         let v = String::from_utf8(v.as_bytes().to_vec()).unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect()).trim().to_string();
-        if k == "set-cookie" { c.push(v) } else { h.entry(k.as_str().to_string()).or_insert(v); }
+        if k == "set-cookie" { c.push(v) } else { keep(&mut h, k.as_str().to_string(), v) }
     }
     let head = (st, h, c);
     if stop(st, &head.1) { return Ok((head, vec![])) }
@@ -1781,20 +1863,28 @@ async fn exchange2(m: Many, u: &Url, method: &str, msg: &[u8], body: Option<&[u8
 }
 
 /// Sıkıştırılmış gövdeyi açar. Açılmış boyut da sınırlıdır ("zip bombası").
-pub fn unpack(raw: Vec<u8>, enc: &str, max: usize) -> R<Vec<u8>> {
+pub fn unpack(mut raw: Vec<u8>, enc: &str, max: usize) -> R<Vec<u8>> {
+    // Birden çok kez sıkıştırılmışsa sondan başlanır
+    for e in enc.rsplit(',').map(str::trim).filter(|e| matches!(*e, "gzip" | "x-gzip" | "deflate" | "br")).take(3) { raw = unwrap(raw, e, max)? }
+    Ok(raw)
+}
+fn unwrap(raw: Vec<u8>, enc: &str, max: usize) -> R<Vec<u8>> {
     let mut out = vec![];
     let lim = max as u64 + 1;
     let r = match enc {
-        "gzip" | "x-gzip" => flate2::read::MultiGzDecoder::new(&raw[..]).take(lim).read_to_end(&mut out),
-        "deflate" => flate2::read::ZlibDecoder::new(&raw[..]).take(lim).read_to_end(&mut out),
+        "deflate" => {
+            let r = flate2::read::ZlibDecoder::new(&raw[..]).take(lim).read_to_end(&mut out);
+            // Kimi sunucu zlib başlığını koymaz
+            if r.is_err() && out.is_empty() { flate2::read::DeflateDecoder::new(&raw[..]).take(lim).read_to_end(&mut out) } else { r }
+        }
         "br" => brotli_decompressor::Decompressor::new(&raw[..], 8192).take(lim).read_to_end(&mut out),
-        _ => return Ok(raw),
+        _ => flate2::read::MultiGzDecoder::new(&raw[..]).take(lim).read_to_end(&mut out),
     };
-    if out.len() > max {
-        return Err(err("Sayfa izin verilenden büyük."));
-    }
+    if out.len() > max { return Err(err("Sayfa izin verilenden büyük.")) }
     // Sonu kesik ama açılabilen gövdeyi göster
     if r.is_err() && out.is_empty() && !raw.is_empty() {
+        // Sıkıştırdım deyip sıkıştırmamış
+        if raw.starts_with(b"<") && std::str::from_utf8(&raw).is_ok() { return Ok(raw) }
         return Err(err("Site hatalı yanıt verdi."));
     }
     Ok(out)
@@ -1877,6 +1967,12 @@ mod tests {
         let r = rt.block_on(n.get(Req::new(Url::parse("data:text/css;base64,YXt9").unwrap(), Kind::Style, None))).unwrap();
         assert_eq!((r.mime().as_str(), &r.body[..]), ("text/css", &b"a{}"[..]));
         let odd = |t: &str| as_file(&[("content-type".to_string(), t.to_string())].into());
+        let m = |t: &str| { let m = mime_of(t); format!("{} {}", m.0, m.1.unwrap_or_default()) };
+        for (t, w) in [("text/html charset=utf-8", "text/html utf-8"), ("text/html, text/html", "text/html "), ("text/html;charset=\"UTF-8\", text/html", "text/html utf-8"), ("text/plain, text/html;charset=iso-8859-9", "text/html iso-8859-9"), ("text/html, text/plain", "text/plain "),
+            ("Text/HTML\t; Charset = 'x'", "text/html x"), ("*/*", " "), ("html", " "), ("content-type: text/html", " "), ("", " "), ("text/html;a=\"1,2\"", "text/html ")] { assert_eq!(m(t), w, "{t}") }
+        let z = |b: &[u8]| { let mut e = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast()); e.write_all(b).unwrap(); e.finish().unwrap() };
+        let g = |b: &[u8]| { let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast()); e.write_all(b).unwrap(); e.finish().unwrap() };
+        for (b, e) in [(z(b"<p>a"), "deflate"), (g(&g(b"<p>a")), "gzip, gzip"), (b"<p>a".to_vec(), "gzip"), (b"<p>a".to_vec(), "utf-8")] { assert_eq!(unpack(b, e, 99).unwrap(), b"<p>a", "{e}") }
         assert!(!odd("unknown/unknown") && !odd("html") && odd("application/zip") && odd("application/octet-stream"));
     }
     #[test]

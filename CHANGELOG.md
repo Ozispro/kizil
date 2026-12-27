@@ -2,6 +2,84 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+Öteki tarayıcıların en sevilen özellikleri Kızıl'da. Motorun sürümü **KızılFire v2.4.0 Fire+Logs**.
+
+**Sekmeler**
+
+- **Sekme grupları** (Chrome, Firefox, Edge): Sekmeleri adı ve rengi olan gruplara topla, gruba basınca daralt. Gruplar kapatıp açınca geri gelir.
+- **Dikey sekmeler** (Edge, Brave, Firefox): Sekmeler solda, adları okunur biçimde durur; istersen yalnızca simgeleri kalır.
+- **Sekmeyi sürükle:** Sekmenin yerini fareyle değiştir, gruba sürükleyerek kat.
+- **Sekmelerde ara** (Chrome): Ctrl+Shift+A. Adres kutusu da açık olan sayfayı önerir.
+- Sekmeyi çoğalt, öteki sekmeleri kapat.
+
+**Hız ve bellek**
+
+- **Simülasyonlar büyük tahtada akıcı:** 3840x2160 ekranda ve zayıf işlemcide PhET simülasyonları denemelerimizde 20 ile 42 kare arasından 60 kareye çıktı. Bilgisayar yetişemezse çizim çözünürlüğü kendiliğinden düşer. Gerçek bir akıllı tahtada henüz denenmedi.
+- **Sayfalar daha hızlı değişir:** Uzun bir listede tek öğe değişince bütün liste yeniden kurulmaz.
+- **Uyuyan sekmeler** (Edge): Bir saat bakmadığın sekme uyur ve bellek kullanmaz, tıklayınca yeniden açılır.
+- **Bellek sınırı ve Performans sayfası** (Opera GX): Hangi sekmenin ne kadar bellek kullandığını gör, sınır koy, tek düğmeyle arkadakileri uyut.
+
+**Sayfa araçları**
+
+- **Okuma modu** (Firefox, Edge): F9. Yalnızca yazı ve resimler kalır.
+- **Koyu siteler** (Opera GX): Koyu görünümü olmayan siteyi de koyu göster; tek tek ya da hepsi.
+- **Ekran görüntüsü** (Firefox, Edge): Ctrl+Shift+S. Windows'ta Chromium ile açılan sayfalarda çalışmaz.
+- **Temiz bağlantı** (Brave): Kopyalanan adresten izleme ekleri çıkar.
+- **Bu siteyi unut** (Firefox, Brave) ve **Tertemiz başla** (Tor Browser): Bir siteden ya da bütün gezintiden bu bilgisayarda kalanları sil.
+
+**Görünüm**
+
+- **Yeni logo:** Daha modern bir K. Bacağı halkaya dönüşüp incelen bir kuyruk oluyor. Uygulama simgesi, sekme simgesi ve açılış animasyonu da yeni logoyla.
+- **Vurgu rengi** (Opera GX): Yedi renkten birini seç.
+- **Güncelleme sol üstte görünür:** Her açılışta "Güncellemeler taranıyor" yazar; yeni sürüm inerken ve kurulurken ilerleme çubuğu çıkar.
+- **Üst çubuk:** Yer imlerin araç çubuğunun altında durur (Ctrl+Shift+B ile gizlenir). Sekmelerin sağında bellek göstergesi, gizli sekme ve sekmelerde arama düğmeleri, adres kutusunda sayfa araçları düğmesi var.
+- **Kalp:** Adres kutusundaki kalbe basınca sayfa favori olur, yer imleri çubuğunda ve başlangıç sayfasında en başta durur.
+- **Site logoları:** Girdiğin sitelerin logosu yer imleri çubuğunda, başlangıç sayfasında, yer imleri ve geçmiş listelerinde görünür. Gizli sekmenin logosu saklanmaz.
+- **Eklentiler düğmesi (BETA):** Yapboz simgesi eklentiler sayfasını açar.
+- **Üç çizgili menü:** Simgeler ve kısayollar, üstte üç büyük düğme, tek satırda yakınlaştırma. Ok tuşları ve Enter ile de gezilir.
+- **İndirilenler:** Dosya türüne göre renkli simge, hız ve kalan süre, yarıda kalanı yeniden deneme. Dosya inerken üç nokta soldan sağa akar.
+- **Yumuşak geçişler:** Menüler, kutular ve düğmeler yumuşak açılıp kapanır. Ayarlar'dan kapatılabilir.
+
+**Düzelen**
+
+- Pardus ve Linux'ta WebKit ile açık sayfa yan yana bölününce kırpık kalıyordu, artık yarıya sığıyor.
+
+**Siteler ve HTML**
+
+- **Kaynak kodu görünen sayfalar düzeldi:** Sunucusu sayfanın türünü alışılmadık yazan sitelerde sayfa yerine kaynak kodu görünüyordu.
+- **Bilgisayardaki sayfalar:** `index.html` dosyası çift tıklayınca ya da yolu adres çubuğuna yazılınca açılır; stilleri, resimleri, betikleri ve bağlantılarıyla. Siteler bu dosyalara ulaşamaz.
+- **Tarih, saat, ay, hafta ve renk kutuları:** Basınca takvim, saat ya da renk penceresi açılır. Tarihi klavyeden `27122026` gibi de yazabilirsin.
+- **Matematik formülleri (MathML):** Kesirler, kökler, üsler, toplamlar ve matrisler gerçek formül olarak çizilir.
+- Çince ve Japonca yazıların üstündeki okunuşlar (ruby), kayan yazılar (marquee), çerçeve adları (fieldset), XHTML ve XML sayfaları.
+
+**Videolar**
+
+- **YDKOS (Open BETA):** Videoların arasına kare üreten yapay zekâmızın adı artık YDKOS, yani Yapay Destek ile Kare Oluşturma Sistemi. Üst çubukta kendi logolu düğmesi var: seçili kare hızını gösterir, basınca **Kapalı**, **30 FPS**, **45 FPS** ya da **60 FPS** seçilir.
+- **Az kareli videolar da akıcı:** YDKOS artık yalnızca 30 karelik videolarda değil, 5 kareye kadar her videoda çalışır; 8 kareli video 56'ya, 15 kareli video 30, 45 ya da 60'a çıkar. Kare azaldıkça hızlı hareketlerde bozulma artar.
+- **YDKOS daha temiz ve daha hafif:** Duran yazılar, logolar ve düz renkli şekiller artık bozulmuyor, üretilen kareler daha az bulanık ve daha az bükülüyor. 1080p'de bir kareyi üretmek denememizde 18 yerine 15 ms sürdü. Yeni eğitilen modeli YDKOS'u ilk açtığında bir kez iner; modelin lisansı kapalıdır ([motor/ara/TELIF.md](motor/ara/TELIF.md)).
+- **Yapay zekâyla görüntü kalitesi (Open BETA):** Ekranda kendi boyundan büyük duran videolar netleşir: 720p videodan 1080p, 1080p videodan 2K. Bu ağı da sıfırdan biz eğittik; bilgisayarında çalışır, internete bir şey göndermez. YDKOS menüsünden açılır, başta kapalıdır; bilgisayar yetişemezse kendiliğinden durur.
+- **Video istatistikleri:** YouTube'da ve öteki sitelerde videonun köşesinde kare hızı, gecikme, atlanan ve üretilen kareler görünür. YDKOS menüsünden ya da Ayarlar'dan açılır.
+
+**Düzelen videolar**
+
+- KızılFire'da video oynarken ilerleme çubuğunun ucunda ve noktasının çevresinde beyaz köşeler belirip titremesi.
+- Video oynarken ara sıra görülen titreme: karelerin saati ses aygıtının birkaç milisaniyelik oynamasını artık izlemiyor.
+
+**Değişen**
+
+- **YouTube artık KızılFire'da açılır:** Videolar kendi motorumuzda oynar. Takılan video öteki motora geçmez, kaldığı saniyeden kendini yeniden yükler.
+- **Kızıl kendiliğinden motor değiştirmez:** Robot denetimi, oynamayan video ya da boş kalan sayfa yüzünden artık öteki motora geçilmez. Altta bir öneri çıkar; geçip geçmemek sana kalır. Google, banka ve alışveriş gibi siteler yine doğrudan öteki motorda açılır. PDF ve video dosyaları da ancak düğmeye basınca orada açılır.
+- **Şifreli DNS kapalı gelir:** Siteler bilgisayarın kendi DNS'iyle açılır. Quad9, AdGuard ya da Google DNS'i seçtiysen seçimin değişmez; şifreli DNS'i Ayarlar'dan yeniden açabilirsin.
+
+**Chrome eklentileri (BETA)**
+
+- **Eklenti çevirici:** Chrome eklentileri KızılFire'da çalışır. Ayarlar'daki **Eklentiler** bölümünden açılır, kapalı gelir. Eklenti Chrome Web Mağazası bağlantısıyla, .crx ya da .zip dosyasıyla kurulur.
+- Her eklenti kapalı kurulur; neye eriştiği ve Kızıl'da nelerinin eksik kalacağı açmadan önce yazar. Tek tek açılıp kapanır, kaldırılınca kaydettikleri de silinir.
+- Eklentinin kodu sayfanın kodundan ayrı bir alanda çalışır, gizli sekmeleri göremez.
+- Henüz çalışmayanlar: reklam engelleyiciler (Kızıl'ın kendi engelleyicisi var), VPN, tema, ekran kaydı ve bilgisayardaki başka programa bağlananlar. Eklentiler sistem motoruyla açılan sayfalarda ve macOS'ta çalışmaz.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.

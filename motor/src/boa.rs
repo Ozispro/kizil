@@ -128,7 +128,7 @@ impl JobExecutor for Queue {
     fn run_jobs(self: Rc<Self>, c: &mut Context) -> JsResult<()> {
         for k in 0u32.. {
             let Some(j) = self.0.borrow_mut().pop_front() else { return Ok(()) };
-            if k % 64 == 63 { page(|_| ())? }
+            if k % 64 == 63 { check().map_err(|_| stop())? }
             let r = match j {
                 Micro::PromiseJob(p) => p.call(c).map(drop),
                 Micro::GenericJob(g) => g.call(c).map(drop),
@@ -325,7 +325,7 @@ impl Dil for Boa {
                 loop {
                     match f.as_mut().poll(&mut w) {
                         std::task::Poll::Ready(r) => break r.map(drop),
-                        std::task::Poll::Pending => if page(|_| ()).is_err() { return Err(Dead) },
+                        std::task::Poll::Pending => if check().is_err() { return Err(Dead) },
                     }
                 }
             }

@@ -39,7 +39,7 @@
   class TextDecoderStream extends TransformStream { constructor(l, o) { const d = new TextDecoder2(l, o); super({ transform: (v, c) => { const s = d.decode(v, { stream: true }); if (s) c.enqueue(s); }, flush: (c) => { const s = d.decode(); if (s) c.enqueue(s); } }); } }
 
   // ---- ağ ----
-  const flows = new Map(); let flowNo = 0;
+  const flows = new Map(); let flowNo = FIRST_NO;
   const bodyOf = (b) => {
     if (b === null || b === undefined) return [null, '']; if (typeof b === 'string') return [utf8.encode(b), 'text/plain;charset=UTF-8']; const v = view(b); if (v) return [v, '']; if (b instanceof Blob) return [b.$_b, b.type];
     if (b instanceof URLSearchParams) return [utf8.encode(b.toString()), 'application/x-www-form-urlencoded;charset=UTF-8'];
@@ -78,8 +78,12 @@
     const r = new Request2(u, o), g = r.signal; if (g.aborted) return no(g.reason);
     if (/^(data|blob):/i.test(r.url)) { const b = near(r.url); return b instanceof Blob ? ok(new Response2(b, { headers: { 'content-type': b.type }, url: r.url })) : no(new TypeError('Adres bulunamadı')); }
     const p = new Pipe(); let res = null;
+    // `no-cors`: başka kaynağın yanıtı gelir ama betik onu göremez. Kendi başlığını da ekleyemez
+    const blind = r.mode === 'no-cors' && new URL(r.url).origin !== location.origin;
+    if (blind) for (const [k, v] of [...r.headers]) if (!/^(accept|accept-language|content-language)$/.test(k) && !(k === 'content-type' && /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i.test(v))) r.headers.delete(k);
+    const shut = () => { const o = new Response2(null, { type: 'opaque' }); o.status = 0; ok(res = o); };
     const go = (raw) => {
-      const id = flow(r.method, r.url, r.headers, raw, (k, a, b, c) => { if (k === 'head') ok(res = new Response2(/^(HEAD)$/.test(r.method) || a === 204 || a === 304 ? null : p, { status: a, headers: heads(c), url: b, type: 'basic', redirected: b !== r.url })); else if (k === 'data') p.put(new Uint8Array(a)); else if (k === 'end') p.end(); else { const e = new TypeError('Ağ hatası: ' + a); res ? p.end(e) : no(e); } });
+      const id = flow(r.method, r.url, r.headers, raw, (k, a, b, c) => { if (blind) { if (k === 'head' || k === 'fail' && /\(CORS\)/.test(a)) { if (k === 'head') stopFlow(id); shut(); } else if (k === 'fail') no(new TypeError('Ağ hatası: ' + a)); } else if (k === 'head') ok(res = new Response2(/^(HEAD)$/.test(r.method) || a === 204 || a === 304 ? null : p, { status: a, headers: heads(c), url: b, type: 'basic', redirected: b !== r.url })); else if (k === 'data') p.put(new Uint8Array(a)); else if (k === 'end') p.end(); else { const e = new TypeError('Ağ hatası: ' + a); res ? p.end(e) : no(e); } });
       p.stop = () => { stopFlow(id); p.end(); }; g.addEventListener('abort', () => { stopFlow(id); res ? p.end(g.reason) : no(g.reason); });
     };
     if (r.$raw instanceof ReadableStream) r.$all().then(go, no); else go(r.$raw);

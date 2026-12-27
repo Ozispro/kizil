@@ -139,6 +139,8 @@ static ROUGH: AtomicBool = AtomicBool::new(false);
 /// İşlemciyle çizerken bundan uzun süren kare yavaş sayılır; yavaşlar hızlıları bu kadar geçince yumuşatma bırakılır
 const SLOW: Duration = Duration::from_millis(16);
 const PATIENCE: u32 = 20;
+/// Yumuşatma bırakılınca da yetişilemiyorsa bundan büyük alanlar yarı çözünürlükte çizilir
+const LARGE: i32 = 3_000_000;
 /// Bu kadar süre çizilmeyen alanın yüzeyleri bırakılır
 const IDLE: Duration = Duration::from_secs(3);
 
@@ -151,6 +153,14 @@ pub struct Gl {
     o: Other,
     want: Want,
     face: Face,
+    /// Betiğin gördüğü boyut; `thin` ise yüzeylerin boyu bunun yarısıdır
+    side: (i32, i32),
+    thin: bool,
+    /// Sonucu çözünürlüğe bağlı bir iş yapıldı: alan hep tam boyda kalır
+    exact: bool,
+    /// Betiğin istediği görünüm ve makas kutuları
+    view: [i32; 4],
+    cut: [i32; 4],
     names: HashMap<(K, u32), u32>,
     bufs: HashMap<u32, Buf>,
     vaos: HashMap<u32, Vao>,
@@ -226,6 +236,14 @@ fn convert(p: &[u8], format: u32, kind: u32) -> Option<Vec<u8>> {
     }
     Some(o)
 }
+/// Gölgelendirici, noktanın alandaki yerine göre mi çalışıyor? Derinliği okumak ve three.js'in renk serpiştirmesi sayılmaz
+fn placed(t: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(t);
+    t.match_indices("gl_FragCoord").any(|(i, w)| {
+        let next = t[i + w.len()..].trim_start();
+        !next.starts_with(".z") && !next.starts_with(".w") && !(next.starts_with(".xy") && t[..i].trim_end().ends_with("rand("))
+    })
+}
 /// Bir girdinin bayt sayısı
 fn wide(size: i32, kind: u32) -> Option<usize> {
     let n = match kind { 0x1400 | 0x1401 => 1, 0x1402 | 0x1403 | 0x140B => 2, 0x1404..=0x1406 => 4, 0x8368 | 0x8D9F => return Some(4), _ => return None };
@@ -237,14 +255,32 @@ impl Gl {
         let context = egl::Context::new()?;
         let get = |n: &str| egl::Context::proc(n);
         let mut g = Self {
-            p: Plain::load(&get)?, o: Other::load(&get)?, want, face: Face::default(), names: HashMap::new(), bufs: HashMap::new(), vaos: HashMap::from([(0, Vao::default())]), vao: 0, array: 0,
+            p: Plain::load(&get)?, o: Other::load(&get)?, want, face: Face::default(), side: (0, 0), thin: false, exact: false, view: [0; 4], cut: [0; 4], names: HashMap::new(), bufs: HashMap::new(), vaos: HashMap::from([(0, Vao::default())]), vao: 0, array: 0,
             bound: HashMap::new(), frames: (0, 0), uses: HashMap::new(), program: 0, error: 0, used: Instant::now(), slow: 0, pixels: vec![], context,
         };
         // Sürücüye hep sıkışık satırlar verilir
         unsafe { (g.o.PixelStorei)(0xCF5, 1); (g.o.PixelStorei)(0xD05, 1); if want.two { (g.p.Enable)(0x8D69) } }
+        for i in 0..4 { let v = [0, 0, w as i32, h as i32][i]; (g.view[i], g.cut[i]) = (v, v) }
         g.size(w, h).then_some(g)
     }
-    pub fn sides(&self) -> (u32, u32) { (self.face.w as u32, self.face.h as u32) }
+    pub fn sides(&self) -> (u32, u32) { (self.side.0 as u32, self.side.1 as u32) }
+    /// Yarı çözünürlükte mi çiziliyor
+    pub fn thin(&self) -> bool { self.thin }
+    /// Görünüm ve makas kutuları; yarı boydaki görünür alana çizilirken onlar da yarıya iner
+    fn frame_box(&self) {
+        let f = |b: [i32; 4]| {
+            if !self.thin || self.frames.0 != 0 { return b }
+            let (x, y) = (b[0].div_euclid(2), b[1].div_euclid(2));
+            [x, y, (b[0].saturating_add(b[2]).saturating_add(1)).div_euclid(2) - x, (b[1].saturating_add(b[3]).saturating_add(1)).div_euclid(2) - y]
+        };
+        let (v, c) = (f(self.view), f(self.cut));
+        unsafe { (self.p.Viewport)(v[0] as _, v[1] as _, v[2] as _, v[3] as _); (self.p.Scissor)(c[0] as _, c[1] as _, c[2] as _, c[3] as _) }
+    }
+    /// Bundan sonra alan tam boydadır
+    fn exact(&mut self) {
+        self.exact = true;
+        if self.thin { let (w, h) = self.sides(); self.size(w, h); }
+    }
     /// Çizimi işlemci mi yapıyor
     pub fn soft() -> bool { egl::Context::soft() }
 
@@ -277,6 +313,9 @@ impl Gl {
         let most = self.int(0x84E8).min(self.int(0xD33)).clamp(1, 8192);
         let (w, h) = ((w as i32).clamp(1, most), (h as i32).clamp(1, most));
         self.drop_face();
+        self.side = (w, h);
+        self.thin &= !self.exact && w.saturating_mul(h) >= LARGE;
+        let (w, h) = if self.thin { ((w + 1) / 2, (h + 1) / 2) } else { (w, h) };
         let o = &self.o;
         unsafe {
             let keep = self.int(0x8CA7) as u32;
@@ -309,6 +348,7 @@ impl Gl {
             self.wipe();
             (o.BindFramebuffer)(DRAW, self.frame(self.frames.0));
             (o.BindFramebuffer)(READ, self.frame(self.frames.1));
+            self.frame_box();
             ok
         }
     }
@@ -405,7 +445,7 @@ impl Gl {
 
     /// Bitmiş görüntü: önçarpımlı RGBA, üst satır başta. `keep` yoksa ve betik istemediyse alan sonra temizlenir
     pub fn show(&mut self, keep: bool) -> Option<(u32, u32, Vec<u8>)> {
-        let (w, h) = self.sides();
+        let (w, h) = (self.face.w as u32, self.face.h as u32);
         let mut b = vec![0; w as usize * h as usize * 4];
         self.paint(keep, &mut b, w as usize).then_some((w, h, b))
     }
@@ -425,11 +465,13 @@ impl Gl {
             (self.o.BindFramebuffer)(DRAW, self.frame(self.frames.0));
             (self.o.BindBuffer)(0x88EB, pack);
         }
-        if Self::soft() && self.face.soft && !self.want.keep {
-            self.slow = if self.used.elapsed() > SLOW { self.slow + 1 } else { self.slow.saturating_sub(1) };
+        let large = !self.thin && !self.exact && self.side.0.saturating_mul(self.side.1) >= LARGE;
+        if Self::soft() && (self.face.soft || large) && !self.want.keep {
+            self.slow = if self.used.elapsed() > if large { SLOW / 2 } else { SLOW } { self.slow + 1 } else { self.slow.saturating_sub(1) };
             // Yüzeyler yeniden kurulunca içleri silinir: betik sonraki kareye zaten boş alanla başlar
-            if self.slow > PATIENCE { ROUGH.store(true, Relaxed); }
-            if ROUGH.load(Relaxed) { self.size(w as u32, h as u32); }
+            let late = self.slow > PATIENCE;
+            if late { self.slow = 0; if self.face.soft { ROUGH.store(true, Relaxed) } else { self.thin = true } }
+            if late || self.face.soft && ROUGH.load(Relaxed) { let (w, h) = self.sides(); self.size(w, h); }
         }
         // Sürücünün ilk satırı en alttakidir
         let n = w.min(wide) * 4;
@@ -461,6 +503,14 @@ impl Gl {
         }
     }
     fn step(&mut self, op: u32, a: &mut Words) -> Option<()> {
+        if op == No::Viewport as u32 || op == No::Scissor as u32 {
+            let b = [a.i(), a.i(), a.i(), a.i()];
+            if b[2] < 0 || b[3] < 0 { return self.fault(INVALID_VALUE) }
+            *(if op == No::Viewport as u32 { &mut self.view } else { &mut self.cut }) = b;
+            self.frame_box();
+            return Some(());
+        }
+        if self.frames.0 == 0 && op == No::BlitFramebuffer as u32 || self.frames.1 == 0 && (op == No::CopyTexImage2D as u32 || op == No::CopyTexSubImage2D as u32 || op == No::CopyTexSubImage3D as u32 || op == No::BlitFramebuffer as u32) { self.exact() }
         // Okuma çerçevesinden kopyalayanlar
         if op == No::CopyTexImage2D as u32 || op == No::CopyTexSubImage2D as u32 || op == No::CopyTexSubImage3D as u32 || op == No::BlitFramebuffer as u32 { return self.reading(|g| g.plain(op, a)) }
         // WebGL 1'in birleşik derinlik biçimi
@@ -504,7 +554,7 @@ impl Gl {
                     K::V => { self.vaos.remove(&id); if self.vao == id { self.vao = 0 } unsafe { (o.DeleteVertexArrays)(1, &n) } }
                     K::F => {
                         unsafe { (o.DeleteFramebuffers)(1, &n) }
-                        if self.frames.0 == id { self.frames.0 = 0; unsafe { (o.BindFramebuffer)(DRAW, self.face.draw) } }
+                        if self.frames.0 == id { self.frames.0 = 0; unsafe { (o.BindFramebuffer)(DRAW, self.face.draw) } self.frame_box(); }
                         if self.frames.1 == id { self.frames.1 = 0; unsafe { (o.BindFramebuffer)(READ, self.face.draw) } }
                     }
                     K::P => unsafe { (o.DeleteProgram)(n) }, K::S => unsafe { (o.DeleteShader)(n) }, K::T => unsafe { (o.DeleteTextures)(1, &n) }, K::R => unsafe { (o.DeleteRenderbuffers)(1, &n) },
@@ -537,6 +587,7 @@ impl Gl {
                 if id != 0 { self.name(K::F, id)?; }
                 match t { BOTH => self.frames = (id, id), DRAW => self.frames.0 = id, READ => self.frames.1 = id, _ => return self.fault(INVALID_ENUM) }
                 unsafe { (self.o.BindFramebuffer)(t, self.frame(id)) }
+                if self.thin { self.frame_box() }
             }
             204 => { let id = a.u(); let n = self.name(K::V, id)?; self.vao = id; unsafe { (o.BindVertexArray)(n) } }
             // Tampon içeriği: hedef, kullanım, boyut, veri var mı, veri
@@ -563,8 +614,10 @@ impl Gl {
             }
             207 => {
                 let (n, t) = (self.name(K::S, a.u())?, a.data());
+                let bound = !self.exact && placed(t);
                 let (p, l) = (t.as_ptr().cast::<c_char>(), t.len() as i32);
                 unsafe { (o.ShaderSource)(n, 1, &p, &l) }
+                if bound { self.exact() }
             }
             208 => { let (n, i, t) = (self.name(K::P, a.u())?, a.u(), a.word()?); unsafe { (o.BindAttribLocation)(n, i, t.as_ptr()) } }
             // Köşe girdisi: sıra, boyut, tür, ölçekli mi, adım, başlangıç, tamsayı mı
@@ -596,6 +649,8 @@ impl Gl {
                 if first < 0 || n < 0 || many < 0 { return self.fault(INVALID_VALUE) }
                 if n == 0 { return None }
                 let off = self.ready(first as usize + n as usize - 1, many.max(1) as usize)?;
+                // Noktaların boyu çözünürlüğe bağlıdır
+                if m == 0 && self.frames.0 == 0 && !self.exact { self.exact() }
                 unsafe { if many == 0 { (self.o.DrawArrays)(m, first, n) } else { (self.o.DrawArraysInstanced)(m, first, n, many) } }
                 self.back(off);
             }
@@ -608,6 +663,8 @@ impl Gl {
                 let most = self.bufs.get(&id).and_then(|b| most(b.index.as_ref()?, k, off, n as usize, self.want.two));
                 let Some(most) = most else { return self.fault(INVALID_OPERATION) };
                 let cut = self.ready(most, many.max(1) as usize)?;
+                // Noktaların boyu çözünürlüğe bağlıdır
+                if m == 0 && self.frames.0 == 0 && !self.exact { self.exact() }
                 unsafe { if many == 0 { (self.o.DrawElements)(m, n, k, off as P) } else { (self.o.DrawElementsInstanced)(m, n, k, off as P, many) } }
                 self.back(cut);
             }
@@ -855,6 +912,7 @@ impl Gl {
             3 => {
                 let (e, k, n) = (a.u(), a.u(), (a.u() as usize).clamp(1, 32));
                 // Uzunluğu bilinmeyen liste isteklerine karşı geniş yer
+                if k == 0 && (e == 0xBA2 || e == 0xC10) { return j(json!(if e == 0xBA2 { self.view } else { self.cut }[..n.min(4)])) }
                 let (mut i, mut f, mut b) = ([0i32; 1024], [0f32; 1024], [0u8; 1024]);
                 unsafe { match k {
                     0 => { (o.GetIntegerv)(e, i.as_mut_ptr()); j(json!(i[..n])) }
@@ -871,6 +929,7 @@ impl Gl {
                 let n = (w as usize * h as usize).saturating_mul(px);
                 if n > MOST { self.fault(INVALID_VALUE); return None }
                 let mut b = vec![0u8; n];
+                if self.frames.1 == 0 { self.exact() }
                 self.reading(|g| unsafe {
                     let pack = g.bound.get(&0x88EB).and_then(|b| g.name(K::B, *b)).unwrap_or(0);
                     if pack != 0 { (g.o.BindBuffer)(0x88EB, 0) }
@@ -1115,6 +1174,33 @@ mod tests {
         assert_eq!(red(&mut g), full);
         ROUGH.store(false, Relaxed);
         assert_eq!(unsafe { (g.o.GetError)() }, 0);
+    }
+    /// Yarı boydaki alan: betiğin kutuları yerini bulur, okuma isteyen betik tam boyu geri alır
+    #[test]
+    fn thin_face() {
+        let _open = gate();
+        let mut g = Gl::new(Want { two: false, alpha: true, depth: true, stencil: false, smooth: false, premultiplied: true, keep: false }, 2101, 1500).expect("EGL yok");
+        g.thin = true;
+        assert!(g.size(2101, 1500) && g.thin() && g.sides() == (2101, 1500));
+        let op = |n: &str| TABLE.split(';').position(|r| r.split(':').next() == Some(n)).unwrap() as u32;
+        let one = 1f32.to_bits();
+        // Alttan 300, soldan 1000 noktalık köşe kırmızı
+        let list: Vec<u8> = [op("Enable"), 1, SCISSOR, op("Scissor"), 4, 0, 0, 1000, 300, op("ClearColor"), 4, one, 0, 0, one, op("Clear"), 1, 0x4000].iter().flat_map(|v| v.to_le_bytes()).collect();
+        g.run(&list);
+        let (w, h, b) = g.show(true).unwrap();
+        assert_eq!((w, h), (1051, 750));
+        let at = |x: usize, y: usize| b[(y * 1051 + x) * 4];
+        assert_eq!([at(499, 749), at(500, 749), at(499, 600), at(499, 599)], [255, 0, 255, 0]);
+        let ask: Vec<u8> = [3, 0xC10, 0, 4].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+        assert!(matches!(g.ask(&ask), Reply::Json(v) if v == json!([0, 0, 1000, 300])));
+        let ask: Vec<u8> = [5, 0, 0, 1, 1, 0x1908, 0x1401].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+        g.ask(&ask);
+        assert!(!g.thin() && g.show(true).unwrap().0 == 2101);
+        assert_eq!(unsafe { (g.o.GetError)() }, 0);
+    }
+    #[test]
+    fn placed_shaders() {
+        for (t, want) in [("float d = gl_FragCoord.z / gl_FragCoord.w;", false), ("rand( gl_FragCoord.xy )", false), ("vec2 p = gl_FragCoord.xy / size;", true), ("ivec2(gl_FragCoord)", true), ("", false)] { assert_eq!(placed(t.as_bytes()), want, "{t}") }
     }
     #[test]
     fn largest_index() {

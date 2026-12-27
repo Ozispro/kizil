@@ -1,6 +1,7 @@
 [package]
 name = "ara"
 version = "0.1.0"
+authors = ["Ozispro"]
 license = "GPL-3.0-only"
 edition = "2021"
 rust-version = "1.92"

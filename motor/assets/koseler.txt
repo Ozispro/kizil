@@ -1,5 +1,6 @@
 # Özel sürümlerin başlangıç sayfasındaki ek köşeler. Sıradan Kızıl bunları göstermez
 # T|ay-gün|yıl|başlık|bilgi     S|soru|yanıt     D|deyim|Türkçesi|örnek cümle     C|Türkçe cümle|İngilizcesi     A|araba cümlesi|Türkçesi|sözcük|anlamı
+# O|olay|yılı|olay|yılı     Y|yanlış cümle|doğrusu|neden     F|fiil|2. hâli|3. hâli|Türkçesi
 T|01-01|1926|Miladi takvim|Türkiye'de miladi takvim kullanılmaya başlandı.
 T|01-10|1921|Birinci İnönü|Düzenli ordu, Birinci İnönü Muharebesi'nde Yunan ilerleyişini durdurdu.
 T|01-20|1921|İlk anayasa|Büyük Millet Meclisi, Teşkilat-ı Esasiye Kanunu'nu kabul etti.
@@ -110,3 +111,80 @@ A|The M8 Competition has 625 horsepower.|M8 Competition 625 beygir gücünde.|ho
 A|The BMW i8 is a plug-in hybrid, so you can charge it at home.|BMW i8 fişe takılan bir hibrit, yani evde şarj edebilirsin.|charge|şarj etmek
 A|The doors of the i8 open upwards like wings.|i8'in kapıları kanat gibi yukarı açılır.|upwards|yukarı doğru
 A|If I had an M8, I would drive it every day.|Bir M8'im olsaydı her gün sürerdim.|if I had|olsaydı (2. tip koşul)
+S|Kavimler Göçü hangi yıl başladı?|375
+S|Talas Savaşı hangi yıl yapıldı?|751
+S|Orhun Yazıtları hangi Türk devletinden kaldı?|İkinci Göktürk Devleti
+S|Kutadgu Bilig'i kim yazdı?|Yusuf Has Hacib
+S|Siyasetname'yi yazan Selçuklu veziri kimdir?|Nizamülmülk
+S|Kösedağ Savaşı'nda Anadolu Selçuklularını kim yendi?|Moğollar, 1243
+S|Osmanlı'nın Rumeli'deki ilk üssü hangi kaleydi?|Çimpe Kalesi
+S|Yıldırım Bayezid, Ankara Savaşı'nda kime yenildi?|Timur'a, 1402
+S|Kırk altı yılla en uzun süre tahtta kalan Osmanlı padişahı kimdir?|Kanuni Sultan Süleyman
+S|Preveze Deniz Zaferi'ni kazanan denizci kimdir?|Barbaros Hayreddin Paşa, 1538
+S|1513'te çizdiği dünya haritasıyla ünlü Osmanlı denizcisi kimdir?|Piri Reis
+S|Lale Devri hangi padişah zamanında yaşandı?|III. Ahmed
+S|Yeniçeri Ocağı'nı hangi padişah kaldırdı?|II. Mahmud, 1826
+S|Tanzimat Fermanı hangi yıl ilan edildi?|1839
+S|İlk Osmanlı anayasasının adı nedir?|Kanun-ı Esasi, 1876
+S|1492'de Amerika'ya ulaşan denizci kimdir?|Kristof Kolomb
+S|Avrupa'da hareketli harflerle baskıyı kim yaygınlaştırdı?|Johannes Gutenberg
+S|Dünyanın çevresini dolaşan ilk sefer kimin komutasında başladı?|Macellan, 1519
+S|Sanayi Devrimi ilk hangi ülkede başladı?|İngiltere
+S|Kurtuluş Savaşı'nda Doğu Cephesi'nin komutanı kimdi?|Kâzım Karabekir
+S|Yeni Türk harfleri hangi yıl kabul edildi?|1928
+S|"Tarihin babası" denen eski çağ yazarı kimdir?|Herodot
+S|Mısır hiyerogliflerinin çözülmesini sağlayan taşın adı nedir?|Rosetta Taşı
+S|Göbeklitepe hangi ilimizdedir?|Şanlıurfa
+S|Çatalhöyük hangi ilimizdedir?|Konya
+S|Truva Savaşı'nı anlatan İlyada'yı kimin yazdığı kabul edilir?|Homeros
+S|Sabiha Gökçen hangi alanda öncüydü?|Havacılık, ilk kadın savaş pilotlarındandı
+O|Malazgirt Savaşı|1071|Birinci Haçlı Seferi'nin başlaması|1096
+O|Amerika'ya Kolomb'un ulaşması|1492|İstanbul'un fethi|1453
+O|Amerika'nın Bağımsızlık Bildirgesi|1776|Tanzimat Fermanı|1839
+O|Yeniçeri Ocağı'nın kaldırılması|1826|Fransız Devrimi|1789
+O|Saltanatın kaldırılması|1922|Ankara'nın başkent olması|1923
+O|Halifeliğin kaldırılması|1924|Cumhuriyet'in ilanı|1923
+O|Harf Devrimi|1928|Soyadı Kanunu|1934
+O|1. Dünya Savaşı'nın başlaması|1914|Titanik'in batması|1912
+O|Telefonun patenti|1876|Eyfel Kulesi'nin açılması|1889
+O|Boğaziçi Köprüsü'nün açılması|1973|Ay'a ilk ayak basılması|1969
+O|Magna Carta|1215|Kösedağ Savaşı|1243
+O|Karlofça Antlaşması|1699|Lale Devri'nin başlaması|1718
+O|Preveze Deniz Zaferi|1538|Mohaç Meydan Muharebesi|1526
+O|Kavimler Göçü'nün başlaması|375|Roma'nın ikiye ayrılması|395
+O|Çaldıran Savaşı|1514|Piri Reis'in dünya haritası|1513
+O|Ankara Savaşı|1402|Varna Savaşı|1444
+Y|I am agree with you.|I agree with you.|agree zaten fiil, önüne am gelmez
+Y|He don't like tea.|He doesn't like tea.|he, she, it ile doesn't kullanılır
+Y|I have 15 years old.|I am 15 years old.|yaş söylerken have değil be kullanılır
+Y|She is more taller than me.|She is taller than me.|-er alan sıfata more eklenmez
+Y|I didn't went there.|I didn't go there.|didn't'tan sonra fiil yalın kalır
+Y|Open the light, please.|Turn on the light, please.|ışık ve aletler için turn on denir
+Y|I am going to home.|I am going home.|home'un önüne to gelmez
+Y|He gave me an advice.|He gave me some advice.|advice sayılamaz, an almaz
+Y|I look forward to meet you.|I look forward to meeting you.|look forward to'dan sonra -ing gelir
+Y|I live here since 2020.|I have lived here since 2020.|since ile present perfect kullanılır
+Y|Can you explain me this?|Can you explain this to me?|explain kişiyi to ile alır
+Y|People is waiting.|People are waiting.|people çoğuldur
+Y|I made my homework.|I did my homework.|ödev için make değil do kullanılır
+Y|She married with a doctor.|She married a doctor.|marry'den sonra with gelmez
+Y|Every students has a book.|Every student has a book.|every'den sonra tekil isim gelir
+F|go|went|gone|gitmek
+F|see|saw|seen|görmek
+F|write|wrote|written|yazmak
+F|take|took|taken|almak
+F|eat|ate|eaten|yemek
+F|drink|drank|drunk|içmek
+F|speak|spoke|spoken|konuşmak
+F|break|broke|broken|kırmak
+F|begin|began|begun|başlamak
+F|buy|bought|bought|satın almak
+F|teach|taught|taught|öğretmek
+F|think|thought|thought|düşünmek
+F|bring|brought|brought|getirmek
+F|swim|swam|swum|yüzmek
+F|choose|chose|chosen|seçmek
+F|forget|forgot|forgotten|unutmak
+F|give|gave|given|vermek
+F|know|knew|known|bilmek
+F|drive|drove|driven|araba sürmek

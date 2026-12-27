@@ -13,6 +13,11 @@ for f in "${F[@]}"; do
     *) echo "::error::Bu dosya herkese açık yere konmaz: $f"; exit 1 ;;
   esac
 done
+# YDKOS'un kapalı lisanslı modeli programın içinde değildir; program onu bu sürümün dosyalarından indirir (motor/src/model.rs)
+if [ "${1:-}" != ekle ] && grep -q "/v$V/YDKOS.model" motor/src/model.rs; then
+  echo "$(sed -n 's/^const SHA: &str = "\(.*\)";/\1/p' motor/src/model.rs)  motor/ara/kapali/YDKOS.model" | sha256sum -c -
+  F+=(motor/ara/kapali/YDKOS.model)
+fi
 if [ "${1:-}" != ekle ]; then
   awk -v b="## Kizil V.$V" '$0==b{y=1;next} /^## /{y=0} y' CHANGELOG.md > not.md
   if ! grep -q '[^[:space:]]' not.md; then echo "::error::CHANGELOG.md içinde Kizil V.$V başlığı yok"; exit 1; fi

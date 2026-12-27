@@ -64,6 +64,9 @@ pub trait Args {
     fn load(&mut self, src: &str, at: &str) -> Result<(), Halt> { self.run(src, at) }
     /// Değerin başka bir betik motoruna taşınabilen kopyası
     fn pack(&mut self, _: usize) -> Result<Vec<u8>, Halt> { Ok(vec![]) }
+    /// Aynı sayfanın öteki dünyalarının (eklentiler) kapısını çağırır; yanıtları liste olarak döner.
+    /// `only`: yalnızca bu dünya, yanıtı olduğu gibi döner
+    fn cast(&mut self, _a: Vec<V>, _only: Option<usize>) -> Result<V, Halt> { Ok(V::Undef) }
     /// Hatanın çıktığı yerdeki kod parçası; bilinmiyorsa boş
     fn near(&mut self, _: usize) -> String { String::new() }
 }
@@ -87,8 +90,11 @@ pub enum Graph { Ready, Missing(Vec<String>), Bad(String) }
 
 /// Reddedilip karşılanmayan söz: kimliği, okunur hâli, kendisi, nedeni
 struct Loose { id: i32, text: String, p: v8::Global<v8::Promise>, why: v8::Global<v8::Value> }
-struct Mod { at: String, m: v8::Global<v8::Module>, asks: Vec<String>, json: Option<String> }
+struct Mod { /** ait olduğu dünya */ w: usize, at: String, m: v8::Global<v8::Module>, asks: Vec<String>, json: Option<String> }
+/// Sayfanın betiklerinin çalıştığı ayrı bir dünya: ilki sayfanın kendisi, gerisi birer eklenti. Belge ortaktır, nesneler değildir
+struct World { ctx: v8::Global<v8::Context>, gate: v8::Global<v8::Function> }
 struct State {
+    worlds: RefCell<Vec<World>>,
     natives: &'static [(&'static str, Native)],
     hooks: Hooks,
     mods: RefCell<Vec<Mod>>,
@@ -270,6 +276,28 @@ impl Args for Call<'_, '_, '_, '_> {
         w.write_header();
         match w.write_value(c, v) { Some(true) => Ok(w.release()), _ => Err(Halt::Thrown) }
     }
+    fn cast(&mut self, a: Vec<V>, only: Option<usize>) -> Result<V, Halt> {
+        let Some(st) = state(self.s) else { return Err(Halt::Stop) };
+        let here = self.s.get_current_context();
+        let l: Vec<_> = st.worlds.borrow().iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)).map(|(_, w)| (w.ctx.clone(), w.gate.clone())).collect();
+        let mut said = vec![];
+        for (ctx, gate) in l {
+            let ctx = v8::Local::new(self.s, ctx);
+            if ctx == here { continue }
+            let cs = &mut v8::ContextScope::new(self.s, ctx);
+            v8::tc_scope!(let tc, cs);
+            let (f, u) = (v8::Local::new(tc, gate), v8::undefined(tc));
+            let l: Vec<_> = a.iter().map(|v| put(tc, v.clone())).collect();
+            let r = f.call(tc, u.into(), &l);
+            if tc.has_terminated() || st.dead.get() { return Err(Halt::Stop) }
+            match r {
+                Some(v) if only.is_some() => return Ok(take(tc, v)),
+                Some(v) => said.push(take(tc, v)),
+                None => if let Some(e) = tc.exception() { tc.reset(); let t = told(tc, e); (st.hooks.complain)(&t) },
+            }
+        }
+        Ok(if only.is_some() { V::Undef } else { V::List(said) })
+    }
     fn near(&mut self, i: usize) -> String {
         let e = self.a.get(i as i32);
         near(self.s, e).unwrap_or_default()
@@ -293,6 +321,11 @@ fn native<'s>(s: &mut v8::PinScope<'s, '_>, a: v8::FunctionCallbackArguments<'s>
 }
 
 // ---- betikler ve modüller ----
+
+/// Eklenti dünyasındaki betiğin adresi bu işaret ve dünyanın sırasıyla biter; aynı dosya her dünyada ayrı bir modüldür.
+/// Adresler bu karakteri olduğu gibi taşıyamaz: sayfa kendi betiğini böyle adlandırıp eklentinin dünyasına sokamaz
+pub const WORLD: &str = "\u{1}~";
+fn world_of(at: &str) -> usize { at.rsplit_once(WORLD).and_then(|x| x.1.parse().ok()).unwrap_or(0) }
 
 fn origin<'s>(s: Scope<'_, 's, '_>, at: &str, module: bool) -> v8::ScriptOrigin<'s> {
     let n = word(s, at).into();
@@ -338,8 +371,9 @@ unsafe extern "C" fn meta(ctx: v8::Local<v8::Context>, m: v8::Local<v8::Module>,
     v8::callback_scope!(unsafe s, ctx);
     let Some(st) = state(s) else { return };
     let at = index(&st, m).and_then(|i| st.mods.borrow().get(i).map(|m| m.at.clone())).unwrap_or_default();
-    let (k, v) = (word(s, "url"), word(s, &at));
+    let (k, v) = (word(s, "url"), word(s, at.split(WORLD).next().unwrap_or("")));
     o.create_data_property(s, k.into(), v.into());
+    let v = word(s, &at);
     let (k, g, u) = (word(s, "$kizilCoz"), ctx.global(s), v8::undefined(s));
     let f = g.get(s, k.into()).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()).and_then(|f| f.call(s, u.into(), &[v.into()]));
     if let Some(f) = f { let k = word(s, "resolve"); o.create_data_property(s, k.into(), f); }
@@ -357,6 +391,13 @@ unsafe extern "C" fn rejected(m: v8::PromiseRejectMessage) {
     let id = m.get_promise().get_identity_hash().get();
     match m.get_event() {
         v8::PromiseRejectEvent::PromiseRejectWithNoHandler => {
+            // Eklentinin sözü sayfaya bildirilmez: nedeni üzerinden eklentinin nesnelerine ulaşılabilirdi
+            let own = st.worlds.borrow().first().map(|w| w.ctx.clone());
+            if let Some(own) = own { let own = v8::Local::new(s, own); if m.get_promise().get_creation_context(s).is_some_and(|c| c != own) {
+                let v = m.get_value().unwrap_or_else(|| v8::undefined(s).into());
+                (st.hooks.loose)(&told(s, v));
+                return;
+            } }
             let v = m.get_value().unwrap_or_else(|| v8::undefined(s).into());
             let l = Loose { id, text: told(s, v), p: v8::Global::new(s, m.get_promise()), why: v8::Global::new(s, v) };
             st.loose.borrow_mut().push(l)
@@ -416,17 +457,46 @@ impl Drop for Vm {
 }
 
 /// Sayfanın bağlamında bir iş yapar: `$tc` yakalayıcı kapsam
-macro_rules! inside { ($me:ident, |$tc:ident| $b:block) => {{
+macro_rules! inside {
+    ($me:ident, |$tc:ident| $b:block) => { inside!($me, $me.ctx, |$tc| $b) };
+    ($me:ident, $ctx:expr, |$tc:ident| $b:block) => {{
     v8::scope!(let hs, &mut $me.iso);
-    let ctx = v8::Local::new(hs, &$me.ctx);
+    let ctx = v8::Local::new(hs, &$ctx);
     let cs = &mut v8::ContextScope::new(hs, ctx);
     v8::tc_scope!(let $tc, cs);
     $b
 }}; }
 
+/// Yeni bir dünya kurar: bağlam ve kapı
+fn found(iso: &mut v8::OwnedIsolate, natives: &'static [(&'static str, Native)], prelude: &str, kin: Option<&str>) -> Result<World, String> {
+    v8::scope!(let hs, iso);
+    let ctx = v8::Context::new(hs, Default::default());
+    let cs = &mut v8::ContextScope::new(hs, ctx);
+    v8::tc_scope!(let tc, cs);
+    let g = ctx.global(tc);
+    // Paylaşılan bellek hiç sunulmaz
+    let k = word(tc, "SharedArrayBuffer");
+    g.delete(tc, k.into());
+    let o = v8::Object::new(tc);
+    for (i, (name, _)) in natives.iter().enumerate() {
+        let d = v8::Integer::new(tc, i as i32);
+        let Some(f) = v8::Function::builder(native).data(d.into()).build(tc) else { return Err("işlev".into()) };
+        let k = word(tc, name);
+        o.set(tc, k.into(), f.into());
+    }
+    let (src, at) = (word(tc, prelude), origin(tc, "kizil:dom", false));
+    let f = v8::Script::compile(tc, src, Some(&at)).and_then(|x| x.run(tc)).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok());
+    let (u, t) = (v8::undefined(tc), v8::Boolean::new(tc, true));
+    let kin: v8::Local<v8::Value> = match kin { Some(k) => word(tc, k).into(), None => u.into() };
+    match f.and_then(|f| f.call(tc, u.into(), &[o.into(), g.into(), t.into(), kin])).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()) {
+        Some(f) => Ok(World { ctx: v8::Global::new(tc, ctx), gate: v8::Global::new(tc, f) }),
+        None => Err(tc.exception().map_or("giriş".into(), |e| told(tc, e))),
+    }
+}
+
 impl Vm {
-    /// `prelude`: (yerel işlevler, pencere, true) alıp kapı işlevini döndüren ifade
-    pub fn new(natives: &'static [(&'static str, Native)], prelude: &str, hooks: Hooks, heap: usize, limit: Duration) -> Result<Self, String> {
+    /// `prelude`: (yerel işlevler, pencere, true, `kin`: eklentiyse kim olduğu) alıp kapı işlevini döndüren ifade
+    pub fn new(natives: &'static [(&'static str, Native)], prelude: &str, kin: Option<&str>, hooks: Hooks, heap: usize, limit: Duration) -> Result<Self, String> {
         platform();
         let mut iso = v8::Isolate::new(v8::CreateParams::default().heap_limits(0, heap));
         iso.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
@@ -434,33 +504,11 @@ impl Vm {
         iso.set_host_initialize_import_meta_object_callback(meta);
         iso.set_promise_reject_callback(rejected);
         iso.set_capture_stack_trace_for_uncaught_exceptions(true, 12);
-        let st = Rc::new(State { natives, hooks, mods: Default::default(), by: Default::default(), ids: Default::default(), loose: Default::default(), dead: Cell::new(false) });
+        let st = Rc::new(State { worlds: Default::default(), natives, hooks, mods: Default::default(), by: Default::default(), ids: Default::default(), loose: Default::default(), dead: Cell::new(false) });
         iso.set_slot(st.clone());
-        let r = {
-            v8::scope!(let hs, &mut iso);
-            let ctx = v8::Context::new(hs, Default::default());
-            let cs = &mut v8::ContextScope::new(hs, ctx);
-            v8::tc_scope!(let tc, cs);
-            let g = ctx.global(tc);
-            // Paylaşılan bellek hiç sunulmaz
-            let k = word(tc, "SharedArrayBuffer");
-            g.delete(tc, k.into());
-            let o = v8::Object::new(tc);
-            for (i, (name, _)) in natives.iter().enumerate() {
-                let d = v8::Integer::new(tc, i as i32);
-                let Some(f) = v8::Function::builder(native).data(d.into()).build(tc) else { return Err("işlev".into()) };
-                let k = word(tc, name);
-                o.set(tc, k.into(), f.into());
-            }
-            let (src, at) = (word(tc, prelude), origin(tc, "kizil:dom", false));
-            let f = v8::Script::compile(tc, src, Some(&at)).and_then(|x| x.run(tc)).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok());
-            let (u, t) = (v8::undefined(tc), v8::Boolean::new(tc, true));
-            match f.and_then(|f| f.call(tc, u.into(), &[o.into(), g.into(), t.into()])).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()) {
-                Some(f) => Ok((v8::Global::new(tc, ctx), v8::Global::new(tc, f))),
-                None => Err(tc.exception().map_or("giriş".into(), |e| told(tc, e))),
-            }
-        };
-        let (ctx, gate) = r?;
+        let w = found(&mut iso, natives, prelude, kin)?;
+        let (ctx, gate) = (w.ctx.clone(), w.gate.clone());
+        st.worlds.borrow_mut().push(w);
         iso.set_slot(ctx.clone());
         let until = Arc::new(AtomicU64::new(0));
         watch(until.clone(), limit.as_millis() as u64, iso.thread_safe_handle());
@@ -506,10 +554,22 @@ impl Vm {
     }
 
     /// Sayfanın kapısını çağırır; hata olursa bildirilir ve None döner
-    pub fn gate(&mut self, a: Vec<V>) -> Result<Option<V>, Dead> {
+    pub fn gate(&mut self, a: Vec<V>) -> Result<Option<V>, Dead> { self.gate_in(0, a) }
+    /// Eklentiye ayrı bir dünya kurar; sırası döner. Belge ve olaylar ortaktır, nesneler görünmez
+    pub fn world(&mut self, prelude: &str, kin: &str) -> Result<usize, String> {
         self.arm();
-        let r = inside!(self, |tc| {
-            let (f, u) = (v8::Local::new(tc, &self.gate), v8::undefined(tc));
+        let w = found(&mut self.iso, self.st.natives, prelude, Some(kin));
+        self.until.store(0, Relaxed);
+        let mut l = self.st.worlds.borrow_mut();
+        l.push(w?);
+        Ok(l.len() - 1)
+    }
+    /// Verilen dünyanın kapısını çağırır
+    pub fn gate_in(&mut self, w: usize, a: Vec<V>) -> Result<Option<V>, Dead> {
+        self.arm();
+        let (ctx, gate) = if w == 0 { (self.ctx.clone(), self.gate.clone()) } else { match self.st.worlds.borrow().get(w) { Some(w) => (w.ctx.clone(), w.gate.clone()), None => return Ok(None) } };
+        let r = inside!(self, ctx, |tc| {
+            let (f, u) = (v8::Local::new(tc, &gate), v8::undefined(tc));
             let a: Vec<_> = a.into_iter().map(|v| put(tc, v)).collect();
             match f.call(tc, u.into(), &a) {
                 Some(v) => Some(take(tc, v)),
@@ -520,14 +580,20 @@ impl Vm {
     }
     pub fn eval(&mut self, src: &str, at: &str) -> Result<(), Dead> {
         self.arm();
-        let r = inside!(self, |tc| { run(tc, &self.st, src, at) });
+        // Eklentinin betiği, adresindeki işaretin gösterdiği dünyada çalışır
+        let ctx = match world_of(at) { 0 => self.ctx.clone(), w => match self.st.worlds.borrow().get(w) { Some(w) => w.ctx.clone(), None => return Ok(()) } };
+        let r = inside!(self, ctx, |tc| { run(tc, &self.st, src, at) });
         self.end()?;
         r
     }
 
     /// Modülü okur ve listeye koyar; `key` boşsa satır içi modüldür
     pub fn admit(&mut self, key: &str, at: &str, src: &str, json_: bool) -> Option<usize> {
-        let r = inside!(self, |tc| {
+        let w = if key.is_empty() { world_of(at) } else { world_of(key) };
+        // Modül, adresi yönlendirilmiş olsa da isteyen dünyanındır
+        let at = &if w > 0 && world_of(at) != w { format!("{at}{WORLD}{w}") } else { at.to_string() }[..];
+        let ctx = self.st.worlds.borrow().get(w).map(|w| w.ctx.clone())?;
+        let r = inside!(self, ctx, |tc| {
             let m = if json_ {
                 let (n, k) = (word(tc, at), word(tc, "default"));
                 Some(v8::Module::create_synthetic_module(tc, n, &[k], json))
@@ -542,7 +608,7 @@ impl Vm {
                         let l = m.get_module_requests();
                         for i in 0..l.length() { if let Some(q) = l.get(tc, i).and_then(|q| v8::Local::<v8::ModuleRequest>::try_from(q).ok()) { asks.push(q.get_specifier().to_rust_string_lossy(tc)) } }
                     }
-                    Some((m.get_identity_hash().get(), Mod { at: at.into(), m: v8::Global::new(tc, m), asks, json: json_.then(|| src.into()) }))
+                    Some((m.get_identity_hash().get(), Mod { w, at: at.into(), m: v8::Global::new(tc, m), asks, json: json_.then(|| src.into()) }))
                 }
                 None => { if let Some(e) = tc.exception() { let t = told(tc, e); (self.st.hooks.complain)(&format!("{at}: {t}")) } None }
             }
@@ -577,15 +643,16 @@ impl Vm {
     }
     /// Çizgesi hazır modülü bağlar ve çalıştırır. `call`: sonucu bekleyen import() çağrısı
     pub fn launch(&mut self, m: usize, call: Option<u32>) -> Result<(), Dead> {
-        let Some(g) = self.st.mods.borrow().get(m).map(|m| m.m.clone()) else { return Ok(()) };
+        let Some((g, w)) = self.st.mods.borrow().get(m).map(|m| (m.m.clone(), m.w)) else { return Ok(()) };
+        let Some((ctx, gate)) = self.st.worlds.borrow().get(w).map(|w| (w.ctx.clone(), w.gate.clone())) else { return Ok(()) };
         self.arm();
-        inside!(self, |tc| {
+        inside!(self, ctx, |tc| {
             let m = v8::Local::new(tc, g);
             let ok = m.get_status() != v8::ModuleStatus::Uninstantiated || m.instantiate_module(tc, resolve).is_some();
             let p = if ok { m.evaluate(tc) } else { None };
             if !tc.has_terminated() {
                 let bad = tc.exception();
-                let (f, u) = (v8::Local::new(tc, &self.gate), v8::undefined(tc));
+                let (f, u) = (v8::Local::new(tc, &gate), v8::undefined(tc));
                 match (call, p) {
                     (Some(i), p) => {
                         let (w, i) = (word(tc, "brought"), v8::Number::new(tc, i as f64));
@@ -610,6 +677,30 @@ impl Vm {
 }
 
 #[cfg(test)]
+mod worlds {
+    use super::*;
+    /// Eklentinin dünyası sayfanınkini görmez, ama kapıdan ileti geçer; betik ve modül doğru dünyada çalışır
+    #[test]
+    fn apart() {
+        thread_local! { static OUT: RefCell<Vec<String>> = const { RefCell::new(vec![]) }; }
+        let hooks = Hooks { locate: |n, by| Some(format!("{n}{}", by.find(WORLD).map_or("", |i| &by[i..]))), complain: |e| OUT.with(|o| o.borrow_mut().push(e.into())), loose: |_| {} };
+        const NAT: &[(&str, Native)] = &[
+            ("log", |a| { let t = a.text(0)?; OUT.with(|o| o.borrow_mut().push(t)); Ok(V::Undef) }),
+            ("cast", |a| { let p = a.pack(0)?; a.cast(vec![V::Str("say".into()), V::Packed(p)], None) }),
+        ];
+        let pre = "(N, G, F, K) => { G.me = K ?? 'sayfa'; G.log = (x) => N.log(String(x)); G.cast = (x) => N.cast(x); return (op, a) => op === 'say' ? (G.got = a, N.log(G.me + ' duydu ' + a.n + ' ' + (a instanceof Object)), 2) : 0; }";
+        let mut vm = Vm::new(NAT, pre, None, hooks, 200 << 20, Duration::from_secs(10)).unwrap();
+        let w = vm.world(pre, "ek").unwrap();
+        assert_eq!(w, 1);
+        let at = format!("e://x{WORLD}1");
+        assert!(vm.eval("var gizli = 1; log(me)", &at).is_ok());
+        assert!(vm.eval("log(typeof gizli); log(cast({ n: 7 }))", "https://a/").is_ok());
+        let m = vm.admit(&at, "e://x", "log('modül ' + me + ' ' + import.meta.url)", false).unwrap();
+        assert!(vm.launch(m, None).is_ok());
+        OUT.with(|o| assert_eq!(*o.borrow(), ["ek", "undefined", "ek duydu 7 true", "2", "modül ek e://x"]));
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -618,7 +709,7 @@ mod tests {
     fn full_heap_stops() {
         for src in ["let a=[];for(;;)a.push(new Array(1000).fill('x'))", "let a=[];for(;;)a.push({b:a.length})", "let s=['x'];for(;;)s.push(s[s.length-1]+s.length+'y'.repeat(1000))", "let m=new Map;for(let i=0;;i++)m.set(i,[i])"] {
             let hooks = Hooks { locate: |_, _| None, complain: |e| eprintln!("{e}"), loose: |_| () };
-            let mut vm = Vm::new(&[], "(N, G, F) => () => 0", hooks, 200 << 20, Duration::from_secs(10)).unwrap();
+            let mut vm = Vm::new(&[], "(N, G, F) => () => 0", None, hooks, 200 << 20, Duration::from_secs(10)).unwrap();
             let t = Instant::now();
             assert!(vm.eval(src, "sınama").is_err());
             let (t, heap) = (t.elapsed(), vm.iso.get_heap_statistics().total_heap_size() >> 20);

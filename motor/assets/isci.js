@@ -63,7 +63,9 @@
     }
     port(n) { const p = new MessagePort(); p.$_o = { $far: (d, l) => this.send(0, n, d, l), $link: this, $n: n }; this.ports.set(n, p); return p; }
   }
-  const crews = new Map(), WHO = N.crew('who'); let crewNo = 0, chief = null;
+  // Belge ve pencere işçide yoktur; betikler "typeof window" ve "typeof document" ile buna bakar
+  const offpage = /^(window|document|parent|top|frames|frameElement|opener|localStorage|sessionStorage|screen(X|Y|Left|Top)?|visualViewport|history|customElements|speechSynthesis|alert|confirm|prompt|open|print|stop|focus|blur|getComputedStyle|getSelection|matchMedia|scroll.*|move(To|By)|resize(To|By)|find|inner(Width|Height)|outer(Width|Height)|page[XY]Offset|devicePixelRatio|event|length|status|closed|external|clientInformation|.*bars?|captureEvents|releaseEvents|(webkit)?(request|cancel)AnimationFrame|(request|cancel)IdleCallback|Window|Document.*|DOMParser|DOMImplementation|XMLSerializer|XPath.*|Node.*|Element.*|HTML.*|SVG.*|CSS.*|StyleSheet.*|MediaQueryList.*|Attr|NamedNodeMap|CharacterData|Text|Comment|ShadowRoot|Range|Selection|TreeWalker|Image|Option|Audio|Mutation.*|IntersectionObserver.*|ResizeObserver.*|(Mouse|Pointer|Wheel|Keyboard|Focus|Input|Touch|Drag|UI|Animation|Transition|Storage|Submit|PopState|HashChange|Toggle|Command)Event|Animation|KeyframeEffect|MediaSource|SourceBuffer.*|AudioContext|webkitAudioContext|.*AudioNode|ServiceWorkerContainer|MediaDevices|on(?!error$|messageerror$|message$|unhandledrejection$|rejectionhandled$|online$|offline$|languagechange$).*)$/;
+  const crews = new Map(), WHO = N.crew('who'); let crewNo = FIRST_NO, chief = null;
   const listOf = (t) => Array.isArray(t) ? t : [...(t?.transfer || [])];
   if (!WHO) {
     class Worker extends EventTarget {
@@ -86,9 +88,7 @@
     give({ Worker });
   } else {
     const [name, at] = WHO, url = new URL(at), link = chief = new Link(0, 'i'), quit = Symbol('bitti'); let early = [], over = false;
-    // Belge ve pencere işçide yoktur; betikler "typeof window" ve "typeof document" ile buna bakar
-    const gone = /^(window|document|parent|top|frames|frameElement|opener|localStorage|sessionStorage|screen(X|Y|Left|Top)?|visualViewport|history|customElements|speechSynthesis|alert|confirm|prompt|open|print|stop|focus|blur|getComputedStyle|getSelection|matchMedia|scroll.*|move(To|By)|resize(To|By)|find|inner(Width|Height)|outer(Width|Height)|page[XY]Offset|devicePixelRatio|event|length|status|closed|external|clientInformation|.*bars?|captureEvents|releaseEvents|(webkit)?(request|cancel)AnimationFrame|(request|cancel)IdleCallback|Window|Document.*|DOMParser|DOMImplementation|XMLSerializer|XPath.*|Node.*|Element.*|HTML.*|SVG.*|CSS.*|StyleSheet.*|MediaQueryList.*|Attr|NamedNodeMap|CharacterData|Text|Comment|ShadowRoot|Range|Selection|TreeWalker|Image|Option|Audio|Mutation.*|IntersectionObserver.*|ResizeObserver.*|(Mouse|Pointer|Wheel|Keyboard|Focus|Input|Touch|Drag|UI|Animation|Transition|Storage|Submit|PopState|HashChange|Toggle|Command)Event|Animation|KeyframeEffect|MediaSource|SourceBuffer.*|AudioContext|webkitAudioContext|.*AudioNode|ServiceWorkerContainer|MediaDevices|on(?!error$|messageerror$|message$|unhandledrejection$|rejectionhandled$|online$|offline$|languagechange$).*)$/;
-    for (const k of Object.getOwnPropertyNames(G)) if (gone.test(k)) Reflect.deleteProperty(G, k);
+    for (const k of Object.getOwnPropertyNames(G)) if (offpage.test(k)) Reflect.deleteProperty(G, k);
     const place = { toString: () => at, origin: url.protocol === 'blob:' ? location.origin : url.origin }; for (const k of ['href', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) place[k] = url[k];
     // importScripts: dosya gelene kadar işçi bekler; içindeki hata çağırana gider
     const importScripts = (...l) => { for (const u of l.map((u) => new URL(String(u), url.protocol === 'blob:' ? document.baseURI : at).href)) if (N.crew('run', u) === null) throw new DOMException(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${u}' failed to load.`, 'NetworkError'); };
@@ -169,6 +169,9 @@
       above = outer(false); const top = ups.length > 1 ? outer(true) : above; give({ name, parent: above.win, top: top.win }); Object.defineProperty(G, 'frameElement', { get: () => null, configurable: true });
       Object.defineProperty(location, 'ancestorOrigins', { value: Object.assign([...ups], { item: (i) => ups[i] ?? null, contains: (u) => ups.includes(u) }), configurable: true }); if (lone) give({ origin: 'null' });
     }
+    // Öteki dünyada iç sayfanın penceresi düğümüyle, dıştakiler adıyla anılır
+    whose = (w) => { for (const f of kids.values()) if (f.win === w) return f.el.$kz; return above && w === above.win ? 'u' : above && w === G.top ? 't' : null; };
+    whom = (x) => (typeof x === 'number' ? wrap(x)?.contentWindow ?? null : x === 'u' ? above?.win : x === 't' ? above && G.top : null);
     nested = (n, kind, from, m) => {
       if (n < 0) { if (kind === 'say') { above.way.from = from; above.way.got(m); } else if (kind === 'back') dispatch(G, new FocusEvent('focus')); return; }
       const e = wrap(n); if (!e) return;

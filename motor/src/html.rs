@@ -1074,6 +1074,45 @@ pub fn parse_xml(dom: &mut Dom, into: Id, src: &str) -> bool {
     rooted && open.len() == 1
 }
 
+/// XML olarak gelen sayfa. XHTML ise aynı belgenin HTML yazılışı: `<div/>` ve `<script src="…"/>` orada kapanmış sayılır.
+/// Değilse belgenin ağacı (haber akışı, site haritası). Bozuk XML için `None`
+pub fn from_xml(src: &str) -> Option<String> {
+    let mut d = Dom::new();
+    if !parse_xml(&mut d, 0, src) { return None }
+    let root = d.elem_kids(0).next()?;
+    let mut o = String::new();
+    if d.nodes[root].ns == Ns::Html && d.tag(root) == "html" {
+        o.push_str("<!DOCTYPE html>");
+        write(&d, root, &mut o, 0);
+        return Some(o);
+    }
+    o.push_str("<!DOCTYPE html><style>body{font:14px/1.5 monospace;margin:12px}details,div{margin-left:18px}summary{margin-left:-18px}i{font-style:normal;color:#a33}b{font-weight:400;color:#36c}s{text-decoration:none;color:#777}</style>");
+    twig(&d, root, &mut o, 0);
+    Some(o)
+}
+fn twig(d: &Dom, n: Id, o: &mut String, depth: usize) {
+    use crate::page::html_escape as esc;
+    if o.len() > 8 << 20 || depth > MAX_DEPTH { return }
+    match &d.nodes[n].data {
+        Data::Text(t) if !t.trim().is_empty() => *o += &format!("<div>{}</div>", esc(t.trim())),
+        Data::Comment(c) => *o += &format!("<div><s>&lt;!--{}--&gt;</s></div>", esc(c)),
+        Data::Elem { tag, attrs } => {
+            let head = format!("<i>&lt;{}</i>{}", esc(tag), attrs.iter().map(|(k, v)| format!(" <b>{}</b>=\"{}\"", esc(k), esc(v))).collect::<String>());
+            let end = format!("<i>&lt;/{}&gt;</i>", esc(tag));
+            let kids = &d.nodes[n].kids;
+            let only = if let [k] = kids[..] { if let Data::Text(t) = &d.nodes[k].data { Some(t) } else { None } } else { None };
+            if kids.is_empty() { *o += &format!("<div>{head}<i>/&gt;</i></div>") }
+            else if let Some(t) = only { *o += &format!("<div>{head}<i>&gt;</i>{}{end}</div>", esc(t)) }
+            else {
+                *o += &format!("<details open><summary>{head}<i>&gt;</i></summary>");
+                for k in kids { twig(d, *k, o, depth + 1) }
+                *o += &format!("<span style=\"margin-left:-18px\">{end}</span></details>");
+            }
+        }
+        _ => {}
+    }
+}
+
 /// innerHTML için: `into` altına ekler.
 pub fn parse_into(dom: &mut Dom, into: Id, src: &str) {
     // Bu öğelerin içi işaretleme değildir
