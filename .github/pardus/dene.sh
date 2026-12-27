@@ -143,9 +143,13 @@ ffmpeg -v error -i /tmp/s/v.webm -vn -c copy -y /tmp/s/s.webm
 echo "$V></video><script>$P const m=new MediaSource;v.src=URL.createObjectURL(m);m.onsourceopen=()=>{for(const [f,c] of [['g.mp4','video/mp4; codecs=\"avc1.64001e\"'],['s.webm','audio/webm; codecs=\"opus\"']]){const b=m.addSourceBuffer(c);fetch(f).then((r)=>r.arrayBuffer()).then(async(d)=>{for(let i=0;i<d.byteLength;i+=65536){b.appendBuffer(d.slice(i,i+65536));await new Promise((r)=>{b.onupdateend=r})}})}}</script>" >/tmp/s/4.html
 for n in 1 2 3 4; do
   W=3 run http://127.0.0.1:8099/$n.html
-  if ! name | grep -q Apple; then xdotool mousemove 1779 81 click 1; sleep 5; fi
+  if ! name | grep -q Apple; then xdotool mousemove 1664 81 click 1; sleep 5; fi
   xdotool mousemove 1600 600 click 1; sleep 3; shot 08-video$n-a; L=$(loud); shot 09-video$n-b
-  say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça, 4 YouTube gibi): '$(name)', görüntü farkı $(diffpx 08-video$n-a 09-video$n-b), ses ${L:-yok}"
+  D=$(diffpx 08-video$n-a 09-video$n-b)
+  say "WebKit video $n (1 H.264, 2 VP9, 3 parça parça, 4 YouTube gibi): '$(name)', görüntü farkı $D, ses ${L:-yok}"
+  # Video sistem motorunda ilerlemeli, görüntüsü değişmeli, sesi duyulmalı
+  N=$(name); case $N in *HATA*|*t=0.0*) N= ;; *Apple*) ;; *) N= ;; esac
+  [ -n "$N" ] && [ "${D%%.*}" -gt 1000 ] 2>/dev/null && [ -n "$L" ] && [ "$L" != "-91.0 dB" ] || { say "KALDI: WebKit video $n oynamadı"; BAD=1; }
   if [ $n = 3 ]; then
     [ -n "$E" ] && { t d 1896 83; sleep 2; shot 09-menu-video; t d 1500 900; sleep 1; }
     xdotool mousemove 600 500 click --repeat 2 --delay 120 1; sleep 3; shot 09-tamekran
@@ -212,3 +216,4 @@ W=9 run "https://sozluk.gov.tr/"; shot 22-kesik-kizilfire; say "internet kesikke
 echo "--- program çıktısı"; tail -40 "$O/kizil.txt"; find /home/okul -path '*izil*' -name '*.txt' -exec tail -n 20 {} \;
 echo "--- sonuç"; cat "$O/sonuc.txt"
 images
+exit ${BAD:-0}

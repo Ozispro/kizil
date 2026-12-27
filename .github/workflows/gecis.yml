@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Ozispro
+# Yayındaki bir sürümden ötekine gerçek güncelleme denemesi (Windows). Yeni sürüm çıkınca elle başlatılır, hiçbir şey yayınlamaz
+name: Gecis
+on:
+  workflow_dispatch:
+    inputs:
+      eski:
+        description: Hangi sürümden
+        required: true
+      yeni:
+        description: Hangi sürüme (yayındaki son sürüm)
+        required: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      # Sekme çubuğu ile adres çubuğunun boyu (motor/src/ui.rs, TOP)
+      UST: '86'
+      ESKI: ${{ inputs.eski }}
+      YENI: ${{ inputs.yeni }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/dene/gecis.ps1 -From $env:ESKI -To $env:YENI

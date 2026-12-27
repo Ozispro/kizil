@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: GPL-3.0-only | Copyright (C) 2026 Ozispro */
+// Sistem motorundaki videolara ara kare: motor/ara'daki ağın aynısı, ekran kartında (WebGL 2) çalışır.
+// Yalnızca ayar açıkken ve bir video oynarken yüklenir (web.js 'akis' iletisi yollar). Görüntü bir kare geç gösterilir.
+((NET, goal, chatty) => {
+  const KEY = Symbol.for('kizil.akis');
+  if (window[KEY]?.on) return window[KEY](goal);
+  const WORK = 480 * 272 * 1.25, CUT = 26 / 255;
+  // ---- ağın dosyası (src/lib.rs `Read`) ----
+  const raw = Uint8Array.from(atob(NET), (c) => c.charCodeAt(0)), D = new DataView(raw.buffer);
+  let at = 0;
+  const u16 = () => { at += 2; return D.getUint16(at - 2, true); }, half = (v) => { const e = v >> 10 & 31, m = v & 1023; return (v >> 15 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + m / 1024) : m * 2 ** -24); };
+  const conv = () => { const side = u16(), from = u16(), to = u16(), w = at, b = at + side * side * from * to * 2; at = b + to * 2; return { side, from, to, w: (o, i, k) => D.getUint16(w + ((o * from + i) * side * side + k) * 2, true), b: (o) => D.getUint16(b + o * 2, true) }; };
+  const levels = Array.from({ length: u16() }, () => { const r = u16(), n = u16(), sharp = half(u16()); return { r, sharp, first: conv(), mid: Array.from({ length: n }, conv), last: conv() }; });
+
+  // ---- ekran kartı ----
+  const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n';
+  const VERT = HEAD + 'void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1);}';
+  class Card {
+    constructor() {
+      this.canvas = document.createElement('canvas');
+      const g = this.g = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance', desynchronized: false });
+      if (!g || !g.getExtension('EXT_color_buffer_float') && !g.getExtension('EXT_color_buffer_half_float')) throw new Error('WebGL 2 yok');
+      g.bindVertexArray(g.createVertexArray()); g.disable(g.DITHER);
+      this.vert = this.shader(g.VERTEX_SHADER, VERT); this.fb = g.createFramebuffer(); this.size = ''; this.list = [];
+      this.up = [0, 1].map(() => this.tex(g.LINEAR)); this.ids = [0, 0];
+      this.shrink = this.prog(`uniform sampler2D a;uniform ivec2 s;uniform int n;out vec4 o;void main(){ivec2 p=min(ivec2(gl_FragCoord.xy),s-1)*n;vec3 c=vec3(0);for(int y=0;y<n;y++)for(int x=0;x<n;x++)c+=texelFetch(a,p+ivec2(x,y),0).rgb;o=vec4((dot(c/float(n*n),vec3(.2126,.7152,.0722))*219.+16.)/255.);}`);
+      this.halve = this.prog(`uniform sampler2D a;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy)*2;o=vec4((texelFetch(a,p,0).r+texelFetch(a,p+ivec2(1,0),0).r+texelFetch(a,p+ivec2(0,1),0).r+texelFetch(a,p+1,0).r)*.25);}`);
+      this.net = levels.map((l, i) => this.level(l, i));
+      const n = levels.length - 1;
+      // Hareket iki, pay dört kat ince (son katmanın çıktısı yan yana döşenmiştir)
+      this.fine = this.prog(`uniform sampler2D a,v;uniform int w;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy),c=p/2;int k=(p.y&1)*2+(p.x&1);o=vec4(texelFetch(v,c,0).xy+vec2(texelFetch(a,c,0)[k],texelFetch(a,c+ivec2(w,0),0)[k]),0,1);}`);
+      this.pay = this.prog(`uniform sampler2D a;uniform int w;uniform float t;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy),c=p/4;int k=(p.y&3)*4+(p.x&3);float m=texelFetch(a,c+ivec2(w*(2+k/4),0),0)[k&3]+log(t/(1.-t));o=vec4(1./(1.+exp(-m)));}`);
+      this.show = this.prog(`uniform sampler2D a,b,v,m;uniform vec2 out_,full,grid;uniform float t,n;uniform int mode;out vec4 o;void main(){vec2 p=gl_FragCoord.xy/out_;p.y=1.-p.y;if(mode==0){o=vec4(texture(b,p).rgb,1);return;}vec2 g=p*full/(n*grid),d=texture(v,g).xy*n/full;o=vec4(mix(texture(a,p-t*d).rgb,texture(b,p+(1.-t)*d).rgb,texture(m,g).r),1);}`);
+      // Buluşan karelerin ortalama farkı: sahne değiştiyse ara kare gösterilmez
+      this.gap = this.prog(`uniform sampler2D a;uniform ivec2 s;uniform int k;out vec4 o;void main(){float e=0.;ivec2 z=s/16;ivec2 p=ivec2(gl_FragCoord.xy);for(int y=0;y<16;y++)for(int x=0;x<16;x++){ivec2 c=(p*16+ivec2(x,y))*s/(16*16);e+=texelFetch(a,c+ivec2(s.x*(k/4),0),0)[k&3];}o=vec4(e/256.);}`);
+      this.last = n;
+    }
+    shader(t, s) { const g = this.g, x = g.createShader(t); g.shaderSource(x, s); g.compileShader(x); return x; }
+    prog(s) { const g = this.g, p = g.createProgram(); g.attachShader(p, this.vert); g.attachShader(p, this.shader(g.FRAGMENT_SHADER, HEAD + s)); g.linkProgram(p); const o = { p, u: {} }; (this.all ||= []).push(o); return o; }
+    /** Gölgelendiriciler arka planda derlenir; bitmeden sorulursa sayfa donar */
+    built() { const x = this.par ??= this.g.getExtension('KHR_parallel_shader_compile') || false; return !x || this.all.every((o) => this.g.getProgramParameter(o.p, x.COMPLETION_STATUS_KHR)); }
+    ready() { const g = this.g; for (const o of this.all) if (!o.ok) { if (!g.getProgramParameter(o.p, g.LINK_STATUS)) throw new Error('gölgelendirici: ' + g.getProgramInfoLog(o.p) + g.getAttachedShaders(o.p).map((s) => g.getShaderInfoLog(s)).join()); o.ok = true; } }
+    tex(f) { const g = this.g, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); for (const [k, v] of [[g.TEXTURE_MIN_FILTER, f], [g.TEXTURE_MAG_FILTER, f], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v); return t; }
+    /** Hesabın yazıldığı doku; boy değişince hepsi bırakılır */
+    room(w, h, kind = 'RGBA16F', f) { const g = this.g, t = this.tex(f ?? g.NEAREST); g.texStorage2D(g.TEXTURE_2D, 1, g[kind], w, h); const o = { t, w, h }; this.list.push(o); return o; }
+    run(o, to, u) {
+      const g = this.g; g.useProgram(o.p); let n = 0;
+      for (const k in u) { const l = o.u[k] ??= g.getUniformLocation(o.p, k), v = u[k]; if (v?.t || v instanceof WebGLTexture) { g.activeTexture(g.TEXTURE0 + n); g.bindTexture(g.TEXTURE_2D, v.t || v); g.uniform1i(l, n++); } else if (v.f !== undefined) g.uniform1f(l, v.f); else if (v.v) g.uniform2f(l, ...v.v); else if (v.i) g.uniform2i(l, ...v.i); else g.uniform1i(l, v); }
+      if (to) { g.bindFramebuffer(g.FRAMEBUFFER, this.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, to.t, 0); g.viewport(0, 0, to.w, to.h); } else { g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, this.canvas.width, this.canvas.height); }
+      g.drawArrays(g.TRIANGLES, 0, 3);
+    }
+    /** Ağırlık dokusu. `cols`: girişteki yerlerin ağdaki kanal sırası (-1: boş). Son sütun sabit terimdir */
+    weights(c, cols) {
+      const g = this.g, q = cols.length / 4, n = c.to / 4, s = c.side * c.side, w = q * 4 + 1, d = new Uint16Array(w * n * s * 4);
+      for (let o = 0; o < n; o++) for (let k = 0; k < s; k++) { const y = (o * s + k) * w * 4; for (let i = 0; i < q; i++) for (let r = 0; r < 4; r++) for (let j = 0; j < 4; j++) if (cols[i * 4 + j] >= 0) d[y + (i * 4 + r) * 4 + j] = c.w(o * 4 + r, cols[i * 4 + j], k); if (!k) for (let r = 0; r < 4; r++) d[y + q * 16 + r] = c.b(o * 4 + r); }
+      const t = this.tex(g.NEAREST); g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA16F, w, n * s); g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, w, n * s, g.RGBA, g.HALF_FLOAT, d); return t;
+    }
+    /** Evrişim: çıkışın her noktası dört kanaldır, gruplar yan yana döşenir */
+    conv(c, { relu = true, add = false } = {}) {
+      const q = c.from / 4, s = c.side, e = s >> 1;
+      return { w: this.weights(c, Array.from({ length: c.from }, (_, i) => i)), p: this.prog(`uniform sampler2D a,k;uniform ivec2 s;out vec4 o;void main(){ivec2 f=ivec2(gl_FragCoord.xy);int g=f.x/s.x;ivec2 p=ivec2(f.x-g*s.x,f.y);vec4 r=texelFetch(k,ivec2(${q * 4},g*${s * s}),0);for(int y=0;y<${s};y++)for(int x=0;x<${s};x++){ivec2 c=p+ivec2(x,y)-${e};if(c.x<0||c.y<0||c.x>=s.x||c.y>=s.y)continue;int h=g*${s * s}+y*${s}+x;for(int i=0;i<${q};i++){vec4 v=texelFetch(a,ivec2(c.x+i*s.x,c.y),0);r+=vec4(dot(texelFetch(k,ivec2(i*4,h),0),v),dot(texelFetch(k,ivec2(i*4+1,h),0),v),dot(texelFetch(k,ivec2(i*4+2,h),0),v),dot(texelFetch(k,ivec2(i*4+3,h),0),v));}}${add ? 'r+=texelFetch(a,f,0);' : ''}${relu ? 'r=max(r,0.);' : ''}o=r;}`) };
+    }
+    level(l, i) {
+      const S = 2 * l.r + 1, K = S * S, fine = i === levels.length - 1, prev = i ? levels[i - 1].first.to : 0, T = Math.ceil(K / 4), one = l.first;
+      // Girişin sırası: maliyetler, ortalama, hareketin kalanı, an | önceki düzey | fark
+      const head = Math.ceil((K + 4) / 4) * 4, cols = Array.from({ length: head }, (_, j) => (j < K + 4 ? j : -1)); if (fine) for (let j = 0; j < 16; j++) cols.push(K + 4 + prev + j);
+      const base = `ivec2 bas(ivec2 p){return ivec2(floor(${i ? 'texelFetch(v,p/2,0).xy*2.+texelFetch(z,p/2,0).xy*2.' : 'vec2(0)'}+.5));}`;
+      const cell = `uniform sampler2D a,b,v,z;uniform ivec2 s;uniform float t;out vec4 o;${base}float at(sampler2D q,ivec2 p){return texelFetch(q,clamp(p,ivec2(0),s*4-1),0).r;}`;
+      const q = cols.length / 4;
+      return {
+        l, K, T, wide: q,
+        raw: this.prog(cell + `void main(){ivec2 f=ivec2(gl_FragCoord.xy);int g=f.x/s.x;ivec2 p=ivec2(f.x-g*s.x,f.y),e=bas(p);vec4 r=vec4(0);for(int j=0;j<4;j++){int k=g*4+j;if(k>=${K})break;ivec2 d=e+ivec2(k%${S},k/${S})-${l.r},m=ivec2(floor(vec2(d)*t+.5)),h=d-m;float c=0.;for(int y=0;y<4;y++)for(int x=0;x<4;x++){ivec2 u=p*4+ivec2(x,y);c+=abs(at(a,u-m)-at(b,u+h));}r[j]=c/16.;}o=r;}`),
+        // En iyi tutan hareketlerin ortalaması: (hareket, taban)
+        best: this.prog(cell.replace('uniform sampler2D a,b,', 'uniform sampler2D c,') .replace(/float at.*$/, '') + `void main(){ivec2 p=ivec2(gl_FragCoord.xy);float n=0.,lo=1e9;for(int k=0;k<${K};k++){float x=texelFetch(c,ivec2(p.x+k/4*s.x,p.y),0)[k&3];n+=x;lo=min(lo,x);}n=n/${K}.+.02;vec3 m=vec3(0);for(int k=0;k<${K};k++){float x=texelFetch(c,ivec2(p.x+k/4*s.x,p.y),0)[k&3];m+=exp((lo-x)/n*${l.sharp.toFixed(6)})*vec3(vec2(ivec2(k%${S},k/${S})-${l.r}),1);}vec2 e=vec2(bas(p));o=vec4(e+m.xy/m.z,e);}`),
+        pack: this.prog(`uniform sampler2D a,b,c,e;uniform ivec2 s;uniform float t;out vec4 o;float at(sampler2D q,ivec2 p){return texelFetch(q,clamp(p,ivec2(0),s*4-1),0).r;}void main(){ivec2 f=ivec2(gl_FragCoord.xy);int g=f.x/s.x;ivec2 p=ivec2(f.x-g*s.x,f.y);vec4 v=texelFetch(e,p,0),r=vec4(0);if(g>=${head / 4}){int y=g-${head / 4};ivec2 d=ivec2(v.zw),m=ivec2(floor(v.zw*t+.5)),h=d-m;for(int x=0;x<4;x++){ivec2 u=p*4+ivec2(x,y);r[x]=(at(a,u-m)-at(b,u+h))*4.;}o=r;return;}float n=0.;for(int k=0;k<${K};k++)n+=texelFetch(c,ivec2(p.x+k/4*s.x,p.y),0)[k&3];n/=${K}.;for(int j=0;j<4;j++){int k=g*4+j;if(k<${K})r[j]=texelFetch(c,ivec2(p.x+k/4*s.x,p.y),0)[k&3]/(n+.02);else if(k==${K})r[j]=n*8.;else if(k==${K + 1})r[j]=v.x-v.z;else if(k==${K + 2})r[j]=v.y-v.w;else if(k==${K + 3})r[j]=t;}o=r;}`),
+        one: { w: this.weights(one, cols), z: prev ? this.weights(one, Array.from({ length: prev }, (_, j) => K + 4 + j)) : null, p: this.prog(`uniform sampler2D a,k,h,z;uniform ivec2 s;out vec4 o;void main(){ivec2 f=ivec2(gl_FragCoord.xy);int g=f.x/s.x;ivec2 p=ivec2(f.x-g*s.x,f.y);vec4 r=texelFetch(k,ivec2(${q * 4},g),0);for(int i=0;i<${q};i++){vec4 v=texelFetch(a,ivec2(p.x+i*s.x,p.y),0);r+=vec4(dot(texelFetch(k,ivec2(i*4,g),0),v),dot(texelFetch(k,ivec2(i*4+1,g),0),v),dot(texelFetch(k,ivec2(i*4+2,g),0),v),dot(texelFetch(k,ivec2(i*4+3,g),0),v));}${prev ? `for(int i=0;i<${prev / 4};i++){vec4 v=texelFetch(h,ivec2(p.x/2+i*s.x/2,p.y/2),0);r+=vec4(dot(texelFetch(z,ivec2(i*4,g),0),v),dot(texelFetch(z,ivec2(i*4+1,g),0),v),dot(texelFetch(z,ivec2(i*4+2,g),0),v),dot(texelFetch(z,ivec2(i*4+3,g),0),v));}` : ''}o=max(r,0.);}`) },
+        mid: l.mid.map((c, k) => this.conv(c, { add: k === 1 })), last: this.conv(l.last, { relu: false }),
+      };
+    }
+    fit(w, h) {
+      if (this.size === w + 'x' + h) return; this.size = w + 'x' + h; const g = this.g; for (const o of this.list) g.deleteTexture(o.t); this.list = []; this.ids = [0, 0];
+      let n = 1; while (Math.floor(w / n) * Math.floor(h / n) > WORK) n++; if (this.light) n += Math.ceil(n / 3); this.n = n; this.in = [Math.floor(w / n), Math.floor(h / n)]; this.full = [w, h];
+      const [gw, gh] = this.grid = this.in.map((v) => Math.ceil(v / 32) * 32);
+      this.pics = [0, 1].map(() => [3, 2, 1, 0].map((k) => this.room(gw >> k, gh >> k, 'R8')));
+      this.maps = this.net.map((l, i) => { const x = gw / 32 << i, y = gh / 32 << i, c = l.l.first.to / 4; return { s: [x, y], raw: this.room(x * l.T, y), best: this.room(x, y), pack: this.room(x * l.wide, y), a: this.room(x * c, y), b: this.room(x * c, y), last: this.room(x * l.l.last.to / 4, y) }; });
+      this.flow = this.room(gw / 2, gh / 2, 'RGBA16F', g.LINEAR); this.mask = this.room(gw, gh, 'R8', g.LINEAR); this.err = this.room(16, 16, 'RGBA8');
+    }
+    /** Videonun şimdiki karesini alır */
+    take(v, id) {
+      const g = this.g; this.fit(v.videoWidth, v.videoHeight); this.up.reverse(); this.pics.reverse(); this.ids = [this.ids[1], id];
+      g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, this.up[1]); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, v);
+      const p = this.pics[1]; this.run(this.shrink, p[3], { a: this.up[1], s: { i: this.in }, n: this.n }); for (let k = 2; k >= 0; k--) this.run(this.halve, p[k], { a: p[k + 1] });
+    }
+    /** `take` ile alınan son iki karenin arasındaki `t` anını hazırlar */
+    think(t) {
+      let was = null; const T = { f: t };
+      this.net.forEach((l, i) => {
+        const m = this.maps[i], s = { i: m.s }, a = this.pics[0][i], b = this.pics[1][i], v = was ? { v: was.best, z: was.last } : {};
+        this.run(l.raw, m.raw, { a, b, ...v, s, t: T }); this.run(l.best, m.best, { c: m.raw, ...v, s }); this.run(l.pack, m.pack, { a, b, c: m.raw, e: m.best, s, t: T });
+        this.run(l.one.p, m.a, { a: m.pack, k: l.one.w, ...(was ? { h: was.out, z: l.one.z } : {}), s }); let x = m.a, y = m.b;
+        for (const c of l.mid) { this.run(c.p, y, { a: x, k: c.w, s }); [x, y] = [y, x]; } m.out = x; this.run(l.last.p, m.last, { a: x, k: l.last.w, s }); was = m;
+      });
+      const w = was.s[0]; this.run(this.fine, this.flow, { a: was.last, v: was.best, w }); this.run(this.pay, this.mask, { a: was.last, w, t: T }); this.t = t;
+      const l = this.net[this.last], k = (l.K - 1) / 2; this.run(this.gap, this.err, { a: was.raw, s: { i: was.s }, k });
+    }
+    /** Sahne değişti mi? Kartın bitirmesini bekler, bu yüzden yalnızca `done` olunca çağrılır */
+    cut() { const g = this.g, d = new Uint8Array(16 * 16 * 4); g.bindFramebuffer(g.FRAMEBUFFER, this.fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.err.t, 0); g.readPixels(0, 0, 16, 16, g.RGBA, g.UNSIGNED_BYTE, d); let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i]; return s / 256 / 255 > CUT; }
+    /** 0: önceki kare, 1: ara kare */
+    draw(mid) { const o = { out_: { v: [this.canvas.width, this.canvas.height] } }; if (mid) this.run(this.show, null, { a: this.up[0], b: this.up[1], v: this.flow, m: this.mask, ...o, full: { v: this.full }, grid: { v: this.grid }, t: { f: this.t }, n: { f: this.n }, mode: 1 }); else this.run(this.show, null, { b: this.up[0], ...o, mode: 0 }); }
+    drop() { this.g.getExtension('WEBGL_lose_context')?.loseContext(); this.canvas.remove(); }
+  }
+
+  // ---- video ----
+  // Video tuvalin altında değil: tek başına tam ekranda ya da küçük pencerede
+  const away = (v) => document.fullscreenElement === v || document.webkitFullscreenElement === v || document.pictureInPictureElement === v;
+  // Hedefe göre bir aralıkta gösterilecek anlar (src/film.rs `plan` ile aynı)
+  const plan = (dur, odd) => { const fps = 1 / dur, most = goal * (goal < 60 ? 1.12 : 1.02), k = Math.floor(most / fps); if (!(fps >= 7) || dur > 0.2) return [[], true]; if (k < 2) return fps * 1.5 <= most ? (odd ? [[1 / 3], false] : [[2 / 3], true]) : [[], true]; return k === 2 ? [[0.5], true] : [[1 / 3, 2 / 3], true]; };
+  // Yeniden denenmeyecek videolar (hangi ana kadar) ve kaç kez yetişilemediği
+  const seen = new WeakMap(), tired = new WeakMap(); let live = null;
+  class Flow {
+    constructor(v) { this.v = v; this.card = new Card(); this.id = this.runs = this.asked = this.hit = 0; this.q = []; this.odd = false; this.gaps = []; this.slow = 0; this.count = { real: 0, made: 0, cut: 0 }; this.c = this.card.canvas; this.c.setAttribute('aria-hidden', 'true'); this.c.style.cssText = 'position:absolute;pointer-events:none;margin:0;padding:0;border:0;visibility:hidden;max-width:none;max-height:none'; this.c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.stop('kart'); }); this.moved = -1e9; this.touch = () => { this.moved = performance.now(); }; for (const k of ['pointermove', 'pointerdown']) v.addEventListener(k, this.touch, { passive: true }); this.next(); this.tick = () => { if (this.dead) return; requestAnimationFrame(this.tick); this.beat(); }; requestAnimationFrame(this.tick); }
+    next() { this.h = this.v.requestVideoFrameCallback((now, m) => { if (this.dead) return; this.next(); try { this.frame(now, m); } catch (e) { this.stop(e); } }); }
+    stop(why) { if (this.dead) return; this.dead = true; this.v.cancelVideoFrameCallback?.(this.h); for (const k of ['pointermove', 'pointerdown']) this.v.removeEventListener(k, this.touch); this.card.drop(); if (live === this) live = null; if (why) { seen.set(this.v, Infinity); if (chatty) console.log('kizil akış durdu:', why); } }
+    /** Yetişilemedi: önce daha küçük resimle denenir, o da olmazsa video olduğu gibi oynar, bir süre sonra yeniden denenir; üçüncüde bırakılır */
+    weary() { const c = this.card; if (!c.light) { c.light = true; c.size = ''; if (this.sync) c.g.deleteSync(this.sync); this.sync = null; this.cost = undefined; this.runs = this.slow = this.asked = this.hit = 0; return this.reset(); } const v = this.v, n = (tired.get(v) || 0) + 1; tired.set(v, n); this.stop('yavaş ' + JSON.stringify(this.count)); if (n < 3) seen.set(v, performance.now() + 20000); else post(); }
+    /** Tuval videonun görüntüsünün tam üstünde durur; oynatıcının düğmeleri üstte kalır */
+    place() {
+      const v = this.v, c = this.c, s = getComputedStyle(v), n = (k) => parseFloat(s[k]) || 0; if (c.previousSibling !== v) v.after(c);
+      let w = v.clientWidth - n('paddingLeft') - n('paddingRight'), h = v.clientHeight - n('paddingTop') - n('paddingBottom'), x = v.offsetLeft + v.clientLeft + n('paddingLeft'), y = v.offsetTop + v.clientTop + n('paddingTop');
+      const fit = s.objectFit, k = v.videoWidth / v.videoHeight; let ok = w > 80 && h > 60 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > .99 && (fit === 'fill' || fit === 'contain'); if (fit === 'contain') { const W = Math.min(w, h * k), H = W / k; x += (w - W) / 2; y += (h - H) / 2; w = W; h = H; }
+      // Konumu belli olmayan bir kutudaysa ölçüler başka öğeye göredir
+      const key = [x, y, w, h, s.zIndex, s.transform].join(); if (key !== this.key) { this.key = key; Object.assign(c.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', zIndex: s.zIndex, transform: s.transform }); const r = Math.min(devicePixelRatio || 1, 2), z = Math.min(1, 1920 / (w * r)); c.width = Math.round(w * r * z); c.height = Math.round(h * r * z); this.fresh = false; }
+      return ok;
+    }
+    hide() { if (this.shown) { this.shown = false; this.c.style.visibility = 'hidden'; } }
+    reveal() { if (!this.shown) { this.shown = true; this.c.style.visibility = 'visible'; } }
+    reset() { this.q = []; this.odd = false; this.last = null; this.hide(); }
+    frame(now, m) {
+      const v = this.v; if (!v.videoWidth || away(v) || document.hidden || v.paused || v.seeking) return this.reset();
+      const gap = this.last === null || this.last === undefined ? 0 : (m.mediaTime - this.last), rate = v.playbackRate || 1; this.last = m.mediaTime; this.count.real++;
+      if (gap < 0 || gap > 0.5) { this.gaps = []; this.odd = false; } else if (gap > 0.001) { this.gaps.push(gap); if (this.gaps.length > 9) this.gaps.shift(); }
+      if (gap && gap <= 0.001) return;
+      // Kaçan kareler aralığı uzatır: videonun kendi hızını kısa aralıklar söyler
+      const dur = this.gaps.length ? [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 2] / rate : 0, [ts, stay] = this.gaps.length < 4 ? [[], true] : plan(dur, this.odd);
+      if (!ts.length) { this.hide(); this.q = []; if (this.gaps.length >= 9 && goal && dur && !plan(dur, false)[0].length) { this.idle = (this.idle || 0) + 1; } if (this.card.size) this.card.ids = [0, 0]; if (this.gaps.length < 3) return; }
+      else this.idle = 0;
+      // Zaten yeterince akıcı video için kart çalıştırılmaz
+      if (this.idle > 3) return;
+      if (!this.place()) return this.hide(); if (!this.linked) { if (!this.card.built()) return; this.card.ready(); this.linked = true; }
+      this.card.take(v, ++this.id); if (!this.card.ids[0] || !ts.length || Math.abs(gap / rate - dur) > dur * .5) { this.q = []; this.odd = false; return this.hide(); }
+      const t0 = performance.now(), start = Math.max(now, t0 - 8); this.q = stay ? [{ at: start, mid: false }] : [];
+      // Kart hâlâ önceki kareyle uğraşıyor: bu aralığa ara kare yok
+      if (this.sync) { if (this.runs > 3) this.slow++; this.q = [{ at: start, mid: false }]; this.odd = false; return; }
+      // Bir aralıkta en çok bir ara kare hesaplanır; üç ve dört kata çıkarmada ortadaki yeter
+      // Üretilenlerin çoğu ekrana yetişmiyorsa (kart hızlı, ekran yavaş olabilir) uğraşmanın anlamı yok
+      if (++this.asked > 45) { const few = this.hit < 27; this.asked = this.hit = 0; if (few) return this.weary(); }
+      const t = ts.length === 1 ? ts[0] : .5; this.card.think(t); this.sync = this.card.g.fenceSync(this.card.g.SYNC_GPU_COMMANDS_COMPLETE, 0); this.card.g.flush(); this.sent = t0; this.room = dur * 1000; this.q.push({ at: start + t * dur * 1000, mid: true }); this.odd = !this.odd && t !== .5;
+    }
+    /** Ekran her yenilendiğinde: sırası gelen kare çizilir */
+    beat() {
+      const v = this.v, c = this.card; if (!v.isConnected) return this.stop(); if (v.paused || v.seeking || v.ended || !goal || away(v)) { if (this.shown) this.reset(); return; }
+      // Tarayıcının kendi düğmeleri videonun içindedir, tuval onları örtmesin
+      const cover = v.controls && performance.now() - this.moved < 3500;
+      if (this.sync) { const g = c.g, r = g.clientWaitSync(this.sync, 0, 0); if (r === g.TIMEOUT_EXPIRED) { if (performance.now() - this.sent > (this.runs > 3 ? 1000 : 6000)) return this.weary(); } else { g.deleteSync(this.sync); this.sync = null; const ms = performance.now() - this.sent; if (++this.runs > 3) this.cost = this.cost === undefined ? ms : this.cost * .9 + ms * .1; this.slow = (this.cost || 0) > this.room * .9 ? this.slow + 1 : Math.max(0, this.slow - 2); if (this.slow > 30) return this.weary(); this.cutNow = c.cut(); if (this.cutNow) this.count.cut++; } }
+      const now = performance.now() + 6; let n = null; while (this.q.length && this.q[0].at <= now) n = this.q.shift(); if (!n) return;
+      if (n.mid) { if (this.sync) return; this.hit++; if (this.cutNow) return; this.count.made++; } c.draw(n.mid); cover ? this.hide() : this.reveal();
+    }
+  }
+  const post = () => { try { window.ipc.postMessage(JSON.stringify({ t: 'akis-yavas' })); } catch {} };
+  const pick = () => {
+    if (!goal) return live?.stop(); if (live && !live.dead && live.v.isConnected && !live.v.paused) return;
+    // Oynayan en büyük video
+    const l = [...document.querySelectorAll('video')].filter((v) => !v.paused && v.readyState > 2 && v.clientWidth > 200 && !(seen.get(v) > performance.now()) && !v.mediaKeys).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!l || !l.requestVideoFrameCallback) return;
+    if (live) { if (live.v === l) return; live.stop(); } try { live = new Flow(l); } catch (e) { seen.set(l, Infinity); if (chatty) console.log('kizil akış açılamadı:', String(e)); }
+  };
+  const set = (n) => { goal = n; if (n) for (const v of document.querySelectorAll('video')) { seen.delete(v); tired.delete(v); } pick(); }; set.on = true; if (chatty) { set.card = Card; set.look = () => live && { ...live.count, cost: live.cost, dead: live.dead, shown: live.shown, n: live.card.n }; }
+  Object.defineProperty(window, KEY, { value: set, configurable: true });
+  addEventListener('playing', () => setTimeout(pick, 0), true); addEventListener('play', () => setTimeout(pick, 300), true); setInterval(pick, 2000); pick();
+})

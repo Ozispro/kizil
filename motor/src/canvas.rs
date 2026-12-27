@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! <canvas> 2B çizim alanı. Betik tarafı çizim komutlarını biriktirir, burada toplu olarak uygulanır.
 //! Yollar betikte dönüştürülmüş (alan pikseli) olarak gelir.
-use crate::{css::{self, Rgba}, text::Shaper};
+use crate::{css::{self, Rgba}, shot::Shot, text::Shaper};
 use resvg::tiny_skia::{self as sk, BlendMode, FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Transform};
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
@@ -11,7 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 pub const MOST: usize = 48_000_000;
 
 pub struct Board {
-    pub pix: Pixmap,
+    pub pix: Arc<Pixmap>,
     clip: Option<Mask>,
     /// Başka siteden resim çizildi: pikselleri betiğe verilmez
     pub taint: bool,
@@ -83,7 +83,7 @@ pub fn measure(sh: &mut Shaper, f: &str, t: &str) -> [f32; 3] {
 
 impl Board {
     pub fn new(w: u32, h: u32) -> Option<Self> {
-        Some(Self { pix: Pixmap::new(w.clamp(1, 16384), h.clamp(1, 16384))?, clip: None, taint: false, dirty: true })
+        Some(Self { pix: Pixmap::new(w.clamp(1, 16384), h.clamp(1, 16384))?.into(), clip: None, taint: false, dirty: true })
     }
     pub fn len(&self) -> usize {
         self.pix.width() as usize * self.pix.height() as usize
@@ -103,10 +103,13 @@ impl Board {
             // ["f", yol, boya, opaklık, karışım, kural]
             "f" => {
                 let p = path(&c[1])?;
+                if c[4].as_str().is_none_or(|b| matches!(b, "" | "source-over")) && n(&c[3]) >= 1.0 {
+                    if let Some(k) = c[2].as_str().and_then(css::color).filter(|k| k.3 == 255) { if self.block(&p, [k.0, k.1, k.2, 255]) { return Some(()) } }
+                }
                 let img = self.pattern(&c[2], pic);
                 let mut q = paint(&c[2], n(&c[3]), img.as_ref())?;
                 q.blend_mode = blend(c[4].as_str().unwrap_or(""));
-                self.pix.fill_path(&p, &q, rule(&c[5]), id, self.clip.as_ref());
+                Arc::make_mut(&mut self.pix).fill_path(&p, &q, rule(&c[5]), id, self.clip.as_ref());
             }
             // ["s", yol, boya, opaklık, karışım, kalınlık, uç, köşe, sınır, kesik, kayma]
             "s" => {
@@ -114,12 +117,14 @@ impl Board {
                 let img = self.pattern(&c[2], pic);
                 let mut q = paint(&c[2], n(&c[3]), img.as_ref())?;
                 q.blend_mode = blend(c[4].as_str().unwrap_or(""));
-                self.pix.stroke_path(&p, &q, &stroke(c.as_array()?.get(5..)?), id, self.clip.as_ref());
+                Arc::make_mut(&mut self.pix).stroke_path(&p, &q, &stroke(c.as_array()?.get(5..)?), id, self.clip.as_ref());
             }
             // ["c", yol]: sil
             "c" => {
+                let p = path(&c[1])?;
+                if self.block(&p, [0; 4]) { return Some(()) }
                 let q = Paint { blend_mode: BlendMode::Clear, ..Paint::default() };
-                self.pix.fill_path(&path(&c[1])?, &q, FillRule::Winding, id, self.clip.as_ref());
+                Arc::make_mut(&mut self.pix).fill_path(&p, &q, FillRule::Winding, id, self.clip.as_ref());
             }
             // ["k", [[yol, kural], …]]: kırpma alanı
             "k" => {
@@ -152,7 +157,7 @@ impl Board {
                 let img = self.pattern(&c[6], pic);
                 let mut q = paint(&c[6], n(&c[7]), img.as_ref())?;
                 q.blend_mode = blend(c[8].as_str().unwrap_or(""));
-                if c[12].is_array() { self.pix.stroke_path(&p, &q, &stroke(c[12].as_array()?), id, self.clip.as_ref()) } else { self.pix.fill_path(&p, &q, FillRule::Winding, id, self.clip.as_ref()) }
+                if c[12].is_array() { Arc::make_mut(&mut self.pix).stroke_path(&p, &q, &stroke(c[12].as_array()?), id, self.clip.as_ref()) } else { Arc::make_mut(&mut self.pix).fill_path(&p, &q, FillRule::Winding, id, self.clip.as_ref()) }
             }
             // ["i", öğe, kaynak kutusu | null, hedef kutusu, dönüşüm, opaklık, karışım, yumuşak]
             "i" => {
@@ -163,14 +168,94 @@ impl Board {
                 let d: [f32; 4] = std::array::from_fn(|i| n(&c[3][i]));
                 if s[2] == 0.0 || s[3] == 0.0 || d[2] == 0.0 || d[3] == 0.0 { return None }
                 let (kx, ky) = (d[2] / s[2], d[3] / s[3]);
+                let m = at(&c[4]);
+                if m.kx == 0.0 && m.ky == 0.0 && c[6].as_str().is_none_or(|b| matches!(b, "" | "source-over")) {
+                    let to = [d[0] * m.sx + m.tx, d[1] * m.sy + m.ty, d[2] * m.sx, d[3] * m.sy];
+                    if s[2] > 0.0 && s[3] > 0.0 && to[2] > 0.0 && to[3] > 0.0 { self.lay(&src, s, to, n(&c[5]), c[7].as_bool() != Some(false)); return Some(()) }
+                }
                 let quality = if c[7].as_bool() == Some(false) { sk::FilterQuality::Nearest } else { sk::FilterQuality::Bilinear };
                 let q = Paint { shader: sk::Pattern::new((*src).as_ref(), sk::SpreadMode::Pad, quality, n(&c[5]), Transform::from_row(kx, 0.0, 0.0, ky, d[0] - s[0] * kx, d[1] - s[1] * ky)), blend_mode: blend(c[6].as_str().unwrap_or("")), anti_alias: true, force_hq_pipeline: false };
                 let (x, y) = (d[0].min(d[0] + d[2]), d[1].min(d[1] + d[3]));
-                self.pix.fill_path(&PathBuilder::from_rect(sk::Rect::from_xywh(x, y, d[2].abs(), d[3].abs())?), &q, FillRule::Winding, at(&c[4]), self.clip.as_ref());
+                Arc::make_mut(&mut self.pix).fill_path(&PathBuilder::from_rect(sk::Rect::from_xywh(x, y, d[2].abs(), d[3].abs())?), &q, FillRule::Winding, m, self.clip.as_ref());
             }
             _ => {}
         }
         Some(())
+    }
+    /// Tam piksellere oturan dikdörtgeni doğrudan boyar; öyle değilse false
+    fn block(&mut self, p: &Path, c: [u8; 4]) -> bool {
+        if self.clip.is_some() { return false }
+        let (r, l) = (p.bounds(), p.points());
+        let (w, h) = (self.pix.width() as f32, self.pix.height() as f32);
+        let straight = matches!(l.len(), 4 | 5) && (l.len() == 4 || l[0] == l[4]) && p.segments().enumerate().all(|(i, s)| matches!((i, s), (0, sk::PathSegment::MoveTo(_)) | (1.., sk::PathSegment::LineTo(_) | sk::PathSegment::Close) | (5.., sk::PathSegment::MoveTo(_))));
+        // Köşeler sırayla yatay ve dik kenarlarla bağlanır
+        let boxed = straight && (0..4).all(|i| { let (a, b) = (l[i], l[(i + 1) % 4]); (a.x == b.x) != (a.y == b.y) }) && l[0].x != l[2].x && l[0].y != l[2].y;
+        let whole = |v: f32, m: f32| (v - v.round()).abs() < 0.002 || v < 0.0 || v > m;
+        if !boxed || !(whole(r.left(), w) && whole(r.right(), w) && whole(r.top(), h) && whole(r.bottom(), h)) { return false }
+        let at = |v: f32, m: f32| v.round().clamp(0.0, m) as usize;
+        let (x0, x1, y0, y1, w) = (at(r.left(), w), at(r.right(), w), at(r.top(), h), at(r.bottom(), h), w as usize);
+        let px = Arc::make_mut(&mut self.pix).data_mut().as_chunks_mut::<4>().0;
+        if x0 == 0 && x1 == w { px[y0 * w..y1 * w].fill(c) } else { for y in y0..y1 { px[y * w + x0..y * w + x1].fill(c) } }
+        true
+    }
+    /// Dönmeyen, aynalanmayan resim: `s` kaynaktaki, `d` alandaki yer (x, y, en, boy). Genel yol bunun birkaç katı sürer
+    fn lay(&mut self, src: &Pixmap, s: [f32; 4], d: [f32; 4], op: f32, soft: bool) {
+        // Bir eksende: her piksel için kaynaktaki iki komşu, ikincinin payı (0..=256) ve pikselin kaplanan payı (0..=255)
+        let axis = |s0: f32, sn: f32, max: u32, d0: f32, dn: f32, side: u32| -> (usize, Vec<(u32, u32, u32, u32)>) {
+            let (lo, hi) = (d0.floor().clamp(0.0, side as f32) as u32, (d0 + dn).ceil().clamp(0.0, side as f32) as u32);
+            let (a, b) = (s0.floor().clamp(0.0, max as f32 - 1.0), ((s0 + sn).ceil() - 1.0).clamp(0.0, max as f32 - 1.0));
+            (lo as usize, (lo..hi).map(|x| {
+                let cov = ((x as f32 + 1.0).min(d0 + dn) - (x as f32).max(d0)).clamp(0.0, 1.0);
+                let u = s0 + (x as f32 + 0.5 - d0) * sn / dn;
+                if !soft { let i = u.floor().clamp(a, b) as u32; return (i, i, 0, (cov * 255.0).round() as u32) }
+                let (i, f) = ((u - 0.5).floor(), (u - 0.5) - (u - 0.5).floor());
+                (i.clamp(a, b) as u32, (i + 1.0).clamp(a, b) as u32, (f * 256.0) as u32, (cov * 255.0).round() as u32)
+            }).collect())
+        };
+        let (w, side) = (src.width(), self.pix.width() as usize);
+        let (x0, cols) = axis(s[0], s[2], w, d[0], d[2], self.pix.width());
+        let (y0, rows) = axis(s[1], s[3], src.height(), d[1], d[3], self.pix.height());
+        let op = (op.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if cols.is_empty() || op == 0 { return }
+        let from = src.data().as_chunks::<4>().0;
+        let clip = self.clip.as_ref().map(|m| m.data());
+        let to = Arc::make_mut(&mut self.pix).data_mut().as_chunks_mut::<4>().0;
+        // İki rengin karışımı, kanal çiftleri hâlinde
+        let mix = |a: u32, b: u32, f: u32| {
+            let g = |s: u32| ((a >> s & 0xff_00ff) * (256 - f) + (b >> s & 0xff_00ff) * f) >> 8 & 0xff_00ff;
+            g(0) | g(8) << 8
+        };
+        let part = |c: u32, k: u32| {
+            let g = |s: u32| { let v = (c >> s & 0xff_00ff) * k + 0x80_0080; (v + (v >> 8 & 0xff_00ff)) >> 8 & 0xff_00ff };
+            g(0) | g(8) << 8
+        };
+        // Kaynağın yatayda ölçeklenmiş son iki satırı; büyütürken birçok satırda yeniden kullanılır
+        let mut held: [(u32, Vec<u32>); 2] = [(u32::MAX, vec![0; cols.len()]), (u32::MAX, vec![0; cols.len()])];
+        for (y, &(r0, r1, f, cy)) in rows.iter().enumerate() {
+            for (i, r) in [r0, r1].into_iter().enumerate() {
+                if held[i].0 == r { continue }
+                if i == 0 && held[1].0 == r { held.swap(0, 1); continue }
+                let l = &from[(r * w) as usize..][..w as usize];
+                for (o, c) in held[i].1.iter_mut().zip(&cols) {
+                    let a = u32::from_le_bytes(l[c.0 as usize]);
+                    *o = if c.2 == 0 { a } else { mix(a, u32::from_le_bytes(l[c.1 as usize]), c.2) };
+                }
+                held[i].0 = r;
+            }
+            let at = (y0 + y) * side + x0;
+            let mask = clip.map(|m| &m[at..at + cols.len()]);
+            for (x, p) in to[at..at + cols.len()].iter_mut().enumerate() {
+                let mut c = if f == 0 { held[0].1[x] } else { mix(held[0].1[x], held[1].1[x], f) };
+                if c == 0 { continue }
+                let mut k = cols[x].3;
+                if cy != 255 { k = k * cy / 255 }
+                if op != 255 { k = k * op / 255 }
+                if let Some(m) = mask { k = k * m[x] as u32 / 255 }
+                if k != 255 { c = part(c, k) }
+                let a = c >> 24;
+                *p = if a == 255 { c } else { c.wrapping_add(part(u32::from_le_bytes(*p), 255 - a)) }.to_le_bytes();
+            }
+        }
     }
     fn pattern(&mut self, p: &Value, pic: &mut dyn FnMut(usize) -> Option<(Arc<Pixmap>, bool)>) -> Option<Arc<Pixmap>> {
         if p[0].as_str()? != "p" { return None }
@@ -198,31 +283,20 @@ impl Board {
     pub fn write(&mut self, d: &[u8], w: u32, x: i32, y: i32) {
         self.dirty = true;
         let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
-        let px = self.pix.pixels_mut();
+        let px = Arc::make_mut(&mut self.pix).pixels_mut();
         for (i, c) in d.chunks_exact(4).enumerate() {
             let (a, b) = (x.saturating_add((i % w.max(1) as usize) as i32), y.saturating_add((i / w.max(1) as usize) as i32));
             if a >= 0 && b >= 0 && a < pw && b < ph { px[(b * pw + a) as usize] = sk::ColorU8::from_rgba(c[0], c[1], c[2], c[3]).premultiply() }
         }
     }
-    /// Ekrandaki boyutta, çizime hazır pikseller
-    pub fn shot(&self, w: u32, h: u32) -> Option<Vec<[u8; 4]>> {
-        // Bütünüyle dolu satırlar olduğu gibi alınır
-        let flat = |p: &Pixmap| {
-            let mut o = p.data().as_chunks::<4>().0.to_vec();
-            for r in o.chunks_exact_mut(p.width() as usize) {
-                if r.iter().fold(255, |a, c| a & c[3]) == 255 { continue }
-                for c in r.iter_mut().filter(|c| c[3] != 255) {
-                    let d = sk::PremultipliedColorU8::from_rgba(c[0], c[1], c[2], c[3]).unwrap_or(sk::PremultipliedColorU8::TRANSPARENT).demultiply();
-                    *c = [d.red(), d.green(), d.blue(), d.alpha()];
-                }
-            }
-            o
-        };
-        if (w, h) == (self.pix.width(), self.pix.height()) { return Some(flat(&self.pix)) }
+    /// Ekrandaki boyutta, çizime hazır pikseller. `old`: ekrandaki hâli, `spare`: ondan önceki
+    pub fn shot(&self, w: u32, h: u32, old: Option<&Shot>, spare: Option<Shot>) -> Option<Shot> {
+        let next = |p: &Pixmap| Shot::next(p.data().as_chunks::<4>().0, w as usize, old, spare);
+        if (w, h) == (self.pix.width(), self.pix.height()) { return Some(next(&self.pix)) }
         let mut o = Pixmap::new(w, h)?;
         let q = PixmapPaint { quality: sk::FilterQuality::Bilinear, ..PixmapPaint::default() };
-        o.draw_pixmap(0, 0, self.pix.as_ref(), &q, Transform::from_scale(w as f32 / self.pix.width() as f32, h as f32 / self.pix.height() as f32), None);
-        Some(flat(&o))
+        o.draw_pixmap(0, 0, (*self.pix).as_ref(), &q, Transform::from_scale(w as f32 / self.pix.width() as f32, h as f32 / self.pix.height() as f32), None);
+        Some(next(&o))
     }
     /// toDataURL
     pub fn png(&self) -> Option<String> {
@@ -297,6 +371,31 @@ pub type Stock = HashMap<Arc<str>, Arc<Pixmap>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Hızlı yollar genel yolla aynı resmi vermeli
+    #[test]
+    fn quick_paths() {
+        let mut sh = Shaper::new(crate::text::Fonts::load());
+        let mut src = Pixmap::new(9, 7).unwrap();
+        for (i, p) in src.pixels_mut().iter_mut().enumerate() { let a = [255, 255, 120, 0][i % 4]; *p = sk::ColorU8::from_rgba((i * 37 % 256) as u8, (i * 91 % 256) as u8, (i * 13 % 256) as u8, a).premultiply() }
+        let src = Arc::new(src);
+        for (d, m, op, clip) in [([3.0, 2.0, 9.0, 7.0], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, false), ([0.0, 0.0, 9.0, 7.0], [6.67, 0.0, 0.0, 6.67, 4.3, -5.2], 1.0, false), ([1.5, 1.5, 9.0, 7.0], [2.2, 0.0, 0.0, 1.7, 3.1, 4.6], 0.6, true), ([0.0, 0.0, 9.0, 7.0], [0.7, 0.0, 0.0, 0.8, 30.0, 30.0], 1.0, false)] {
+            // Çok küçük bir eğim genel yolu seçtirir
+            let all: Vec<Board> = [0.0, 1e-7].map(|skew| {
+                let mut b = Board::new(70, 50).unwrap();
+                let v = serde_json::json!([["f", [0, 0, 0, 1, 70, 0, 1, 70, 25, 1, 0, 25, 4, 0, 0, 0], "#336699", 1, "", ""], if clip { serde_json::json!(["k", [[[0, 5, 5, 1, 40, 9, 1, 20, 45, 4], ""]]]) } else { Value::Null }, ["i", 1, null, d, [m[0], skew, skew, m[3], m[4], m[5]], op, "source-over", true]]);
+                b.run(&v, &mut sh, &mut |_| Some((src.clone(), false)));
+                b
+            }).into();
+            let far = all[0].pix.data().iter().zip(all[1].pix.data()).map(|(a, b)| a.abs_diff(*b)).collect::<Vec<_>>();
+            let worst = *far.iter().max().unwrap();
+            // Kenar pikselinin payını genel yol dörtte birlere yuvarlar
+            assert!(worst <= 26 && far.iter().filter(|v| **v > 3).count() < far.len() / 50, "{d:?} {m:?}: en çok {worst}, {}", far.iter().filter(|v| **v > 3).count());
+        }
+        let mut b = Board::new(8, 8).unwrap();
+        b.pix = { let mut p = Pixmap::new(8, 8).unwrap(); p.fill(sk::Color::WHITE); p.into() };
+        b.run(&serde_json::json!([["c", [0, 1, 2, 1, 4, 2, 1, 4, 6, 1, 1, 6, 4, 0, 1, 2]], ["f", [0, 0, 0, 1, 1, 0, 1, 1, 9, 1, 0, 9, 4], "#ff0000", 1, "source-over", ""]]), &mut sh, &mut |_| None);
+        assert!((0..64).all(|i| { let (x, y) = (i % 8, i / 8); b.read(x, y, 1, 1) == if x == 0 { [255, 0, 0, 255] } else if (1..4).contains(&x) && (2..6).contains(&y) { [0; 4] } else { [255; 4] } }));
+    }
     #[test]
     fn draws() {
         let mut sh = Shaper::new(crate::text::Fonts::load());

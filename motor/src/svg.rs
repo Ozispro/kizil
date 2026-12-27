@@ -273,11 +273,13 @@ fn glyphs(pm: &mut Pixmap, sh: &mut Shaper, t: &str, face: u16, px: f32, spacing
                 if yy < 0 || yy >= h { continue }
                 for col in 0..b.w as i64 {
                     let xx = gx + col;
-                    let a = b.a[(row * b.w as i64 + col) as usize] as u32;
+                    let at = (row * b.w as i64 + col) as usize;
+                    let a = b.a[at] as u32;
                     if a == 0 || xx < 0 || xx >= w { continue }
                     let i = (yy * w + xx) as usize;
                     let a = a * c.3 as u32 / 255 * mask.map_or(255, |m| m.data()[i] as u32) / 255;
                     let p = &mut d[i * 4..i * 4 + 4];
+                    let c = b.ink(at, c);
                     for (v, s) in p.iter_mut().zip([c.0, c.1, c.2, 255]) { *v = ((s as u32 * a + *v as u32 * (255 - a) + 127) / 255) as u8 }
                 }
             }

@@ -5,6 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 pub type Id = usize;
+/// Öğenin ad alanı
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Ns { #[default] Html, Svg, Math, Other }
 /// Gölge kökünün etiketi. Üst düğümü ev sahibidir, ama onun çocukları arasında yer almaz.
 pub const SHADE: &str = "#gölge";
 
@@ -22,6 +25,7 @@ pub struct Node {
     pub parent: Option<Id>,
     pub kids: Vec<Id>,
     pub data: Data,
+    pub ns: Ns,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +51,12 @@ pub struct Dom {
     pub aim: Option<Id>,
     /// Kullanıcının ya da betiğin değiştirdiği alanların değerleri; kutularda "1" işaretli, "0" boş
     pub vals: HashMap<Id, String>,
+    /// Formun içinde durmayan ama okunurken ona bağlanan alanlar (`<table><form><tr><td><input>`)
+    pub owners: HashMap<Id, Id>,
+    /// Belge türü: ad, genel ve sistem kimliği
+    pub doctype: Option<[String; 3]>,
+    /// Belge türü yok ya da çok eski: eski tarayıcıların kuralları geçer
+    pub quirks: bool,
     pub log: Log,
     /// Ağaç, sınıf ya da kimlik her değiştiğinde artar
     pub ver: u64,
@@ -79,15 +89,21 @@ pub const DEEPEST: usize = 260;
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), log: Log { all: true, ..Log::default() }, ver: 0 }
+        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
         if let Some(i) = self.free.pop() {
-            self.nodes[i] = Node { parent: None, kids: vec![], data };
+            self.nodes[i] = Node { parent: None, kids: vec![], data, ns: Ns::Html };
             return i;
         }
-        self.nodes.push(Node { parent: None, kids: vec![], data });
+        self.nodes.push(Node { parent: None, kids: vec![], data, ns: Ns::Html });
         self.nodes.len() - 1
+    }
+    /// Düğümün çocuksuz eşi
+    pub fn twin(&mut self, n: Id) -> Id {
+        let r = self.make(self.nodes[n].data.clone());
+        self.nodes[r].ns = self.nodes[n].ns;
+        r
     }
     pub fn full(&self) -> bool {
         self.nodes.len() - self.free.len() >= MAX_NODES
@@ -100,9 +116,10 @@ impl Dom {
             gone(x);
             self.shades.remove(&x);
             self.inside.remove(&x);
+            self.owners.remove(&x);
             self.calm.remove(&x);
             self.tops.retain(|t| t.0 != x);
-            self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()) };
+            self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()), ns: Ns::Html };
             self.free.push(x);
         }
     }
@@ -134,12 +151,12 @@ impl Dom {
     }
     pub fn copy(&mut self, n: Id, deep: bool) -> Option<Id> {
         if self.full() { return None }
-        let r = self.make(self.nodes[n].data.clone());
+        let r = self.twin(n);
         let mut st = if deep { vec![(n, r)] } else { vec![] };
         while let Some((from, to)) = st.pop() {
             for k in self.nodes[self.inside.get(&from).copied().unwrap_or(from)].kids.clone() {
                 if self.full() { return None }
-                let x = self.make(self.nodes[k].data.clone());
+                let x = self.twin(k);
                 self.graft(to, x);
                 st.push((k, x));
             }
@@ -224,6 +241,48 @@ impl Dom {
     pub fn mood(&mut self, n: Id, what: &str) {
         if n < self.nodes.len() && !self.log.full() { self.log.attrs.entry((n, what.into())).or_insert(Some(String::new())); }
     }
+    /// Alanın bağlı olduğu form: `form` özniteliği, içinde durduğu ya da okunurken bağlandığı
+    pub fn owner(&self, n: Id) -> Option<Id> {
+        if let Some(f) = self.attr(n, "form").filter(|_| !matches!(self.tag(n), "option" | "optgroup" | "label" | "legend")) { return self.by_id(f).filter(|f| self.tag(*f) == "form") }
+        self.up(n, |d, x| d.tag(x) == "form").or_else(|| self.owners.get(&n).copied().filter(|f| self.tag(*f) == "form" && self.live(*f)))
+    }
+    /// Formun alanları, belge sırasıyla
+    pub fn members(&self, f: Id) -> Vec<Id> {
+        let listed = |d: &Dom, x: Id| matches!(d.tag(x), "button" | "fieldset" | "input" | "object" | "output" | "select" | "textarea");
+        let mut l = vec![];
+        self.walk(f, &mut |d, x| { if listed(d, x) && (d.attr(x, "form").is_none() || d.owner(x) == Some(f)) { l.push(x) } true });
+        let mut far: Vec<Id> = self.owners.iter().filter(|(n, x)| **x == f && self.owner(**n) == Some(f) && !l.contains(n) && self.live(**n)).map(|x| *x.0).collect();
+        if let Some(id) = self.attr(f, "id").filter(|i| !i.is_empty()) { self.walk(0, &mut |d, x| { if d.attr(x, "form") == Some(id) && listed(d, x) && !l.contains(&x) && !far.contains(&x) { far.push(x) } true }) }
+        if !far.is_empty() { l.extend(far); l.sort_by_cached_key(|n| self.path(*n)); }
+        l
+    }
+    /// Seçim kutusunun seçenekleri
+    pub fn options(&self, s: Id) -> Vec<Id> {
+        let mut l = vec![];
+        self.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
+        l
+    }
+    /// Açılır kutu değil, satırları görünen liste mi?
+    pub fn rows(&self, s: Id) -> Option<usize> {
+        let many = self.attr(s, "multiple").is_some();
+        let n = self.attr(s, "size").and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(if many { 4 } else { 1 });
+        (many || n > 1).then_some(n)
+    }
+    /// Seçili seçenekler. Tekli açılır kutuda hiçbiri seçilmediyse ilk açık olan geçerlidir
+    pub fn picked(&self, s: Id) -> Vec<Id> {
+        let l = self.options(s);
+        let on = |x: &Id| self.vals.get(x).map_or_else(|| self.attr(*x, "selected").is_some(), |v| v == "1");
+        if self.tag(s) == "option" { return Some(s).filter(on).into_iter().collect() }
+        if self.attr(s, "multiple").is_some() { return l.into_iter().filter(on).collect() }
+        if let Some(x) = l.iter().rev().find(|x| on(x)) { return vec![*x] }
+        // Betik olmayan bir değer verdiyse, seçenekler değişene dek boş kalır
+        if self.rows(s).is_some() || self.vals.get(&s).is_some_and(|v| *v == l.len().to_string()) { return vec![] }
+        l.iter().find(|x| self.attr(**x, "disabled").is_none() && !self.nodes[**x].parent.is_some_and(|p| self.tag(p) == "optgroup" && self.attr(p, "disabled").is_some())).copied().into_iter().collect()
+    }
+    /// Seçeneğin listede görünen yazısı
+    pub fn caption(&self, o: Id) -> String {
+        self.attr(o, "label").filter(|l| !l.is_empty()).map(String::from).unwrap_or_else(|| self.text(o)).split_whitespace().collect::<Vec<_>>().join(" ")
+    }
     /// Alan kurallarına uyuyor mu; denetlenmeyen öğede `None`
     pub fn sound(&self, n: Id) -> Option<bool> { crate::css::sound(self, n) }
     /// Öğe ve üstündekiler, içten dışa
@@ -238,7 +297,7 @@ impl Dom {
         match v { Some(v) => { self.vals.insert(n, v); } None => { self.vals.remove(&n); } }
         // Formun ve alan kümesinin geçerliliği içindekilere, seçeneğin hâli listesine bağlıdır
         for i in self.line(Some(n)) { if i == n || matches!(self.tag(i), "form" | "fieldset") { self.mood(i, ":value") } }
-        if self.tag(n) == "select" { let mut l = vec![]; self.walk(n, &mut |d, x| { if d.tag(x) == "option" && l.len() < 500 { l.push(x) } true }); for x in l { self.mood(x, ":value") } }
+        if matches!(self.tag(n), "select" | "option") { if let Some(s) = self.up(n, |d, x| d.tag(x) == "select") { self.mood(s, "selected") } }
     }
     pub fn text(&self, n: Id) -> String {
         let mut out = String::new();
@@ -430,3 +489,18 @@ impl Dom {
         }
     }
 }
+/// `<object>` ve `<embed>` ne gösterir?
+pub enum Embed { Image(String), Page, /** gösterilemez: `<object>`in içindeki yedek görünür */ Empty }
+pub fn embed(d: &Dom, n: Id) -> Embed {
+    let own = d.tag(n) == "embed";
+    let src = d.attr(n, if own { "src" } else { "data" }).unwrap_or("").trim();
+    if src.is_empty() { return Embed::Empty }
+    let kind = d.attr(n, "type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let ext = src.split(['?', '#']).next().and_then(|p| p.rsplit('/').next()).and_then(|f| f.rsplit_once('.')).map_or(String::new(), |e| e.1.to_ascii_lowercase());
+    let pic = if kind.is_empty() { src.starts_with("data:image/") || matches!(&*ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "avif") } else { kind.starts_with("image/") };
+    if pic { return Embed::Image(src.into()) }
+    // Flash, Java gibi eklentiler hiçbir tarayıcıda yok artık
+    let known = if kind.is_empty() { !matches!(&*ext, "swf" | "class" | "jar" | "dcr" | "mp3" | "mid" | "midi" | "wav" | "ogg" | "mp4" | "avi" | "wmv" | "mov") } else { matches!(&*kind, "text/html" | "application/xhtml+xml" | "text/plain" | "text/xml" | "application/xml" | "application/pdf") };
+    if known { Embed::Page } else { Embed::Empty }
+}
+

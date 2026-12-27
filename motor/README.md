@@ -26,7 +26,7 @@ Sayfa KızılFire'da kullanılamıyorsa site sistem motoruna geçer; video gibi 
 
 ## Güvenlik
 
-- Yazdığımız kodda `unsafe` yasaktır (`#![forbid(unsafe_code)]`). Tek istisna V8'e bağlanan `ates/` parçasıdır.
+- Yazdığımız kodda `unsafe` yasaktır (`#![forbid(unsafe_code)]`). İstisnalar: V8'e bağlanan `ates/` ve işlemcinin geniş komutlarını kullanan `ara/` (akıcı videonun ara kareleri).
 - V8 yalnızca YouTube ve PhET adreslerinde, şifreli bağlantıda çalışır: makine kodu ürettiği için hızlıdır, ama KızılFire'ın sayfaları ayrı süreçte olmadığından her siteye açılmaz. Öteki bütün siteler Boa ile yorumlanır.
 - Betikler süre, komut, bellek ve belge boyutu sınırıyla çalışır. Takılan betik yalnızca kendi sayfasında kapanır.
 - Betik başka kaynağın yanıtını ancak o site izin verirse okur (CORS), HttpOnly çerezleri göremez, istek başlıklarına satır sonu sokamaz, kullanıcı dokunmadan yeni sekme açamaz. Sitenin betik kuralı (CSP) ve dosya bütünlüğü (`integrity`) uygulanır.

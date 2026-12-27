@@ -774,8 +774,47 @@ impl Ctx<'_> {
     fn put(&self, n: Option<Id>, own: u8) { if let (Some(m), Some(n)) = (self.marks, n) { m.put(n, if self.over { own << 1 } else { own }) } }
 }
 
+type Places = HashMap<(Id, bool, bool), i32>;
+thread_local! {
+    /// Kardeş sıraları. Yalnızca belge değişmezken (`Steady` yaşarken) tutulur.
+    static PLACES: std::cell::RefCell<Option<Places>> = const { std::cell::RefCell::new(None) };
+}
+/// Yaşadığı sürece belge değişmeyecek demektir: `:nth-child` sıraları bir kez sayılır.
+/// Bu olmadan uzun listelerde her öğe için bütün kardeşler baştan sayılır.
+pub struct Steady(());
+impl Steady {
+    pub fn new() -> Self {
+        PLACES.with(|p| *p.borrow_mut() = Some(HashMap::new()));
+        Steady(())
+    }
+}
+impl Drop for Steady {
+    fn drop(&mut self) {
+        PLACES.with(|p| *p.borrow_mut() = None);
+    }
+}
+
 fn index(d: &Dom, n: Id, same: bool, last: bool) -> i32 {
     let Some(p) = d.nodes[n].parent else { return 1 };
+    let cached = PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        let m = m.as_mut()?;
+        if let Some(i) = m.get(&(n, same, last)) {
+            return Some(*i);
+        }
+        // Bir kardeş sorulunca hepsi birden sayılır
+        let mut seen: HashMap<&str, i32> = HashMap::new();
+        let mut put = |k: Id| {
+            let c = seen.entry(if same { d.tag(k) } else { "" }).or_insert(0);
+            *c += 1;
+            m.insert((k, same, last), *c);
+        };
+        if last { d.elem_kids(p).rev().for_each(&mut put) } else { d.elem_kids(p).for_each(&mut put) }
+        m.get(&(n, same, last)).copied()
+    });
+    if let Some(i) = cached {
+        return i;
+    }
     let ok = |k: &Id| !same || d.tag(*k) == d.tag(n);
     let c = if last { d.elem_kids(p).rev().filter(ok).position(|k| k == n) } else { d.elem_kids(p).filter(ok).position(|k| k == n) };
     c.map_or(1, |x| x as i32 + 1)
@@ -799,10 +838,10 @@ fn disabled(d: &Dom, n: Id) -> bool {
 }
 /// Alanın içindeki yazı: kullanıcının yazdığı, yoksa sayfada yazılı olan
 fn worth(d: &Dom, n: Id) -> std::borrow::Cow<'_, str> {
-    if let Some(v) = d.vals.get(&n) { return v.as_str().into() }
+    if let Some(v) = d.vals.get(&n).filter(|_| d.tag(n) != "select") { return v.as_str().into() }
     match d.tag(n) {
         "textarea" => d.text(n).into(),
-        "select" => { let mut v = None; d.walk(n, &mut |d, x| { if v.is_none() && d.tag(x) == "option" && chosen(d, x) { v = Some(crate::layout::option_value(d, x)) } v.is_none() }); v.unwrap_or_default().into() }
+        "select" => d.picked(n).first().map(|x| crate::layout::option_value(d, *x)).unwrap_or_default().into(),
         _ => d.attr(n, "value").unwrap_or("").into(),
     }
 }
@@ -812,12 +851,10 @@ fn marked(d: &Dom, n: Id) -> bool {
 }
 /// Listenin seçili seçeneği mi; hiçbiri seçilmemişse ilki seçilidir
 fn chosen(d: &Dom, n: Id) -> bool {
-    let Some(s) = d.up(n, |d, x| d.tag(x) == "select") else { return d.attr(n, "selected").is_some() };
-    let mut l = vec![];
-    d.walk(s, &mut |d, x| { if d.tag(x) == "option" { l.push(x) } true });
-    if let Some(v) = d.vals.get(&s) { if let Some(x) = l.iter().find(|x| crate::layout::option_value(d, **x) == *v) { return *x == n } }
-    if d.attr(s, "multiple").is_some() { return d.attr(n, "selected").is_some() }
-    l.iter().rev().find(|x| d.attr(**x, "selected").is_some()).or(l.first()) == Some(&n)
+    match d.up(n, |d, x| d.tag(x) == "select") {
+        Some(s) if d.attr(s, "multiple").is_none() => d.picked(s).first() == Some(&n),
+        _ => d.vals.get(&n).map_or(d.attr(n, "selected").is_some(), |v| v == "1"),
+    }
 }
 /// Alan kurallarına uyuyor mu (`required`, `type=email` …). Denetlenmeyen öğede `None`
 pub fn sound(d: &Dom, n: Id) -> Option<bool> {
@@ -825,6 +862,7 @@ pub fn sound(d: &Dom, n: Id) -> Option<bool> {
     if matches!(tag, "form" | "fieldset") {
         let mut ok = true;
         d.walk(n, &mut |d, x| { ok &= !control(d, x) || sound(d, x) != Some(false); ok });
+        for x in d.owners.iter().filter(|x| *x.1 == n && d.owner(*x.0) == Some(n)) { ok &= !control(d, *x.0) || sound(d, *x.0) != Some(false) }
         return Some(ok);
     }
     if !control(d, n) || disabled(d, n) || d.attr(n, "readonly").is_some() { return None }
@@ -835,7 +873,7 @@ pub fn sound(d: &Dom, n: Id) -> Option<bool> {
     if tag == "input" && matches!(kind.as_str(), "checkbox" | "radio") {
         let Some(name) = d.attr(n, "name").filter(|_| kind == "radio") else { return Some(!need || marked(d, n)) };
         // Seçenek düğmelerinden biri gerekliyse hepsi gereklidir; biri seçiliyse hepsi doğrudur
-        let (mut hit, mut need, form) = (false, need, d.up(n, |d, x| d.tag(x) == "form"));
+        let (mut hit, mut need, form) = (false, need, d.owner(n));
         d.walk(form.unwrap_or(0), &mut |d, x| { if d.tag(x) == "input" && d.attr(x, "name") == Some(name) { hit |= marked(d, x); need |= d.attr(x, "required").is_some() } !hit });
         return Some(hit || !need);
     }
@@ -1153,6 +1191,8 @@ pub struct Sheet {
     pub faces: Vec<crate::text::FaceRule>,
     /// @property: değişkenin adı, içtekilere geçip geçmediği, ilk değeri
     pub props: Vec<Prop>,
+    /// @keyframes: adı ve kareleri
+    pub frames: Vec<(Arc<str>, Arc<crate::hareket::Frames>)>,
     /// Katmanların (@layer) adları, ilk geçtikleri sırayla: "temel", "bilesen.dugme" …
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
@@ -1430,6 +1470,19 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
             let i = ident(rule);
             let (name, q) = (rule[..i].to_ascii_lowercase(), rule[i..].trim());
             if name == "font-face" { if out.faces.len() < 2000 { out.faces.extend(face(body)) } continue }
+            if name.ends_with("keyframes") {
+                if out.frames.len() < 5000 && !q.is_empty() {
+                    let (mut l, mut b) = (vec![], body);
+                    while let Some(e) = scan(b, b"{") {
+                        let r = &b[e + 1..];
+                        let n = block(r);
+                        l.push((b[..e].trim_matches(|c: char| c.is_whitespace() || matches!(c, ';' | '}')).to_string(), declarations(&r[..n])));
+                        b = &r[(n + 1).min(r.len())..];
+                    }
+                    out.frames.push((q.trim_matches(['"', '\'']).into(), crate::hareket::frames(l).into()));
+                }
+                continue
+            }
             if name == "property" {
                 if q.starts_with("--") && out.props.len() < 5000 {
                     let l = declarations(body);
@@ -1731,6 +1784,18 @@ mod tests {
         assert_eq!(selectors(".\\32 xl\\:a", 0).unwrap()[0].parts[0].0.classes[0], "2xl:a");
         assert!(selectors(":root,:host", 0).is_some() && selectors("a::-webkit-x,b", 0).is_some());
         assert_eq!(selectors(".sm\\:flex", 0).unwrap()[0].parts[0].0.classes[0], "sm:flex");
+    }
+    /// Sıra önbelleği sonucu değiştirmemeli
+    #[test]
+    fn steady_order() {
+        let d = crate::html::parse("<div><p>a</p><b>b</b><p>c</p><i>d</i><p>e</p></div><ul><li>a<li>b<li>c</ul>", false);
+        for s in ["p:nth-child(odd)", "p:nth-of-type(2)", "p:nth-last-of-type(1)", "li:nth-last-child(2n)", ":only-of-type", "b:first-of-type", "li:last-child"] {
+            let l = selectors(s, 0).unwrap_or_else(|| panic!("{s}"));
+            let all = || (0..d.nodes.len()).filter(|n| d.is_elem(*n) && l[0].matches(&d, *n)).collect::<Vec<_>>();
+            let slow = all();
+            let _steady = Steady::new();
+            assert_eq!((all(), all()), (slow.clone(), slow), "{s}");
+        }
     }
     #[test]
     fn select_forms_and_language() {

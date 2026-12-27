@@ -1,0 +1,112 @@
+# Özel sürümlerin başlangıç sayfasındaki ek köşeler. Sıradan Kızıl bunları göstermez
+# T|ay-gün|yıl|başlık|bilgi     S|soru|yanıt     D|deyim|Türkçesi|örnek cümle     C|Türkçe cümle|İngilizcesi     A|araba cümlesi|Türkçesi|sözcük|anlamı
+T|01-01|1926|Miladi takvim|Türkiye'de miladi takvim kullanılmaya başlandı.
+T|01-10|1921|Birinci İnönü|Düzenli ordu, Birinci İnönü Muharebesi'nde Yunan ilerleyişini durdurdu.
+T|01-20|1921|İlk anayasa|Büyük Millet Meclisi, Teşkilat-ı Esasiye Kanunu'nu kabul etti.
+T|01-28|1920|Misak-ı Millî|Son Osmanlı Mebusan Meclisi, Misak-ı Millî'yi kabul etti.
+T|01-30|1923|Nüfus mübadelesi|Türkiye ile Yunanistan, Lozan'da nüfus mübadelesi sözleşmesini imzaladı.
+T|02-04|1945|Yalta Konferansı|Roosevelt, Churchill ve Stalin savaş sonrası dünyayı konuşmak için Yalta'da buluştu.
+T|02-12|1920|Maraş'ın kurtuluşu|Halkın direnişi üzerine işgal kuvvetleri Maraş'tan çekildi.
+T|02-17|1923|İzmir İktisat Kongresi|Yeni devletin ekonomisi, İzmir'de toplanan kongrede konuşulmaya başlandı.
+T|03-03|1924|Tevhid-i Tedrisat|Meclis aynı gün halifeliği kaldırdı ve eğitimi tek çatı altında topladı.
+T|03-12|1921|İstiklal Marşı|Mehmet Akif'in şiiri, Meclis'te millî marş olarak kabul edildi.
+T|03-16|1921|Moskova Antlaşması|Büyük Millet Meclisi hükümeti ile Sovyet Rusya dostluk antlaşması imzaladı.
+T|03-18|1915|Çanakkale deniz zaferi|Boğaz'ı geçmeye çalışan İtilaf donanması ağır kayıp verip geri çekildi.
+T|04-01|1921|İkinci İnönü|İkinci İnönü Muharebesi kazanıldı.
+T|04-12|1961|Uzayda ilk insan|Yuri Gagarin, Vostok 1 ile Dünya'nın çevresini dolaştı.
+T|04-17|1940|Köy Enstitüleri|Köylere öğretmen yetiştirecek enstitülerin kanunu kabul edildi.
+T|04-23|1920|Meclis açıldı|Türkiye Büyük Millet Meclisi Ankara'da toplandı.
+T|04-25|1915|Çanakkale kara savaşları|İtilaf askerleri Gelibolu Yarımadası'na çıktı.
+T|05-08|1945|Avrupa'da savaşın sonu|Almanya'nın teslimiyle 2. Dünya Savaşı Avrupa'da bitti.
+T|05-19|1919|Samsun|Mustafa Kemal Paşa Samsun'a çıktı.
+T|05-29|1453|İstanbul'un fethi|Fatih Sultan Mehmed, 53 gün süren kuşatmanın sonunda İstanbul'u aldı.
+T|06-06|1944|Normandiya çıkarması|Müttefikler, tarihin en büyük deniz çıkarmasıyla Fransa kıyısına indi.
+T|06-15|1215|Magna Carta|İngiltere Kralı John, yetkilerini sınırlayan Magna Carta'yı kabul etti.
+T|06-22|1919|Amasya Genelgesi|"Milletin bağımsızlığını yine milletin azim ve kararı kurtaracaktır" denildi.
+T|06-28|1914|Saraybosna suikastı|Arşidük Franz Ferdinand öldürüldü. Bir ay sonra 1. Dünya Savaşı başladı.
+T|07-01|1926|Kabotaj Kanunu|Türk limanları arasında taşımacılık hakkı Türk gemilerine geçti.
+T|07-14|1789|Bastille baskını|Paris halkı Bastille hapishanesini bastı. Fransız Devrimi'nin simgesi oldu.
+T|07-20|1936|Montrö|Montrö Boğazlar Sözleşmesi imzalandı.
+T|07-23|1919|Erzurum Kongresi|Millî Mücadele'nin ilkelerini belirleyen kongre toplandı.
+T|07-24|1923|Lozan Antlaşması|Türkiye'nin bağımsızlığını tanıyan barış antlaşması imzalandı.
+T|08-05|1921|Başkomutanlık|Meclis, Mustafa Kemal Paşa'ya başkomutanlık yetkisi verdi.
+T|08-10|1920|Sevr Antlaşması|Osmanlı temsilcileri Sevr'i imzaladı. Antlaşma hiç yürürlüğe girmedi.
+T|08-26|1071|Malazgirt|Sultan Alparslan, Bizans ordusunu Malazgirt'te yendi.
+T|08-30|1922|Büyük zafer|Başkomutanlık Meydan Muharebesi kazanıldı.
+T|09-04|1919|Sivas Kongresi|Yurdun dört yanındaki cemiyetler Sivas'ta tek çatı altında birleşti.
+T|09-09|1922|İzmir'in kurtuluşu|Türk ordusu İzmir'e girdi.
+T|09-13|1921|Sakarya zaferi|22 gün 22 gece süren Sakarya Meydan Muharebesi kazanıldı.
+T|09-26|1932|İlk Dil Kurultayı|Birinci Türk Dil Kurultayı Dolmabahçe Sarayı'nda toplandı.
+T|10-04|1957|İlk yapay uydu|Sovyetler Birliği Sputnik 1'i uzaya gönderdi.
+T|10-06|1923|İstanbul'un kurtuluşu|Türk ordusu İstanbul'a girdi.
+T|10-11|1922|Mudanya|Mudanya Ateşkes Antlaşması imzalandı, Türk-Yunan savaşı sona erdi.
+T|10-13|1923|Başkent Ankara|Ankara başkent oldu.
+T|10-20|1921|Ankara Antlaşması|Fransa, Ankara hükümetiyle anlaşıp güney cephesindeki savaşı bitirdi.
+T|10-24|1945|Birleşmiş Milletler|Birleşmiş Milletler Antlaşması yürürlüğe girdi.
+T|10-29|1923|Cumhuriyet|Cumhuriyet ilan edildi. Mustafa Kemal ilk cumhurbaşkanı seçildi.
+T|10-30|1918|Mondros|Osmanlı Devleti, Mondros Ateşkes Antlaşması'nı imzaladı.
+T|11-01|1922|Saltanatın kaldırılması|Meclis saltanatı kaldırdı. Altı yüz yıllık Osmanlı saltanatı sona erdi.
+T|11-09|1989|Berlin Duvarı|Berlin'i 28 yıl ikiye bölen duvarın kapıları açıldı.
+T|11-10|1938|Atatürk'ün vefatı|Mustafa Kemal Atatürk, Dolmabahçe Sarayı'nda saat dokuzu beş geçe hayata veda etti.
+T|11-24|1928|Başöğretmen|Atatürk, Millet Mektepleri'nin başöğretmenliğini kabul etti. 24 Kasım bu yüzden Öğretmenler Günü.
+T|12-05|1934|Kadınlara seçme ve seçilme hakkı|Türkiye'de kadınlar milletvekili seçme ve seçilme hakkını kazandı.
+T|12-10|1948|İnsan Hakları|Birleşmiş Milletler, İnsan Hakları Evrensel Bildirgesi'ni kabul etti.
+T|12-17|1903|İlk motorlu uçuş|Wright kardeşlerin uçağı ilk denemesinde 12 saniye havada kaldı.
+T|12-25|1921|Antep'in kurtuluşu|Gaziantep, işgalden kurtuluşunu her yıl 25 Aralık'ta kutluyor.
+T|12-27|1919|Atatürk Ankara'da|Mustafa Kemal Paşa ve Temsil Heyeti Ankara'ya geldi.
+S|Malazgirt Savaşı hangi yıl yapıldı?|1071
+S|Tarihte bilinen ilk yazılı antlaşmalardan Kadeş, kimler arasında yapıldı?|Hititler ile Mısırlılar
+S|Yazıyı ilk kullanan uygarlık hangisidir?|Sümerler
+S|Lidyalıların tarihe en ünlü katkısı nedir?|Madenî para
+S|Osmanlı'da ilk Türk matbaasını kim kurdu?|İbrahim Müteferrika
+S|İstanbul'u kuşatan Osmanlı ordusunun başında kaç yaşında bir padişah vardı?|21 yaşında, II. Mehmed
+S|Cumhuriyet'in ilk başbakanı kimdir?|İsmet İnönü
+S|Türkiye'ye ilk Nobel Ödülü'nü kim kazandırdı?|Orhan Pamuk, 2006
+S|Mimar Sinan'ın "ustalık eserim" dediği cami hangisidir?|Edirne'deki Selimiye Camii
+S|Divanü Lügati't-Türk'ü kim yazdı?|Kaşgarlı Mahmud
+S|Osmanlı Devleti'nin kurucusu kimdir?|Osman Gazi
+S|Fransız Devrimi hangi yıl başladı?|1789
+S|Hitit Devleti'nin başkenti neresiydi?|Hattuşa, bugünkü Çorum'da
+S|Soyadı Kanunu hangi yıl kabul edildi?|1934
+S|Kurtuluş Savaşı'nı bitiren barış antlaşması hangisidir?|Lozan Antlaşması
+D|a piece of cake|çocuk oyuncağı, çok kolay|The exam was a piece of cake.
+D|break the ice|ortamı ısıtmak, buzları eritmek|He told a joke to break the ice.
+D|once in a blue moon|kırk yılda bir|We go to the theatre once in a blue moon.
+D|it's raining cats and dogs|bardaktan boşanırcasına yağıyor|Take an umbrella, it's raining cats and dogs.
+D|hit the books|sıkı ders çalışmak|I have to hit the books tonight.
+D|under the weather|keyfi yok, biraz hasta|She is feeling under the weather today.
+D|better late than never|geç olsun da güç olmasın|You finished it! Better late than never.
+D|learn by heart|ezberlemek|We learned the poem by heart.
+D|call it a day|bugünlük bu kadar demek|It's late, let's call it a day.
+D|cost an arm and a leg|çok pahalı olmak|That phone costs an arm and a leg.
+D|keep an eye on|göz kulak olmak|Can you keep an eye on my bag?
+D|in the same boat|aynı durumda olmak|Don't worry, we are in the same boat.
+D|the ball is in your court|sıra sende, karar senin|I made an offer, now the ball is in your court.
+D|practice makes perfect|tekrar ede ede ustalaşılır|Speak every day. Practice makes perfect.
+D|let the cat out of the bag|ağzından sır kaçırmak|He let the cat out of the bag about the party.
+D|time flies|zaman su gibi akıyor|Is the lesson over? Time flies!
+D|on the tip of my tongue|dilimin ucunda|Her name is on the tip of my tongue.
+C|Beş yıldır İngilizce öğreniyorum.|I have been learning English for five years.
+C|Dün akşam evde değildim.|I wasn't at home last night.
+C|Bu kitabı daha önce okudum.|I have read this book before.
+C|Yarın yağmur yağarsa evde kalacağım.|If it rains tomorrow, I will stay at home.
+C|Bunu tekrar söyleyebilir misiniz?|Could you say that again, please?
+C|Ablam benden iki yaş büyük.|My sister is two years older than me.
+C|Kahveyi çaya tercih ederim.|I prefer coffee to tea.
+C|Telefonum çaldığında uyuyordum.|I was sleeping when my phone rang.
+C|Keşke daha çok zamanım olsa.|I wish I had more time.
+C|Eskiden burada yaşardım.|I used to live here.
+C|Bu köprü 1973'te yapıldı.|This bridge was built in 1973.
+C|Ödevini bitirdin mi?|Have you finished your homework?
+C|Seninle tanıştığıma memnun oldum.|Nice to meet you.
+A|The first BMW 8 Series had its debut in Frankfurt in 1989.|İlk BMW 8 Serisi 1989'da Frankfurt'ta tanıtıldı.|debut|ilk tanıtım, ilk çıkış
+A|The 850i has a V12 engine under the bonnet.|850i'nin kaputunun altında V12 motor var.|bonnet|motor kaputu
+A|Only about 30,600 cars of the first 8 Series were built.|İlk 8 Serisi'nden yalnızca 30.600 kadar üretildi.|were built|üretildi (edilgen)
+A|The 8 Series came back in 2018, after almost twenty years.|8 Serisi neredeyse yirmi yıl sonra, 2018'de geri döndü.|come back|geri dönmek
+A|The new 8 Series was unveiled at the Le Mans 24-hour race.|Yeni 8 Serisi, Le Mans 24 saat yarışında tanıtıldı.|unveil|örtüsünü açmak, tanıtmak
+A|The Gran Coupé has four doors, but the Coupé has only two.|Gran Coupé'nin dört kapısı var, Coupé'nin yalnızca iki.|door|kapı
+A|You can fold the roof of the convertible.|Üstü açılır modelin tavanını katlayabilirsin.|convertible|üstü açılır araba
+A|The M8 Competition has 625 horsepower.|M8 Competition 625 beygir gücünde.|horsepower|beygir gücü
+A|The BMW i8 is a plug-in hybrid, so you can charge it at home.|BMW i8 fişe takılan bir hibrit, yani evde şarj edebilirsin.|charge|şarj etmek
+A|The doors of the i8 open upwards like wings.|i8'in kapıları kanat gibi yukarı açılır.|upwards|yukarı doğru
+A|If I had an M8, I would drive it every day.|Bir M8'im olsaydı her gün sürerdim.|if I had|olsaydı (2. tip koşul)

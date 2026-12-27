@@ -27,7 +27,7 @@ const MENU: &str = "Sağ üstteki <b>üç çizgiye</b> bas.";
 pub const TOPICS: &[Topic] = &[
     Topic { id: "ara", icon: "ara", title: "Arama yap, siteye git", words: "adres çubuğu google bul link yaz arama motoru duckduckgo", place: Some(Place::Addr), say: "Aradığını buraya yaz",
         steps: &["Üstteki <b>uzun kutuya</b> tıkla.", "Aradığın şeyi ya da site adresini yaz.", "<kbd>Enter</kbd>'a bas."],
-        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: DuckDuckGo, Google, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
+        tips: &["Arama motorunu <a href=\"kizil:ayarlar\">Ayarlar</a>'dan değiştirebilirsin: Google, DuckDuckGo, Mojeek ya da Vikipedi.", "Yeşil kilit, bağlantının şifreli olduğunu gösterir. Turuncu uyarı görürsen o sayfaya şifre yazma."] },
     Topic { id: "yanyana", icon: "yan", title: "İki sayfayı yan yana aç", words: "2 sayfa ikili tab ekranı böl ikiye bölme bölünmüş split çift ekran aynı anda modu", place: Some(Place::Split), say: "Ekranı ikiye bölen düğme bu",
         steps: &["Sağ üstteki <b>Yan yana</b> düğmesine bas. Ekran ikiye bölünür.", "Yeni açılan tarafa ikinci siteyi yaz.", "Tek sayfaya dönmek için <b>aynı düğmeye</b> yeniden bas."],
         tips: &["Açık bir sekmeyi yanına almak için ona sağ tıkla, <b>Açık sekmeyle yan yana göster</b>'i seç.", "Üstünde renkli çizgi olan sayfa seçilidir. Ötekine geçmek için içine tıkla.", "Genişliği ayarlamak için aradaki çizgiyi sürükle.", "Pencere darsa düğmenin yazısı gizlenir, yalnızca iki sütunlu simgesi kalır."] },
@@ -70,6 +70,9 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "buyut", icon: "buyut", title: "Yazıları büyüt ya da küçült", words: "yakınlaştır uzaklaştır zoom küçük görünmüyor okunmuyor boyut", place: Some(Place::Row("Yakınlaştır")), say: "Her basışta sayfa biraz büyür",
         steps: &[MENU, "<b>Yakınlaştır</b> ya da <b>Uzaklaştır</b>'a bas."],
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
+    Topic { id: "akici", icon: "film", title: "Videoları daha akıcı oynat", words: "60 fps 45 fps 30 fps kare hızı yapay zeka video takılıyor kasıyor akıcı youtube upscale", place: Some(Place::Row("Akıcı video")), say: "Kare hızını buradan seç",
+        steps: &[MENU, "<b>Akıcı video</b>'ya bas.", "<b>60 FPS</b>'i seç. Bilgisayarın zorlanırsa <b>45 FPS</b>'i dene."],
+        tips: &["Çoğu video saniyede 30 karedir. Yapay zekâ bu karelerin arasına yenilerini üretir. Videonun kendisi internetten aynı iner.", "Çok hızlı hareketlerde üretilen kareler bulanık görünebilir. Beğenmezsen aynı yerden <b>Kapalı</b>'yı seç.", "Bilgisayar yetişemezse Kızıl bunu söyler ve video olduğu gibi oynar.", "Zaten 60 kare olan videolara dokunulmaz. Şifreli yayınlarda (Netflix gibi) ve başka siteye gömülü videolarda çalışmaz."] },
     Topic { id: "motor", icon: "uyari", title: "Site bozuk ya da açılmıyor", words: "çalışmıyor hata sorun motor kızılfire chromium webkit düğmeler yavaş beyaz ekran giriş oturum tanımıyor", place: Some(Place::Engine), say: "Bir site açıkken motor düğmesi burada çıkar",
         steps: &["Adres kutusunun sağındaki <b>KızılFire</b> ya da <b>__MOTOR__</b> yazan düğmeye bas.", "Site öteki motorla açılır ve Kızıl bunu hatırlar."],
         tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
@@ -212,7 +215,7 @@ mod tests {
     }
     #[test]
     fn finds_topics() {
-        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol")] {
+        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol"), ("video kasıyor", "akici"), ("60 fps", "akici")] {
             assert_eq!(search(q).first().map(|t| t.id), Some(id), "{q}");
         }
         assert!(search("qwxz").is_empty() && search("").is_empty());

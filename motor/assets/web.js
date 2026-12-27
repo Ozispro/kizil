@@ -87,6 +87,9 @@
   addEventListener('DOMContentLoaded', icon);
   addEventListener('load', () => setTimeout(icon, 300));
   addEventListener('fullscreenchange', () => send({ t: 'tam', v: !!document.fullscreenElement }));
+  // Akıcı video: ayar açıkken bir video oynayınca ara kareleri üreten betik istenir (akis.js, bu işlevin yerine geçer)
+  const flow = Symbol.for('kizil.akis'), ask = () => { if (window[flow]?.n && [...document.querySelectorAll('video')].some((v) => !v.paused && v.clientWidth > 200)) { removeEventListener('playing', ask, true); send({ t: 'akis' }); } };
+  const turn = (n) => { turn.n = n; if (n) { addEventListener('playing', ask, true); ask(); } }; Object.defineProperty(window, flow, { value: turn, configurable: true }); turn(C.fps);
   // Ses çalan arka plan sekmesi uyutulmaz
   let on = false; const sound = () => { const v = [...document.querySelectorAll('video,audio')].some((m) => !m.paused && !m.muted && m.volume > 0); if (v !== on) { on = v; send({ t: 'ses', v }); } };
   for (const e of ['play', 'pause', 'ended', 'volumechange']) addEventListener(e, sound, true);

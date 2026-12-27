@@ -46,6 +46,7 @@ jobs:
       - run: |
           cargo test --release
           cargo test --release -p ates
+          cargo test --release -p ara
           KUTULU=1 cargo test --release page::  # Sayfa sınamaları bir de kapalı kutunun içinde, V8 ile
         working-directory: motor
   dene:
@@ -147,7 +148,7 @@ jobs:
           restore-keys: yokla-
       - env:
           SITELER: ${{ inputs.yokla || needs.karar.outputs.yokla }}
-        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_@#,^:*[]!-')"
+        run: bash .github/pardus/yokla.sh "$(printf %s "$SITELER" | tr -cd 'a-zA-Z0-9 ./+=?&%_@#,^:*[]!~-')"
         timeout-minutes: 50
   uzun:
     needs: karar

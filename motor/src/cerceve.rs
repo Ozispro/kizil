@@ -41,6 +41,8 @@ pub enum Up {
     Say { from: String, to: String, body: Vec<u8>, top: bool },
     /// Dıştaki sayfa bu adrese gitsin (`target=_top`); true: en dıştaki
     Go(Req, bool),
+    /// Bu adres, adı verilen çerçevede açılsın
+    Aim(Req, String),
 }
 /// İçteki sayfadan haber
 pub enum Down {
@@ -48,6 +50,7 @@ pub enum Down {
     Load(f32),
     Say { from: String, body: Vec<u8> },
     Full(bool),
+    Aim(Req, String),
 }
 /// İçteki sayfanın betiklerinin bildiği
 #[derive(Clone)]
@@ -248,6 +251,11 @@ impl State {
                 if top && self.role.is_some() { return (self.out)(Ev::Up(Up::Say { from, to, body, top })) }
                 let lone = self.role.as_ref().is_some_and(|r| r.lone.is_some());
                 if to == "*" || !lone && origin(&to, &q.url) == Some(self.url.origin().ascii_serialization()) { let _ = self.back.send(Cmd::Nest(n, Down::Say { from, body })); }
+            }
+            // Yalnız aynı sitenin çerçeveleri birbirini açabilir; başkasının istediği yeni sekmedir
+            Ev::Up(Up::Aim(r, name)) => {
+                if self.role.as_ref().is_none_or(|r| r.lone.is_none()) && q.url.origin() == self.url.origin() { let _ = self.back.send(Cmd::Nest(n, Down::Aim(r, name))); }
+                else if q.role.popups { (self.out)(Ev::Open(r, true)) }
             }
             Ev::Up(Up::Go(r, top)) => {
                 if !q.role.top { return }
