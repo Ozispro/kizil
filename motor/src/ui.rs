@@ -226,9 +226,11 @@ enum Act {
     Downs, Side(usize),
     /// Açık siteyi araç çubuğuna sabitler; sabitlenmiş site; sığmayanların oku
     Pin, Site(usize), More,
+    /// Videoların kare hızı seçenekleri
+    Ydkos,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), Find, Reopen, Fill(String), Beside(u64), Restart,
+enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), /** Videonun öteki seçenekleri: aç ya da kapat */ Film(&'static str), Find, Reopen, Fill(String), Beside(u64), Restart,
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
     File(u64), Site(String, bool), Unpin(String), Shift(String, isize), None }
@@ -388,7 +390,8 @@ pub fn svg_icon(n: &str) -> &'static str {
         "dur" | "kapat" => "M6.5 6.5l11 11M17.5 6.5l-11 11",
         "arti" => "M12 5.5v13M5.5 12h13",
         "ara" | "bul" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500",
-        "film" => "M4 6h16v12H4zM8 6v12M16 6v12M4 10h4M4 14h4M16 10h4M16 14h4",
+        // YDKOS'un logosu: arkasında yeni kare beliren oynatma karesi
+        "ydkos" => "M8 4.500h12v11H8zM4 8.500v11h12M12.500 7.500l4 2.500-4 2.500z",
         "buyut" => "M10.500 5a5.500 5.500 0 1 0 .01 0M14.500 14.500L19.500 19.500M10.500 8v5M8 10.500h5",
         "saat" => "M12 4.500a7.500 7.500 0 1 0 .01 0M12 8v4.500l3 2",
         "indir" => "M12 4.500v10M8 11l4 4 4-4M5.500 19h13",
@@ -484,7 +487,7 @@ pub fn run(first: Option<String>) {
     let ev = match ev.build() { Ok(e) => e, Err(e) => return store::log(&format!("olay döngüsü: {e}")) };
     let s = Store::open();
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(4).enable_all().build() else { return };
-    crate::film::SMOOTH.store(s.str("fps", "0").parse().unwrap_or(0), Relaxed);
+    wish(&s);
     let net = Net::new(&s.str("dns", "cloudflare"));
     net.adblock.store(s.on("adblock", true), Relaxed);
     net.https_only.store(s.on("https", false), Relaxed);
@@ -537,6 +540,14 @@ pub fn run(first: Option<String>) {
 }
 fn vault_file() -> PathBuf {
     store::data().join("sifreler.bin")
+}
+
+/// Ayarlardaki video seçimlerini oynatıcılara bildirir
+fn wish(s: &Store) {
+    let w = &crate::film::WISH;
+    w.fps.store(s.str("fps", "0").parse().unwrap_or(0), Relaxed);
+    w.net.store(s.on("net", false), Relaxed);
+    w.stats.store(s.on("stats", false), Relaxed);
 }
 
 impl App {
@@ -725,11 +736,10 @@ impl App {
         self.say = Some((t.into(), Instant::now()));
         self.paint();
     }
-    /// Akıcı video ayarını oynayan videolara iletir
+    /// Video ayarlarını oynayan videolara iletir
     fn fluid(&self) {
-        let n = self.s.str("fps", "0").parse().unwrap_or(0);
-        crate::film::SMOOTH.store(n, Relaxed);
-        for v in self.tabs.iter().filter_map(|t| t.web.as_ref()) { v.fluid(n) }
+        wish(&self.s);
+        for v in self.tabs.iter().filter_map(|t| t.web.as_ref()) { v.fluid() }
     }
     fn later(&mut self) {
         self.dirty.get_or_insert(Instant::now() + Duration::from_secs(20));
@@ -995,6 +1005,7 @@ impl App {
             WebEv::Focus => if here { if let Some(v) = &self.tabs[i].web { v.focus() } (self.addr, self.menu, self.lost) = (None, None, None) },
             WebEv::Fluid(true) => if let Some(v) = &self.tabs[i].web { v.run(web::akis()) },
             WebEv::Fluid(false) => self.tell(crate::film::TIRED),
+            WebEv::Dim => self.tell(crate::film::DIM),
             WebEv::Sound(on) => if let Some(v) = &mut self.tabs[i].web { v.sound = on },
             WebEv::Down(..) | WebEv::Saved(..) => {}
         }
@@ -1210,7 +1221,7 @@ impl App {
                     // Değişmeyen arama motoru seçilmiş sayılmaz: varsayılan ileride değişirse ona uyar
                     if let Some(v) = q.get("search").filter(|v| **v != self.s.search()) { self.s.v["search"] = json!(v) }
                     for k in ["dns", "engine", "fps"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
-                    for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update"] { self.s.v[k] = json!(q.contains_key(k)) }
+                    for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update", "net", "stats"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
                     for c in [&self.ctx, &self.qctx] {
                         let n = &c.net;
@@ -1827,7 +1838,7 @@ impl App {
         if !p.on { p.on = true; p.win.set_visible(true) }
     }
     fn sugg_at(&self, w: f32) -> R {
-        R::new(150.0, TOP - 2.0, (w - 150.0 - self.right(w) - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
+        R::new(150.0, TOP - 2.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - if w > 620.0 && self.tabs[self.cur].url.starts_with("http") { PILL } else { 0.0 }).max(80.0), 36.0 * self.sugg.len() as f32 + 12.0)
     }
     /// Açık menü, öneri listesi, arama kutusu ve sorular için gereken boy
     fn room(&self, w: f32, h: f32) -> f32 {
@@ -1897,10 +1908,11 @@ impl App {
             Place::Addr => hot(Act::Addr),
             Place::New => hot(Act::New),
             Place::Split => hot(Act::Split),
-            Place::Star => hot(Act::Star).or(Some((R::new(w - self.right(w) - if w > 620.0 { PILL } else { 0.0 } - 36.0, TABS + 9.0, 28.0, 28.0), true))),
-            Place::Pin => hot(Act::Pin).or(Some((R::new(w - self.right(w) - if w > 620.0 { PILL } else { 0.0 } - 66.0, TABS + 9.0, 28.0, 28.0), true))),
+            Place::Star => hot(Act::Star).or(Some((R::new(w - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 } - 36.0, TABS + 9.0, 28.0, 28.0), true))),
+            Place::Pin => hot(Act::Pin).or(Some((R::new(w - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 } - 66.0, TABS + 9.0, 28.0, 28.0), true))),
             Place::Down => hot(Act::Downs),
             Place::Tab => hot(Act::Tab(self.cur)),
+            Place::Ydkos => hot(Act::Ydkos).or(hot(Act::Menu)),
             Place::Engine => hot(Act::Engine).or(Some((self.pill_at(w), true))),
             Place::Row(n) => self.menu.as_ref()?.items.iter().position(|x| x.0 == n).and_then(|i| hot(Act::Pick(i))),
         }
@@ -2141,7 +2153,8 @@ impl App {
             self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { surum::own() }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
             self.hot.push((q, Act::Engine));
         }
-        let bar = R::new(150.0, y - 1.0, (w - 150.0 - self.right(w) - side).max(80.0), 34.0);
+        self.draw_ydkos(w, side);
+        let bar = R::new(150.0, y - 1.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - side).max(80.0), 34.0);
         let edit = self.addr.clone();
         let quiet = self.tabs[self.cur].quiet;
         let keys = edit.is_none() && !self.logins().is_empty();
@@ -2363,7 +2376,7 @@ impl App {
                 let v = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * o) as u8);
                 if eng {
                     // Sayfanın üstüne çizilemediği için ileti araç çubuğunda gösterilir
-                    let r = R::new(150.0, TABS + 6.0, (w - 150.0 - self.right(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
+                    let r = R::new(150.0, TABS + 6.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
                     self.rect(r, v(Rgba(58, 26, 38, 255)), 10.5);
                     self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(INK), false);
                     if o < 1.0 { self.live = true }
@@ -2936,6 +2949,7 @@ impl App {
                 if u.starts_with("http") { let on = self.s.mark(&u, &t); self.tell(if on { "Yer imlerine eklendi" } else { "Yer imi silindi" }) }
             }
             Act::Downs => self.tray(),
+            Act::Ydkos => self.run_do(Do::Fluid(None)),
             Act::Side(i) => self.tray_side(i),
             Act::Pin => {
                 let (u, t) = (self.tabs[self.cur].url.clone(), self.tabs[self.cur].title.clone());
@@ -2957,7 +2971,7 @@ impl App {
                 let (w, _) = self.size();
                 let z = self.tabs[self.cur].zoom;
                 let mut items = vec![
-                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Yeni gizli sekme".into(), Do::Act(Act::Quiet)), (if self.mate().is_some() { "Yan yana görünümü kapat" } else { "Yan yana iki sayfa" }.into(), Do::Act(Act::Split)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Kayıtlı şifreler".into(), Do::Own("kizil:sifreler")), ("Başka tarayıcıdan aktar".into(), Do::Own("kizil:aktar")), ("Sayfada bul".into(), Do::Find), ("Akıcı video".into(), Do::Fluid(None)), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
+                    ("Yeni sekme".into(), Do::Act(Act::New)), ("Yeni gizli sekme".into(), Do::Act(Act::Quiet)), (if self.mate().is_some() { "Yan yana görünümü kapat" } else { "Yan yana iki sayfa" }.into(), Do::Act(Act::Split)), ("Kapatılan sekmeyi aç".into(), Do::Reopen), ("Yer imleri".into(), Do::Own("kizil:yerimleri")), ("Geçmiş".into(), Do::Own("kizil:gecmis")), ("İndirilenler".into(), Do::Own("kizil:indirilenler")), ("Kayıtlı şifreler".into(), Do::Own("kizil:sifreler")), ("Başka tarayıcıdan aktar".into(), Do::Own("kizil:aktar")), ("Sayfada bul".into(), Do::Find), ("YDKOS ve video kalitesi".into(), Do::Fluid(None)), ("Varsayılan tarayıcıda aç".into(), Do::Act(Act::Full)),
                     ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), (format!("Uzaklaştır  (şu an %{:.0})", z * 100.0), Do::Zoom(z / 1.1)), ("Ayarlar".into(), Do::Own("kizil:ayarlar")), ("Kılavuz".into(), Do::Own("kizil:kilavuz")), (format!("{} hakkında", crate::surum::version()), Do::Own("kizil:hakkinda")),
                 ];
                 match &self.news {
@@ -3003,14 +3017,34 @@ impl App {
             // Önce seçenekler açılır
             Do::Fluid(None) => {
                 let now = self.s.str("fps", "0");
-                let items = [("0", "Kapalı"), ("45", "45 FPS"), ("60", "60 FPS")].map(|(v, n)| (format!("{} {n}", if v == now { "●" } else { "○" }), Do::Fluid(Some(v))));
-                self.menu = Some(Menu { at: (self.size().0 - 250.0, TOP - 4.0), w: 240.0, top: 0, tall: false, items: items.into() });
+                let mut items = vec![("YDKOS (Open BETA)".to_string(), Do::None)];
+                items.extend([("0", "Kapalı"), ("30", "30 FPS (çok az kareli videolar)"), ("45", "45 FPS (bilgisayarı az yorar)"), ("60", "60 FPS (en akıcı)")].map(|(v, n)| (format!("{} {n}", if v == now { "●" } else { "○" }), Do::Fluid(Some(v)))));
+                let tick = |k: &str| if self.s.on(k, false) { "☑" } else { "☐" };
+                items.push(("Görüntü".into(), Do::None));
+                items.push((format!("{} Yapay zekâyla kaliteyi yükselt", tick("net")), Do::Film("net")));
+                items.push((format!("{} FPS ve gecikmeyi göster", tick("stats")), Do::Film("stats")));
+                items.push(("YDKOS nedir?".into(), Do::Own("kizil:kilavuz?k=akici")));
+                // Düğmenin altında açılır; düğme görünmüyorsa menünün yerinde
+                let x = self.hot.iter().find(|h| h.1 == Act::Ydkos).map_or(self.size().0 - 300.0, |h| h.0.x);
+                self.menu = Some(Menu { at: (x, TOP - 4.0), w: 310.0, top: 0, tall: false, items });
             }
             Do::Fluid(Some(v)) => {
                 self.s.v["fps"] = json!(v);
                 self.s.save();
                 self.fluid();
-                self.tell(if v == "0" { "Akıcı video kapalı.".to_string() } else { format!("Akıcı video açık: 30 kareli videolar {v} FPS oynar.") });
+                self.tell(if v == "0" { "YDKOS kapalı.".to_string() } else { format!("YDKOS açık: daha az kareli videolar {v} FPS'e çıkar.") });
+            }
+            Do::Film(k) => {
+                let on = !self.s.on(k, false);
+                self.s.v[k] = json!(on);
+                self.s.save();
+                self.fluid();
+                self.tell(match (k, on) {
+                    ("net", true) => "Kalite yükseltme açık: ekranda kendi boyundan büyük duran videolar netleşir (720p videodan 1080p, 1080p videodan 2K).",
+                    ("net", _) => "Kalite yükseltme kapalı.",
+                    (_, true) => "İstatistikler videonun sol üst köşesinde görünür.",
+                    _ => "İstatistikler kapalı.",
+                })
             }
             Do::Find => { self.keys(); self.find = Some((Edit::default(), 0)); self.addr = None }
             Do::Reopen => if let Some(u) = self.closed.pop() { self.open(&u, true, None) },

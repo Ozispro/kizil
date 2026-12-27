@@ -5,7 +5,7 @@ use crate::{own::shell, page::html_escape as e, surum, ui::svg_icon, web};
 
 /// Özelliğin penceredeki yeri
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Place { Addr, New, Split, Star, Pin, Down, Tab, Engine, Row(&'static str) }
+pub enum Place { Addr, New, Split, Star, Pin, Down, Tab, Engine, /** Video kare hızı */ Ydkos, Row(&'static str) }
 
 pub struct Topic {
     pub id: &'static str,
@@ -70,9 +70,9 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "buyut", icon: "buyut", title: "Yazıları büyüt ya da küçült", words: "yakınlaştır uzaklaştır zoom küçük görünmüyor okunmuyor boyut", place: Some(Place::Row("Yakınlaştır")), say: "Her basışta sayfa biraz büyür",
         steps: &[MENU, "<b>Yakınlaştır</b> ya da <b>Uzaklaştır</b>'a bas."],
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
-    Topic { id: "akici", icon: "film", title: "Videoları daha akıcı oynat", words: "60 fps 45 fps 30 fps kare hızı yapay zeka video takılıyor kasıyor akıcı youtube upscale", place: Some(Place::Row("Akıcı video")), say: "Kare hızını buradan seç",
-        steps: &[MENU, "<b>Akıcı video</b>'ya bas.", "<b>60 FPS</b>'i seç. Bilgisayarın zorlanırsa <b>45 FPS</b>'i dene."],
-        tips: &["Çoğu video saniyede 30 karedir. Yapay zekâ bu karelerin arasına yenilerini üretir. Videonun kendisi internetten aynı iner.", "Çok hızlı hareketlerde üretilen kareler bulanık görünebilir. Beğenmezsen aynı yerden <b>Kapalı</b>'yı seç.", "Bilgisayar yetişemezse Kızıl bunu söyler ve video olduğu gibi oynar.", "Zaten 60 kare olan videolara dokunulmaz. Şifreli yayınlarda (Netflix gibi) ve başka siteye gömülü videolarda çalışmaz."] },
+    Topic { id: "akici", icon: "ydkos", title: "YDKOS ile videoları akıcı ve net oynat", words: "ydkos yapay destek ile kare oluşturma sistemi beta 60 fps 45 fps 30 fps kare hızı yapay zeka video takılıyor kasıyor akıcı youtube upscale kalite netleştir bulanık 720p 1080p 2k 4k istatistik gecikme ping", place: Some(Place::Ydkos), say: "Kare hızını buradan seç",
+        steps: &["Üstteki <b>Open BETA</b> yazan düğmeye bas. Üzerinde iç içe iki kare vardır.", "<b>60 FPS</b>'i seç. Bilgisayarın zorlanırsa <b>45 FPS</b>'i dene.", "Görüntü de netleşsin istersen aynı menüden <b>Yapay zekâyla kaliteyi yükselt</b>'e bas."],
+        tips: &["<b>YDKOS</b>'un açılımı: <b>Yapay Destek ile Kare Oluşturma Sistemi</b>. Kızıl'ın kendi yapay zekâsıdır.", "Çoğu video saniyede 30 karedir. YDKOS bu karelerin arasına yenilerini üretir. Videonun kendisi internetten aynı iner.", "8 ya da 15 kareli videolar da akıcılaşır. Kare ne kadar azsa yapay zekâ o kadar çok tahmin eder: hızlı hareketlerde bozulma artar.", "Kaliteyi yükseltme, ekranda kendi boyundan büyük duran videoda işe yarar: 720p videodan 1080p, 1080p videodan 2K. En çok tam ekranda fark edilir. Videoda hiç olmayan ayrıntıyı geri getiremez.", "<b>FPS ve gecikmeyi göster</b>'i seçersen videonun sol üstünde kare hızı, gecikme, atlanan ve üretilen kareler yazar. YouTube'da da çalışır.", "YDKOS <b>Open BETA</b>, yani herkesin deneyebildiği deneme aşamasında. Çok hızlı hareketlerde üretilen kareler bulanık görünebilir. Beğenmezsen aynı yerden <b>Kapalı</b>'yı seç.", "Pencere darsa düğme gizlenir. O zaman sağ üstteki menüden <b>YDKOS ve video kalitesi</b>'ya bas.", "Bilgisayar yetişemezse Kızıl önce kalite yükseltmeyi, sonra kare üretmeyi durdurur ve bunu söyler.", "Zaten 60 kare olan videolara dokunulmaz. Şifreli yayınlarda (Netflix gibi) ve başka siteye gömülü videolarda çalışmaz."] },
     Topic { id: "motor", icon: "uyari", title: "Site bozuk ya da açılmıyor", words: "çalışmıyor hata sorun motor kızılfire chromium webkit düğmeler yavaş beyaz ekran giriş oturum tanımıyor", place: Some(Place::Engine), say: "Bir site açıkken motor düğmesi burada çıkar",
         steps: &["Adres kutusunun sağındaki <b>KızılFire</b> ya da <b>__MOTOR__</b> yazan düğmeye bas.", "Site öteki motorla açılır ve Kızıl bunu hatırlar."],
         tips: &["Kızıl'ın iki motoru var. Önce kendi motorumuz KızılFire dener. Onun açamadığı sitelerde __MOTOR__ devreye girer.", "Kırmızı nokta KızılFire, mavi nokta __MOTOR__ demek. Pencere darsa düğme gizlenir.", "Seçimini <a href=\"kizil:ayarlar\">Ayarlar</a>'daki <b>Motoru seçilmiş siteler</b> listesinden silebilirsin.", "Sayfa hiç açılmıyorsa Ayarlar'da <b>Yalnızca HTTPS</b>'in kapalı olduğuna bak ve başka bir <b>Şifreli DNS</b> dene.", "Düzelmezse <a href=\"https://github.com/Ozispro/kizil/issues\">bize yaz</a>."] },
@@ -123,9 +123,9 @@ fn picture(p: Place) -> String {
     let b = |n: &str, on: bool| format!("<span class=\"b{}\">{}</span>", if on { " on" } else { "" }, icon(n, 20, if on { "#ffffff" } else { "#77778a" }));
     let row = if let Place::Row(r) = p { Some(r) } else { None };
     let menu = row.map_or(String::new(), |r| format!("<div class=\"mn\"><i></i><i></i><b>{}</b><i></i></div>", e(r)));
-    format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1{}\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span><span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
+    format!("<div class=\"pic\"><div class=\"tb\"><span class=\"t1{}\">Sekme</span>{}</div><div class=\"br\">{}{}{}{}<span class=\"ad{}\"><em>{}</em>{}</span>{}<span class=\"pl{}\">KızılFire</span>{}{}</div>{menu}</div>",
         if p == Place::Tab { " on" } else { "" }, b("arti", p == Place::New), b("geri", false), b("ileri", false), b("yenile", false), b("ev", false),
-        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { surum::hint() } else { "ornek.com" }, format!("{}{}", b("igne", p == Place::Pin), b("yildiz", p == Place::Star)),
+        if p == Place::Addr { " on" } else { "" }, if p == Place::Addr { surum::hint() } else { "ornek.com" }, format!("{}{}", b("igne", p == Place::Pin), b("yildiz", p == Place::Star)), if p == Place::Ydkos { format!("<span class=\"yn on\">{}Open BETA</span>", icon("ydkos", 18, "#ffffff")) } else { String::new() },
         if p == Place::Engine { " on" } else { "" }, format!("<span class=\"yn{}\">{}Yan yana</span>", if p == Place::Split { " on" } else { "" }, icon("yan", 18, if p == Place::Split { "#ffffff" } else { "#77778a" })), format!("{}{}", b("indir", p == Place::Down), b("menu", row.is_some())))
 }
 
@@ -215,7 +215,7 @@ mod tests {
     }
     #[test]
     fn finds_topics() {
-        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol"), ("video kasıyor", "akici"), ("60 fps", "akici")] {
+        for (q, id) in [("2 sayfa modu", "yanyana"), ("ekranı ikiye bölme", "yanyana"), ("yan yana", "yanyana"), ("SIFRE", "sifre"), ("parolamı nasıl kaydederim", "sifre"), ("yanlışlıkla kapattım", "gerigetir"), ("favorilere ekle", "yerimi"), ("site açılmıyor", "motor"), ("reklamları engelle", "reklam"), ("yazı çok küçük", "buyut"), ("chrome'dan geçiş", "aktar"), ("indirdiğim dosya nerede", "indir"), ("sekme pinleme", "sekmesabit"), ("siteyi sabitle", "sitesabit"), ("yeni sürüm", "guncelle"), ("gizli sekme", "gizli"), ("fizik deneyi", "ders"), ("phet simülasyonu", "ders"), ("tam ekran", "kisayol"), ("video kasıyor", "akici"), ("60 fps", "akici"), ("ydkos", "akici"), ("video kalitesi", "akici")] {
             assert_eq!(search(q).first().map(|t| t.id), Some(id), "{q}");
         }
         assert!(search("qwxz").is_empty() && search("").is_empty());

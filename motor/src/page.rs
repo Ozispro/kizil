@@ -312,7 +312,8 @@ pub const CURSORS: [&str; 25] = ["pointer", "text", "move", "grab", "grabbing", 
 /// Sayfada çalışacak betik var mı
 fn active(s: &[u8]) -> bool {
     let has = |w: &[u8]| s.windows(w.len()).any(|x| x == w);
-    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script")) || has(b"javascript:") || handled(s)
+    // Video ve sesin düğmeleri de betikle çalışır (medya.js)
+    s.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script") || [b"<video", b"<audio"].iter().any(|t| w[..6].eq_ignore_ascii_case(*t))) || has(b"javascript:") || handled(s)
 }
 /// Olay özniteliği (`<body onload="…">`, `onclick=…`) taşıyan sayfanın `<script>` öğesi olmayabilir: banka onayı böyle gönderilir
 fn handled(s: &[u8]) -> bool {
@@ -3170,7 +3171,7 @@ impl Page {
             let key: Arc<str> = format!("{FILM}{n}").into();
             let (tx, g, out, k) = (self.tx.clone(), self.gen, (self.twin)(), key.clone());
             let way = Mutex::new((tx, out));
-            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())), Note::Tired => (w.1)(Ev::Say(crate::film::TIRED.into())) } });
+            let f = Film::new(move |x| if let Ok(w) = way.lock() { match x { Note::State => drop(w.0.send(Cmd::Net(g, What::Film(n)))), Note::Frame => (w.1)(Ev::Film(k.clone())), Note::Tired(t) => (w.1)(Ev::Say(t.into())) } });
             f.set("show", self.shown as u8 as f64);
             self.reels.insert(key, f.screen());
             self.films.insert(n, f);
