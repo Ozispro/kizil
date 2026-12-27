@@ -21,20 +21,30 @@ mod dom;
 mod film;
 #[path = "../../../motor/src/hatir.rs"]
 mod hatir;
+#[path = "../../../motor/src/hareket.rs"]
+mod hareket;
 #[path = "../../../motor/src/html.rs"]
 mod html;
 #[path = "../../../motor/src/layout.rs"]
 mod layout;
 #[path = "../../../motor/src/mp4.rs"]
 mod mp4;
+#[path = "../../../motor/src/mp3.rs"]
+mod mp3;
 #[path = "../../../motor/src/net.rs"]
 mod net;
+#[path = "../../../motor/src/onbellek.rs"]
+mod onbellek;
+#[path = "../../../motor/src/oncu.rs"]
+mod oncu;
 #[path = "../../../motor/src/page.rs"]
 mod page;
 #[path = "../../../motor/src/paint.rs"]
 mod paint;
 #[path = "../../../motor/src/siteler.rs"]
 mod siteler;
+#[path = "../../../motor/src/shot.rs"]
+mod shot;
 #[path = "../../../motor/src/sound.rs"]
 mod sound;
 #[path = "../../../motor/src/style.rs"]
@@ -47,6 +57,8 @@ mod tel;
 mod text;
 #[path = "../../../motor/src/uzak.rs"]
 mod uzak;
+#[path = "../../../motor/src/yon.rs"]
+mod yon;
 
 mod kapi;
 mod sekme;
@@ -69,8 +81,13 @@ mod store {
     use std::path::PathBuf;
     pub fn log(m: &str) { eprintln!("kizil: {m}") }
     /// iOS'ta uygulamanın bütün dosyaları kendi klasöründedir
+    #[cfg(test)]
+    pub fn home() -> PathBuf { std::env::temp_dir().join("kizil-ios-deneme") }
+    #[cfg(not(test))]
     pub fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default() }
     pub fn data() -> PathBuf { home().join("Library/Application Support") }
+    /// Dosya deposu: yer daralınca iOS burayı kendisi boşaltabilir
+    pub fn cache() -> PathBuf { home().join("Library/Caches/onbellek") }
     pub fn downloads() -> PathBuf { home() }
 }
 mod vault {

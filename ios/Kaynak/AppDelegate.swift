@@ -13,9 +13,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         UINavigationBar.appearance().barStyle = .black
         UINavigationBar.appearance().barTintColor = Renk.bar
-        UINavigationBar.appearance().tintColor = Renk.kizil
+        UINavigationBar.appearance().tintColor = Renk.vurgu
         let w = UIWindow(frame: UIScreen.main.bounds)
-        w.tintColor = Renk.kizil
+        w.tintColor = Renk.vurgu
         w.backgroundColor = Renk.arka
         w.rootViewController = browser
         w.makeKeyAndVisible()
@@ -36,6 +36,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) { Store.shared.flush() }
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        Store.shared.flush()
+        kizil_sakla()
+    }
     func applicationDidReceiveMemoryWarning(_ application: UIApplication) { browser.trim(keep: 0) }
 }

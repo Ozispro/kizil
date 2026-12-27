@@ -107,6 +107,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ara"
+version = "0.1.0"
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1639,9 +1643,10 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kizil-ios"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "ab_glyph",
+ "ara",
  "ates",
  "boa_engine",
  "brotli-decompressor 5.0.3",
@@ -1662,11 +1667,13 @@ dependencies = [
  "resvg",
  "ring",
  "serde_json",
+ "symphonia-bundle-mp3 0.6.1",
  "symphonia-codec-aac 0.6.1",
  "symphonia-core 0.6.1",
  "tokio",
  "tokio-rustls",
  "ttf-parser",
+ "unicode-bidi",
  "url",
  "web-audio-api",
  "webpki-roots",

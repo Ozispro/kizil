@@ -4,10 +4,12 @@
 //! Ekranı ve kaydırmayı Swift yönetir; buradaki ölçüler css pikselidir (iOS'ta "point" ile aynı).
 use crate::{
     dom::Id,
-    net::{Kind, Net, Req},
+    film::WISH,
+    hatir::Keep,
+    net::{self, Kind, Net, Req},
     page::{self, html_escape, Act, Cmd, Ctx, Ev, Key, Mouse, Press, Scene},
-    paint::{Canvas, R},
-    siteler,
+    paint::{self, Canvas, Pics, R},
+    siteler, store,
     text::{Fonts, Shaper},
 };
 use serde_json::{json, Value};
@@ -18,15 +20,19 @@ use std::{
 use url::Url;
 
 /// Bütün sekmelerin ortak ağı, yazı tipleri ve iş parçacıkları
-struct Core { open: Arc<Ctx>, quiet: Arc<Ctx>, _rt: tokio::runtime::Runtime }
+struct Core { open: Arc<Ctx>, quiet: Arc<Ctx>, /** süreli çerezler ve site verileri uygulama kapanınca da kalır */ logins: Arc<Keep>, _rt: tokio::runtime::Runtime }
 
 fn core() -> &'static Core {
     static C: OnceLock<Core> = OnceLock::new();
     C.get_or_init(|| {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("iş parçacığı");
-        let (net, fonts) = (Net::new("cloudflare"), Fonts::load());
+        let (net, fonts) = (Net::new("system"), Fonts::load());
+        let kept = net.kept.clone();
+        std::thread::spawn(move || kept.open(store::cache()));
         let ctx = |net| Arc::new(Ctx { net, fonts: fonts.clone(), rt: rt.handle().clone(), js: AtomicBool::new(true), shelf: Default::default(), kutu: false });
-        Core { quiet: ctx(net.quiet("cloudflare")), open: ctx(net), _rt: rt }
+        let (quiet, open) = (ctx(net.quiet("system")), ctx(net));
+        let _ = std::fs::create_dir_all(store::data());
+        Core { logins: Keep::start(store::data().join("oturumlar"), open.clone(), true), quiet, open, _rt: rt }
     })
 }
 /// Reklam engelleyici bütün sekmeler için açılır ya da kapanır
@@ -40,6 +46,39 @@ pub fn forget(all: bool) {
         c.net.forget();
         if let Ok(mut s) = c.shelf.lock() { s.clear() }
     }
+    if all { core().open.net.kept.clear(); core().logins.save() }
+}
+/// Bir sitenin (`root`) çerezlerini ve sakladıklarını siler
+pub fn forget_site(site: &str) {
+    // Alanın adı, sitenin adresiyle biter: başında sekme ya da içinde bulunduğu site yazabilir
+    let own = |k: &str| { let k = k.rsplit('|').next().unwrap_or(k); k.find("http").is_some_and(|a| root(&k[a..]) == site) };
+    for c in [&core().open, &core().quiet] {
+        c.net.forget_site(site);
+        if let Ok(mut m) = c.shelf.lock() { m.retain(|k, _| !own(k)) }
+    }
+    core().logins.save();
+}
+/// Alt alan adları atılmış site
+pub fn root(u: &str) -> String { Url::parse(u).ok().and_then(|u| u.host_str().map(net::site)).unwrap_or_default() }
+/// YDKOS'un WebKit'teki videolar için betiği; ağları da içindedir
+pub fn flow() -> String {
+    let b = crate::canvas::base64;
+    let w = [WISH.fps.load(Relaxed), WISH.net.load(Relaxed) as u32, WISH.stats.load(Relaxed) as u32];
+    format!("{}(\"{}\",\"{}\",{w:?},{})", include_str!("../../../motor/assets/akis.js").trim_end(), b(ara::NET), b(ara::SHARP), crate::noisy())
+}
+/// Uygulama arka plana geçiyor: iOS onu her an kapatabilir
+pub fn save() { core().logins.save() }
+/// Şifreli DNS; kapalıyken telefonun kendi DNS'i kullanılır
+pub fn dns(on: bool) {
+    let id = if on { "cloudflare" } else { "system" };
+    core().open.net.set_dns(id);
+    core().quiet.net.set_dns(id);
+}
+/// YDKOS'un hedefi (0 kapalı, 30, 45, 60 kare), kalite yükseltme ve istatistik panosu. Oynayan video da hemen uyar
+pub fn video(fps: u32, net: bool, stats: bool) {
+    WISH.fps.store(if matches!(fps, 30 | 45 | 60) { fps } else { 0 }, Relaxed);
+    WISH.net.store(net, Relaxed);
+    WISH.stats.store(stats, Relaxed);
 }
 /// Bu adres kendi motorumuzun henüz kaldıramadığı bilinen sitelerden mi?
 pub fn heavy(u: &str) -> bool { Url::parse(u).is_ok_and(|u| siteler::heavy(&u)) }
@@ -49,6 +88,8 @@ pub fn key(u: &str) -> String { Url::parse(u).map_or(String::new(), |u| siteler:
 struct Past { url: String, y: f32, doc: u64 }
 enum Nav { New, Same, To(usize) }
 struct Roll { at: [f32; 2], seq: u32 }
+/// Tuvaldeki görüntü: hangi sahne, nereden, hangi ölçekte. Bir sonraki çizimde yalnızca farkı çizilir
+struct Shown { scene: Arc<Scene>, k: f32, at: (f32, f32), rolls: HashMap<Id, (f32, f32)> }
 
 pub struct Sekme {
     w: page::Worker,
@@ -56,6 +97,9 @@ pub struct Sekme {
     sh: Shaper,
     cv: Canvas,
     scene: Option<Arc<Scene>>,
+    shown: Option<Shown>,
+    /// Yeni karesi gelen videolar ve içteki sayfalar
+    films: Vec<Arc<str>>,
     rolls: HashMap<Id, Roll>,
     hist: Vec<Past>,
     pos: usize,
@@ -87,7 +131,7 @@ impl Sekme {
             drop(l);
             if first { wake() }
         });
-        Self { w, inbox, sh: Shaper::new(ctx.fonts.clone()), cv: Canvas::new(1, 1), scene: None, rolls: HashMap::new(), hist: vec![], pos: 0, docs: 0, nav: Nav::New, back_to: None, next: None, size: (0.0, 0.0), y: 0.0, seen: 0.0, load: 1.0, posted: false }
+        Self { w, inbox, sh: Shaper::new(ctx.fonts.clone()), cv: Canvas::new(1, 1), scene: None, shown: None, films: vec![], rolls: HashMap::new(), hist: vec![], pos: 0, docs: 0, nav: Nav::New, back_to: None, next: None, size: (0.0, 0.0), y: 0.0, seen: 0.0, load: 1.0, posted: false }
     }
     fn send(&self, c: Cmd) { let _ = self.w.send(c); }
 
@@ -166,17 +210,58 @@ impl Sekme {
     }
     /// Görünen bölümü çizer. Pikseller 0x00RRGGBB; bir sonraki çağrıya kadar geçerlidir
     pub fn draw(&mut self, w: usize, h: usize, x: f32, y: f32, k: f32) -> &[u32] {
+        let same = (self.cv.w, self.cv.h) == (w, h);
         self.cv.resize(w, h);
         let all = R::new(0.0, 0.0, w as f32, h as f32);
+        let films = std::mem::take(&mut self.films);
         let Some(s) = self.scene.clone() else {
+            self.shown = None;
             self.cv.rect(all, crate::css::Rgba(14, 11, 18, 255), [0.0; 4]);
             return &self.cv.px;
         };
-        self.cv.rect(all, s.back, [0.0; 4]);
-        self.cv.rolls = self.rolls.iter().map(|(n, r)| (*n, (r.at[0], r.at[1]))).collect();
-        self.cv.draw(&s.list.items, &mut self.sh, &s.pics, k, (-x * k).round(), (-y * k).round());
-        self.cv.draw(&s.list.fixed, &mut self.sh, &s.pics, k, 0.0, 0.0);
+        let new = Shown { k, at: ((-x * k).round(), (-y * k).round()), rolls: self.rolls.iter().map(|(n, r)| (*n, (r.at[0], r.at[1]))).collect(), scene: s };
+        self.cv.rolls = new.rolls.clone();
+        let part = self.shown.take().filter(|_| same).and_then(|old| self.fresh(&old, &new, &films, all));
+        for r in part.unwrap_or_else(|| vec![all]) { self.patch(&new, r, all) }
+        self.shown = Some(new);
         &self.cv.px
+    }
+    /// Tuvaldeki görüntünün yeniden çizilecek yerleri; kayan sayfanın görüntüsü taşınır. None: bütünü çizilmeli
+    fn fresh(&mut self, old: &Shown, new: &Shown, films: &[Arc<str>], all: R) -> Option<Vec<R>> {
+        let (o, s, k) = (&old.scene, &new.scene, new.k);
+        let d = new.at.1 - old.at.1;
+        if (old.k, old.at.0) != (k, new.at.0) || old.rolls != new.rolls || (o.w, o.h, o.k, o.back) != (s.w, s.h, s.k, s.back) || d.abs() >= all.h * 0.8 { return None }
+        let mut l = if Arc::ptr_eq(o, s) { vec![] } else { paint::changed((&o.list, &o.pics), (&s.list, &s.pics))? };
+        if !films.is_empty() {
+            let mut now = Pics::default();
+            for n in films {
+                if let Some(f) = s.pics.films.get(n) { now.films.insert(n.clone(), f.clone()); } else if let Some(f) = s.pics.frames.get(n) { now.frames.insert(n.clone(), f.clone()); }
+            }
+            l.extend(paint::changed((&s.list, &Pics::default()), (&s.list, &now))?);
+        }
+        let mut out: Vec<R> = l.into_iter().map(|(q, fixed)| {
+            let (dx, dy) = if fixed { (0.0, 0.0) } else { new.at };
+            let (x, y) = ((q.x * k + dx).floor() - 1.0, (q.y * k + dy).floor() - 1.0);
+            R::new(x, y, ((q.x + q.w) * k + dx).ceil() + 1.0 - x, ((q.y + q.h) * k + dy).ceil() + 1.0 - y).and(&all)
+        }).collect();
+        if d != 0.0 {
+            self.cv.slide(all, d as isize);
+            out.push(if d > 0.0 { R::new(0.0, 0.0, all.w, d) } else { R::new(0.0, all.h + d, all.w, -d) });
+            // Sayfayla birlikte kaymayanlar: eski sahnedekilerin izi de silinir
+            out.extend(paint::moored(&s.list, k, new.at.0, (old.at.1, new.at.1), &all));
+            if !Arc::ptr_eq(o, s) { out.extend(paint::moored(&o.list, k, new.at.0, (old.at.1, new.at.1), &all)) }
+        }
+        Some(paint::merged(out.into_iter().filter(|r| r.w > 0.0 && r.h > 0.0), 6))
+    }
+    fn patch(&mut self, n: &Shown, r: R, all: R) {
+        let s = &n.scene;
+        self.cv.push(r, [0.0; 4]);
+        self.cv.rect(all, s.back, [0.0; 4]);
+        self.cv.span = Some((0.0, all.h));
+        self.cv.draw(&s.list.items, &mut self.sh, &s.pics, n.k, n.at.0, n.at.1);
+        self.cv.span = Some((0.0, all.h));
+        self.cv.draw(&s.list.fixed, &mut self.sh, &s.pics, n.k, 0.0, 0.0);
+        self.cv.pop();
     }
     /// Son sahne ekranda: betik bir sonraki kareyi hazırlayabilir
     pub fn drawn(&self) { self.send(Cmd::Drawn) }
@@ -281,7 +366,7 @@ impl Sekme {
             // Bunları motorun işçisi kendisi kullanır (motor/src/cerceve.rs)
             Ev::Nest(..) | Ev::Up(_) => return None,
             Ev::Pick { .. } => json!({ "t": "soyle", "s": "Dosya yükleme KızılFire'da henüz yok; menüden \"WebKit ile aç\" diyebilirsin" }),
-            Ev::Film(_) => json!({ "t": "ciz" }),
+            Ev::Film(k) => { if !self.films.contains(&k) { self.films.push(k) } json!({ "t": "ciz" }) }
             Ev::Scroll(y) => json!({ "t": "kaydir", "y": (y - 8.0).max(0.0) }),
             Ev::Hop(d) => { self.hop(d); return None }
             Ev::Error(u, m) => {
@@ -321,12 +406,12 @@ impl Sekme {
                 let to = u.query_pairs().find(|q| q.0 == "u").map(|q| q.1.into_owned()).unwrap_or_default();
                 match u.path() { "git" => json!({ "t": "git", "u": to }), "webkit" => json!({ "t": "webkit", "u": to }), _ => return None }
             }
-            Ev::Say(t) => json!({ "t": "soyle", "s": t }),
+            Ev::Say(t) => json!({ "t": "soyle", "s": t.replace("bu bilgisayarda", "bu cihazda") }),
             Ev::Copy(t) => json!({ "t": "kopya", "s": t }),
             Ev::Full(on) => { if on { self.send(Cmd::Full(false)) } return None }
             Ev::Mine(_) => json!({ "t": "parmak" }),
             // Bunlar yalnızca ayrı süreçteki sayfalardan gelir; iOS'ta yoktur
-            Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return None,
+            Ev::Load(..) | Ev::Pic(..) | Ev::Patch { .. } | Ev::Bare => return None,
             Ev::Icon(_) | Ev::Cursor(_) | Ev::Context | Ev::Turn(..) | Ev::Spare(..) => return None,
         })
     }
@@ -351,10 +436,33 @@ mod tests {
             let mut b = [0; 4096];
             let n = s.read(&mut b).unwrap_or(0);
             let r = String::from_utf8_lossy(&b[..n]).into_owned();
-            let body = if r.starts_with("GET /iki") { "<title>iki</title><body><p>ikinci" } else if r.starts_with("GET /odak") { "<title>odak</title><style>*{margin:0;padding:0}button,input{display:block;width:200px;height:40px}</style><button id=b>Ara</button><input id=k><script>b.onclick=()=>{k.focus();location.href=location.href='#ara'};k.oninput=()=>document.title='yazdı:'+k.value</script>" } else { "<title>bir</title><style>body{margin:0}a{display:block;height:50px}input{display:block;margin:0;width:200px;height:40px}#u{height:3000px}</style><a href=/iki>git</a><input id=k><p id=o></p><div id=u></div><script>k.oninput=()=>document.title='yazdı:'+k.value</script>" };
+            let body = if r.starts_with("GET /iki") { "<title>iki</title><body><p>ikinci" } else if r.starts_with("GET /kayan") { KAYAN } else if r.starts_with("GET /odak") { "<title>odak</title><style>*{margin:0;padding:0}button,input{display:block;width:200px;height:40px}</style><button id=b>Ara</button><input id=k><script>b.onclick=()=>{k.focus();location.href=location.href='#ara'};k.oninput=()=>document.title='yazdı:'+k.value</script>" } else { "<title>bir</title><style>body{margin:0}a{display:block;height:50px}input{display:block;margin:0;width:200px;height:40px}#u{height:3000px}</style><a href=/iki>git</a><input id=k><p id=o></p><div id=u></div><script>k.oninput=()=>document.title='yazdı:'+k.value</script>" };
             let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         });
         at
+    }
+    const KAYAN: &str = "<title>kayan</title><style>body{margin:0;height:4000px;background:linear-gradient(#fff,#36c)}header{position:sticky;top:0;height:40px;background:#c23}nav{position:fixed;bottom:0;left:0;right:0;height:30px;background:rgba(0,0,0,.5)}p{margin:20px;font-size:17px;border-radius:9px;background:#fea}</style><header>Üst</header><nav>Alt</nav><p id=o>bir</p><script>for(let i=0;i<40;i++){let p=document.createElement('p');p.textContent='Satır '+i+' ğüşıöç';document.body.append(p)}document.title='hazır';setTimeout(()=>{o.textContent='iki satırdan biri değişti';document.title='değişti'},700)</script>";
+    /// Yalnızca değişen yerleri çizilen görüntü, baştan çizilenin aynısıdır: kayınca, betik yazıyı değiştirince, ikisi birlikteyken
+    #[test]
+    fn parts_match_the_whole() {
+        let at = site();
+        let (tx, rx) = mpsc::channel();
+        let mut s = Sekme::new(false, move || drop(tx.send(())));
+        s.resize(390.0, 700.0, 2.0);
+        s.go(&format!("{at}/kayan"));
+        until(&mut s, &rx, |e| e["t"] == "sahne" && e["boy"].as_f64().unwrap() >= 4000.0);
+        let mut check = |s: &mut Sekme, y: f32| {
+            s.scroll(y);
+            let part = s.draw(780, 1400, 0.0, y, 2.0).to_vec();
+            s.shown = None;
+            let whole = s.draw(780, 1400, 0.0, y, 2.0);
+            let bad: Vec<usize> = (0..part.len()).filter(|i| part[*i] != whole[*i]).collect();
+            assert!(bad.is_empty(), "y {y}: {} piksel farklı, ilki {},{}", bad.len(), bad[0] % 780, bad[0] / 780);
+        };
+        for y in [0.0, 7.0, 7.5, 160.0, 31.0, 900.0, 1100.0, 0.0] { check(&mut s, y) }
+        let t = Instant::now();
+        while s.hist.is_empty() || t.elapsed() < Duration::from_millis(1500) { let _ = rx.recv_timeout(Duration::from_millis(50)); s.events(); }
+        check(&mut s, 22.0);
     }
     fn until(s: &mut Sekme, rx: &mpsc::Receiver<()>, mut f: impl FnMut(&Value) -> bool) {
         let t = Instant::now();

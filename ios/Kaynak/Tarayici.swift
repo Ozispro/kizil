@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 final class Tab {
@@ -74,6 +75,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
     private var start: UICollectionView!
     private let hints = UITableView()
     private var found: [Site] = []
+    private var toastIs: (() -> Void)?, toastSon: DispatchWorkItem?
 
     private var aktif: Tab { return tabs[current] }
     override var preferredStatusBarStyle: UIStatusBarStyle { return .lightContent }
@@ -86,6 +88,8 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         tabs = store.s.tabs.map { Tab($0.title, URL(string: $0.url), false) }
         if tabs.isEmpty { tabs = [Tab("Hızlı erişim", nil, false)] }
         current = min(max(0, store.s.active), tabs.count - 1)
+        kizil_dns(store.s.dns == true)
+        video()
         build()
         Engelleyici.shared.ready = { [weak self] in self?.applyBlocker() }
         show(current, animated: false)
@@ -103,7 +107,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         box.clipsToBounds = true
         top.backgroundColor = Renk.bar
         bottom.backgroundColor = Renk.bar
-        progress.backgroundColor = Renk.kizil
+        progress.backgroundColor = Renk.vurgu
         pin(top, [top.topAnchor.constraint(equalTo: g.topAnchor), top.leadingAnchor.constraint(equalTo: g.leadingAnchor), top.trailingAnchor.constraint(equalTo: g.trailingAnchor), top.heightAnchor.constraint(equalToConstant: 50)])
         pin(bottom, [bottom.bottomAnchor.constraint(equalTo: g.bottomAnchor), bottom.leadingAnchor.constraint(equalTo: g.leadingAnchor), bottom.trailingAnchor.constraint(equalTo: g.trailingAnchor), bottom.heightAnchor.constraint(equalToConstant: 48)])
         pin(box, [box.topAnchor.constraint(equalTo: top.bottomAnchor), box.bottomAnchor.constraint(equalTo: bottom.topAnchor), box.leadingAnchor.constraint(equalTo: view.leadingAnchor), box.trailingAnchor.constraint(equalTo: view.trailingAnchor)])
@@ -182,24 +186,41 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         pin(hints, [hints.topAnchor.constraint(equalTo: top.bottomAnchor), hints.leadingAnchor.constraint(equalTo: view.leadingAnchor), hints.trailingAnchor.constraint(equalTo: view.trailingAnchor), hints.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
 
         toast.alpha = 0
-        toast.backgroundColor = Renk.kizil
+        toast.backgroundColor = Renk.vurgu
         toast.textColor = .white
         toast.font = .systemFont(ofSize: 14, weight: .medium)
         toast.textAlignment = .center
         toast.numberOfLines = 0
         toast.layer.cornerRadius = 12
         toast.clipsToBounds = true
+        toast.isUserInteractionEnabled = true
+        toast.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(iletiyeDokundu)))
         pin(toast, [toast.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -12), toast.centerXAnchor.constraint(equalTo: view.centerXAnchor), toast.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -40), toast.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
     }
 
-    private func say(_ t: String, _ sure: Double = 2.8) {
+    /// `dokununca`: iletiye dokununca yapılacak iş
+    private func say(_ t: String, _ sure: Double = 2.8, _ dokununca: (() -> Void)? = nil) {
+        toastIs = dokununca
         toast.text = t
         toast.transform = CGAffineTransform(translationX: 0, y: 16)
         UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [], animations: {
             self.toast.alpha = 1
             self.toast.transform = .identity
         })
-        UIView.animate(withDuration: 0.3, delay: sure, options: [], animations: { self.toast.alpha = 0 })
+        toastSon?.cancel()
+        let son = DispatchWorkItem { [weak self] in self?.iletiyiKapat() }
+        toastSon = son
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 + sure, execute: son)
+    }
+    private func iletiyiKapat() {
+        toastIs = nil
+        UIView.animate(withDuration: 0.3) { self.toast.alpha = 0 }
+    }
+    @objc private func iletiyeDokundu() {
+        let f = toastIs
+        toastSon?.cancel()
+        iletiyiKapat()
+        f?()
     }
 
     // MARK: Sekmeler
@@ -233,7 +254,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         w.setValue(self, forKey: "navigationDelegate")
         w.setValue(self, forKey: "UIDelegate")
         let r = UIRefreshControl()
-        r.tintColor = Renk.kizil
+        r.tintColor = Renk.vurgu
         r.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
         w.scrollView.refreshControl = r
         t.watch = [
@@ -300,22 +321,25 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         case "yeni": if here, let u = to { newTab(u, isPrivate: t.isPrivate) }
         case "webkit": if let u = to { t.url = u; change(t, webkit: true) }
         case "gerek":
-            // Sayfa KızılFire'da kullanılamıyorsa WebKit açar; yalnızca eksikse karar kullanıcınındır (menüde)
+            // Öteki motora hiçbir yerde kendiliğinden geçilmez: önerilir, kullanıcı dokunursa açılır
             guard v["sart"] as? Bool == true else { break }
             let why = v["s"] as? String ?? "Bu sayfa KızılFire'da açılamadı"
-            // Kullanıcı siteyi KızılFire'a kendi aldıysa sayfa elinden alınmaz, nedeni söylenir
-            if store.s.motor == "fire" || t.gecilen == Address.host(t.url) || t.url.map({ store.s.motorlar?[Motor.site($0)] == false }) == true {
-                if v["bos"] as? Bool == true { f.anlat(why + ". KızılFire bunu henüz yapamıyor.") } else if here { say(why + ". KızılFire bunu henüz yapamıyor; menüden \"WebKit ile aç\" diyebilirsin", 7) }
-                break
+            // Gösterilecek bir sayfa yoksa nedeni ve WebKit düğmesi sayfanın yerine yazılır
+            if v["bos"] as? Bool == true { f.anlat(why + ". KızılFire bunu henüz yapamıyor.") } else if here {
+                say(why + ".\nWebKit ile açmak için dokun", 8) { [weak self, weak t] in if let t = t { self?.change(t, webkit: true) } }
             }
-            change(t, webkit: true)
-            if here { say(why + "; WebKit ile açıldı", 5) }
         case "dosya":
             guard let u = to else { break }
-            if v["goster"] as? Bool == true {
-                t.url = u
-                change(t, webkit: true, remember: false)
-            } else if here { download(u, v["ad"] as? String ?? "indirilen", nil) }
+            let ad = v["ad"] as? String ?? "indirilen"
+            if here, v["goster"] as? Bool == true {
+                sheet(ad, "KızılFire bu dosyayı gösteremiyor.", [
+                    ("WebKit ile göster", .default, {
+                        t.url = u
+                        self.change(t, webkit: true, remember: false)
+                    }),
+                    ("İndir", .default, { self.download(u, ad, nil) }),
+                ])
+            } else if here { download(u, ad, nil) }
         case "sakla": if here, let p = v["yol"] as? String { share([URL(fileURLWithPath: p)]) }
         case "soyle": if here { say(v["s"] as? String ?? "") }
         case "kopya":
@@ -331,7 +355,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
             guard here, let u = to else { break }
             sheet(nil, u.absoluteString, [
                 ("Yeni sekmede aç", .default, { self.newTab(u, isPrivate: t.isPrivate) }),
-                ("Adresi kopyala", .default, { UIPasteboard.general.url = u }),
+                ("Temiz adresi kopyala", .default, { UIPasteboard.general.url = Address.temiz(u) }),
                 ("Paylaş", .default, { self.share([u]) }),
             ])
         default: break
@@ -420,7 +444,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         reload.setImage((t.loading ? Simge.kapat : Simge.yenile).image, for: .normal)
         count.text = String(tabs.count)
         shield.isHidden = t.url == nil || !store.s.block
-        shield.tintColor = store.s.off.contains(Address.host(t.url)) ? Renk.soluk : Renk.kizil
+        shield.tintColor = store.s.off.contains(Address.host(t.url)) ? Renk.soluk : Renk.vurgu
         top.backgroundColor = t.isPrivate ? Renk.hex(0x2A2145) : Renk.bar
         if !field.isFirstResponder { field.text = t.url.map { Address.host($0) } }
         let busy = t.loading
@@ -481,6 +505,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
 
     private func showTabs() {
         list("Sekmeler") { l in
+            if self.tabs.count > 4 { l.ara = "Sekmelerde ara" }
             l.rows = { self.tabs.enumerated().map { Liste.Satir(title: ($0.element.isPrivate ? "Gizli: " : "") + $0.element.title, detail: Address.host($0.element.url), on: $0.offset == self.current) } }
             l.pick = { self.show($0) }
             l.remove = { self.close($0) }
@@ -488,41 +513,138 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
     }
 
     private func showMenu() {
-        let page = aktif.url
-        var items: [Secim] = [("Yeni gizli sekme", .default, { self.newTab(nil, isPrivate: true) })]
-        if let u = page {
-            items.append(("Hızlı erişime ekle", .default, {
-                self.store.s.marks.append(Site(title: self.aktif.title, url: u.absoluteString))
-                self.store.save()
-                self.say("Eklendi")
-            }))
-            items.append(("Paylaş", .default, { self.share([u]) }))
+        Sayfa.goster(Sayfa("Kızıl") { [weak self] in self?.menu() ?? [] }, self, yarim: true)
+    }
+    private func menu() -> [Sayfa.Bolum] {
+        typealias S = Sayfa.Satir
+        var l: [Sayfa.Bolum] = []
+        let kare = store.s.kare.map { "\($0) FPS" } ?? "Kapalı"
+        l.append(Sayfa.Bolum(baslik: nil, not: nil, satirlar: [
+            S("YDKOS", simge: "wand.and.stars", deger: kare, etiket: "Open BETA", kal: true) { [weak self] p in if let s = self { p.ac(s.ydkos()) } },
+        ]))
+        if let u = aktif.url {
             let fire = aktif.fire != nil
-            items.append((fire ? "WebKit ile aç" : "KızılFire ile aç", .default, {
-                self.change(self.aktif, webkit: fire)
-                self.say(fire ? "Bu site artık WebKit ile açılacak" : "Bu site artık KızılFire ile açılacak")
-            }))
-            items.append(("Türkçeye çevir (Google)", .default, {
-                var c = URLComponents(string: "https://translate.google.com/translate")!
-                c.queryItems = [URLQueryItem(name: "sl", value: "auto"), URLQueryItem(name: "tl", value: "tr"), URLQueryItem(name: "u", value: u.absoluteString)]
-                if let t = c.url { self.newTab(t) }
-            }))
-            if !fire { items.append((store.s.desktop ? "Mobil siteye dön" : "Masaüstü sitesini iste", .default, {
-                self.store.s.desktop = !self.store.s.desktop
-                self.store.save()
-                self.aktif.drop()
-                self.show(self.current)
-            })) }
-            items.append(("Hızlı erişime dön", .default, { self.newTab(nil) }))
+            var sayfa: [S] = [
+                S(fire ? "WebKit ile aç" : "KızılFire ile aç", simge: fire ? "safari" : "flame", alt: fire ? "Sayfa şimdi KızılFire ile açık" : "Sayfa şimdi WebKit ile açık") { _ in
+                    self.change(self.aktif, webkit: fire)
+                    self.say(fire ? "Bu site artık WebKit ile açılacak" : "Bu site artık KızılFire ile açılacak")
+                },
+                S("Paylaş", simge: "square.and.arrow.up") { _ in self.share([Address.temiz(u)]) },
+                S("Temiz bağlantıyı kopyala", simge: "link", alt: "Kimin paylaştığını izleyen ekler çıkar") { _ in
+                    UIPasteboard.general.url = Address.temiz(u)
+                    self.say("Kopyalandı")
+                },
+                S("Ekran görüntüsü al", simge: "camera.viewfinder") { _ in self.resimCek() },
+                S("Türkçeye çevir (Google)", simge: "character.bubble") { _ in
+                    var c = URLComponents(string: "https://translate.google.com/translate")!
+                    c.queryItems = [URLQueryItem(name: "sl", value: "auto"), URLQueryItem(name: "tl", value: "tr"), URLQueryItem(name: "u", value: u.absoluteString)]
+                    if let t = c.url { self.newTab(t) }
+                },
+                S("Hızlı erişime ekle", simge: "star") { _ in
+                    self.store.s.marks.append(Site(title: self.aktif.title, url: u.absoluteString))
+                    self.store.save()
+                    self.say("Eklendi")
+                },
+            ]
+            if !fire {
+                sayfa.append(S(store.s.desktop ? "Mobil siteye dön" : "Masaüstü sitesini iste", simge: "desktopcomputer") { _ in
+                    self.store.s.desktop = !self.store.s.desktop
+                    self.store.save()
+                    self.aktif.drop()
+                    self.show(self.current)
+                })
+            }
+            sayfa.append(S("Bu siteyi unut", simge: "trash", alt: "Çerezleri, verileri ve geçmişi silinir", tehlike: true) { _ in self.unut(u) })
+            l.append(Sayfa.Bolum(baslik: Address.host(u), not: nil, satirlar: sayfa))
         }
-        items.append(("Geçmiş", .default, { self.showHistory() }))
-        items.append(("Ayarlar", .default, { self.showSettings() }))
-        sheet(nil, nil, items)
+        var genel: [S] = [S("Yeni gizli sekme", simge: "eyeglasses") { _ in self.newTab(nil, isPrivate: true) }]
+        if aktif.url != nil { genel.append(S("Hızlı erişim", simge: "square.grid.2x2") { _ in self.newTab(nil) }) }
+        genel.append(S("Geçmiş", simge: "clock") { _ in self.showHistory() })
+        genel.append(S("Ayarlar", simge: "gearshape", kal: true) { [weak self] p in if let s = self { p.ac(s.ayarlar()) } })
+        l.append(Sayfa.Bolum(baslik: nil, not: nil, satirlar: genel))
+        return l
+    }
+
+    // MARK: YDKOS
+
+    /// Seçimleri iki motora da bildirir; oynayan video da hemen uyar
+    private func video() {
+        kizil_video(UInt32(store.s.kare ?? 0), store.s.kalite == true, store.s.pano == true)
+        for t in tabs { if let w = t.web { akis(w) } }
+    }
+    /// WebKit'teki videolarda aynı ağlar ekran kartında çalışır (motor/assets/akis.js)
+    private func akis(_ w: WKWebView) {
+        guard #available(iOS 15.4, *) else { return }
+        let n = "[\(store.s.kare ?? 0),\(store.s.kalite == true ? 1 : 0),\(store.s.pano == true ? 1 : 0)]"
+        w.evaluateJavaScript("(function(f){return f?(f(\(n)),true):false})(window[Symbol.for('kizil.akis')])") { [weak self, weak w] r, _ in
+            guard let s = self, let w = w, r as? Bool == false, s.store.s.kare != nil || s.store.s.kalite == true || s.store.s.pano == true, let p = kizil_akis() else { return }
+            defer { kizil_yazi_birak(p) }
+            w.evaluateJavaScript(String(cString: p) + ";0", completionHandler: nil)
+        }
+    }
+    private func ydkos() -> Sayfa {
+        return Sayfa("YDKOS") { [weak self] in
+            guard let self = self else { return [] }
+            typealias S = Sayfa.Satir
+            func sec(_ p: Sayfa) {
+                self.store.save()
+                self.video()
+                p.yenile()
+            }
+            let kareler = [nil, 30, 45, 60].map { (k: Int?) in
+                S(k.map { "\($0) FPS" } ?? "Kapalı", secili: self.store.s.kare == k, kal: true) { p in
+                    self.store.s.kare = k
+                    sec(p)
+                }
+            }
+            return [
+                Sayfa.Bolum(baslik: "Yapay Destek ile Kare Oluşturma Sistemi · Open BETA", not: "Az kareli videoların arasına kendi yapay zekâmız yeni kareler üretir. Telefonu ısıtır ve pili daha çabuk bitirir; telefon yetişemezse kendiliğinden durur ve video olduğu gibi oynar.", satirlar: kareler),
+                Sayfa.Bolum(baslik: "Video", not: "Kalite yükseltme, ekranda kendi boyundan büyük duran videoyu yapay zekâyla netleştirir. İstatistikler videonun üstünde kare hızını ve gecikmeyi gösterir.", satirlar: [
+                    S("Kaliteyi yükselt", simge: "sparkles", acik: self.store.s.kalite == true) { p in
+                        self.store.s.kalite = !(self.store.s.kalite == true)
+                        self.store.save()
+                        self.video()
+                    },
+                    S("İstatistikleri göster", simge: "speedometer", acik: self.store.s.pano == true) { p in
+                        self.store.s.pano = !(self.store.s.pano == true)
+                        self.store.save()
+                        self.video()
+                    },
+                ]),
+            ]
+        }
+    }
+
+    // MARK: Sayfa araçları
+
+    private func resimCek() {
+        func ver(_ i: UIImage?) {
+            guard let i = i else { return say("Ekran görüntüsü alınamadı") }
+            share([i])
+        }
+        if let w = aktif.web { return w.takeSnapshot(with: nil) { i, _ in ver(i) } }
+        guard let v = aktif.fire else { return }
+        ver(UIGraphicsImageRenderer(size: v.bounds.size).image { _ in _ = v.drawHierarchy(in: CGRect(origin: .zero, size: v.bounds.size), afterScreenUpdates: false) })
+    }
+    /// Sitenin bıraktığı her şeyi iki motordan da siler; sekmeleri kapanır
+    private func unut(_ u: URL) {
+        let site = Motor.kok(u)
+        if site.isEmpty { return }
+        for i in tabs.indices.reversed() where tabs[i].url.map(Motor.kok) == site { close(i) }
+        kizil_site_unut(site)
+        store.s.history.removeAll { URL(string: $0.url).map(Motor.kok) == site }
+        store.s.motorlar?[site] = nil
+        store.save()
+        let d = WKWebsiteDataStore.default(), hepsi = WKWebsiteDataStore.allWebsiteDataTypes()
+        d.fetchDataRecords(ofTypes: hepsi) { l in
+            d.removeData(ofTypes: hepsi, for: l.filter { $0.displayName == site || $0.displayName.hasSuffix("." + site) }) { self.say(site + " unutuldu") }
+        }
     }
 
     private func showHistory() {
         list("Geçmiş") { l in
             l.bos = "Geçmiş boş."
+            l.ara = "Geçmişte ara"
             l.rows = { self.store.s.history.map { Liste.Satir(title: $0.title, detail: $0.url) } }
             l.pick = { i in if let u = URL(string: self.store.s.history[i].url) { self.newTab(u) } }
             l.remove = { i in
@@ -532,71 +654,113 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
         }
     }
 
-    private func showSettings() {
-        let s = store.s
-        var l: [Secim] = []
-        l.append(("Arama motoru: " + s.engine, .default, { self.pickEngine() }))
-        let adlar = ["fire": "her zaman KızılFire", "webkit": "her zaman WebKit"]
-        l.append(("Motor: " + (s.motor.flatMap { adlar[$0] } ?? "otomatik"), .default, { self.pickMotor() }))
-        l.append((s.block ? "Reklam engelleyiciyi kapat" : "Reklam engelleyiciyi aç", .default, {
-            self.store.s.block = !s.block
-            self.store.save()
-            self.applyBlocker()
-            self.aktif.reload()
-            self.sync()
-        }))
-        l.append((s.httpsFirst ? "Önce şifreli bağlantı: açık" : "Önce şifreli bağlantı: kapalı", .default, {
-            self.store.s.httpsFirst = !s.httpsFirst
-            self.store.save()
-        }))
-        l.append(("Bilgisayardaki Kızıl'dan yer imi al", .default, {
-            let p = UIDocumentPickerViewController(documentTypes: ["public.json", "public.data"], in: .import)
-            p.delegate = self
-            self.present(p, animated: true)
-        }))
-        l.append((Kayit.acik ? "Sorun kaydını kapat ve sil" : "Sorun kaydı tut", .default, {
-            Kayit.sec(!Kayit.acik)
-            self.say(Kayit.acik ? "Kayıt açık. Açılmayan siteyi dene, sonra ayarlardan kaydı paylaş. Kayıtta açtığın adresler yazar" : "Kayıt silindi", 6)
-        }))
-        if Kayit.acik { l.append(("Sorun kaydını paylaş", .default, { self.share(Kayit.dosyalar) })) }
-        l.append(("Geçmişi ve site verilerini sil", .destructive, {
-            self.store.s.history = []
-            self.store.save()
-            kizil_unut(true)
-            WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: Date(timeIntervalSince1970: 0)) { self.say("Silindi") }
-        }))
-        let state: String = s.block ? Engelleyici.shared.durum : "Kapalı"
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        sheet("Ayarlar", "Kizil V." + v + "\nYapımcılar: Ozispro ve Claude\nReklam engelleyici: " + state, l)
-    }
-
-    private func pickMotor() {
-        func pick(_ m: String?) {
-            store.s.motor = m
-            store.save()
-            if let u = aktif.url, Motor.webkit(u) != (aktif.web != nil) { change(aktif, webkit: Motor.webkit(u), remember: false) }
+    private func ayarlar() -> Sayfa {
+        return Sayfa("Ayarlar") { [weak self] in
+            guard let self = self else { return [] }
+            typealias S = Sayfa.Satir
+            let s = self.store.s
+            let adlar = ["fire": "KızılFire", "webkit": "WebKit"]
+            let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+            var sorun: [S] = [S("Sorun kaydı tut", simge: "ladybug", acik: Kayit.acik) { p in
+                Kayit.sec(!Kayit.acik)
+                p.yenile()
+            }]
+            if Kayit.acik { sorun.append(S("Sorun kaydını paylaş", simge: "square.and.arrow.up") { _ in self.share(Kayit.dosyalar) }) }
+            return [
+                Sayfa.Bolum(baslik: "Gezinme", not: nil, satirlar: [
+                    S("Arama motoru", simge: "magnifyingglass", deger: s.engine, kal: true) { p in p.ac(self.aramaMotoru()) },
+                    S("Motor", simge: "flame", deger: s.motor.flatMap { adlar[$0] } ?? "Otomatik", kal: true) { p in p.ac(self.motorSec()) },
+                    S("Vurgu rengi", simge: "paintpalette", deger: Renk.vurgular.first { $0.1 == s.renk }?.0 ?? "Kızıl", kal: true) { p in p.ac(self.renkSec()) },
+                ]),
+                Sayfa.Bolum(baslik: "Gizlilik", not: "Reklam engelleyici listesi (WebKit): \(s.block ? Engelleyici.shared.durum : "Kapalı"). Şifreli DNS yalnızca KızılFire ile açılan siteleri etkiler.", satirlar: [
+                    S("Reklam engelleyici", simge: "shield", acik: s.block) { _ in
+                        self.store.s.block = !self.store.s.block
+                        self.store.save()
+                        self.applyBlocker()
+                        self.aktif.reload()
+                        self.sync()
+                    },
+                    S("Önce şifreli bağlantı", simge: "lock", acik: s.httpsFirst) { _ in
+                        self.store.s.httpsFirst = !self.store.s.httpsFirst
+                        self.store.save()
+                    },
+                    S("Şifreli DNS (Cloudflare)", simge: "network", acik: s.dns == true) { _ in
+                        self.store.s.dns = !(self.store.s.dns == true)
+                        self.store.save()
+                        kizil_dns(self.store.s.dns == true)
+                    },
+                    S("Geçmişi ve site verilerini sil", simge: "trash", tehlike: true) { _ in
+                        self.store.s.history = []
+                        self.store.save()
+                        kizil_unut(true)
+                        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: Date(timeIntervalSince1970: 0)) { self.say("Silindi") }
+                    },
+                ]),
+                Sayfa.Bolum(baslik: "Diğer", not: "Kayıt açıkken açılmayan siteyi dene, sonra kaydı paylaş. Kayıtta açtığın adresler yazar; kapatınca silinir.\n\nKizil V.\(v)\nYapımcılar: Ozispro ve Claude", satirlar: [
+                    S("Bilgisayardaki Kızıl'dan yer imi al", simge: "square.and.arrow.down") { _ in
+                        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .data], asCopy: true)
+                        p.delegate = self
+                        self.present(p, animated: true)
+                    },
+                ] + sorun),
+            ]
         }
-        sheet("Motor", "Otomatikte siteler (YouTube da) KızılFire ile açılır. Banka ve alışveriş gibi ağır siteler ile KızılFire'ın açamadıkları WebKit'e geçer.", [
-            ("Otomatik (önerilen)", .default, { pick(nil) }),
-            ("Her zaman KızılFire", .default, { pick("fire") }),
-            ("Her zaman WebKit", .default, { pick("webkit") }),
-            ("Seçilmiş siteleri unut", .destructive, {
-                self.store.s.motorlar = nil
-                self.store.save()
-                self.say("Unutuldu")
-            }),
-        ])
     }
-
-    private func pickEngine() {
-        var l: [Secim] = []
-        for e in Address.engines {
-            l.append((e.0, .default, {
-                self.store.s.engine = e.0
-                self.store.save()
-            }))
+    private func motorSec() -> Sayfa {
+        return Sayfa("Motor") { [weak self] in
+            guard let self = self else { return [] }
+            typealias S = Sayfa.Satir
+            let l: [(String, String?)] = [("Otomatik (önerilen)", nil), ("Her zaman KızılFire", "fire"), ("Her zaman WebKit", "webkit")]
+            return [
+                Sayfa.Bolum(baslik: nil, not: "Otomatikte siteler (YouTube da) KızılFire ile, banka ve alışveriş gibi ağır siteler WebKit ile açılır. Açık bir sayfa, sen dokunmadan öteki motora geçmez.", satirlar: l.map { x in
+                    S(x.0, secili: self.store.s.motor == x.1, kal: true) { p in
+                        self.store.s.motor = x.1
+                        self.store.save()
+                        if let u = self.aktif.url, Motor.webkit(u) != (self.aktif.web != nil) { self.change(self.aktif, webkit: Motor.webkit(u), remember: false) }
+                        p.yenile()
+                    }
+                }),
+                Sayfa.Bolum(baslik: nil, not: nil, satirlar: [S("Seçilmiş siteleri unut", tehlike: true) { _ in
+                    self.store.s.motorlar = nil
+                    self.store.save()
+                    self.say("Unutuldu")
+                }]),
+            ]
         }
-        sheet("Arama motoru", nil, l)
+    }
+    private func aramaMotoru() -> Sayfa {
+        return Sayfa("Arama motoru") { [weak self] in
+            guard let self = self else { return [] }
+            return [Sayfa.Bolum(baslik: nil, not: nil, satirlar: Address.engines.map { e in
+                Sayfa.Satir(e.0, secili: self.store.s.engine == e.0, kal: true) { p in
+                    self.store.s.engine = e.0
+                    self.store.save()
+                    p.yenile()
+                }
+            })]
+        }
+    }
+    private func renkSec() -> Sayfa {
+        return Sayfa("Vurgu rengi") { [weak self] in
+            guard let self = self else { return [] }
+            return [Sayfa.Bolum(baslik: nil, not: nil, satirlar: Renk.vurgular.map { r in
+                Sayfa.Satir(r.0, simge: "circle.fill", renk: r.1.map(Renk.hex) ?? Renk.kizil, secili: self.store.s.renk == r.1, kal: true) { p in
+                    self.store.s.renk = r.1
+                    self.store.save()
+                    self.boya()
+                    p.navigationController?.navigationBar.tintColor = Renk.vurgu
+                    p.yenile()
+                }
+            })]
+        }
+    }
+    /// Yeni vurgu rengini açık duran parçalara yayar
+    private func boya() {
+        view.window?.tintColor = Renk.vurgu
+        UINavigationBar.appearance().tintColor = Renk.vurgu
+        progress.backgroundColor = Renk.vurgu
+        toast.backgroundColor = Renk.vurgu
+        sync()
     }
 
     private func share(_ what: [Any]) {
@@ -774,6 +938,7 @@ final class Tarayici: UIViewController, UITextFieldDelegate, UICollectionViewDat
     func finished(_ w: WKWebView, _ n: WKNavigation?) {
         guard let t = owner(w) else { return }
         t.plain = nil
+        akis(w)
         if !t.isPrivate, let u = w.url, u.scheme == "http" || u.scheme == "https" { store.visit(w.title ?? "", u.absoluteString) }
         saveTabs()
         sync()

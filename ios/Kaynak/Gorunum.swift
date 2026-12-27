@@ -13,6 +13,9 @@ enum Renk {
     static let yazi = hex(0xF0EAF5)
     static let soluk = hex(0xA294B3)
     static let kizil = hex(0xFF3355)
+    /// Ayarlardan seçilen vurgu rengi; seçilmediyse Kızıl'ın kendi rengi
+    static var vurgu: UIColor { return Store.shared.s.renk.map(hex) ?? kizil }
+    static let vurgular: [(String, Int?)] = [("Kızıl", nil), ("Turuncu", 0xFF8A2B), ("Altın", 0xE8B931), ("Yeşil", 0x3CC47C), ("Turkuaz", 0x2CC4C9), ("Mavi", 0x4C8DFF), ("Mor", 0x9B7BFF), ("Pembe", 0xFF6FB5)]
     static let gizli = hex(0x9B7BFF)
 
     static func site(_ host: String) -> UIColor {
@@ -22,7 +25,7 @@ enum Renk {
     }
 }
 
-/// SF Symbols iOS 13 istediği için simgeler elle çizilir
+/// Çubukların simgeleri elle çizilir; menüdekiler sistemin simgeleridir
 enum Simge {
     case geri, ileri, arti, kapat, menu, sekmeler, yenile, kalkan
 
@@ -123,7 +126,7 @@ final class Kutucuk: UICollectionViewCell {
 }
 
 /// Geçmiş, yer imleri ve sekmeler için ortak liste ekranı
-final class Liste: UITableViewController {
+final class Liste: UITableViewController, UISearchBarDelegate {
     struct Satir {
         var title: String
         var detail: String
@@ -133,7 +136,11 @@ final class Liste: UITableViewController {
     var pick: (Int) -> Void = { _ in }
     var remove: ((Int) -> Void)?
     var bos = "Burada henüz bir şey yok."
-    private var data: [Satir] = []
+    /// Üstte arama kutusu dursun mu?
+    var ara: String?
+    private var aranan = ""
+    /// Görünen satırlar ve asıl listedeki yerleri
+    private var data: [(Int, Satir)] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -141,12 +148,24 @@ final class Liste: UITableViewController {
         tableView.separatorColor = Renk.cizgi
         tableView.tableFooterView = UIView()
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Kapat", style: .done, target: self, action: #selector(done))
+        if let a = ara {
+            let b = UISearchBar(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 52))
+            b.placeholder = a
+            b.searchBarStyle = .minimal
+            b.barStyle = .black
+            b.autocapitalizationType = .none
+            b.autocorrectionType = .no
+            b.delegate = self
+            tableView.tableHeaderView = b
+            tableView.keyboardDismissMode = .onDrag
+        }
         refresh()
     }
     func refresh() {
-        data = rows()
+        let q = Liste.duz(aranan)
+        data = rows().enumerated().filter { q.isEmpty || Liste.duz($0.element.title + " " + $0.element.detail).contains(q) }.map { ($0.offset, $0.element) }
         let l = UILabel()
-        l.text = bos
+        l.text = aranan.isEmpty ? bos : "Bulunamadı."
         l.textColor = Renk.soluk
         l.textAlignment = .center
         l.numberOfLines = 0
@@ -154,14 +173,23 @@ final class Liste: UITableViewController {
         tableView.reloadData()
     }
     @objc private func done() { dismiss(animated: true) }
+    /// Türkçe harfler ve büyüklük fark etmez: "sinif" yazan "SINIF"ı da bulur
+    private static func duz(_ s: String) -> String {
+        return s.replacingOccurrences(of: "ı", with: "i").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        aranan = searchText.trimmingCharacters(in: .whitespaces)
+        refresh()
+    }
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { return data.count }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let c = tableView.dequeueReusableCell(withIdentifier: "s") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "s")
-        let r = data[indexPath.row]
+        let r = data[indexPath.row].1
         c.backgroundColor = r.on ? Renk.ust : Renk.arka
         c.textLabel?.text = r.title
-        c.textLabel?.textColor = r.on ? Renk.kizil : Renk.yazi
+        c.textLabel?.textColor = r.on ? Renk.vurgu : Renk.yazi
         c.detailTextLabel?.text = r.detail
         c.detailTextLabel?.textColor = Renk.soluk
         let b = UIView()
@@ -170,15 +198,15 @@ final class Liste: UITableViewController {
         return c
     }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        let i = indexPath.row
+        let i = data[indexPath.row].0
         dismiss(animated: true) { self.pick(i) }
     }
     override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool { return remove != nil }
     override func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
         if editingStyle == .delete, indexPath.row < data.count {
-            remove?(indexPath.row)
-            data.remove(at: indexPath.row)
-            tableView.deleteRows(at: [indexPath], with: .automatic)
+            remove?(data[indexPath.row].0)
+            // Kalanların asıl listedeki yerleri değişti
+            refresh()
         }
     }
 }

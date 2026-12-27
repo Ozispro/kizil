@@ -39,6 +39,12 @@ void kizil_sec(Sekme *_Nullable, int64_t oge, const char *_Nonnull deger);
 
 void kizil_engelleyici(bool on);
 void kizil_unut(bool hepsi);
+void kizil_site_unut(const char *_Nonnull site);
+char *_Nullable kizil_kok(const char *_Nonnull adres);
+char *_Nullable kizil_akis(void);
+void kizil_sakla(void);
+void kizil_dns(bool sifreli);
+void kizil_video(uint32_t fps, bool kalite, bool istatistik);
 bool kizil_agir(const char *_Nonnull adres);
 char *_Nullable kizil_site(const char *_Nonnull adres);
 #endif

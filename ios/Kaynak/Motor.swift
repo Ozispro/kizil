@@ -282,7 +282,13 @@ enum Motor {
         defer { kizil_yazi_birak(p) }
         return String(cString: p)
     }
-    /// Kullanıcının seçimi, sonra öğrenilenler, sonra bilinen ağır siteler
+    /// Alt alan adları atılmış site: çerezler ve veriler bununla unutulur
+    static func kok(_ u: URL) -> String {
+        guard let p = kizil_kok(u.absoluteString) else { return "" }
+        defer { kizil_yazi_birak(p) }
+        return String(cString: p)
+    }
+    /// Kullanıcının seçimi, sonra bilinen ağır siteler
     static func webkit(_ u: URL) -> Bool {
         let s = Store.shared.s
         if s.motor == "fire" { return false }

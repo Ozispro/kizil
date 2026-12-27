@@ -1,6 +1,6 @@
 [package]
 name = "kizil-ios"
-version = "0.4.6"
+version = "0.4.7"
 license = "GPL-3.0-only"
 repository = "https://github.com/Ozispro/kizil"
 edition = "2021"
@@ -19,6 +19,8 @@ cek = []
 # Sürümler motor/Cargo.toml ile aynı tutulur
 [dependencies]
 ab_glyph = "0.2"
+unicode-bidi = "0.3"
+ara = { path = "../../motor/ara" }
 ates = { path = "../../motor/ates" }
 boa_engine = { version = "0.22", default-features = false, features = ["annex-b", "fuzz"] }
 cap = "0.1"
@@ -45,10 +47,11 @@ wuff = "0.2"
 # +Fire sayfalarının sesi
 web-audio-api = "1.8"
 cpal = "0.18"
-# +Fire sayfalarının videosu: H.264 (kaynağından derlenir) ve AAC
+# +Fire sayfalarının videosu: H.264 (kaynağından derlenir), AAC ve MP3
 openh264 = { version = "0.9.10", default-features = false, features = ["source"] }
 symphonia-core = "0.6.1"
 symphonia-codec-aac = "0.6.1"
+symphonia-bundle-mp3 = { version = "0.6.1", default-features = false, features = ["mp3"] }
 
 [dev-dependencies]
 rcgen = "0.14"

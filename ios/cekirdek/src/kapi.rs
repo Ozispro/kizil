@@ -122,6 +122,24 @@ pub extern "C" fn kizil_engelleyici(on: bool) { safe((), || sekme::blocker(on)) 
 #[unsafe(no_mangle)]
 pub extern "C" fn kizil_unut(hepsi: bool) { safe((), || sekme::forget(hepsi)) }
 #[unsafe(no_mangle)]
+pub extern "C" fn kizil_sakla() { safe((), sekme::save) }
+#[unsafe(no_mangle)]
+pub extern "C" fn kizil_dns(sifreli: bool) { safe((), || sekme::dns(sifreli)) }
+#[unsafe(no_mangle)]
+pub extern "C" fn kizil_video(fps: u32, kalite: bool, istatistik: bool) { safe((), || sekme::video(fps, kalite, istatistik)) }
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kizil_site_unut(site: *const c_char) {
+    let t = unsafe { text(site) };
+    safe((), || sekme::forget_site(&t))
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kizil_kok(u: *const c_char) -> *mut c_char {
+    let u = unsafe { text(u) };
+    safe(std::ptr::null_mut(), || give(sekme::root(&u)))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn kizil_akis() -> *mut c_char { safe(std::ptr::null_mut(), || give(sekme::flow())) }
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn kizil_agir(u: *const c_char) -> bool {
     let u = unsafe { text(u) };
     safe(false, || sekme::heavy(&u))

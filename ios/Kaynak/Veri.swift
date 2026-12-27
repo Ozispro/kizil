@@ -34,10 +34,19 @@ struct SavedState: Codable {
     var motor: String?
     /// Motoru seçilmiş siteler: WebKit mi?
     var motorlar: [String: Bool]?
-    /// Seçimlerin yapıldığı motor sürümü: yenisi, eskisinin açamadığı siteleri bir daha dener
+    /// Seçimlerin nasıl yazıldığı
     var motorSurum: String?
     /// Sorun kaydı tutulsun mu?
     var kayit: Bool?
+    /// YDKOS'un hedefi: 30, 45 ya da 60 kare; boşsa kapalı
+    var kare: Int?
+    /// Büyük gösterilen videoda yapay zekâyla kalite yükseltme ve videonun üstündeki istatistikler
+    var kalite: Bool?
+    var pano: Bool?
+    /// Şifreli DNS; boşsa kapalı, telefonun kendi DNS'i kullanılır
+    var dns: Bool?
+    /// Vurgu rengi (0xRRGGBB); boşsa Kızıl'ın rengi
+    var renk: Int?
 }
 
 final class Store {
@@ -56,8 +65,9 @@ final class Store {
         } else {
             s = SavedState()
         }
-        let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + "/2"
-        if s.motorSurum != v { (s.motorSurum, s.motorlar) = (v, nil) }
+        // 0.4'te siteler kendiliğinden WebKit'e geçip öyle hatırlanıyordu: o kayıtlar bir kez silinir.
+        // Artık yalnızca kullanıcının seçtikleri yazılır, onlar yeni sürümde de kalır
+        if s.motorSurum != "secim" { (s.motorSurum, s.motorlar) = ("secim", nil) }
     }
 
     /// Art arda gelen değişiklikleri tek yazmada toplar
@@ -129,6 +139,17 @@ enum Address {
         if keep.count == all.count { return nil }
         c.percentEncodedQuery = keep.isEmpty ? nil : keep.joined(separator: "&")
         return c.url
+    }
+
+    /// Paylaşılacak adres: kimin nereden geldiğini izleyen, siteye özgü ekler de çıkar
+    static func temiz(_ url: URL) -> URL {
+        let u = clean(url) ?? url
+        let h = host(u)
+        let ekler: [(String, [String])] = [("youtube.com", ["si", "pp", "feature"]), ("youtu.be", ["si", "feature"]), ("spotify.com", ["si", "nd"]), ("x.com", ["s", "t"]), ("twitter.com", ["s", "t"]), ("tiktok.com", ["_r", "_t"])]
+        guard let k = ekler.first(where: { h == $0.0 || h.hasSuffix("." + $0.0) })?.1, var c = URLComponents(url: u, resolvingAgainstBaseURL: false), let q = c.percentEncodedQuery else { return u }
+        let kalan = q.components(separatedBy: "&").filter { !k.contains($0.components(separatedBy: "=").first ?? "") }
+        c.percentEncodedQuery = kalan.isEmpty ? nil : kalan.joined(separator: "&")
+        return c.url ?? u
     }
 
     /// Yerel ağ ve IP adreslerinde https zorlanmaz
