@@ -95,7 +95,10 @@
       const perms = new Set([...(MAN.permissions || []), ...(MAN.host_permissions || [])]), has = (p) => perms.has(p);
       Object.assign(runtime, {
         openOptionsPage: far_('options'), getPlatformInfo: api(async () => ({ os: EXT.os, arch: 'x86-64', nacl_arch: 'x86-64' })), reload: () => tell_('reload'), setUninstallURL: api(async () => {}), requestUpdateCheck: api(async () => ({ status: 'no_update' })),
-        getBackgroundPage: api(async () => { if (KIND === 'back') return G; throw new Error('Kızıl arka plan sayfasını başka sayfaya vermiyor.'); }), getContexts: api(async () => []), connectNative: () => { throw new Error('Kızıl bilgisayardaki programlarla konuşamıyor.'); }, sendNativeMessage: api(async () => { throw new Error('Specified native messaging host not found.'); }),
+        getBackgroundPage: api(async () => { if (KIND === 'back') return G; throw new Error('Kızıl arka plan sayfasını başka sayfaya vermiyor.'); }), getContexts: api(async () => []), connectNative: (name) => {
+          const p = { name: String(name), onMessage: ev(), onDisconnect: ev(), postMessage() {}, disconnect() {} };
+          soon(() => { last = { message: 'Specified native messaging host not found.' }; p.onDisconnect.$go(p); last = null; }); return p;
+        }, sendNativeMessage: api(async () => { throw new Error('Specified native messaging host not found.'); }),
       });
       const evs = (space, ...l) => Object.fromEntries(l.map((n) => [n, ev(`${space}.${n}`)])), fars = (space, ...l) => Object.fromEntries(l.map((n) => [n, far_(`${space}.${n}`)]));
       const mine = async (t) => { if (typeof t === 'number') return t; const a = await ask_('tabs.active'); if (!a) throw new Error('No active tab'); return a.id; };
@@ -129,7 +132,10 @@
       chrome.commands = { getAll: api(async () => []), onCommand: ev('commands.onCommand') };
       if (has('idle')) chrome.idle = { queryState: api(async () => 'active'), setDetectionInterval: () => {}, onStateChanged: ev(), IdleState: { ACTIVE: 'active', IDLE: 'idle', LOCKED: 'locked' } };
       // Kızıl'da karşılığı olmayan izinler: eklenti açılırken çökmesin, istediği iş hata versin
-      const absent = (space) => new Proxy({}, { get: (t, k) => { if (typeof k !== 'string' || k === 'then') return undefined; return (t[k] ??= /^on[A-Z]/.test(k) ? ev() : /^[A-Z]/.test(k) ? {} : Object.assign(api(async () => { throw new Error(`chrome.${space}.${k} Kızıl'da yok.`); }), { get: api(async () => { throw new Error(`chrome.${space}.${k} Kızıl'da yok.`); }) })); }, has: () => true });
+      const absent = (space) => {
+        const f = api(async () => { throw new Error(`chrome.${space} Kızıl'da yok.`); }), made = {};
+        return new Proxy(f, { get: (t, k) => (typeof k !== 'string' || k === 'then' || k in Function.prototype ? t[k] : k in made ? made[k] : (made[k] = /^on[A-Z]/.test(k) ? ev() : /^[A-Z]/.test(k) ? {} : absent(`${space}.${k}`))), set: (t, k, v) => { made[k] = v; return true; } });
+      };
       for (const p of perms) if (/^[a-z]+[a-zA-Z]*$/.test(p) && !(p in chrome) && !['activeTab', 'unlimitedStorage', 'background', 'clipboardRead', 'clipboardWrite', 'geolocation', 'webRequestBlocking', 'nativeMessaging', 'declarativeNetRequestWithHostAccess', 'declarativeNetRequestFeedback', 'favicon', 'scripting', 'menus'].includes(p)) chrome[p] = absent(p);
       if (perms.has('declarativeNetRequestWithHostAccess') && !chrome.declarativeNetRequest) chrome.declarativeNetRequest = absent('declarativeNetRequest');
       G.close = () => tell_('close');

@@ -37,6 +37,8 @@ use winit::{
     window::{CursorIcon, Fullscreen, Icon, Theme, Window, WindowId},
 };
 
+#[path = "ekler.rs"]
+mod ekler;
 #[path = "raf.rs"]
 mod raf;
 use raf::{Down, Shelf, PINNED};
@@ -89,6 +91,10 @@ pub enum Msg {
     Read(u64, usize, Vec<page::Doc>, bool),
     /// Güncelleme haberi ve kullanıcının isteyip istemediği
     News(News, bool),
+    /// Eklentinin arka plan sayfasından: kimliği, sayfanın numarası
+    Back(String, u64, Ev),
+    /// Kurulacak eklentinin paketi
+    Pack(Result<Vec<u8>, String>),
 }
 
 #[derive(Clone, Default)]
@@ -231,7 +237,7 @@ enum Act {
 enum Do { Choose(Id, String), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), Find, Reopen, Fill(String), Beside(u64), Restart,
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
-    File(u64), Site(String, bool), Unpin(String), Shift(String, isize), None }
+    File(u64), Site(String, bool), Unpin(String), Shift(String, isize), /** Eklentinin sağ tık öğesi */ Ext(String, serde_json::Value, serde_json::Value), None }
 /// `tall`: indirilenler listesi, satırları iki yazılıdır
 struct Menu { at: (f32, f32), w: f32, items: Vec<(String, Do)>, top: usize, tall: bool }
 impl Menu {
@@ -378,6 +384,8 @@ struct App {
     lamp: Option<(&'static guide::Topic, Instant)>,
     /// KızılFire sayfası bütün ekranı kaplıyor: (sekme, pencere önceden de tam ekran mıydı)
     wide: Option<(u64, bool)>,
+    /// Chrome eklentileri (BETA)
+    adds: ekler::Addons,
 }
 
 pub fn svg_icon(n: &str) -> &'static str {
@@ -517,12 +525,14 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        adds: ekler::Addons::new(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.recall();
+    a.begin_addons();
     let _ = ev.run_app(&mut a);
     update::settled();
     a.keep();
+    a.adds.hub.flush(true);
     a.logins.save();
     store::closed();
     // Görünümler pencereden önce kapanmalı
@@ -735,7 +745,7 @@ impl App {
         self.dirty.get_or_insert(Instant::now() + Duration::from_secs(20));
     }
     fn keep(&mut self) {
-        let l: Vec<&Tab> = self.tabs.iter().filter(|t| t.url != HOME && !t.quiet).collect();
+        let l: Vec<&Tab> = self.tabs.iter().filter(|t| t.url != HOME && !t.quiet && !self.is_small(t.id)).collect();
         let at = |id: u64| l.iter().position(|t| t.id == id);
         self.s.v["split"] = self.pair.and_then(|p| Some(json!([at(p.a)?, at(p.b)?, p.at]))).unwrap_or_default();
         self.s.v["tabs"] = json!(l.iter().map(|t| json!([t.url, t.title, t.pin])).collect::<Vec<_>>());
@@ -821,7 +831,7 @@ impl App {
 
     /// Bu adres sistem motorunda mı açılsın?
     fn pick(&self, u: &Url, quiet: bool) -> bool {
-        if !u.scheme().starts_with("http") { return false }
+        if !u.scheme().starts_with("http") || crate::eklenti::ours(u) { return false }
         let site = self.chosen(&web::key(u), quiet);
         match self.s.str("engine", "auto").as_str() {
             "own" => site == Some(true),
@@ -837,6 +847,9 @@ impl App {
             if self.tabs[i].tx.is_none() { self.worker(i); self.load_own(i, "kizil:baslat") }
             return;
         }
+        let id = self.tabs[i].id;
+        self.left_addon(id);
+        let Some(i) = self.index(id) else { return };
         let t = &mut self.tabs[i];
         (t.load, t.shown, t.offer, t.posted) = (0.15, 0.0, None, false);
         let nav = std::mem::replace(&mut t.nav, Nav::New);
@@ -917,7 +930,7 @@ impl App {
     fn swap(&mut self) {
         let c = self.cur;
         let Ok(u) = Url::parse(&self.tabs[c].url) else { return };
-        if !u.scheme().starts_with("http") { return }
+        if !u.scheme().starts_with("http") || crate::eklenti::ours(&u) { return }
         let to = !self.tabs[c].eng;
         let u = if to { web::asked(&u) } else { u };
         let site = web::key(&u);
@@ -1077,6 +1090,7 @@ impl App {
         self.tabs.remove(i);
         if mate.is_some() { self.pair = None }
         self.drop_downs(id);
+        self.adds.hub.left(&crate::ekl::Place::Tab(id));
         if quiet { self.hush() }
         if self.tabs.is_empty() {
             self.cur = 0;
@@ -1230,6 +1244,7 @@ impl App {
                 ("ayarlar", own::settings(&self.s, &n.dns_name(), n.jar.lock().unwrap().count(), n.blocked.load(Relaxed)))
             }
             "yerimleri" => ("yerimleri", list(self, "marks")),
+            x if x.starts_with("eklenti") => { let x = x.to_string(); let Some(h) = self.addons(i, &x, &q) else { return }; ("eklentiler", h) }
             "gecmis" => ("gecmis", list(self, "visits")),
             "indirilenler" => ("indirilenler", self.downs_page()),
             "kilavuz" => {
@@ -1302,6 +1317,8 @@ impl App {
         match e {
             Ev::Commit { url, own, swap } => {
                 if self.wide.is_some_and(|q| q.0 == id) { self.narrow() }
+                self.left_addon(id);
+                let Some(i) = self.index(id) else { return };
                 let u = url.to_string();
                 self.docs += 1;
                 let doc = self.docs;
@@ -1385,7 +1402,8 @@ impl App {
             }
             Ev::Title(n) => {
                 let u = self.tabs[i].url.clone();
-                if !self.tabs[i].own && !self.tabs[i].quiet { self.s.visit(&u, &n) }
+                let n = self.addon_name(&u).filter(|_| n.is_empty() || n.ends_with(".eklenti")).unwrap_or(n);
+                if !self.tabs[i].own && !self.tabs[i].quiet && !Url::parse(&u).is_ok_and(|u| crate::eklenti::ours(&u)) { self.s.visit(&u, &n) }
                 self.tabs[i].title = n;
                 if here { self.name() }
             }
@@ -1470,7 +1488,7 @@ impl App {
                 if r.body.is_none() && self.pick(&r.url, self.tabs[i].quiet) { self.to_web(i, &r.url) } else { self.send(i, Cmd::Go(r)) }
             }
             Ev::Own(u, new) => if new { let u = u.to_string(); self.open(&u, false, None) } else { self.tabs[i].nav = Nav::New; self.own(i, &u) },
-            Ev::Ext(id, url, t) => {let _ = (id, url, t);}
+            Ev::Ext(x, url, t) => return self.hear_addon(i, &x, &url, &t),
             Ev::Say(t) => self.tell(t),
             // Kutudaki işçinin kendi arasındaki haberler buraya ulaşmaz
             Ev::Load(..) | Ev::Pic(..) | Ev::Bare => return,
@@ -2113,7 +2131,8 @@ impl App {
         self.button(R::new(42.0, y, 32.0, 32.0), "ileri", Act::Fwd, f);
         self.button(R::new(76.0, y, 32.0, 32.0), if busy { "dur" } else { "yenile" }, if busy { Act::Halt } else { Act::Reload }, true);
         self.button(R::new(110.0, y, 32.0, 32.0), "ev", Act::Home, true);
-        let web = url.starts_with("http");
+        let web = url.starts_with("http"); let ext = self.addon_name(&url);
+        let web = web && ext.is_none();
         self.button(R::new(w - 40.0, y, 32.0, 32.0), "menu", Act::Menu, true);
         self.draw_down_button(R::new(w - 74.0, y, 32.0, 32.0));
         self.draw_sites(w);
@@ -2166,7 +2185,7 @@ impl App {
             let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
             self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
         } else {
-            self.label(inner, surum::hint(), 14.0, 400, DIM, false);
+            match &ext { Some(n) => self.label(inner, &format!("{n} (eklenti)"), 14.0, 400, INK, false), None => self.label(inner, surum::hint(), 14.0, 400, DIM, false) };
         }
         if web {
             let m = self.s.marked(&url);
@@ -2562,6 +2581,7 @@ impl App {
     fn context(&mut self, c: usize, x: f32, y: f32) {
         let link = self.hit(c, x, y).and_then(|n| self.tabs[c].scene.as_ref()?.links.get(&n).cloned()).filter(|u| u.starts_with("http"));
         let mut items = vec![];
+        let more = self.addon_items(c, link.as_deref());
         if let Some(u) = link { items.push(("Bağlantıyı yeni sekmede aç".into(), Do::Open(u.clone(), true))); items.push(("Bağlantı adresini kopyala".into(), Do::Copy(u))) }
         if self.tabs[c].sel.is_some() {
             items.push(("Kopyala".into(), Do::CopySel));
@@ -2569,6 +2589,7 @@ impl App {
             if q.chars().count() < 200 { let e = self.s.search(); items.push(("Seçileni ara".into(), Do::Open(go_to(&format!("{q} "), &e), true))) }
         }
         items.extend([("Geri".into(), Do::Act(Act::Back)), ("Yenile".into(), Do::Act(Act::Reload)), ("Sayfada bul".into(), Do::Find), (format!("{} ile aç", web::NAME), Do::Act(Act::Engine))]);
+        items.extend(more);
         self.menu = Some(Menu { at: (x, y), w: 230.0, items, top: 0, tall: false });
         self.paint();
     }
@@ -3028,6 +3049,7 @@ impl App {
                 self.s.v["resume"] = json!(true);
                 self.again = true;
             }
+            Do::Ext(id, item, info) => self.pick_addon(&id, &item, info),
             Do::None => {}
         }
     }
@@ -3402,6 +3424,8 @@ impl ApplicationHandler<Msg> for App {
                 self.paint();
                 if let Some(t) = t { self.tell(t) }
             }
+            Msg::Back(id, no, e) => self.back_addon(id, no, e),
+            Msg::Pack(r) => self.got_addon(r),
             Msg::Again(u) => {
                 if u.starts_with("http") { let u = go_to(&u, store::SEARCH); self.open(&u, true, None) }
                 if let Some(w) = &self.win { w.set_minimized(false); w.focus_window() }
@@ -3493,6 +3517,7 @@ impl ApplicationHandler<Msg> for App {
             if let Some(i) = self.want.take().and_then(|id| self.index(id)).filter(|i| self.seen(*i)) { self.aim(i) }
         }
         self.hold();
+        let ring = if self.tabs.is_empty() { None } else { self.addons_tick() };
         web::pump();
         if cfg!(target_os = "linux") && (self.tabs.iter().any(|t| t.web.is_some()) || secici::open()) {
             // Görünüm açıkken GTK olayları sık sık işlenir
@@ -3523,7 +3548,7 @@ impl ApplicationHandler<Msg> for App {
             let end = *t + Duration::from_millis(3150);
             if end <= Instant::now() { self.paint(); ev.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16))) } else { ev.set_control_flow(ControlFlow::WaitUntil(end)) }
         } else {
-            let t = [self.dirty, self.lost.map(|t| t + Duration::from_millis(190))].into_iter().flatten().min();
+            let t = [self.dirty, self.lost.map(|t| t + Duration::from_millis(190))].into_iter().flatten().chain(ring).min();
             ev.set_control_flow(t.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
         // Basılı tutma süresi dolunca uyanılmalı

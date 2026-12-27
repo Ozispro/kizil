@@ -252,11 +252,12 @@ mod tests {
         for c in [
             Cmd::Take(resp, true, 3), Cmd::Leave, Cmd::Size(900.0, 600.0, 1.25), Cmd::Roll(4, 1.0, -2.0), Cmd::Click { node: Some(8), x: 1.0, y: 2.0, new: true },
             Cmd::Text("yazı".into()), Cmd::Key(Key::Enter), Cmd::Files(3, vec![Doc { name: "a.txt".into(), kind: "text/plain".into(), time: 5.0, data: vec![1, 0, 255] }]), Cmd::Fill(Box::new(Login { host: "deneme.test".into(), https: true, user: "ali".into(), pass: "gizli".into() })), Cmd::Stop,
+            Cmd::Ext("a".repeat(32), "{}".into()), Cmd::Paint("b{}".into(), true, false), Cmd::Guests(vec![crate::eklenti::Guest { id: "b".repeat(32), kin: "{}".into(), ..Default::default() }]),
         ] { check(c) }
         let req = Req { url: u(), kind: Kind::Fetch, body: Some(vec![9; 40]), from: Some(u()), extra: Some(Box::new(Extra { method: "POST".into(), heads: vec![("x-a".into(), "b".into())], ctype: "text/plain".into(), live: None, pipe: None })), within: Within::default() };
         for e in [
             Ev::Commit { url: u(), own: false, swap: true }, Ev::Title("Başlık".into()), Ev::Load(req, false, 1), Ev::Pic(("https://deneme.test/r.png".into(), 2, 2), vec![[1, 2, 3, 4]; 4]),
-            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Pick { node: 4, accept: "image/*".into(), multi: true }, Ev::Bare,
+            Ev::Menu { node: 3, at: r, opts: vec![("a".into(), "b".into())] }, Ev::Cursor("pointer"), Ev::Copy("x".into()), Ev::Pick { node: 4, accept: "image/*".into(), multi: true }, Ev::Bare, Ev::Ext("a".repeat(32), "https://deneme.test/".into(), "{}".into()),
         ] { check(e) }
         check(Flow::Head(206, "https://deneme.test/v".into(), HashMap::new()));
     }

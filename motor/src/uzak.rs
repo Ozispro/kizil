@@ -731,7 +731,7 @@ mod tests {
         let far = |q: &str| Url::parse(&format!("http://127.0.0.1:{p}{q}")).unwrap();
         let gate = |seat: Option<Url>| {
             let ((to, told), (back, news), (out, seen)) = (channel(), channel(), channel());
-            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60), part: None })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
+            (Gate { ctx: ctx(), tab: "1 ".into(), id: 1, seat: Arc::new(Mutex::new(Seat { url: seat, touch: Instant::now() - Duration::from_secs(60), part: None, guests: vec![] })), to, back, out: Box::new(move |e| drop(out.send(e))), asks: Arc::default(), wires: Arc::default(), view: View::default(), logs: 0 }, told, news, seen)
         };
         let ev = |e: Ev| frame(EV, |o| e.put(o))[4..].to_vec();
         let ask = |k: Kind, u: Url| frame(ASK, |o| { 7u32.put(o); false.put(o); Req { url: u, kind: k, body: None, from: Some(Url::parse("https://banka.test/").unwrap()), extra: None, within: Within::default() }.put(o) })[4..].to_vec();

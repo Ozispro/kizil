@@ -2,6 +2,15 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.0
+
+**Chrome eklentileri (BETA)**
+
+- **Eklenti çevirici:** Chrome eklentileri KızılFire'da çalışır. Ayarlar'daki **Eklentiler** bölümünden açılır, kapalı gelir. Eklenti Chrome Web Mağazası bağlantısıyla, .crx ya da .zip dosyasıyla kurulur.
+- Her eklenti kapalı kurulur; neye eriştiği ve Kızıl'da nelerinin eksik kalacağı açmadan önce yazar. Tek tek açılıp kapanır, kaldırılınca kaydettikleri de silinir.
+- Eklentinin kodu sayfanın kodundan ayrı bir alanda çalışır, gizli sekmeleri göremez.
+- Henüz çalışmayanlar: reklam engelleyiciler (Kızıl'ın kendi engelleyicisi var), VPN, tema, ekran kaydı ve bilgisayardaki başka programa bağlananlar. Eklentiler sistem motoruyla açılan sayfalarda ve macOS'ta çalışmaz.
+
 ## Kizil V.0.4.7
 
 KızılFire v2.3.4 +Fire.

@@ -4,7 +4,7 @@
 //! klasör), imzasını ve bildirimini (manifest.json) okur, neyinin çalışıp neyinin çalışmayacağını söyler, dosyalarını ve
 //! sayfalara giren betiklerini motora verir. `chrome.…` komutlarının sayfadaki yüzü assets/eklenti.js, penceredeki yüzü src/ekl.rs.
 //! Eklentinin dosyaları motorun içinde `https://<kimlik>.eklenti/` adresindedir: ağa hiç çıkmaz, her eklenti ayrı bir site sayılır.
-use crate::net::{Kind, Req, Resp};
+use crate::net::{Req, Resp};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
@@ -265,7 +265,7 @@ pub struct Verdict { pub level: Level, /** çalışmayanlar */ pub lacks: Vec<&'
 /// Karşılığı olmayan izinler: (izin, ne eksik kalır, onsuz eklentinin işi kalmaz mı)
 const LACKS: &[(&str, &str, bool)] = &[
     ("declarativeNetRequest", "Reklam ve istek engelleme (Kızıl'ın kendi engelleyicisi var)", false), ("declarativeNetRequestWithHostAccess", "Reklam ve istek engelleme (Kızıl'ın kendi engelleyicisi var)", false),
-    ("webRequest", "Sitelerin isteklerini izleme ve değiştirme", false), ("webRequestBlocking", "Sitelerin isteklerini izleme ve değiştirme", false),
+    ("webRequest", "Sitelerin isteklerini izleme ve değiştirme", false), ("webRequestBlocking", "Reklam ve istek engelleme (Kızıl'ın kendi engelleyicisi var)", true),
     ("proxy", "VPN ve vekil sunucu", true), ("vpnProvider", "VPN ve vekil sunucu", true), ("debugger", "Hata ayıklayıcı", true), ("nativeMessaging", "Bilgisayardaki başka programla konuşma", false),
     ("tabCapture", "Sekmenin görüntüsünü ve sesini kaydetme", true), ("desktopCapture", "Ekran kaydı", true), ("pageCapture", "Sayfayı dosya olarak saklama", true),
     ("bookmarks", "Yer imleri", false), ("history", "Geçmiş", false), ("cookies", "Çerez yönetimi", false), ("downloads", "İndirmeleri yönetme", false), ("identity", "Google hesabıyla giriş", false), ("identity.email", "Google hesabıyla giriş", false),
@@ -470,8 +470,6 @@ pub fn store_url(id: &str) -> Url {
     Url::parse(&format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion={v}.0.0.0&acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc")).expect("adres")
 }
 
-/// Yalnızca sayfaya ait istekler eklentinin dosyasına gidebilir
-pub fn wants(r: &Req) -> bool { ours(&r.url) && matches!(r.kind, Kind::Page | Kind::Style | Kind::Image | Kind::Script | Kind::Fetch) }
 
 #[cfg(test)]
 pub mod tests {
@@ -510,7 +508,7 @@ pub mod tests {
         assert_eq!(g[0].js.iter().map(|j| (j.src.as_str(), j.when, j.main)).collect::<Vec<_>>(), [("1", 0, false), ("2", 2, true)]);
         assert_eq!(k.guests(&u("https://www.site.test/"), false)[0].js.len(), 1);
         // Siteye yalnızca paylaşılan dosyalar açıktır; kendi sayfasına hepsi
-        let ask = |path: &str, from: Option<&str>| k.serve(&Req::new(u(&format!("{}/{path}", home(&id))), Kind::Image, from.map(u))).is_ok();
+        let ask = |path: &str, from: Option<&str>| k.serve(&Req::new(u(&format!("{}/{path}", home(&id))), crate::net::Kind::Image, from.map(u))).is_ok();
         assert!(ask("resim/x.png", Some("https://site.test/")) && !ask("resim/x.png", Some("https://baska.test/")) && !ask("a.js", Some("https://site.test/")) && ask("a.js", Some(&home(&id))) && ask("a.js", None));
         assert!(!ask("../../../etc/passwd", None) && !ask("%2e%2e/%2e%2e/x", None) && !ask("yok.js", None));
         assert!(k.grants(&u(&home(&id)), &u("https://api.test/x")) && !k.grants(&u(&home(&id)), &u("https://site.test/")) && !k.grants(&u("https://site.test/"), &u("https://api.test/x")));
