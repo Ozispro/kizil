@@ -1892,7 +1892,10 @@ impl App {
         }
         if part.is_none() { self.seats.clear(); for i in both.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } } }
         if let (Some(m), Some(p)) = (both[1], self.pair) {
-            self.rect(R::new(seam_at(p.at, side(), w) - GAP / 2.0, top_h(), GAP, h - top_h()), if self.seam.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { dim() } else { line() }, 0.0);
+            let r = R::new(seam_at(p.at, side(), w) - GAP / 2.0, top_h(), GAP, h - top_h());
+            // Çizgi rengi camda saydamdır, altı boş kalmasın
+            self.rect(r, bg(), 0.0);
+            self.rect(r, if self.seam.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { dim() } else { line() }, 0.0);
             // Araç çubuğunun hangi sayfayı yönettiği üstteki çizgiden anlaşılır
             for i in [c, m] {
                 let (r, col) = (self.pane(i), if i != c { shade(Rgba(44, 44, 57, 255)) } else { self.tint(i) });

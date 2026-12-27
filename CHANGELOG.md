@@ -2,6 +2,16 @@
 
 Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil V.büyük.orta.küçük**
 
+## Kizil V.0.5.2
+
+**Kızıl 0.5.1: Temalar.** Tarayıcının içinde 0.5.1 yazar. 0.5.0 Hotfix #1 dosyalarda 0.5.1 numarasını aldığı için bu sürümün dosyalarında 0.5.2 yazar. Motorun sürümü **KızılFire v2.4.2 Kızıl&Colors**; "Colors" sözcüğünün her harfi ayrı renkte.
+
+- **Temalar:** Üç çizgi, sonra Temalar. On hazır tema var: Klasik, Sıvı Cam, Buzlu Cam, Mat, Simsiyah, Aydınlık, Kızıl Tepeler, Derin Deniz, Sisli Orman ve Neon. Güncellemeden sonra görünüm değişmez, Klasik açık gelir.
+- **Sıvı Cam:** Çubuklar ve menüler arkadaki görüntüyü bulanıklaştırır, kenarda mercek gibi büker ve ışık alır.
+- **Her şey ayarlanır:** Zemin, vurgu ve yazı rengi, saydamlık, bulanıklık, köşe yuvarlaklığı, kenar ışığı ve arka planın koyuluğu.
+- **Arka planlar:** Kendi çizdiğimiz sekiz arka plan var. İstersen kendi resmini de koyabilirsin; resim bilgisayarından çıkmaz.
+- **Yavaş bilgisayarlar ve akıllı tahtalar:** Cam yavaş çizilirse Kızıl kendiliğinden sade cama geçer. Bunu Temalar sayfasından elle de seçebilirsin.
+
 ## Kizil V.0.5.1
 
 **0.5.0 Hotfix #1.** Yeni özellik yok, yalnızca düzeltmeler. Kızıl kendini güncelleyebilsin diye dosyalarda 0.5.1 yazar. Motorun sürümü **KızılFire v2.4.1 KızılAsh**.

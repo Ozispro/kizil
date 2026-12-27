@@ -126,8 +126,8 @@ impl Intro {
             cv.text(sh, x, y, head, f, px, 0.0, fade(c, a));
             let mut x = x + sh.width(f, px, 0.0, head);
             for (n, (ch, [r, g, b])) in tema::LETTERS.iter().enumerate() {
-                let (ch, a) = (ch.to_string(), part(t, at + 0.05 * n as f32, at + 0.3 + 0.05 * n as f32) * hide);
-                cv.text(sh, x, y - (1.0 - a) * 6.0 * k, &ch, f, px, 0.0, fade(Rgba(*r, *g, *b, 255), a));
+                let (ch, a) = (ch.to_string(), part(t, at + 0.05 * n as f32, at + 0.3 + 0.05 * n as f32));
+                cv.text(sh, x, y - (1.0 - a) * 6.0 * k, &ch, f, px, 0.0, fade(Rgba(*r, *g, *b, 255), a * hide));
                 x += sh.width(f, px, 0.0, &ch);
             }
         }

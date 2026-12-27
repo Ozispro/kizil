@@ -50,11 +50,11 @@ fn text(key: &str, plain: &'static str) -> &'static str {
 }
 pub fn name() -> &'static str { text("ad", "Kızıl") }
 /// Ekranda ve yayın başlığında görünen ad. Güncelleyici yalnızca üç sayılı sürüm kabul ettiği için dosyalarda sürüm numarası yazar
-pub const SHOWN: &str = "0.5.0 Hotfix #1";
+pub const SHOWN: &str = "0.5.1";
 /// Ekranda görünen sürüm. Dosyalara yazılan ve karşılaştırılan sürüm her zaman `crate::VERSION`
 pub fn version() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| match text("sade", "") { "" => format!("Kizil V.{SHOWN}"), n => format!("{n} V.{}", env!("CARGO_PKG_VERSION")) })
+    V.get_or_init(|| match text("sade", "") { "" => format!("Kizil V.{SHOWN}"), n => format!("{n} V.{SHOWN}") })
 }
 /// Veri klasörünün ve anahtarlıktaki kaydın adı: özel sürüm sıradan Kızıl'la aynı bilgisayarda durabilir
 pub fn data() -> &'static str { text("veri", "Kizil-Motor") }
