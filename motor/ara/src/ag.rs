@@ -16,8 +16,6 @@ impl Map {
     pub fn at(&self, x: usize, y: usize) -> usize { ((y + 1) * (self.w + 2) + x + 1) * self.c }
     #[inline(always)]
     pub fn px(&self, x: usize, y: usize) -> &[f32] { &self.d[self.at(x, y)..][..self.c] }
-    #[inline(always)]
-    pub fn px_mut(&mut self, x: usize, y: usize) -> &mut [f32] { let i = self.at(x, y); &mut self.d[i..i + self.c] }
 }
 
 /// Evrişim katmanı. Ağırlıklar çıkış kanallarının sekizerli grupları için ardışık durur
@@ -36,26 +34,33 @@ impl Conv {
         }
         Conv { side, from, to, w: l, bias: bias.to_vec() }
     }
-    /// `add`: girişin kendisi de eklenir (kanal sayıları eşitse). `relu`: sonra eksi değerler sıfırlanır
+    /// `add`: girişin kendisi de eklenir (kanal sayıları eşitse). `relu`: sonra eksi değerler sıfırlanır. `k`: iş parçacığı
     #[inline(always)]
-    pub fn run<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut Map, relu: bool, add: bool) {
+    pub fn run<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut Map, relu: bool, add: bool, k: usize) {
         assert!(a.c == self.from);
         o.fit(a.w, a.h, self.to);
+        let line = (a.w + 2) * self.to;
+        crate::split(o.d[line..][..a.h * line].chunks_mut(a.h.div_ceil(k) * line).enumerate(), #[inline(always)] |(i, o)| self.rows::<FMA, WIDE>(a, o, i * a.h.div_ceil(k), relu, add));
+    }
+    /// `o`: `from` satırından başlayan çıkış satırları
+    #[inline(always)]
+    fn rows<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut [f32], from: usize, relu: bool, add: bool) {
         match (group(self.to), WIDE) {
-            (4, true) => self.go::<FMA, 3, 4>(a, o, relu, add),
-            (3, true) => self.go::<FMA, 4, 3>(a, o, relu, add),
-            (2, true) => self.go::<FMA, 6, 2>(a, o, relu, add),
-            (4, false) => self.go::<FMA, 1, 4>(a, o, relu, add),
-            (3, false) => self.go::<FMA, 2, 3>(a, o, relu, add),
-            (2, false) => self.go::<FMA, 3, 2>(a, o, relu, add),
-            _ => self.go::<FMA, 4, 1>(a, o, relu, add),
+            (4, true) => self.go::<FMA, 3, 4>(a, o, from, relu, add),
+            (3, true) => self.go::<FMA, 4, 3>(a, o, from, relu, add),
+            (2, true) => self.go::<FMA, 6, 2>(a, o, from, relu, add),
+            (4, false) => self.go::<FMA, 1, 4>(a, o, from, relu, add),
+            (3, false) => self.go::<FMA, 2, 3>(a, o, from, relu, add),
+            (2, false) => self.go::<FMA, 3, 2>(a, o, from, relu, add),
+            _ => self.go::<FMA, 4, 1>(a, o, from, relu, add),
         }
     }
     #[inline(always)]
-    fn go<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut Map, relu: bool, add: bool) {
+    fn go<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut [f32], from: usize, relu: bool, add: bool) {
         let n = self.from * self.side;
         let edge = self.side / 2;
-        for y in 0..a.h {
+        for (y, o) in o.chunks_exact_mut((a.w + 2) * self.to).enumerate() {
+            let y = y + from;
             for (g, w) in self.w.chunks_exact(n * self.side * R).enumerate() {
                 let mut x = 0;
                 while x < a.w {
@@ -67,16 +72,16 @@ impl Conv {
     }
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn dots<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut Map, x: usize, y: usize, g: usize, w: &[Eight], n: usize, edge: usize, relu: bool, add: bool) {
+    fn dots<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut [f32], x: usize, y: usize, g: usize, w: &[Eight], n: usize, edge: usize, relu: bool, add: bool) {
         let c = self.from;
         let i = ((y + 1 - edge) * (a.w + 2) + x + 1 - edge) * c;
         let sum = sums::<FMA, P, R>(&a.d[i..], (a.w + 2) * c, w, n, c);
         for (p, s) in sum.iter().enumerate() {
-            let from = o.at(x + p, y) + g * R * 8;
+            let from = (x + p + 1) * self.to + g * R * 8;
             let at = a.at(x + p, y) + g * R * 8;
             for r in 0..R {
                 let b = &self.bias[(g * R + r) * 8..][..8];
-                let out = &mut o.d[from + r * 8..][..8];
+                let out = &mut o[from + r * 8..][..8];
                 for j in 0..8 { out[j] = s[r][j] + b[j] }
                 if add { for (v, e) in out.iter_mut().zip(&a.d[at + r * 8..][..8]) { *v += e } }
                 if relu { for v in out.iter_mut() { *v = v.max(0.0) } }

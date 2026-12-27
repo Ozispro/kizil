@@ -3,7 +3,7 @@
 # Rust ile torch aynı kareyi üretiyor mu
 import sys,subprocess,numpy as np,torch,os; from ag import *; from yaz import yaz; from egit import VERI
 EX=os.environ.get('CIFTLE','../../target/release/examples/ciftle')   # cargo build --release --example ciftle
-n=Ag()
+n=Ag().eval()
 if len(sys.argv)>1: n.load_state_dict(torch.load(sys.argv[1]))
 else:
     torch.manual_seed(3)

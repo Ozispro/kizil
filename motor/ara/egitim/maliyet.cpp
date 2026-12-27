@@ -12,7 +12,7 @@ extern "C" void cost(const float*a,const float*b,const float*V,const float*t,int
     const float*A=a+(size_t)i*h*w,*B=b+(size_t)i*h*w; float T=t[i];
     for(int gx=0;gx<gw;gx++){
       size_t c=gy*gw+gx; int bx=(int)std::floor(V[(size_t)i*2*N+c]+.5f),by=(int)std::floor(V[(size_t)i*2*N+N+c]+.5f);
-      base[(size_t)i*2*N+c]=bx; base[(size_t)i*2*N+N+c]=by; float cc[128],s=0;
+      base[(size_t)i*2*N+c]=bx; base[(size_t)i*2*N+N+c]=by; float cc[256],s=0;
       for(int k=0;k<K;k++){
         int dy=by+k/S-r,dx=bx+k%S-r,ay=(int)std::floor(dy*T+.5f),ax=(int)std::floor(dx*T+.5f),ey=dy-ay,ex=dx-ax; float e[16];
         int x0=gx*4-ax,x1=gx*4+ex; bool in=x0>=0&&x0+3<w&&x1>=0&&x1+3<w;
