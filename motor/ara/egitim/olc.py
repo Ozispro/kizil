@@ -5,7 +5,7 @@ import sys,glob,os,numpy as np,torch; from ag import *
 from egit import VERI,split
 torch.set_num_threads(2)
 # python olc.py AĞ.pt [ARA]: ARA, iki asıl karenin kaç kare ayrı olduğudur; 60 FPS çekimlerde 2: 30, 4: 15, 8: 7,5 FPS videoya denktir
-n=Ag(); n.load_state_dict(torch.load(sys.argv[1])); n.eval()
+n=ac(torch.load(sys.argv[1])); n.eval()
 g=int(sys.argv[2]) if len(sys.argv)>2 else 2
 R=[]
 for p in sorted(glob.glob(VERI+'/kup/*.npz')):

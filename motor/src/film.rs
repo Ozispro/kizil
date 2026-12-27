@@ -413,9 +413,21 @@ struct State {
     size: (u32, u32),
     shown: u32,
     lost: u32,
+    drift: Drift,
     /// Ses aygıtı açık; açılıyorsa ne zamandan beri
     loud: bool,
     wait: Option<Instant>,
+}
+/// Saat ile sesin farkı. Ses aygıtının bildirdiği an her seferinde birkaç ms oynar; olduğu gibi izlenirse kareler ekranın
+/// bir önceki ya da bir sonraki yenilenmesine düşer ve video titrer. Farkın ortalaması alınır, yavaşça kapatılır
+struct Drift(f64);
+impl Drift {
+    /// `d`: ölçülen fark (µs). Saatin ne kadar kaydırılacağını verir
+    fn step(&mut self, d: i64) -> i64 {
+        if d > 80_000 { self.0 = 0.0; return d }
+        self.0 += (d as f64 - self.0) / 16.0;
+        (self.0 / 40.0) as i64
+    }
 }
 struct Shared { wish: &'static Wish, m: Mutex<State>, cv: Condvar, ring: Arc<Mutex<Ring>>, tell: Tell }
 impl Shared {
@@ -425,7 +437,7 @@ impl Shared {
 
 impl State {
     fn new() -> Self {
-        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, pace: 0, smooth: false, tired: 0, rest: None, dull: 0, nap: None, made: 0, log: VecDeque::new(), toil: [0.0; 2], spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, loud: false, wait: None }
+        State { bufs: vec![], last_id: 0, quit: false, play: false, rate: 1.0, vol: 1.0, mute: false, show: true, seeking: false, ended: false, stuck: true, end: false, dur: None, fail: None, base: 0, at: None, arm: None, told: 0, turns: [0; 2], from: [0; 2], last: [None; 2], skip: 0, eye: None, drained: false, frames: VecDeque::new(), count: 0, pace: 0, smooth: false, tired: 0, rest: None, dull: 0, nap: None, made: 0, log: VecDeque::new(), toil: [0.0; 2], spare: vec![], blank: true, cur: None, frame: None, want: (0, 0), size: (0, 0), shown: 0, lost: 0, drift: Drift(0.0), loud: false, wait: None }
     }
     fn row(&self, k: usize) -> Option<&Row> { self.bufs.iter().map(|b| &b.rows[k]).find(|r| r.on) }
     fn rows(&self) -> impl Iterator<Item = &Row> { (0..2).filter_map(|k| self.row(k)) }
@@ -440,7 +452,7 @@ impl State {
         if let Some(a) = self.arm {
             // Görüntü, sesin duyulacağı anda başlar; ses gecikirse beklenmez
             match mark {
-                Some((m, pts)) => (self.base, self.at, self.arm) = (pts as i64, Some(m), None),
+                Some((m, pts)) => { self.drift = Drift(0.0); (self.base, self.at, self.arm) = (pts as i64, Some(m), None) }
                 None if t - a < Duration::from_millis(1200) => return self.told,
                 None => (self.at, self.arm) = (Some(t), None),
             }
@@ -457,8 +469,7 @@ impl State {
                 let k = (-d as f64 / r.step.max(1.0)) as usize;
                 if k < r.q.len() { r.q.drain(..k); r.pts += k as f64 * r.step; r.cut = true } else { drop(r); self.start(1, n, sh) }
             } else {
-                // Küçük farklar yavaşça kapatılır, görüntü sıçramaz
-                n += if d > 80_000 { d } else { d / 6 };
+                n += self.drift.step(d);
             }
             (self.base, self.at) = (n, Some(t));
         }
@@ -833,7 +844,7 @@ fn plan(dur: f64, goal: u32, odd: bool) -> (Vec<f32>, bool) {
 /// Ara kareleri üreten iş parçacığı. Kareler gösterilmeden birkaç kare önce çözüldüğü için ses gecikmez.
 /// Bilgisayar yetişemiyorsa kendini kapatır: videonun kendisi her zaman önce gelir
 fn fill(sh: &Shared) {
-    let mut ara: Option<ara::Ara> = None;
+    let (mut ara, mut closed): (Option<ara::Ara>, bool) = (None, false);
     // Kare başına süre (µs, yürüyen ortalama), ölçülen kare, bir önceki aralığın sonu, sırası
     let (mut cost, mut n, mut tail, mut odd) = (0f64, 0u32, 0u64, false);
     // Son aralıklarda kaç kez geç kalındı (eskidikçe unutulur), atlanan kare sayısı
@@ -864,7 +875,9 @@ fn fill(sh: &Shared) {
             let room = gap as f64 / s.rate;
             let mut l: Vec<Yuv> = at.iter().map(|_| s.spare.pop().unwrap_or_default()).collect();
             drop(s);
-            let g = ara.get_or_insert_with(ara::Ara::new);
+            // Kapalı model oynarken indiyse ona geçilir
+            if ara.is_some() && closed != crate::model::get().is_some() { ara = None }
+            let g = ara.get_or_insert_with(|| { closed = crate::model::get().is_some(); ara::Ara::with(crate::model::net()) });
             g.threads = cores.saturating_sub(1).clamp(1, 3);
             let t0 = Instant::now();
             for (t, mut o) in at.iter().zip(l.drain(..)) {
@@ -1166,6 +1179,20 @@ pub mod tests {
     }
     /// Sol yarının ortalama parlaklığından kare numarası
     fn number(f: &Film) -> i32 { let p = f.screen().shot(160, 120).expect("kare yok"); let v: u32 = (0..40).map(|i| p.px[60 * 160 + 10 + i] & 255).sum(); (v as f32 / 40.0 / 4.0).round() as i32 }
+    /// Sesin bildirdiği an oynarken saat düzgün akar; gerçek fark yine kapanır
+    #[test]
+    fn clock_does_not_jitter() {
+        let (mut d, mut off, mut z, mut worst) = (super::Drift(0.0), 30_000f64, 7u32, 0i64);
+        for i in 0..1500 {
+            z = z.wrapping_mul(1103515245).wrapping_add(12345);
+            let noise = (z >> 16) as f64 % 16_000.0 - 8_000.0;
+            let k = d.step((off + noise) as i64);
+            off -= k as f64;
+            if i > 600 { worst = worst.max(k.abs()); assert!(off.abs() < 3_000.0, "{i}: {off}") }
+        }
+        assert!(worst < 150, "{worst}");
+        assert_eq!(d.step(200_000), 200_000);
+    }
     #[test]
     fn plays_seeks_and_ends() {
         let (f, rx) = film();

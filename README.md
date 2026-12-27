@@ -38,6 +38,8 @@ Katkıda bulunan: **[z00mggwp](https://github.com/z00mggwp)** (KızılFire'ın C
 
 Copyright (C) 2026 Ozispro. Kızıl, [GNU Genel Kamu Lisansı sürüm 3](LICENSE) (GPL-3.0) ile lisanslanmış özgür yazılımdır. Kullanabilir, değiştirebilir ve dağıtabilirsin; değiştirdiğin sürümü dağıtırsan kaynak kodunu da aynı lisansla vermen gerekir. Hiçbir garanti verilmez.
 
+Videolara kare üreten **YDKOS** (Yapay Destek ile Kare Oluşturma Sistemi), Copyright (C) 2026 Ozispro. Kodu GPL-3.0'dır; 0.5.0 ile gelen eğitilmiş modeli (`YDKOS.model`) kapalıdır, izinsiz kullanılamaz ve dağıtılamaz. Ayrıntı: [`motor/ara/TELIF.md`](motor/ara/TELIF.md).
+
 Kullanılan kütüphaneler, reklam listeleri ve lisansları: [`masaustu/`](masaustu/UCUNCU-TARAF-LISANSLARI.txt), [`motor/`](motor/UCUNCU-TARAF-LISANSLARI.txt) ve [`ios/`](ios/UCUNCU-TARAF-LISANSLARI.txt) klasörlerinde.
 
 Kızıl bağımsız bir projedir. Google, Microsoft, Apple ya da adı geçen başka bir şirketle bağlantısı yoktur; bu adlar sahiplerinin markalarıdır. "Kızıl" adı ve logosu, değiştirilmiş sürümleri resmi sürüm gibi göstermek için kullanılamaz.

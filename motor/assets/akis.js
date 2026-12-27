@@ -26,7 +26,8 @@
       this.up = [0, 1].map(() => this.tex(g.LINEAR)); this.ids = [0, 0];
       this.shrink = this.prog(`uniform sampler2D a;uniform ivec2 s;uniform int n;out vec4 o;void main(){ivec2 p=min(ivec2(gl_FragCoord.xy),s-1)*n;vec3 c=vec3(0);for(int y=0;y<n;y++)for(int x=0;x<n;x++)c+=texelFetch(a,p+ivec2(x,y),0).rgb;o=vec4((dot(c/float(n*n),vec3(.2126,.7152,.0722))*219.+16.)/255.);}`);
       this.halve = this.prog(`uniform sampler2D a;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy)*2;o=vec4((texelFetch(a,p,0).r+texelFetch(a,p+ivec2(1,0),0).r+texelFetch(a,p+ivec2(0,1),0).r+texelFetch(a,p+1,0).r)*.25);}`);
-      this.show = this.prog(`uniform sampler2D a,b,v,m;uniform vec2 out_,full,grid;uniform float t,n,up;uniform int mode;out vec4 o;void main(){vec2 p=gl_FragCoord.xy/out_;if(up>0.)p.y=1.-p.y;if(mode==0){o=vec4(texture(b,p).rgb,1);return;}vec2 g=p*full/(n*grid),d=texture(v,g).xy*n/full;o=vec4(mix(texture(a,p-t*d).rgb,texture(b,p+(1.-t)*d).rgb,texture(m,g).r),1);}`);
+      // `oku`: kübik okuma (kaydir.rs `CUBIC`), dokuz okumada on altı komşu; ikili okuma ara kareyi bulandırır
+      this.show = this.prog(`uniform sampler2D a,b,v,m;uniform vec2 out_,full,grid;uniform float t,n,up;uniform int mode;out vec4 o;vec3 oku(sampler2D s,vec2 p){vec2 z=full,x=clamp(p,vec2(0),vec2(1))*z,i=floor(x-.5)+.5,f=x-i,g=1.-f;if(any(lessThan(i,vec2(1)))||any(greaterThan(i,z-2.)))return texture(s,p).rgb;vec2 u=1.+f,v=1.+g,a=((-.75*u+3.75)*u-6.)*u+3.,d=((-.75*v+3.75)*v-6.)*v+3.,c=((1.25*g-2.25)*g)*g+1.,b=1.-a-c-d,k=b+c,q=c/k;vec2 l=(i-1.)/z,m=(i+q)/z,r=(i+2.)/z;return clamp((texture(s,vec2(l.x,l.y)).rgb*a.x+texture(s,vec2(m.x,l.y)).rgb*k.x+texture(s,vec2(r.x,l.y)).rgb*d.x)*a.y+(texture(s,vec2(l.x,m.y)).rgb*a.x+texture(s,m).rgb*k.x+texture(s,vec2(r.x,m.y)).rgb*d.x)*k.y+(texture(s,vec2(l.x,r.y)).rgb*a.x+texture(s,vec2(m.x,r.y)).rgb*k.x+texture(s,r).rgb*d.x)*d.y,0.,1.);}void main(){vec2 p=gl_FragCoord.xy/out_;if(up>0.)p.y=1.-p.y;if(mode==0){o=vec4(texture(b,p).rgb,1);return;}vec2 g=p*full/(n*grid),d=texture(v,g).xy*n/full;o=vec4(mix(oku(a,p-t*d),oku(b,p+(1.-t)*d),texture(m,g).r),1);}`);
     }
     /** Ara kare ağı */
     flows() {
@@ -34,6 +35,16 @@
       const n = levels.length - 1; this.size = '';
       // Hareket iki, pay dört kat ince (son katmanın çıktısı yan yana döşenmiştir)
       this.fine = this.prog(`uniform sampler2D a,v;uniform int w;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy),c=p/2;int k=(p.y&1)*2+(p.x&1);o=vec4(texelFetch(v,c,0).xy+vec2(texelFetch(a,c,0)[k],texelFetch(a,c+ivec2(w,0),0)[k]),0,1);}`);
+      // Tek başına kalan yanlış hareketler görüntüyü büker: 3x3 ortanca, sonra 5x5 ağırlıklı ortalama (ara/src/duz.rs)
+      this.calm = [
+        this.prog(`uniform sampler2D a;uniform ivec2 s;out vec4 o;void w(inout vec2 a,inout vec2 b){vec2 t=min(a,b);b=max(a,b);a=t;}void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec2 v[9];for(int i=0;i<9;i++)v[i]=texelFetch(a,clamp(p+ivec2(i%3,i/3)-1,ivec2(0),s-1),0).xy;${[[1, 2], [4, 5], [7, 8], [0, 1], [3, 4], [6, 7], [1, 2], [4, 5], [7, 8], [0, 3], [5, 8], [4, 7], [3, 6], [1, 4], [2, 5], [4, 7], [4, 2], [6, 4], [4, 2]].map(([a, b]) => `w(v[${a}],v[${b}]);`).join('')}o=vec4(v[4],0,1);}`),
+        this.prog(`uniform sampler2D a;uniform ivec2 s;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec2 v=vec2(0);for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++)v+=texelFetch(a,clamp(p+ivec2(x,y),ivec2(0),s-1),0).xy*float((3-abs(x))*(3-abs(y)));o=vec4(v/81.,0,1);}`),
+      ];
+      // Olduğu yerde karıştırmak daha iyi tutuyorsa hareket sıfırlanır (duz.rs `still`): önce iki fark, sonra karar
+      this.still = [
+        this.prog(`uniform sampler2D a,b,v;uniform float t;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec2 d=texelFetch(v,p,0).xy;vec2 r=vec2(0);for(int i=0;i<4;i++){ivec2 c=p*2+ivec2(i&1,i>>1);vec2 q=vec2(c)+.5;r+=vec2(abs(at(a,q-t*d)-at(b,q+(1.-t)*d)),abs(texelFetch(a,c,0).r-texelFetch(b,c,0).r));}o=vec4(r*63.75,0,1);}`.replace('void main', 'float at(sampler2D s,vec2 p){vec2 z=vec2(textureSize(s,0));p=clamp(p-.5,vec2(0),z-1.001);ivec2 i=ivec2(p);vec2 f=p-vec2(i);return mix(mix(texelFetch(s,i,0).r,texelFetch(s,i+ivec2(1,0),0).r,f.x),mix(texelFetch(s,i+ivec2(0,1),0).r,texelFetch(s,i+1,0).r,f.x),f.y);}void main')),
+        this.prog(`uniform sampler2D a,v;uniform ivec2 s;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec2 e=vec2(0);float m=0.;for(int i=0;i<9;i++){vec2 q=texelFetch(a,clamp(p+ivec2(i%3,i/3)-1,ivec2(0),s-1),0).xy;e+=q;m=max(m,q.y);}e/=9.;float k=1.-max((e.x-e.y-2.55)/5.1,1.-max(m-2.,0.)/2.);o=vec4(texelFetch(v,p,0).xy*clamp(k,0.,1.),0,1);}`),
+      ];
       this.pay = this.prog(`uniform sampler2D a;uniform int w;uniform float t;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy),c=p/4;int k=(p.y&3)*4+(p.x&3);float m=texelFetch(a,c+ivec2(w*(2+k/4),0),0)[k&3]+log(t/(1.-t));o=vec4(1./(1.+exp(-m)));}`);
       // Buluşan karelerin ortalama farkı: sahne değiştiyse ara kare gösterilmez
       this.gap = this.prog(`uniform sampler2D a;uniform ivec2 s;uniform int k;out vec4 o;void main(){float e=0.;ivec2 z=s/16;ivec2 p=ivec2(gl_FragCoord.xy);for(int y=0;y<16;y++)for(int x=0;x<16;x++){ivec2 c=(p*16+ivec2(x,y))*s/(16*16);e+=texelFetch(a,c+ivec2(s.x*(k/4),0),0)[k&3];}o=vec4(e/256.);}`);
@@ -106,7 +117,7 @@
       const [gw, gh] = this.grid = this.in.map((v) => Math.ceil(v / 32) * 32);
       this.pics = [0, 1].map(() => [3, 2, 1, 0].map((k) => this.room(gw >> k, gh >> k, 'R8')));
       this.maps = this.net.map((l, i) => { const x = gw / 32 << i, y = gh / 32 << i, c = l.l.first.to / 4; return { s: [x, y], raw: this.room(x * l.T, y), best: this.room(x, y), pack: this.room(x * l.wide, y), a: this.room(x * c, y), b: this.room(x * c, y), last: this.room(x * l.l.last.to / 4, y) }; });
-      this.flow = this.room(gw / 2, gh / 2, 'RGBA16F', g.LINEAR); this.mask = this.room(gw, gh, 'R8', g.LINEAR); this.err = this.room(16, 16, 'RGBA8');
+      this.flow = this.room(gw / 2, gh / 2, 'RGBA16F', g.LINEAR); this.temp = this.room(gw / 2, gh / 2, 'RGBA16F', g.LINEAR); this.diff = this.room(gw / 2, gh / 2); this.mask = this.room(gw, gh, 'R8', g.LINEAR); this.err = this.room(16, 16, 'RGBA8');
     }
     /** Videonun şimdiki karesini alır */
     take(v, id) {
@@ -123,7 +134,7 @@
         this.run(l.one.p, m.a, { a: m.pack, k: l.one.w, ...(was ? { h: was.out, z: l.one.z } : {}), s }); let x = m.a, y = m.b;
         for (const c of l.mid) { this.run(c.p, y, { a: x, k: c.w, s }); [x, y] = [y, x]; } m.out = x; this.run(l.last.p, m.last, { a: x, k: l.last.w, s }); was = m;
       });
-      const w = was.s[0]; this.run(this.fine, this.flow, { a: was.last, v: was.best, w }); this.run(this.pay, this.mask, { a: was.last, w, t: T }); this.t = t;
+      const w = was.s[0]; { const z = this.flow, s = { i: [z.w, z.h] }; this.run(this.fine, z, { a: was.last, v: was.best, w }); this.run(this.calm[0], this.temp, { a: z, s }); this.run(this.calm[1], z, { a: this.temp, s }); this.run(this.still[0], this.diff, { a: this.pics[0][3], b: this.pics[1][3], v: z, t: T }); this.run(this.still[1], this.temp, { a: this.diff, v: z, s }); this.flow = this.temp; this.temp = z; } this.run(this.pay, this.mask, { a: was.last, w, t: T }); this.t = t;
       const l = this.net[this.last], k = (l.K - 1) / 2; this.run(this.gap, this.err, { a: was.raw, s: { i: was.s }, k });
     }
     /** Sahne değişti mi? Kartın bitirmesini bekler, bu yüzden yalnızca `done` olunca çağrılır */
@@ -192,7 +203,10 @@
         c.take(v, ++this.id); this.paint(2); busy(); return;
       }
       c.take(v, ++this.id); if (!c.ids[0] || Math.abs(gap / rate - dur) > dur * .5) { this.q = []; this.todo = []; this.odd = false; if (fine) this.paint(2); return fine ? undefined : this.hide(); }
-      const start = Math.max(now, t0 - 8); this.q = stay ? [{ at: start, k: 0 }] : []; this.todo = [];
+      // Tarayıcı kareyi bazen bir yenileme geç haber verir; öyle izlenirse aralıklar bir uzar bir kısalır, video titrer.
+      // Kareler videonun kendi saatine göre dizilir, iki saatin farkı yavaşça izlenir
+      const off = now - m.mediaTime * 1000 / rate; this.base = this.base === undefined || this.pace !== rate || Math.abs(off - this.base) > 40 ? off : this.base + (off - this.base) * .08; this.pace = rate;
+      const start = Math.max(this.base + m.mediaTime * 1000 / rate, t0 - 8); this.q = stay ? [{ at: start, k: 0 }] : []; this.todo = [];
       // Kart hâlâ önceki kareyle uğraşıyor: bu aralığa ara kare yok
       if (this.sync) { if (this.runs > 3) this.slow++; this.q = [{ at: start, k: 0 }]; this.odd = false; return; }
       // Üretilenlerin çoğu ekrana yetişmiyorsa (kart hızlı, ekran yavaş olabilir) uğraşmanın anlamı yok

@@ -193,8 +193,10 @@ fn wish() -> Value {
 }
 /// Akıcı videonun ağı ve ekran kartında çalışan betiği (motor/ara ile aynı ağ)
 pub fn akis() -> &'static str {
-    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    T.get_or_init(|| format!("{}(\"{}\",\"{}\",window[Symbol.for('kizil.akis')]?.n??[],{})", include_str!("../assets/akis.js").trim_end(), base64(ara::NET), base64(ara::SHARP), crate::noisy()))
+    // Açık model, sonradan inen kapalı model
+    static T: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
+    let m = crate::model::get();
+    T[m.is_some() as usize].get_or_init(|| format!("{}(\"{}\",\"{}\",window[Symbol.for('kizil.akis')]?.n??[],{})", include_str!("../assets/akis.js").trim_end(), base64(m.unwrap_or(ara::NET)), base64(ara::SHARP), crate::noisy()))
 }
 fn base64(d: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -54,12 +54,12 @@ impl Field<'_> {
         for (i, o) in oy.chunks_exact_mut(w).enumerate() {
             let y = from * 2 + i;
             self.line(y, &mut l);
-            mix(a.y, b.y, a.sy, w, a.h, y, self.t, [&l.x, &l.y, &l.m], o, best);
+            mix::<true>(a.y, b.y, a.sy, w, a.h, y, self.t, [&l.x, &l.y, &l.m], o, best);
             if i % 2 == 0 {
                 for (h, s) in half.iter_mut().zip([&l.x, &l.y, &l.m]) { for (h, s) in h.iter_mut().zip(s.chunks(2)) { *h = s[0] } }
                 for v in half[..2].iter_mut().flat_map(|h| h.iter_mut()) { *v *= 0.5 }
                 let [x, y, m] = &half;
-                for (pa, pb, o) in [(a.u, b.u, &mut *ou), (a.v, b.v, &mut *ov)] { mix(pa, pb, a.suv, cw, ch, from + i / 2, self.t, [x, y, m], &mut o[i / 2 * cw..][..cw], best) }
+                for (pa, pb, o) in [(a.u, b.u, &mut *ou), (a.v, b.v, &mut *ov)] { mix::<false>(pa, pb, a.suv, cw, ch, from + i / 2, self.t, [x, y, m], &mut o[i / 2 * cw..][..cw], best) }
             }
         }
     }
@@ -84,13 +84,33 @@ impl Field<'_> {
     }
 }
 
-/// Bir satır: iki kare de hareket yolundaki yerlerinden okunur, paya göre karıştırılır
+/// İki noktanın arasındaki değer dört komşudan bulunur (kübik); iki komşunun ortalaması görüntüyü bulandırır.
+/// 1/64'lük her yer için dört ağırlık, toplamları 64
+const CUBIC: [[i8; 4]; 64] = {
+    let mut o = [[0i8; 4]; 64];
+    let mut i = 0;
+    while i < 64 {
+        // Ağırlıklar -0.75 katsayılı kübik eğriden, 64'ün küpüyle tam sayı olarak
+        let (u, n) = (i as i64, 64i64);
+        let near = 5 * (n - u) * (n - u) * (n - u) - 9 * (n - u) * (n - u) * n + 4 * n * n * n;
+        let v = n + u;
+        let z = n + n - u;
+        let out = [-3 * v * v * v + 15 * v * v * n - 24 * v * n * n + 12 * n * n * n, -3 * z * z * z + 15 * z * z * n - 24 * z * n * n + 12 * n * n * n];
+        // Hepsi 4 * 64² ile bölünür, en yakına yuvarlanır
+        let d = 4 * n * n;
+        let (a, c, e) = ((out[0] - d / 2) / d, (near + d / 2) / d, (out[1] - d / 2) / d);
+        o[i] = [a as i8, (64 - a - c - e) as i8, c as i8, e as i8];
+        i += 1;
+    }
+    o
+};
+/// Bir satır: iki kare de hareket yolundaki yerlerinden okunur, paya göre karıştırılır. `FINE`: kübik okuma
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn mix(a: &[u8], b: &[u8], s: usize, w: usize, h: usize, y: usize, t: f32, f: [&[f32]; 3], out: &mut [u8], best: bool) {
+fn mix<const FINE: bool>(a: &[u8], b: &[u8], s: usize, w: usize, h: usize, y: usize, t: f32, f: [&[f32]; 3], out: &mut [u8], best: bool) {
     let mut x = 0;
     #[cfg(target_arch = "x86_64")]
-    if best && a.len() >= s * (h - 1) + w && b.len() >= s * (h - 1) + w && s <= 1 << 15 && h <= 1 << 15 { x = unsafe { wide::mix(a, b, s, w, h, y, t, f, out) } }
+    if best && a.len() >= s * (h - 1) + w && b.len() >= s * (h - 1) + w && s <= 1 << 15 && h <= 1 << 15 { x = unsafe { wide::mix::<FINE>(a, b, s, w, h, y, t, f, out) } }
     let _ = best;
     let [vx, vy, m] = f;
     let near = (w as f32 - 1.0, h as f32 - 1.0);
@@ -98,20 +118,26 @@ fn mix(a: &[u8], b: &[u8], s: usize, w: usize, h: usize, y: usize, t: f32, f: [&
         let (px, py) = ((px.clamp(0.0, near.0) * 64.0 + 0.5) as usize, (py.clamp(0.0, near.1) * 64.0 + 0.5) as usize);
         let (i, j, u, v) = (px >> 6, py >> 6, (px & 63) as u32, (py & 63) as u32);
         let (i1, j1) = ((i + 1).min(w - 1), (j + 1).min(h - 1));
-        let g = |i: usize, j: usize| d[j * s + i] as u32;
+        if FINE && i > 0 && j > 0 && i + 2 < w && j + 2 < h {
+            let (kx, ky) = (&CUBIC[u as usize], &CUBIC[v as usize]);
+            return (0..4).map(|r| { let l = &d[(j + r - 1) * s + i - 1..][..4]; (0..4).map(|c| l[c] as i32 * kx[c] as i32).sum::<i32>() * ky[r] as i32 }).sum()
+        }
+        let g = |i: usize, j: usize| d[j * s + i] as i32;
+        let (u, v) = (u as i32, v as i32);
         (g(i, j) * (64 - u) + g(i1, j) * u) * (64 - v) + (g(i, j1) * (64 - u) + g(i1, j1) * u) * v
     };
     while x < w {
         let (fx, fy) = (x as f32, y as f32);
-        let k = (m[x] * 256.0 + 0.5) as u32;
+        let k = (m[x] * 256.0 + 0.5) as i32;
         let (p, q) = (read(a, fx - t * vx[x], fy - t * vy[x]), read(b, fx + (1.0 - t) * vx[x], fy + (1.0 - t) * vy[x]));
-        out[x] = ((p * (256 - k) + q * k + (1 << 19)) >> 20) as u8;
+        out[x] = ((p * (256 - k) + q * k + (1 << 19)) >> 20).clamp(0, 255) as u8;
         x += 1;
     }
 }
 
 #[cfg(target_arch = "x86_64")]
 mod wide {
+    use super::CUBIC;
     use std::arch::x86_64::*;
     /// Yan yana sekiz nokta aynı kaymayla; resmin kenarına değiyorsa yok. Sonuç `read` ile aynı ölçektedir (64 x 64)
     #[inline]
@@ -129,10 +155,37 @@ mod wide {
         let both = _mm256_set_m128i(_mm_unpackhi_epi16(r0, r1), _mm_unpacklo_epi16(r0, r1));
         Some(_mm256_madd_epi16(both, q))
     }
+    /// Dört satırın dörder komşusundan kübik değer; ölçek `row8` ile aynı. `kx`, `ky`: nokta başına dört ağırlık
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    fn cubic(l: [__m256i; 4], kx: __m256i, ky: __m256i) -> __m256i {
+        let one = _mm256_set1_epi16(1);
+        let row = |p: __m256i| _mm256_madd_epi16(_mm256_maddubs_epi16(p, kx), one);
+        let ky = [_mm256_srai_epi32::<24>(_mm256_slli_epi32::<24>(ky)), _mm256_srai_epi32::<24>(_mm256_slli_epi32::<16>(ky)), _mm256_srai_epi32::<24>(_mm256_slli_epi32::<8>(ky)), _mm256_srai_epi32::<24>(ky)];
+        let [a, b, c, d] = std::array::from_fn(|i| _mm256_mullo_epi32(row(l[i]), ky[i]));
+        _mm256_add_epi32(_mm256_add_epi32(a, b), _mm256_add_epi32(c, d))
+    }
+    /// `row8`in kübik hali
+    #[inline]
+    #[target_feature(enable = "avx2,fma")]
+    fn cubic8(d: &[u8], s: usize, w: usize, h: usize, px: f32, py: f32) -> Option<__m256i> {
+        if !(px >= 1.0 && py >= 1.0) { return None }
+        let (px, py) = ((px * 64.0 + 0.5) as usize, (py * 64.0 + 0.5) as usize);
+        let (i, j) = (px >> 6, py >> 6);
+        if i + 16 > w || j + 3 > h { return None }
+        let l = &d[(j - 1) * s + i - 1..][..3 * s + 16];
+        let near = _mm256_setr_epi8(0, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7, 5, 6, 7, 8, 6, 7, 8, 9, 7, 8, 9, 10);
+        let get = |r: usize| { let b: [u8; 16] = l[r * s..][..16].try_into().unwrap_or_default(); _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(load(b)), near) };
+        let k = |v: usize| _mm256_set1_epi32(i32::from_le_bytes(CUBIC[v & 63].map(|c| c as u8)));
+        Some(cubic([get(0), get(1), get(2), get(3)], k(px), k(py)))
+    }
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn load(b: [u8; 16]) -> __m128i { let v = u128::from_le_bytes(b); _mm_set_epi64x((v >> 64) as i64, v as i64) }
     /// `mix`in sekizerli hali; işlediği nokta sayısını döndürür. Çağıran: düzlemler en az `s * (h - 1) + w` bayt
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx2,fma")]
-    pub unsafe fn mix(a: &[u8], b: &[u8], s: usize, w: usize, h: usize, y: usize, t: f32, f: [&[f32]; 3], out: &mut [u8]) -> usize {
+    pub unsafe fn mix<const FINE: bool>(a: &[u8], b: &[u8], s: usize, w: usize, h: usize, y: usize, t: f32, f: [&[f32]; 3], out: &mut [u8]) -> usize {
         let [vx, vy, m] = f;
         assert!(vx.len() >= w && vy.len() >= w && m.len() >= w && out.len() >= w);
         // Komut dört bayt okur: düzlemin son satırlarında taşmasın diye son okuma yeri sınırlanır
@@ -154,6 +207,17 @@ mod wide {
             let u = _mm256_sub_epi32(px, _mm256_slli_epi32::<6>(ix));
             let v = _mm256_sub_epi32(py, _mm256_slli_epi32::<6>(iy));
             let at = _mm256_add_epi32(_mm256_mullo_epi32(iy, stride), ix);
+            if FINE {
+                // Dört komşusu da resmin içinde olan noktalar; değilse aşağıdaki ikili okuma
+                let (lo, hx, hy) = (_mm256_set1_epi32(63), _mm256_set1_epi32((w as i32 - 2) << 6), _mm256_set1_epi32((h as i32 - 2) << 6));
+                let ok = _mm256_and_si256(_mm256_and_si256(_mm256_cmpgt_epi32(px, lo), _mm256_cmpgt_epi32(py, lo)), _mm256_and_si256(_mm256_cmpgt_epi32(hx, px), _mm256_cmpgt_epi32(hy, py)));
+                if _mm256_movemask_epi8(ok) == -1 {
+                    let first = _mm256_sub_epi32(at, _mm256_set1_epi32(s as i32 + 1));
+                    let get = |r: i32| unsafe { _mm256_i32gather_epi32::<1>(d.as_ptr() as *const i32, _mm256_add_epi32(first, _mm256_set1_epi32(s as i32 * r))) };
+                    let k = |v: __m256i| unsafe { _mm256_i32gather_epi32::<4>(CUBIC.as_ptr() as *const i32, _mm256_and_si256(v, lo)) };
+                    return cubic([get(0), get(1), get(2), get(3)], k(px), k(py))
+                }
+            }
             let two = |at: __m256i| {
                 // Taşan okuma geriden yapılır, baytlar yerine kaydırılır
                 let ok = _mm256_min_epi32(at, room);
@@ -185,12 +249,12 @@ mod wide {
             let flat = (x0 - x7).abs() < 0.25 && (y0 - y7).abs() < 0.25;
             let (mx, my) = ((x0 + x7) * 0.5, (y0 + y7) * 0.5);
             let get = |d: &[u8], room: __m256i, k: f32, kv: __m256| {
-                if flat { if let Some(v) = row8(d, s, w, h, x as f32 + k * mx, y as f32 + k * my) { return v } }
+                if flat { let (px, py) = (x as f32 + k * mx, y as f32 + k * my); if let Some(v) = if FINE { cubic8(d, s, w, h, px, py) } else { row8(d, s, w, h, px, py) } { return v } }
                 read(d, room, _mm256_fmadd_ps(kv, fx, gx), _mm256_fmadd_ps(kv, fy, row))
             };
             let (p, q) = (get(a, ra, -t, ta), get(b, rb, 1.0 - t, tb));
             let v = _mm256_add_epi32(_mm256_mullo_epi32(p, _mm256_sub_epi32(_mm256_set1_epi32(256), k)), _mm256_mullo_epi32(q, k));
-            _mm256_srli_epi32::<20>(_mm256_add_epi32(v, _mm256_set1_epi32(1 << 19)))
+            _mm256_min_epi32(_mm256_max_epi32(_mm256_srai_epi32::<20>(_mm256_add_epi32(v, _mm256_set1_epi32(1 << 19))), _mm256_setzero_si256()), _mm256_set1_epi32(255))
             };
             let v = _mm256_shuffle_epi8(v, _mm256_setr_epi8(0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
             let (lo, hi) = (_mm_cvtsi128_si32(_mm256_castsi256_si128(v)), _mm_cvtsi128_si32(_mm256_extracti128_si256::<1>(v)));
@@ -205,6 +269,23 @@ mod wide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Ağırlıkların toplamı 64'tür ve eğri bakışımlıdır; sekizerli yol tek tek okumayla aynı sonucu verir
+    #[test]
+    fn reads_agree() {
+        for (i, k) in CUBIC.iter().enumerate() { assert_eq!(k.iter().map(|&v| v as i32).sum::<i32>(), 64, "{i} {k:?}"); if i > 0 { let r = CUBIC[64 - i]; for c in 0..4 { assert!((k[c] - r[3 - c]).abs() <= 1, "{i} {k:?} {r:?}") } } }
+        let (w, h) = (96, 40);
+        let pic = |z: u32| -> Vec<u8> { (0..(w * h) as u32).map(|i| (i.wrapping_mul(2654435761).wrapping_add(z) >> 24) as u8).collect() };
+        let (a, b) = (pic(1), pic(77));
+        for y in 0..h { for near in [0.0, 0.7] {
+            let vx: Vec<f32> = (0..w).map(|x| 5.3 + near * (x % 5) as f32).collect();
+            let vy: Vec<f32> = (0..w).map(|x| -3.6 + near * (x % 3) as f32).collect();
+            let m: Vec<f32> = (0..w).map(|x| (x % 9) as f32 / 8.0).collect();
+            let run = |best| { let mut o = vec![0; w]; mix::<true>(&a, &b, w, w, h, y, 0.5, [&vx, &vy, &m], &mut o, best); o };
+            let (p, q) = (run(false), run(crate::kind() == crate::Cpu::Best));
+            // Kenarda sekizi birden ikili okunur
+            if (6..h - 6).contains(&y) { for x in 16..w - 24 { assert!(p[x].abs_diff(q[x]) <= 14, "{x} {y} {} {}", p[x], q[x]) } }
+        } }
+    }
     #[test]
     fn spreads_evenly() {
         let src: Vec<f32> = (0..9).map(|i| ((i * 37) % 11) as f32).collect();

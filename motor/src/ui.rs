@@ -594,6 +594,7 @@ pub fn run(first: Option<String>) {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
         sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
+    a.model();
     a.recall();
     let _ = ev.run_app(&mut a);
     update::settled();
@@ -812,9 +813,14 @@ impl App {
         self.say = Some((t.into(), Instant::now()));
         self.paint();
     }
+    /// YDKOS açıksa kapalı modelini hazırlar
+    fn model(&self) {
+        if crate::film::WISH.fps.load(Relaxed) > 0 { crate::model::want(self._rt.handle(), self.ctx.net.clone()) }
+    }
     /// Video ayarlarını oynayan videolara iletir
     fn fluid(&self) {
         wish(&self.s);
+        self.model();
         for v in self.tabs.iter().filter_map(|t| t.web.as_ref()) { v.fluid() }
     }
     fn later(&mut self) {
