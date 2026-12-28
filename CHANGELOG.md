@@ -11,6 +11,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Her şey ayarlanır:** Zemin, vurgu ve yazı rengi, saydamlık, bulanıklık, köşe yuvarlaklığı, kenar ışığı ve arka planın koyuluğu.
 - **Arka planlar:** Kendi çizdiğimiz sekiz arka plan var. İstersen kendi resmini de koyabilirsin; resim bilgisayarından çıkmaz.
 - **Yavaş bilgisayarlar ve akıllı tahtalar:** Cam yavaş çizilirse Kızıl kendiliğinden sade cama geçer. Bunu Temalar sayfasından elle de seçebilirsin.
+- **Google'ın resimli robot sorusu** artık KızılFire'da çözülebiliyor: resme basınca soru kapanmıyor.
 - **YouTube "Bir hata oluştu" deyince** video kaldığı saniyeden kendiliğinden yeniden yüklenir.
 - **YouTube açılırken takılma:** Büyük betikler artık sayfa istemeden, arka planda derleniyor ve sonraki açılışlar için saklanıyor. Linux denememizde YouTube'un ilk açılışındaki en uzun donma 0,59 saniyeden 0,32 saniyeye indi. Derlenen betik gizli sekmede saklanmaz, geçmiş silinince silinir.
 - **Tam ekrandan çıkış:** Pencerenin boyu değişince sayfanın bütün biçim kuralları baştan okunmuyor. YouTube'da bu iş 80 ile 124 milisaniye sürüyordu, artık 1 milisaniyenin altında. Yeni bir boya ilk geçiş yine yaklaşık 100 milisaniye sürer.
