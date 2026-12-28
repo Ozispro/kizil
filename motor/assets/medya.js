@@ -180,7 +180,7 @@
   // ---- video ve ses ----
   // Yalnızca MP4 içinde H.264 ve AAC-LC; en çok 1080p (saniyede 30 kareden fazlasında 720p)
   const plays = (t) => {
-    if (/^\s*audio\/(?:mpeg|mp3|x-mp3|x-mpeg)\s*(?:;\s*codecs\s*=\s*"?mp3"?\s*)?$/i.test(String(t))) return 'probably';
+    if (/^\s*audio\/(?:mpeg|mp3|x-mp3|x-mpeg)\s*(?:;\s*codecs\s*=\s*"?mp3"?\s*)?$/i.test(String(t))) return 'probably'; if (/^\s*audio\/(?:x-)?(?:wav|wave|pn-wav)\s*(?:;\s*codecs\s*=\s*"?1"?\s*)?$/i.test(String(t))) return 'probably';
     const m = /^\s*(video|audio)\/(?:mp4|x-m4v|x-m4a|m4a)\s*(;.*)?$/i.exec(String(t)); if (!m) return ''; const p = (k) => new RegExp('[;\\s]' + k + '\\s*=\\s*("[^"]*"|[^;\\s]+)', 'i').exec(m[2] || '')?.[1].replace(/"/g, ''); const w = +(p('width') || 0), h = +(p('height') || 0), f = +(p('framerate') || 0);
     if (w > 1920 || h > 1920 || w * h > 1920 * 1088 || f > 61 || f > 31 && w * h > 1280 * 736 || /^(rec2020|bt2020|smpte2084)/i.test(p('eotf') || '') || p('cryptoblockformat') || /^(smpte|arib|pq|hlg)/i.test(p('eotf') || '')) return '';
     const c = p('codecs'); if (c === undefined) return 'maybe';

@@ -41,6 +41,12 @@ mod js;
 pub use js::trial;
 use js::{Job, Js};
 
+/// Çizimle giden bağlantı tablosunda, adres yerine yazı kutusunu gösteren işaret
+pub const FIELD: &str = "\u{1}";
+/// Farenin yazı kutusunda yaptığı iş: basma, sürükleme, çift ve üçlü tıklama, Shift ile basma, sağ tık
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sweep { Down, Drag, Word, All, Shift, Right }
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Key { Back, Del, Left, Right, Up, Down, Home, End, Enter, Tab, BackTab, Esc }
 
@@ -145,6 +151,8 @@ pub enum Cmd {
     /// Tıklanan bağlantı ya da düğme (varsa) ve sayfadaki yer
     Click { node: Option<Id>, x: f32, y: f32, new: bool },
     /// Farenin sayfadaki yeri (yalnızca isteyen sayfalara gönderilir)
+/// Fare yazı kutusunda basıldı, sürüklendi ya da çift tıklandı
+    Sweep(f32, f32, Sweep),
     Hover(f32, f32),
     /// Ham fare hareketi: `Scene::raw` olan sayfalarda Click ve Hover yerine bu gönderilir
     Mouse(Mouse),
@@ -598,6 +606,15 @@ struct Page {
     /// Dosya kutusunun kaç kez değiştiği: betik, listeyi yalnızca değişince yeniden okur
     pub marks: HashMap<Id, u32>,
     focus: Option<(Id, usize)>,
+    /// Yazı kutusundaki seçimin imleçten uzak ucu; kutu odakta değilse geçersizdir
+    pub tail: Option<(Id, usize)>,
+    /// Farenin yazı kutusunda bıraktığı imleç: ardından gelen tıklama onu bozmasın
+    swept: Option<(Id, usize)>,
+    /// Yazı kutularında geri alınacak ve yinelenecek hâller: (kutu, metin, imleç)
+    undo: Vec<(Id, String, usize)>,
+    redo: Vec<(Id, String, usize)>,
+    /// Son yazılan harfin arkası: aynı sözcük tek adımda geri alınır
+    streak: Option<(Id, usize)>,
     vw: f32,
     vh: f32,
     k: f32,
@@ -874,7 +891,7 @@ pub fn fits(w: &str, u: &Url, page: &Url) -> bool {
 impl Page {
     fn new(ctx: Arc<Ctx>, tx: Sender<Cmd>, out: Box<dyn Fn(Ev) + Send>, dark: bool) -> Self {
         let sh = Shaper::new(ctx.fonts.clone());
-        Self { crowd: Arc::default(), invited: vec![], stirred: 0, came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), spares: HashMap::new(), boards: HashMap::new(), pace: Pace::default(), sums: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), stepped: 0.0, toil: 0.0, shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), calls: 0, gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, trail: vec![0], step: 0, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, aloft: 0, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
+        Self { crowd: Arc::default(), invited: vec![], stirred: 0, came: String::new(), docs: HashMap::new(), marks: HashMap::new(), late: false, nests: None, role: None, perch: None, part: None, told: false, framed: false, frames: HashMap::new(), frame_ids: vec![], frame_ver: None, blank: HashMap::new(), hasty: HashSet::new(), inner: None, pulled: false, pulls: None, keys: None, pressed: None, aim: None, tab: format!("{:?} ", std::thread::current().id()), boxed: ctx.net.link().is_some(), far: None, next: None, wait: None, ctx, tx, out, sh, gen: 0, life: Arc::new(tokio::sync::Semaphore::new(0)), trip: 0, url: Url::parse("about:blank").expect("adres"), own: false, addr: Url::parse("about:blank").expect("adres"), dom: None, full: HashMap::new(), spent: Duration::ZERO, leap: None, rem: 16.0, css: vec![], slots: 0, imports: 0, sheets_left: 0, css_until: Instant::now(), rest: None, lean: 0, moved: Instant::now(), sizes: Noted::default(), bytes: HashMap::new(), asked: HashSet::new(), ads: HashSet::new(), busy: 0, total: 0, pics: HashMap::new(), spares: HashMap::new(), boards: HashMap::new(), pace: Pace::default(), sums: HashMap::new(), stock: HashMap::new(), frame: None, eyes: vec![], decoding: HashSet::new(), values: Noted::default(), focus: None, tail: None, swept: None, undo: vec![], redo: vec![], streak: None, vw: 1000.0, vh: 700.0, k: 1.0, y: 0.0, dark, shown: true, wide: None, cascade: None, sets: HashMap::new(), sprites: HashMap::new(), rolls: HashMap::new(), areas: HashMap::new(), tree: None, looks: Looks::default(), stepped: 0.0, toil: 0.0, shows: HashMap::new(), uses: HashSet::new(), iconic: false, types_gen: 0, basis: None, unread: true, recast: false, unsent: false, parsed: HashMap::new(), made: HashMap::new(), adopted: HashMap::new(), due: None, last: None, refresh: 0, tr: true, scripting: false, mute: false, plain: false, src: String::new(), csp: Csp::default(), jobs: VecDeque::new(), queue: VecDeque::new(), loose: vec![], chain: VecDeque::new(), ranked: HashSet::new(), writes: None, wrote: 0, hinted: HashSet::new(), hints: vec![], phase: 0, solid: HashSet::new(), timers: vec![], types: HashSet::new(), kept: HashSet::new(), ran: HashSet::new(), rects: HashMap::new(), listed: false, sought: HashSet::new(), held: vec![], order: vec![], stale: true, forced: 0, restyle: false, ready: None, picks: HashMap::new(), born: Instant::now(), until: Instant::now(), calls: 0, gesture: Instant::now() - Duration::from_secs(60), judge: None, drew: Instant::now(), glance: None, glanced: false, leaving: false, trail: vec![0], step: 0, judged: false, typed: false, over: None, heavy: 0, files: 0, faults: 0, fetched: 0, coming: 0, brought: HashSet::new(), blobs: Blobs::default(), bases: vec![], atlas: vec![], pass: String::new(), says: 0, first: 0, mem0: 0, swap: false, fire: false, memo: Memo::default(), arts: HashMap::new(), lives: HashMap::new(), stains: HashSet::new(), stamps: HashMap::new(), beat: false, beaten: Instant::now(), flying: None, aloft: 0, sound: Sound::default(), met: false, cursor: "", films: HashMap::new(), reels: HashMap::new(), flows: HashMap::new(), wires: HashMap::new(), crews: HashMap::new(), boss: None, twin: Box::new(|| Box::new(|_| {})) }
     }
 
     /// Bir sonraki uyanma zamanı
@@ -1136,7 +1153,7 @@ impl Page {
     }
 
     fn cmd(&mut self, c: Cmd) {
-        if matches!(c, Cmd::View(_) | Cmd::Roll(..) | Cmd::Click { .. } | Cmd::Hover(..) | Cmd::Mouse(_) | Cmd::Key(_) | Cmd::Text(_) | Cmd::Press(_)) { self.moved = Instant::now() }
+        if matches!(c, Cmd::View(_) | Cmd::Roll(..) | Cmd::Click { .. } | Cmd::Hover(..) | Cmd::Sweep(..) | Cmd::Mouse(_) | Cmd::Key(_) | Cmd::Text(_) | Cmd::Press(_)) { self.moved = Instant::now() }
         let Some(c) = self.relay(c) else { return };
         match c {
             Cmd::Kutu(n) => self.news(n),
@@ -1230,6 +1247,7 @@ impl Page {
                 self.rolls.insert(n, (x, y, seq));
                 self.rolled(n);
             },
+            Cmd::Sweep(x, y, k) => self.sweep(x, y, k),
             Cmd::Click { node, x, y, new } => {
                 let m = Mouse { kind: Act::Down, x, y, button: 0, held: 1, mods: new as u8, by: (0.0, 0.0), finger: 0 };
                 if self.through(&m) { self.through(&Mouse { kind: Act::Up, held: 0, ..m }); return }
@@ -1250,7 +1268,7 @@ impl Page {
             } else { self.point(m) },
             c @ (Cmd::Press(_) | Cmd::Key(_) | Cmd::Text(_)) if self.keys.is_some_and(|n| self.frames.contains_key(&n)) => if let Some(n) = self.keys { (self.out)(Ev::Nest(n, Nest::Input(Box::new(c)))) },
             Cmd::Press(k) => if self.scripting { if k.down { self.meet() } self.jobs.push_back(Job::Press(k)) } else if k.down {
-                match (k.edit, k.text) { (Some(e), _) => self.key(e), (_, Some(t)) => self.type_in(&t), _ => {} }
+                match (k.edit, k.text) { (Some(e), _) => self.key_with(e, k.mods), _ if self.chord(&k.name, k.mods) => {} (_, Some(t)) if k.mods & 9 == 0 => self.type_in(&t), _ => {} }
             },
             Cmd::Hover(x, y) => if !self.stale && self.shown {
                 self.placed();
@@ -2041,6 +2059,7 @@ impl Page {
         let key = keyer(self.url.clone(), self.own);
         let (Some(dom), Some((b, h, dark, env))) = (&self.dom, &self.tree) else { return };
         let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
+        bl.tail = self.tail.filter(|t| self.focus.is_some_and(|f| f.0 == t.0)).map(|t| t.1);
         // Öğelerin yeri betiklere, `:hover` kurallarına ve kendi sayfamızın sürgülerine gerekir
         bl.all = (self.scripting || pulled || self.framed || self.perch.is_some() || self.cascade.as_ref().is_some_and(|c| c.knows(":hover"))).then(Vec::new);
         bl.rolls = self.rolls.clone();
@@ -2102,6 +2121,7 @@ impl Page {
         let mut x = dom.over(n);
         while let Some(p) = x { x = dom.over(p).filter(|_| only.insert(p)) }
         let mut bl = Builder::new(dom, &mut self.sh, *env, self.focus, &self.values, &self.sizes, &key);
+        bl.tail = self.tail.filter(|t| self.focus.is_some_and(|f| f.0 == t.0)).map(|t| t.1);
         (bl.all, bl.only) = (Some(vec![]), Some(&only));
         bl.rolls = self.rolls.clone();
         let (list, _, all) = bl.run(b);
@@ -2131,6 +2151,7 @@ impl Page {
             if let (false, "a", Some(h)) = (links.contains_key(n), dom.tag(*n), dom.attr(*n, "href")) {
                 links.insert(*n, self.resolve(h).map_or(String::new(), |u| u.to_string()));
             }
+            if matches!(dom.tag(*n), "input" | "textarea") && self.editable(*n) { links.insert(*n, FIELD.into()); }
         }
         let mut w = self.vw;
         // Kırpılmış bölümün dışına taşan yazı sayfayı genişletmez
@@ -2864,21 +2885,11 @@ impl Page {
                     "file" => if self.touched() || !self.scripting { (self.out)(Ev::Pick { node: n, accept: self.attr(n, "accept").unwrap_or_default(), multi: self.attr(n, "multiple").is_some() }) },
                     "reset" => { let f = self.form(n); let l: Vec<Id> = self.values.keys().copied().filter(|v| self.form(*v) == f).collect(); for v in l { self.unstore(v); if self.docs.contains_key(&v) { self.put_files(v, vec![]) } } self.soon(0) }
                     k if picks(k) => { self.focus = Some((n, 0)); self.picker(n); self.soon(0) }
+                    _ if self.editable(n) && self.swept.is_some_and(|f| f.0 == n) => { self.focus = self.swept.take(); self.soon(0) }
                     _ if self.editable(n) => {
-                        let v = self.value(n);
+                        self.tail = None;
                         // Tıklanan harfin yanına imleç koy
-                        let at = self.last.as_ref().and_then(|l| l.1.list.hits.iter().find(|h| h.1 == n)).map_or(0.0, |h| h.0.x);
-                        let (mut w, mut i) = (4.0, 0);
-                        let f = self.sh.pick(&"Arial, sans-serif".into(), 400, false);
-                        let mut last = None;
-                        for c in v.chars() {
-                            let g = self.sh.glyph(f, c);
-                            let a = (g.adv + self.sh.near(last.replace(g), g)) * 13.333;
-                            if w + a / 2.0 > x - at { break }
-                            w += a;
-                            i += 1;
-                        }
-                        self.focus = Some((n, if x == 0.0 || self.tag(n) == "textarea" || self.kind(n) == "password" { v.chars().count() } else { i }));
+                        self.focus = Some((n, if x == 0.0 || self.tag(n) == "textarea" { self.value(n).chars().count() } else { self.letter(n, Some(x), None) }));
                         self.soon(0);
                     }
                     _ if self.attr(n, "popovertarget").is_some() && self.form(n).is_none() => if !self.scripting { self.flip(Some(n)) },
@@ -2960,23 +2971,155 @@ impl Page {
         self.go(r, self.aim.as_deref() == Some("_blank"));
     }
 
-    fn edit(&mut self, f: impl FnOnce(&mut Vec<char>, &mut usize)) {
-        let Some((n, mut p)) = self.focus else { return };
-        let mut v: Vec<char> = self.value(n).chars().collect();
-        p = p.min(v.len());
-        f(&mut v, &mut p);
-        let max = self.attr(n, "maxlength").and_then(|m| m.parse().ok()).unwrap_or(100_000usize);
-        v.truncate(max);
-        self.focus = Some((n, p.min(v.len())));
-        if self.attr(n, "readonly").is_none() {
-            self.store(n, v.into_iter().collect());
+    /// Odaktaki yazı kutusu ve seçili bölümü (başı, sonu); seçim yoksa ikisi de imlecin yeridir
+    pub fn picked_text(&self) -> Option<(Id, usize, usize)> {
+        let (n, p) = self.focus?;
+        let len = self.value(n).chars().count();
+        let (p, a) = (p.min(len), self.tail.filter(|t| t.0 == n).map_or(p, |t| t.1).min(len));
+        Some((n, a.min(p), a.max(p)))
+    }
+    /// Betik seçimi değiştirdi: baş ve son, UTF-16 sırasıyla. Odakta olmayan kutunun seçimi tutulmaz
+    pub fn choose(&mut self, n: Id, a: usize, b: usize) {
+        if self.focus.is_none_or(|f| f.0 != n) { return }
+        let v = self.value(n);
+        let at = |i: usize| { let mut u = 0; v.chars().take_while(|c| { u += c.len_utf16(); u <= i }).count() };
+        let (a, b) = (at(a.min(b)), at(b));
+        (self.focus, self.tail) = (Some((n, b)), (a != b).then_some((n, a)));
+        self.soon(0);
+    }
+    /// Seçimin betiğe söylenen hâli (UTF-16 sırası)
+    pub fn choice(&self, n: Id) -> Option<(usize, usize)> {
+        let (_, a, b) = self.picked_text().filter(|c| c.0 == n)?;
+        let v = self.value(n);
+        let at = |i: usize| v.chars().take(i).map(char::len_utf16).sum();
+        Some((at(a), at(b)))
+    }
+    /// Kutudaki metni ve imleci değiştirir. `f` metni değiştirirse eski hâli geri alınabilir; `true` döndürürse seçim sürer
+    fn edit(&mut self, f: impl FnOnce(&mut Vec<char>, &mut usize) -> bool) {
+        let Some((n, p)) = self.focus else { return };
+        let old = self.value(n);
+        let mut v: Vec<char> = old.chars().collect();
+        let mut p = p.min(v.len());
+        let at = p;
+        let keep = f(&mut v, &mut p);
+        let new: String = v.iter().collect();
+        if new != old {
+            if self.attr(n, "readonly").is_some() { return }
+            if self.streak != Some((n, at)) {
+                if self.undo.len() > 200 { self.undo.remove(0); }
+                self.undo.push((n, old, at));
+            }
+            self.redo.clear();
+            self.store(n, new);
         }
+        self.streak = None;
+        self.focus = Some((n, p.min(v.len())));
+        if !keep { self.tail = None }
         self.soon(0);
     }
     fn type_in(&mut self, t: &str) {
-        let multi = self.focus.is_some_and(|f| self.tag(f.0) == "textarea");
-        let t: Vec<char> = t.chars().filter(|c| !c.is_control() || multi && *c == '\n').collect();
-        self.edit(|v, p| { let n = t.len(); v.splice(*p..*p, t); *p += n });
+        let Some((n, a, b)) = self.picked_text() else { return };
+        let multi = self.tag(n) == "textarea";
+        let mut t: Vec<char> = t.chars().filter(|c| !c.is_control() || multi && *c == '\n').collect();
+        let max = self.attr(n, "maxlength").and_then(|m| m.parse().ok()).unwrap_or(100_000usize);
+        t.truncate(max.saturating_sub(self.value(n).chars().count() - (b - a)));
+        if t.is_empty() { return }
+        // Sözcüğün ortasındaki tek harf bir önceki adıma katılır
+        let word = a == b && matches!(t[..], [c] if c.is_alphanumeric());
+        self.edit(|v, p| { *p = a + t.len(); v.splice(a..b, t); false });
+        if word { self.streak = self.focus }
+    }
+    /// Yazı kutusundaki son değişikliği geri alır ya da yineler
+    fn turn_back(&mut self, redo: bool) {
+        let Some((n, p)) = self.focus.filter(|f| self.attr(f.0, "readonly").is_none()) else { return };
+        let l = if redo { &mut self.redo } else { &mut self.undo };
+        let Some((_, t, at)) = l.iter().rposition(|x| x.0 == n).map(|i| l.remove(i)) else { return };
+        let now = (n, self.value(n), p);
+        if redo { self.undo.push(now) } else { self.redo.push(now) }
+        self.store(n, t);
+        (self.focus, self.tail, self.streak) = (Some((n, at)), None, None);
+        self.soon(0);
+    }
+    /// Yazı kutusunda Ctrl ile basılan harf; `false` ise iş sayfanın değildir
+    pub fn chord(&mut self, name: &str, mods: u8) -> bool {
+        let Some((n, a, b)) = self.picked_text().filter(|c| mods & 9 != 0 && mods & 4 == 0 && self.editable(c.0)) else { return false };
+        match (name.to_lowercase().as_str(), mods & 2 != 0) {
+            ("a", false) => { let len = self.value(n).chars().count(); (self.focus, self.tail) = (Some((n, len)), Some((n, 0))); self.soon(0) }
+            (k @ ("c" | "x"), false) => if a < b && self.kind(n) != "password" {
+                (self.out)(Ev::Copy(self.value(n).chars().skip(a).take(b - a).collect()));
+                if k == "x" { self.edit(|v, p| { v.drain(a..b); *p = a; false }) }
+            },
+            ("z", s) => self.turn_back(s),
+            ("y", false) => self.turn_back(true),
+            _ => return false,
+        }
+        true
+    }
+    /// Kutudaki metnin (x, y) noktasındaki harfi. Yer, kutunun sol üstüne göredir; `x` yoksa satır sonu, `y` yoksa ilk satır
+    fn letter_at(&mut self, n: Id, h: R, x: f32, y: Option<f32>) -> usize {
+        let v: Vec<char> = self.value(n).chars().collect();
+        if v.is_empty() { return 0 }
+        let Some(s) = self.last.as_ref().map(|l| l.1.clone()) else { return v.len() };
+        // Kutunun satırları çizim listesinde art arda durur; düğümü yazılmayan metinlerdir
+        let rows: Vec<_> = s.list.items.iter().filter_map(|i| match i { It::Text { x, base, text, face, size, spacing, node: 0, .. } if *base >= h.y - 2.0 && *base <= h.y + h.h.max(*size * 1.5) + 2.0 && *x <= h.x + h.w => Some((*x, *base, text.clone(), *face, *size, *spacing)), _ => None }).filter(|r| self.tag(n) == "textarea" || r.0 + self.sh.width(r.3, r.4, r.5, &r.2) >= h.x).collect();
+        let (mut from, mut best) = (0, v.len());
+        for (i, r) in rows.iter().enumerate() {
+            let len = r.2.chars().count();
+            // Satırın altındaki nokta sonraki satırındır
+            if y.is_none_or(|y| y <= r.1 + r.4 * 0.35) || i + 1 == rows.len() {
+                let (mut cx, mut k, mut last) = (r.0, 0, None);
+                for c in r.2.chars() {
+                    let g = self.sh.glyph(r.3, c);
+                    let a = (g.adv + self.sh.near(last.replace(g), g)) * r.4 + r.5;
+                    if cx + a / 2.0 > x { break }
+                    cx += a;
+                    k += 1;
+                }
+                best = from + k;
+                break;
+            }
+            from += len;
+            if v.get(from) == Some(&'\n') { from += 1 }
+        }
+        best.min(v.len())
+    }
+    fn letter(&mut self, n: Id, x: Option<f32>, y: Option<f32>) -> usize {
+        self.placed();
+        let end = self.value(n).chars().count();
+        // Sayfadaki nokta, kutunun çizim listesindeki yerine taşınır: sabit ve kayan alanlarda ikisi ayrıdır
+        let Some((r, _, fixed, stick)) = self.order.iter().rev().find(|o| o.1 == n).cloned() else { return end };
+        let y = y.map(|y| y - self.slip(stick) - if fixed { self.y } else { 0.0 });
+        x.map_or(end, |x| self.letter_at(n, r, x, y))
+    }
+    /// Farenin yazı kutusundaki işi: imleci koyar, seçer
+    fn sweep(&mut self, x: f32, y: f32, k: Sweep) {
+        self.placed();
+        let old = self.focus;
+        let n = if k == Sweep::Drag { old.map(|f| f.0) } else { self.under(x, y).filter(|n| self.editable(*n) && self.attr(*n, "disabled").is_none()) };
+        self.swept = None;
+        let Some(n) = n else { return };
+        let at = self.letter(n, Some(x), Some(y));
+        let v: Vec<char> = self.value(n).chars().collect();
+        let on = old.filter(|f| f.0 == n);
+        let tail = self.tail.filter(|t| t.0 == n);
+        let secret = self.kind(n) == "password";
+        (self.focus, self.tail) = match k {
+            Sweep::Down => (Some((n, at)), None),
+            Sweep::Right if on.is_some() && self.picked_text().is_some_and(|c| c.1 < c.2 && (c.1..=c.2).contains(&at)) => (on, tail),
+            Sweep::Right => (Some((n, at)), None),
+            Sweep::Drag | Sweep::Shift => (Some((n, at)), tail.or(on)),
+            Sweep::Word if !secret => {
+                let is = |i: usize| v[i].is_alphanumeric() || v[i] == '_';
+                let (mut a, mut b) = (at, at);
+                while a > 0 && is(a - 1) { a -= 1 }
+                while b < v.len() && is(b) { b += 1 }
+                (Some((n, b)), Some((n, a)))
+            }
+            Sweep::Word | Sweep::All => (Some((n, v.len())), Some((n, 0))),
+        };
+        (self.swept, self.streak) = (self.focus, None);
+        self.soon(0);
+        self.moved(old.map(|o| o.0));
     }
     /// Betiksiz sayfada düğmenin (`popovertarget`) açtığı parça açılır ya da kapanır; `None` açık olanları kapatır.
     /// Betikli sayfada bu işi dom.js yapar
@@ -2991,17 +3134,22 @@ impl Page {
         if let Some(t) = t.filter(|_| if open { act == "show" } else { act != "hide" }) { d.tops.push((t, false)) }
         if d.tops != old { self.soon(0) }
     }
-    fn key(&mut self, k: Key) {
+    fn key(&mut self, k: Key) { self.key_with(k, 0) }
+    /// `mods`: Shift seçimi uzatır, Ctrl sözcük atlar
+    pub fn key_with(&mut self, k: Key, mods: u8) {
         if k == Key::Esc && !self.scripting { self.flip(None) }
-        let Some((n, _)) = self.focus else { return };
-        let multi = self.tag(n) == "textarea";
+        let Some((n, a, b)) = self.picked_text() else { return };
+        let (multi, shift, ctrl) = (self.tag(n) == "textarea", mods & 2 != 0, mods & 1 != 0);
+        let walks = matches!(k, Key::Left | Key::Right | Key::Home | Key::End) || multi && matches!(k, Key::Up | Key::Down);
+        if walks && shift && self.tail.is_none_or(|t| t.0 != n) { self.tail = self.focus }
         match k {
-            Key::Back => self.edit(|v, p| if *p > 0 { *p -= 1; v.remove(*p); }),
-            Key::Del => self.edit(|v, p| if *p < v.len() { v.remove(*p); }),
-            Key::Left => self.edit(|_, p| *p = p.saturating_sub(1)),
-            Key::Right => self.edit(|_, p| *p += 1),
-            Key::Home => self.edit(|v, p| while *p > 0 && v[*p - 1] != '\n' { *p -= 1 }),
-            Key::End => self.edit(|v, p| while *p < v.len() && v[*p] != '\n' { *p += 1 }),
+            Key::Back | Key::Del if a < b => self.edit(|v, p| { v.drain(a..b); *p = a; false }),
+            Key::Back => self.edit(|v, p| { let q = if ctrl { jump(v, *p, true) } else { p.saturating_sub(1) }; v.drain(q..*p); *p = q; false }),
+            Key::Del => self.edit(|v, p| { let q = if ctrl { jump(v, *p, false) } else { (*p + 1).min(v.len()) }; v.drain(*p..q); false }),
+            Key::Left => self.edit(|v, p| { *p = if a < b && !shift { a } else if ctrl { jump(v, *p, true) } else { p.saturating_sub(1) }; shift }),
+            Key::Right => self.edit(|v, p| { *p = if a < b && !shift { b } else if ctrl { jump(v, *p, false) } else { *p + 1 }; shift }),
+            Key::Home => self.edit(|v, p| { if ctrl { *p = 0 } while *p > 0 && v[*p - 1] != '\n' { *p -= 1 } shift }),
+            Key::End => self.edit(|v, p| { if ctrl { *p = v.len() } while *p < v.len() && v[*p] != '\n' { *p += 1 } shift }),
             Key::Up | Key::Down if multi => self.edit(|v, p| {
                 let start = |p: usize| (0..p).rev().find(|i| v[*i] == '\n').map_or(0, |i| i + 1);
                 let (s, col) = (start(*p), *p - start(*p));
@@ -3011,6 +3159,7 @@ impl Page {
                     let end = (e + 1..v.len()).find(|i| v[*i] == '\n').unwrap_or(v.len());
                     *p = (e + 1 + col).min(end);
                 }
+                shift
             }),
             Key::Up | Key::Down => {}
             Key::Enter if multi => self.type_in("\n"),
@@ -3023,12 +3172,21 @@ impl Page {
                 let l: Vec<Id> = l.into_iter().filter(|x| self.editable(*x)).collect();
                 let i = l.iter().position(|x| *x == n).unwrap_or(0) + if k == Key::Tab { 1 } else { l.len().max(1) - 1 };
                 if let Some(t) = l.get(i % l.len().max(1)) {
-                    self.focus = Some((*t, self.value(*t).chars().count()));
+                    // Sekme tuşuyla gelinen kutunun yazısı seçilir
+                    let len = self.value(*t).chars().count();
+                    (self.focus, self.tail) = (Some((*t, len)), (len > 0 && self.tag(*t) == "input").then_some((*t, 0)));
                     self.soon(0);
                 }
             }
         }
     }
+}
+
+/// İmlecin yanındaki sözcüğün öteki ucu
+fn jump(v: &[char], mut p: usize, back: bool) -> usize {
+    let is = |i: usize| v[i].is_alphanumeric() || v[i] == '_';
+    if back { while p > 0 && !is(p - 1) { p -= 1 } while p > 0 && is(p - 1) { p -= 1 } } else { while p < v.len() && is(p) { p += 1 } while p < v.len() && !is(p) { p += 1 } }
+    p
 }
 
 /// Bundan fazla betik (bayt, dosya) isteyen siteler tam motorda açılır; +Fire'da sınır bunun iki buçuk katıdır
@@ -4895,6 +5053,42 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             const i=new Image();i.onload=()=>say('resim'+i.naturalWidth);i.src=u('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"7\" height=\"7\"></svg>','image/svg+xml');document.body.append(i)</script>";
         let (t, _) = play("https://deneme.test/", &[], h, &[], "bitti", 8);
         assert!(["modül5", "betik", "rgb(1, 2, 3)", "resim7"].iter().all(|x| t.contains(x)), "{t}");
+    }
+
+    /// Yazı kutusunda seçme, üstüne yazma, kesme ve geri alma; satır içi olay kodu öğenin alanlarını görür
+    #[test]
+    fn field_selection() {
+        let (tx, rx) = channel();
+        let p = start(ctx().0, false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        let u = Url::parse("http://127.0.0.1:9/").unwrap();
+        let h = "<input id=k value='bir iki uc' oninput='o.textContent=`[${value}]`'><p id=o>yok</p>";
+        let head = HashMap::from([("content-type".to_string(), "text/html; charset=utf-8".to_string())]);
+        p.send(Cmd::Net(0, What::Page(Ok(Resp { url: u.clone(), status: 200, head, body: h.into(), file: None }), u))).unwrap();
+        let mut scene: Option<Arc<Scene>> = None;
+        let mut copied = vec![];
+        let mut wait = |want: &str| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                match rx.recv_timeout(Duration::from_millis(200)) { Ok(Ev::Scene(s)) => scene = Some(s), Ok(Ev::Copy(t)) => copied.push(t), _ => {} }
+                let at = scene.iter().flat_map(|s| &s.list.items).find_map(|i| if let It::Text { x, base, text, .. } = i { text.contains(want).then_some((*x, *base)) } else { None });
+                if let Some(at) = at { return (at, copied.clone()) }
+                assert!(Instant::now() < end, "{want} görünmedi");
+            }
+        };
+        let key = |c: &str, mods| p.send(Cmd::Press(Press { down: true, name: c.into(), code: format!("Key{}", c.to_uppercase()), num: c.to_uppercase().as_bytes()[0] as u32, mods, again: false, side: 0, edit: None, text: None })).unwrap();
+        let ((x, y), _) = wait("bir iki uc");
+        // Çift tık ortadaki sözcüğü seçer
+        for k in [Sweep::Down, Sweep::Word] { p.send(Cmd::Sweep(x + 28.0, y - 3.0, k)).unwrap() }
+        key("x", 1);
+        assert_eq!(wait("[bir  uc]").1, ["iki"]);
+        key("z", 1);
+        wait("[bir iki uc]");
+        key("a", 1);
+        p.send(Cmd::Text("yeni".into())).unwrap();
+        wait("[yeni]");
+        key("z", 1);
+        wait("[bir iki uc]");
     }
 
     /// Betiğin sonradan eklediği betikler, ön yükleme ve document.write: siteler sıralarına güvenir

@@ -257,11 +257,15 @@ fn sized(z: &BgSize, n: &Natural, r: &R, em: f32, env: Env) -> (f32, f32) {
     }
 }
 
+/// Yazı kutusunda seçilen yerin zemini; açık ve koyu kutuda da okunur
+const PICK: Rgba = Rgba(60, 130, 246, 110);
 pub struct Builder<'a> {
     pub dom: &'a Dom,
     pub sh: &'a mut Shaper,
     pub env: Env,
     pub focus: Option<(Id, usize)>,
+    /// Odaktaki yazı kutusunda seçimin öteki ucu
+    pub tail: Option<usize>,
     pub values: &'a HashMap<Id, String>,
     pub sizes: &'a HashMap<Arc<str>, Natural>,
     pub key: &'a dyn Fn(&str) -> Arc<str>,
@@ -406,7 +410,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false }
+        Self { dom, sh, env, focus, tail: None, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -938,9 +942,19 @@ impl<'a> Builder<'a> {
                 let fc = self.sh.face(f).clone();
                 let lh = s.line_height();
                 let mut y = r.y + fc.asc * s.size;
-                let mut left = focus.map(|f| f.1);
+                let mut left = focus.map(|f| f.1).filter(|p| self.tail.is_none_or(|t| t == *p));
+                let pick = focus.and_then(|f| self.tail.map(|t| (f.1.min(t), f.1.max(t)))).filter(|q| q.0 < q.1 && !hint);
+                let mut from = 0;
                 let rows = self.sh.rows(f, s.size, s.spacing, t, if self.dom.attr(n, "wrap").is_some_and(|w| w.eq_ignore_ascii_case("off")) || matches!(s.white, White::Pre | White::Nowrap) { f32::MAX } else { r.w });
                 for (l, soft) in rows {
+                    let long = l.chars().count();
+                    if let Some((a, b)) = pick.map(|(a, b)| (a.saturating_sub(from), b.saturating_sub(from).min(long + 1))).filter(|(a, b)| a < b && *a <= long) {
+                        let mut at = |i: usize| self.sh.width(f, s.size, s.spacing, &l.chars().take(i).collect::<String>());
+                        // Seçilen satır sonu dar bir şerit olarak görünür
+                        let (p, q) = (at(a), at(b) + if b > long { s.size * 0.3 } else { 0.0 });
+                        out.push(It::Rect(R::new(r.x + p, y - fc.asc * s.size, q - p, lh), PICK, [0.0; 4]));
+                    }
+                    from += long + !soft as usize;
                     if let Some(p) = left {
                         let len = l.chars().count();
                         if (p < len || p == len && !soft) && !hint {
@@ -962,7 +976,11 @@ impl<'a> Builder<'a> {
                 if let Some((_, p)) = focus {
                     let x = if *hint { 0.0 } else { self.sh.width(f, s.size, s.spacing, &t.chars().take(p).collect::<String>()) };
                     q.x -= (x - r.w + 2.0).max(0.0);
-                    out.push(It::Rect(R::new(q.x + x, r.y + r.h / 2.0 - s.size * 0.6, 1.2, s.size * 1.2), ink, [0.0; 4]));
+                    let bar = |x: f32, w: f32, c| It::Rect(R::new(q.x + x, r.y + r.h / 2.0 - s.size * 0.6, w, s.size * 1.2), c, [0.0; 4]);
+                    match self.tail.filter(|t| *t != p && !hint) {
+                        Some(o) => { let z = self.sh.width(f, s.size, s.spacing, &t.chars().take(o).collect::<String>()); out.push(bar(x.min(z), (x - z).abs(), PICK)) }
+                        None => out.push(bar(x, 1.2, ink)),
+                    }
                 }
                 let al = match s.align { Align::Start if s.rtl && !s.side => Align::End, Align::End if s.rtl && !s.side => Align::Start, a => a };
                 self.label(s, &crate::yon::line(t, s.rtl), q, c, if button { Align::Center } else { al }, out, 0);

@@ -23,6 +23,7 @@ mod intro;
 mod layout;
 mod model;
 mod mp3;
+mod wav;
 mod mp4;
 mod net;
 mod onbellek;

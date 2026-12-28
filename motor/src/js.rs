@@ -465,7 +465,8 @@ impl Js {
                 let mut p = me.borrow_mut();
                 let busy = p.focus.is_some();
                 match (&k.edit, &k.text) {
-                    (Some(e), _) if busy || matches!(e, Key::Tab | Key::BackTab) => p.edited(|p| p.key(*e)),
+                    (Some(e), _) if busy || matches!(e, Key::Tab | Key::BackTab) => p.edited(|p| p.key_with(*e, k.mods)),
+                    _ if busy && k.mods & 9 != 0 && { let mut done = false; p.edited(|p| done = p.chord(&k.name, k.mods)); done } => {}
                     (None, Some(t)) if busy && typed => p.edited(|p| p.type_in(t)),
                     _ => (p.out)(Ev::Spare(k.name, k.mods)),
                 }
@@ -624,7 +625,7 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("members", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().members(i) } else { vec![] })?; list(l.into_iter().map(|x| n(Some(x)))) }),
     ("picked", |a| { let i = id(a, 0); let l = page(|p| if p.has(i) { p.d().picked(i) } else { vec![] })?; list(l.into_iter().map(|x| n(Some(x)))) }),
     ("pick", |a| { let (i, o, k) = (id(a, 0), id(a, 1), id(a, 2)); page(|p| if p.has(i) { let o = Some(o).filter(|o| p.has(*o)); p.pick(i, o, [Pick::Only, Pick::On, Pick::Off, Pick::Clear][k.min(3)]); p.touch(false) })?; ok!(true) }),
-    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if let Some(f) = p.focus.as_mut().filter(|f| f.0 == i) { f.1 = v.chars().count() } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } if p.d().tag(i) == "select" { let o = p.d().options(i).into_iter().find(|x| crate::layout::option_value(p.d(), *x) == v); p.pick(i, o, Pick::Only) } else { p.store(i, v) } p.touch(false) })?; ok!(true) }),
+    ("setval", |a| { let (i, v) = (id(a, 0), text(a, 1)?); page(|p| if p.has(i) { if p.focus.is_some_and(|f| f.0 == i) && p.current(i) != v { (p.focus, p.tail) = (Some((i, v.chars().count())), None) } if p.kind(i) == "file" { if v.is_empty() { p.put_files(i, vec![]) } return } if p.d().tag(i) == "select" { let o = p.d().options(i).into_iter().find(|x| crate::layout::option_value(p.d(), *x) == v); p.pick(i, o, Pick::Only) } else { p.store(i, v) } p.touch(false) })?; ok!(true) }),
     ("files", |a| { let i = id(a, 0); list(page(|p| p.docs.get(&i).map(|l| l.iter().map(|d| V::List(vec![s(&d.name), s(&d.kind), V::Num(d.time), V::Bytes(d.data.clone())])).collect::<Vec<_>>()))?.unwrap_or_default()) }),
     ("filemark", |a| { let i = id(a, 0); let n = page(|p| p.marks.get(&i).copied().unwrap_or(0))?; Ok(V::Num(n as f64)) }),
     ("putfile", |a| {
@@ -635,6 +636,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("on", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.checked(i))?) }),
     ("seton", |a| { let (i, v) = (id(a, 0), yes(a, 1)); page(|p| if p.has(i) && matches!(p.kind(i).as_str(), "checkbox" | "radio") { if v && p.kind(i) == "radio" { p.toggle(i); } p.store(i, if v { "1" } else { "0" }.into()); p.touch(false) })?; ok!(true) }),
     ("focus", |a| { let i = id(a, 0); page(|p| { let f = (p.has(i) && p.editable(i)).then(|| (i, p.current(i).chars().count())); if f != p.focus { p.focus = f; p.typed = false; p.soon(0) } p.attend(p.has(i).then_some(i)) })?; ok!(true) }),
+    ("sel", |a| { let i = id(a, 0); Ok(page(|p| p.has(i).then(|| p.choice(i)).flatten())?.map_or(V::Null, |(a, b)| V::List(vec![V::from(a as f32), V::from(b as f32)].into()))) }),
+    ("setsel", |a| { let (i, x, y) = (id(a, 0), num(a, 1), num(a, 2)); page(|p| if p.has(i) { p.choose(i, x.max(0.0) as usize, y.max(0.0) as usize) })?; ok!(true) }),
     ("act", |a| { let i = id(a, 0); page(|p| if let Some(t) = p.has(i).then(|| paint::target(p.d(), i)).flatten() { if p.toggle(t).is_some() { p.jobs.push_back(Job::Input(t, "input")); p.jobs.push_back(Job::Input(t, "change")) } else { p.click(t, 0.0, false) } })?; ok!(true) }),
     ("submit", |a| { let (f, b) = (id(a, 0), id(a, 1)); page(|p| if p.has(f) { let b = p.has(b).then_some(b); p.send_form(b, f) })?; ok!(true) }),
     ("listen", |a| { let (i, t) = (id(a, 0), text(a, 1)?); page(|p| { if matches!(t.as_str(), "load" | "error") && p.has(i) && p.tag(i) == "img" && p.picture(i).is_some_and(|k| !p.sizes.contains_key(&k)) { p.watch(i) } if p.types.len() < 400 && p.types.insert(t) { p.soon(30) } })?; ok!(true) }),

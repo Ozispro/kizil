@@ -3,7 +3,7 @@
 //! +Fire sayfalarının video ve ses oynatıcısı (MP4 içinde H.264 ve AAC, düz MP3). Çözme bir iş parçacığında, kareyi renklendirip
 //! zamanında gösterme başka bir iş parçacığında yapılır: sayfanın betiği meşgulken de görüntü akar. Saat, sesin duyulan
 //! yeridir; ses aygıtı yoksa bilgisayarın saati. Zamanlar mikrosaniyedir.
-use crate::{mp3::Mp3, mp4::{Conf, Data, Feed, Got, Sample}};
+use crate::{mp3::Mp3, mp4::{Conf, Data, Feed, Got, Sample}, wav::Wav};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use openh264::{decoder::{Decoder, DecoderConfig, Flush}, formats::YUVSource, OpenH264API};
@@ -331,7 +331,8 @@ impl Row {
 
 /// `hold`: baştan sona gelen dosyanın henüz kullanılmayan baytları (`base` yerinden başlar), `table`: verisi beklenen örnekler
 #[derive(Default)]
-struct Buf { id: u32, feed: Feed, /** MP3 dosyasıysa `feed` yerine bu okur */ mp3: Option<Mp3>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
+enum Plain { Mp3(Mp3), Wav(Wav) }
+struct Buf { id: u32, feed: Feed, /** MP3 ya da WAV dosyasıysa `feed` yerine bu okur */ plain: Option<Plain>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
 /// Baştan sona indirilen dosyanın en büyük boyu
 const WHOLE: usize = 160 << 20;
 impl Buf {
@@ -547,7 +548,7 @@ fn annexb(d: &[u8], n: usize, out: &mut Vec<u8>) -> bool {
 }
 
 struct Eye { conf: Arc<Conf>, d: Decoder, due: Vec<(i64, i64)>, bad: u32 }
-struct Ear { conf: Arc<Conf>, d: Box<dyn AudioDecoder>, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
+struct Ear { conf: Arc<Conf>, /** WAV'da çözülecek bir şey yoktur */ d: Option<Box<dyn AudioDecoder>>, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
 enum Do { Video(Sample, bool), Audio(Sample, bool), Drain, Open, Opened(Option<Out>), Close }
 
 /// Çözen iş parçacığı
@@ -598,13 +599,14 @@ fn work(sh: &Shared) {
             // Kaybolan aygıtın yerine yarım saniye sonra yenisi aranır; boşta kapanan, oynat düğmesine basılınca açılır
             Do::Close => { (out, tried) = (None, Instant::now().checked_sub(Duration::from_millis(4500))); let mut s = sh.lock(); s.loud = false; s.start(1, 0, sh) }
             Do::Audio(x, reset) => {
-                let (asc, hz) = match &*x.conf { Conf::Audio { asc, rate, .. } => (Some(asc), rate), Conf::Mp3 { rate, .. } => (None, rate), _ => continue };
+                let (asc, hz) = match &*x.conf { Conf::Audio { asc, rate, .. } => (Some(asc), rate), Conf::Mp3 { rate, .. } | Conf::Pcm { rate } => (None, rate), _ => continue };
                 let to = out.as_ref().map_or(48000, |o| o.rate);
                 if reset || !ear.as_ref().is_some_and(|e| alike(&e.conf, &x.conf)) {
                     let (mut p, o) = (AudioCodecParameters { codec: CODEC_ID_AAC, ..Default::default() }, AudioDecoderOptions::default());
-                    let d: Result<Box<dyn AudioDecoder>, _> = match asc {
-                        Some(a) => { p.extra_data = Some(a.clone().into()); AacDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
-                        None => { p.codec = CODEC_ID_MP3; MpaDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
+                    let d: Result<Option<Box<dyn AudioDecoder>>, _> = match asc {
+                        Some(a) => { p.extra_data = Some(a.clone().into()); AacDecoder::try_new(&p, &o).map(|d| Some(Box::new(d) as _)) }
+                        None if matches!(&*x.conf, Conf::Pcm { .. }) => Ok(None),
+                        None => { p.codec = CODEC_ID_MP3; MpaDecoder::try_new(&p, &o).map(|d| Some(Box::new(d) as _)) }
                     };
                     match d {
                         Ok(d) => ear = Some(Ear { conf: x.conf.clone(), d, rate: Rate::new(*hz, to), speed: Speed { k: rate, buf: vec![], pos: 0.0, next: None }, next: None, pcm: vec![] }),
@@ -615,9 +617,10 @@ fn work(sh: &Shared) {
                 let Data::Own(d) = &x.data else { continue };
                 // Bozuk paket sessizlik olur
                 let hz = *hz as i64;
-                let mut pcm: Vec<[f32; 2]> = match e.d.decode_ref(&PacketRef::new(0, Timestamp::new(0), Len::new(0), d)) {
-                    Ok(b) => { let ch = b.num_planes().max(1); b.copy_to_vec_interleaved(&mut e.pcm); e.pcm.chunks_exact(ch).map(|c| [c[0], c[if ch > 1 { 1 } else { 0 }]]).collect() }
-                    Err(_) => vec![[0.0; 2]; (x.dur * hz / 1_000_000).clamp(0, 8192) as usize],
+                let mut pcm: Vec<[f32; 2]> = match e.d.as_mut().map(|c| c.decode_ref(&PacketRef::new(0, Timestamp::new(0), Len::new(0), d))) {
+                    None => d.chunks_exact(4).map(|b| [i16::from_le_bytes([b[0], b[1]]), i16::from_le_bytes([b[2], b[3]])].map(|v| v as f32 / 32768.0)).collect(),
+                    Some(Ok(b)) => { let ch = b.num_planes().max(1); b.copy_to_vec_interleaved(&mut e.pcm); e.pcm.chunks_exact(ch).map(|c| [c[0], c[if ch > 1 { 1 } else { 0 }]]).collect() }
+                    Some(Err(_)) => vec![[0.0; 2]; (x.dur * hz / 1_000_000).clamp(0, 8192) as usize],
                 };
                 let mut s = sh.lock();
                 if s.turns != turns { continue }
@@ -1099,9 +1102,11 @@ impl Film {
             }
         }
         let (mut dur, mut size, shift, from, to) = (None, None, us(shift), us(from), us(to));
-        if b.feed.whole && !b.feed.ready && b.hold.is_empty() && b.mp3.is_none() && Mp3::is(d) { b.mp3 = Some(Mp3::new(b.size)) }
-        let mut got = match &mut b.mp3 { Some(m) => m.push(d)?, None => b.feed.push(d)? };
-        if b.mp3.is_some() { b.feed.ready |= got.iter().any(|g| matches!(g, Got::Head(..))) } else if b.feed.whole {
+        if b.feed.whole && !b.feed.ready && b.hold.is_empty() && b.plain.is_none() {
+            if Mp3::is(d) { b.plain = Some(Plain::Mp3(Mp3::new(b.size))) } else if Wav::is(d) { b.plain = Some(Plain::Wav(Wav::new(b.size))) }
+        }
+        let mut got = match &mut b.plain { Some(Plain::Mp3(m)) => m.push(d)?, Some(Plain::Wav(w)) => w.push(d)?, None => b.feed.push(d)? };
+        if b.plain.is_some() { b.feed.ready |= got.iter().any(|g| matches!(g, Got::Head(..))) } else if b.feed.whole {
             let mut far = vec![];
             for g in &mut got { if let Got::Samples(l) = g { if matches!(l.first(), Some(Sample { data: Data::At(..), .. })) { far.append(l) } } }
             let at = |s: &Sample| if let Data::At(a, _) = s.data { a } else { 0 };
@@ -1435,6 +1440,24 @@ pub mod tests {
         let id = f.file();
         let junk: Vec<u8> = (0..300_000u32).map(|i| if i == 0 { 255 } else { (i.wrapping_mul(2654435761) >> 25) as u8 }).collect();
         assert!(junk.chunks(4096).any(|c| f.append(id, c, 0.0, 0.0, f64::INFINITY).is_err()));
+    }
+    /// WAV dosyası da tam süresiyle çalar
+    #[test]
+    fn wav_files() {
+        let mut d = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x00\x5d\0\0".to_vec();
+        d.extend((0..11904i32).flat_map(|i| ((i * 400 % 16000 - 8000) as i16).to_le_bytes()));
+        let (f, _rx) = film();
+        let id = f.file();
+        f.set("size", d.len() as f64);
+        for c in d.chunks(777) { f.append(id, c, 0.0, 0.0, f64::INFINITY).unwrap() }
+        f.set("end", 1.0);
+        let l = until(&f, |l| l.ready == 4);
+        assert!((l.dur - 1.488).abs() < 0.01 && l.audio && !l.video, "{l:?}");
+        f.seek(1.0);
+        until(&f, |l| !l.seeking);
+        f.set("play", 1.0);
+        let l = until(&f, |l| l.ended);
+        assert!((l.time - l.dur).abs() < 0.01 && l.fail.is_none(), "{l:?}");
     }
     /// Çözülen MP3 doğru perdede ve yükseklikte
     #[test]

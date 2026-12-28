@@ -295,7 +295,7 @@ enum Act {
     Ydkos,
 }
 #[derive(Clone)]
-enum Do { Choose(Id, String), /** tarih seçme penceresi */ Cal(takvim::Go), Open(String, bool), Copy(String), CopySel, Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), /** Videonun öteki seçenekleri: aç ya da kapat */ Film(&'static str), Find, Reopen, Fill(String), Beside(u64), Restart,
+enum Do { Choose(Id, String), /** tarih seçme penceresi */ Cal(takvim::Go), Open(String, bool), Copy(String), CopySel, /** Yazı kutusunda Ctrl ile basılmış gibi yapılacak harf */ Field(&'static str), Act(Act), Own(&'static str), Zoom(f32), /** Videolara ara kare: seçenekleri göster ya da seç */ Fluid(Option<&'static str>), /** Videonun öteki seçenekleri: aç ya da kapat */ Film(&'static str), Find, Reopen, Fill(String), Beside(u64), Restart,
     /// Sekmeyi sabitler ya da bırakır
     Keep(u64),
     Group(G), Extra(X),
@@ -402,6 +402,8 @@ struct App {
     grip: Option<(Id, bool, f32)>,
     wheel: Option<(Instant, u64, Option<Id>)>,
     dbl: (Instant, (f32, f32)),
+    /// Aynı yere art arda kaçıncı basış
+    taps: u8,
     closed: Vec<String>,
     icons: HashMap<(&'static str, u32, u32), Vec<[u8; 4]>>,
     logo: Vec<[u8; 4]>,
@@ -619,7 +621,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), cam: Cam::default(), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), taps: 0, closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.model();
     a.recall();
@@ -1842,7 +1844,9 @@ impl App {
             let l = t.load;
             ease(&mut t.shown, l, if l >= 1.0 { 14.0 } else { 5.0 }, &mut strip, 0.004);
             let live = t.scene.as_ref().is_some_and(|s| s.live & 8 != 0);
-            if (t.y - t.seen).abs() > if live { 6.0 } else { r.h / z * 0.4 } { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
+            let far = (t.y - t.seen).abs();
+            // Durulan yer de bildirilir: yoksa sayfa, başa dönüldüğünü bilmez
+            if far > if live { 6.0 } else { r.h / z * 0.4 } || live && far > 0.0 && t.y == t.to { t.seen = t.y; let y = t.y; self.send(c, Cmd::View(y)) }
             for (n, at) in moved { self.send(c, Cmd::Roll(n, at[0], at[1])) }
         }
         (self.live, self.strip, self.slide) = (live, strip, slide);
@@ -2582,7 +2586,7 @@ impl App {
         let eng = self.webby();
         if let Some(i) = self.pane_at(mx, my).filter(|_| self.menu.is_none() && self.bar.is_none()) {
             let r = self.pane(i);
-            if let Some(u) = self.hit(i, mx, my).and_then(|n| self.tabs[i].scene.as_ref()?.links.get(&n).cloned()).filter(|u| !u.is_empty() && !u.starts_with("kizil:")) {
+            if let Some(u) = self.hit(i, mx, my).and_then(|n| self.tabs[i].scene.as_ref()?.links.get(&n).cloned()).filter(|u| !u.is_empty() && u != page::FIELD && !u.starts_with("kizil:")) {
                 let u = crate::dosya::shown(&u);
                 let f = self.sh.pick(&"system-ui".into(), 400, false);
                 let tw = self.sh.width(f, 12.5, 0.0, &u).min(r.w * 0.7) + 20.0;
@@ -2857,7 +2861,13 @@ impl App {
         let mut items = vec![];
         let more = self.addon_items(c, link.as_deref());
         if let Some(u) = link { items.push(("Bağlantıyı yeni sekmede aç".into(), Do::Open(u.clone(), true))); items.push(("Bağlantı adresini kopyala".into(), Do::Copy(ozellik::tidy_link(&u)))) }
-        if self.tabs[c].sel.is_some() {
+        let field = self.in_field(c, x, y);
+        if field {
+            self.sweep(c, x, y, page::Sweep::Right);
+            for (t, k) in [("Kes", "x"), ("Kopyala", "c"), ("Yapıştır", "v"), ("Tümünü seç", "a"), ("Geri al", "z")] { items.push((t.into(), Do::Field(k))) }
+            items.push((String::new(), Do::None));
+        }
+        if self.tabs[c].sel.is_some() && !field {
             items.push(("Kopyala".into(), Do::CopySel));
             let q = self.selected();
             if q.chars().count() < 200 { let e = self.s.search(); items.push(("Seçileni ara".into(), Do::Open(go_to(&format!("{q} "), &e), true))) }
@@ -2957,16 +2967,14 @@ impl App {
                 let l = self.held.map_or(0, |h| h.1) | bit;
                 self.held = Some((self.tabs[c].id, l));
                 self.tell_mouse(c, page::Act::Down, n, (0.0, 0.0), 0);
+                if n == 0 { self.tap(c, x, y) }
                 if n == 1 { if let Some(u) = self.hit(c, x, y).and_then(|n| self.tabs[c].scene.as_ref()?.links.get(&n).cloned()).filter(|u| u.starts_with("http")) { self.open(&u, false, None) } }
                 return;
             }
             MouseButton::Left => {
-                let near = (self.dbl.1 .0 - x).abs() < 4.0 && (self.dbl.1 .1 - y).abs() < 4.0;
-                let twice = near && self.dbl.0.elapsed() < Duration::from_millis(400);
-                self.dbl = (Instant::now(), (x, y));
                 self.press = Some(((x, y), false));
                 self.tab().sel = None;
-                if twice && self.hit(c, x, y).is_none() { self.word(x, y) }
+                self.tap(c, x, y);
             }
             MouseButton::Middle => if let Some(n) = self.hit(c, x, y) { let q = self.spot(c, x, y, false); self.send(c, Cmd::Click { node: Some(n), x: q.0, y: q.1, new: true }) },
             MouseButton::Right => self.context(c, x, y),
@@ -2975,6 +2983,26 @@ impl App {
             _ => {}
         }
         self.paint();
+    }
+    /// Sayfada basılan yer yazı kutusu mu
+    fn in_field(&self, i: usize, x: f32, y: f32) -> bool {
+        self.hit(i, x, y).is_some_and(|n| self.tabs[i].scene.as_ref().is_some_and(|s| s.links.get(&n).is_some_and(|u| u == page::FIELD)))
+    }
+    fn sweep(&self, i: usize, x: f32, y: f32, k: page::Sweep) {
+        let q = self.spot(i, x, y, false);
+        self.send(i, Cmd::Sweep(q.0, q.1, k));
+    }
+    /// Sol tuşla basış: yazı kutusunda imleci koyar; ikinci basış sözcüğü, üçüncüsü kutunun bütün yazısını seçer
+    fn tap(&mut self, c: usize, x: f32, y: f32) {
+        let near = (self.dbl.1 .0 - x).abs() < 4.0 && (self.dbl.1 .1 - y).abs() < 4.0 && self.dbl.0.elapsed() < Duration::from_millis(400);
+        self.taps = if near { self.taps % 3 + 1 } else { 1 };
+        self.dbl = (Instant::now(), (x, y));
+        if self.in_field(c, x, y) {
+            use page::Sweep::*;
+            // Kutunun içindeki sürükleme sayfanın değil kutunun yazısını seçer
+            (self.press, self.tab().sel) = (Some(((x, y), false)), None);
+            self.sweep(c, x, y, match self.taps { _ if self.mods.shift_key() => Shift, 2 => Word, 3 => All, _ => Down });
+        } else if self.taps == 2 && (self.over_text(c, x, y) || !self.raw(c)) && self.hit(c, x, y).and_then(|n| self.tabs[c].scene.as_ref()?.links.get(&n).cloned()).is_none() { self.word(x, y) }
     }
     fn word(&mut self, x: f32, y: f32) {
         let Some((i, n)) = self.caret(x, y) else { return };
@@ -3176,7 +3204,10 @@ impl App {
             if self.press.is_none() { return }
         }
         if let Some((p, m)) = self.press {
-            if m || (p.0 - x).hypot(p.1 - y) > 5.0 {
+            if (m || (p.0 - x).hypot(p.1 - y) > 5.0) && self.in_field(self.cur, p.0, p.1) {
+                self.press = Some((p, true));
+                self.sweep(self.cur, x, y, page::Sweep::Drag);
+            } else if m || (p.0 - x).hypot(p.1 - y) > 5.0 {
                 if let (Some(a), Some(b)) = (self.caret(p.0, p.1), self.caret(x, y.max(self.pane(self.cur).y))) {
                     self.press = Some((p, true));
                     self.tab().sel = Some([a, b]);
@@ -3311,6 +3342,8 @@ impl App {
             Do::Copy(t) => { self.copy(t); self.tell("Kopyalandı") }
             Do::CopySel => { let t = self.selected(); self.copy(t) }
             Do::Act(a) => self.act(a),
+            Do::Field("v") => { let t = self.paste(); let c = self.cur; self.tabs[c].typed = true; self.send(c, Cmd::Text(t)) }
+            Do::Field(k) => self.send(self.cur, Cmd::Press(Press { down: true, name: k.into(), code: format!("Key{}", k.to_uppercase()), num: number(k, "", false), mods: 1, again: false, side: 0, edit: None, text: None })),
             Do::Own(u) => if self.tabs[self.cur].own { self.go(u) } else { self.open(u, true, None) },
             Do::Zoom(z) => self.zoom(z),
             // Önce seçenekler açılır
@@ -3453,7 +3486,10 @@ impl App {
             let l = s.to_lowercase();
             // Çubukta yazı yazılacaksa çubuk görünsün
             if matches!(l.as_str(), "l" | "e" | "f") { self.narrow() }
+            // Yazı kutusundaki tümünü seç, kopyala, kes, geri al sayfanın işidir
+            let field = self.addr.is_none() && self.find.is_none() && self.tabs[c].web.is_none() && self.tabs[c].sel.is_none() && self.tabs[c].scene.as_ref().is_some_and(|s| s.focus.is_some());
             match l.as_str() {
+                "a" | "c" | "x" if field && !shift => return self.tell_key(c, e, None, None),
                 "t" if shift => return self.run_do(Do::Reopen),
                 "t" => return self.open(HOME, true, None),
                 "n" if shift => return self.act(Act::Quiet),
@@ -3493,7 +3529,7 @@ impl App {
                     return self.paint();
                 }
                 n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => { let i = (n.as_bytes()[0] - b'1') as usize; return self.show(if i >= 8 { self.tabs.len() - 1 } else { i.min(self.tabs.len() - 1) }) }
-                _ => { if self.addr.is_none() && self.find.is_none() && self.raw(c) { self.tell_key(c, e, None, None) } return }
+                _ => { if self.addr.is_none() && self.find.is_none() && (self.raw(c) || field) { self.tell_key(c, e, None, None) } return }
             }
         }
         match named {
@@ -3550,7 +3586,7 @@ impl App {
         if self.raw(c) { return self.tell_key(c, e, ed, typed) }
         let (focus, live) = self.tabs[c].scene.as_ref().map_or((false, false), |s| (s.focus.is_some(), s.live & 4 != 0));
         if focus || live {
-            if let Some(k) = ed { self.send(c, Cmd::Key(k)) } else if let Some(t) = typed { self.send(c, Cmd::Text(t.into())) }
+            if let Some(k) = ed { if shift || self.mods.control_key() { self.tell_key(c, e, ed, None) } else { self.send(c, Cmd::Key(k)) } } else if let Some(t) = typed { self.send(c, Cmd::Text(t.into())) }
             if focus { return }
         }
         if let Some(n) = named { self.step(c, &format!("{n:?}"), shift) }
