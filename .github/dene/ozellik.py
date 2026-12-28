@@ -526,7 +526,7 @@ def chromium(K):
     k.key('ctrl+shift+y', 1.5); k.shot('yanyana'); k.key('ctrl+shift+y', 1)
     k.key('ctrl+1', .6); k.key('f11', 1.5); k.shot('f11'); k.key('f11', 1.5); k.shot('f11-bitti')
     at(k, 100, 385, wait=2); k.shot('indir'); k.click(k.W - 168, TOP + 31, wait=1.5); ok('Chromium sayfasından indirme', wait(lambda: downs('ders')), downs('ders')); [os.remove(os.path.join(DOWN, f)) for f in downs('ders')]
-    fresh(); k.click(PILL, BAR, wait=2.5); got('KızılFire\'a geri dönüş', 'hazir', 'bir'); ok('seçim değişir', wait(lambda: k.conf()['sites'].get('127.0.0.1') == 'own'), k.conf()['sites']); k.end()
+    fresh(); k.click(PILL, BAR, wait=2.5); got('KızılFire\'a geri dönüş', 'hazir', 'bir'); k.end(); ok('seçim kapanınca saklanır', k.conf()['sites'].get('127.0.0.1') == 'own', k.conf()['sites'])  # Ayar 20 saniyede bir ya da kapanırken yazılır
 def chromium_yetenek(K): yetenekler(K, 'web')
 def chromium_video(K): video(K, 'web')
 
