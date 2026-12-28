@@ -511,7 +511,8 @@ def temalar(K):
     k.end()
 
 def chromium(K):
-    k = K(conf=dict(tema=dict(id='cam'), hafif='hayir')); k.go(S + '/bir'); k.click(PILL, BAR, wait=5); k.shot('acildi')
+    k = K(conf=dict(tema=dict(id='cam'), hafif='hayir')); k.go(S + '/bir'); ok('sayfa önce KızılFire ile açılır', wait(lambda: 'Birinci' in k.title(), 15), k.title()); time.sleep(1)  # Makinedeki ilk açılış yavaştır
+    k.shot('once'); k.click(PILL, BAR, wait=5); k.shot('acildi')
     if not ok('motor düğmesi Chromium açar', 'Chrom' in heads['/bir'].get('User-Agent', '') and len([x for x in seen if x[0] == 'GET /bir']) > 1, heads['/bir']): return k.end()
     fresh(); at(k, 120, 70); got('Chromium sayfasında tıklama', 'dugme'); at(k, 100, 125); k.type('selam'); got('Chromium sayfasında yazma', 'yazi', 'selam')
     fresh(); k.wheel(800, 700, -5); got('Chromium sayfasında kaydırma', 'kaydir'); k.wheel(800, 700, 9)
