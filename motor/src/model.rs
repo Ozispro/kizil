@@ -16,6 +16,8 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// İnmişse kapalı model
 pub fn get() -> Option<&'static [u8]> { GOT.get().map(|v| &v[..]) }
+/// Kutudaki süreçte: dosyayı pencere verir
+pub fn set(d: Vec<u8>) { let _ = GOT.set(d); }
 /// Kullanılacak ağ
 pub fn net() -> &'static [u8] { get().unwrap_or(ara::NET) }
 

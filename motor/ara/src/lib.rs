@@ -6,11 +6,13 @@
 //! ve ara karede hangi kareye daha çok güvenileceği. Kareler bu harekete göre ortada buluşturulur. Ağ bizimdir:
 //! CC BY lisanslı videolarla sıfırdan eğitildi (`motor/ara/egitim`). Ekran kartı gerektirmez.
 mod ag;
+mod boya;
 mod kaydir;
 mod duz;
 mod net;
+pub use boya::{blend, rgb, Cols};
 pub use net::{Net, SHARP};
-use ag::{Conv, Map};
+use ag::{Area, Conv, Map};
 
 /// Bir karenin renk düzlemleri: parlaklık tam, renkler yarı boyda
 #[derive(Clone, Copy)]
@@ -45,6 +47,13 @@ pub struct Ara {
     mask: Vec<f32>,
     grid: (usize, usize),
     work: Vec<f32>,
+    /// Her düzeyde hesaplanacak yerler
+    area: [Area; 4],
+    /// Ağın kendi söyledikleri: hareket, ikinci karenin payı (sigmoid öncesi), hangi kareler için ve hangi an için
+    raw: (Vec<[f32; 2]>, Vec<f32>),
+    done: Option<([u64; 2], f32)>,
+    /// Aynı iki karenin arasına birden çok kare girecek: ağ ortadaki an için bir kez çalışır, öteki anlar ondan bulunur
+    pub many: bool,
     pub threads: usize,
     /// Zayıf bilgisayar: kareler daha çok küçültülür. Ağ yaklaşık iki kat hızlanır, küçük nesnelerin hareketi kaçabilir
     pub light: bool,
@@ -75,7 +84,7 @@ impl Ara {
         let mut r = Read(net);
         let n = r.u16();
         let net = (0..n).map(|_| { let (r0, k) = (r.u16(), r.u16()); Level { r: r0, sharp: r.half(), first: r.conv(), mid: (0..k).map(|_| r.conv()).collect(), last: r.conv() } }).collect();
-        Ara { net, n: 1, pics: Default::default(), ids: [0; 2], maps: Default::default(), flow: vec![], mask: vec![], grid: (0, 0), work: vec![], threads: 1, light: false }
+        Ara { net, n: 1, pics: Default::default(), ids: [0; 2], maps: Default::default(), flow: vec![], mask: vec![], grid: (0, 0), work: vec![], area: Default::default(), raw: Default::default(), done: None, many: false, threads: 1, light: false }
     }
     /// `a` ile `b` arasındaki `t` (0-1) anının karesini `out` düzlemlerine yazar. `ids`: karelerin değişmeyen numaraları,
     /// aynı kare yeniden küçültülmesin diye. `false`: kareler birbirinin devamı değil, ara kare üretilmedi
@@ -89,10 +98,24 @@ impl Ara {
         let n = (1..).find(|n| (a.w / n) * (a.h / n) <= WORK).unwrap_or(1);
         let n = if self.light { n + usize::div_ceil(n, 3) } else { n };
         let size = ((a.w / n).next_multiple_of(32), (a.h / n).next_multiple_of(32));
-        if (n, size) != (self.n, self.grid) { (self.n, self.grid, self.ids) = (n, size, [0; 2]) }
+        if (n, size) != (self.n, self.grid) { (self.n, self.grid, self.ids, self.done) = (n, size, [0; 2], None) }
+        let at = if self.many { 0.5 } else { t };
+        if ids[0] == 0 || self.done != Some((ids, at)) {
+            self.done = None;
+            if !self.think::<FMA, WIDE>(a, b, ids, at) { return false }
+            self.done = Some((ids, at));
+        }
+        self.place(at, t);
+        true
+    }
+    /// Ağı çalıştırır: `t` anındaki ham hareket ve pay `raw`a yazılır
+    #[inline(always)]
+    fn think<const FMA: bool, const WIDE: bool>(&mut self, a: &Pic, b: &Pic, ids: [u64; 2], t: f32) -> bool {
+        let (n, size) = (self.n, self.grid);
         // Bir önceki ara karenin ikinci karesi şimdi birincidir
         if self.ids[1] == ids[0] && self.ids[0] != ids[0] { self.pics.swap(0, 1); self.ids.swap(0, 1) }
         for (k, p) in [a, b].into_iter().enumerate() { if self.ids[k] != ids[k] || ids[k] == 0 { shrink(p, n, size, &mut self.pics[k]); self.ids[k] = ids[k] } }
+        busy(&self.pics, &mut self.area);
         let (w, h) = (size.0 / 32, size.1 / 32);
         let (mut gw, mut gh) = (w, h);
         let mut flow = vec![[0f32; 2]; gw * gh];
@@ -107,30 +130,54 @@ impl Ara {
             x.fit(gw, gh, l.first.from);
             // Küçük düzeylerde iş parçacığı açmak hesaptan uzun sürer
             let k = if gw * gh < 1500 { 1 } else { self.threads.clamp(1, 4) };
-            let e = costs([&self.pics[0][i], &self.pics[1][i]], l, t, &mut flow, fine, (i > 0).then_some(&*prev), x, k);
+            let area = &self.area[i];
+            let e = costs([&self.pics[0][i], &self.pics[1][i]], l, area, t, &mut flow, fine, (i > 0).then_some(&*prev), x, k);
             if fine { off = e }
-            l.first.run::<FMA, WIDE>(x, m, true, false, k);
-            for (j, c) in l.mid.iter().enumerate() { c.run::<FMA, WIDE>(m, tmp, true, j == 1, k); std::mem::swap(m, tmp) }
-            l.last.run::<FMA, WIDE>(m, tmp, false, false, k);
-            if !fine { for (c, v) in flow.iter_mut().enumerate() { let o = tmp.px(c % gw, c / gw); *v = [v[0] + o[0], v[1] + o[1]] } }
+            l.first.run::<FMA, WIDE>(x, m, area, true, false, k);
+            for (j, c) in l.mid.iter().enumerate() { c.run::<FMA, WIDE>(m, tmp, area, true, j == 1, k); std::mem::swap(m, tmp) }
+            l.last.run::<FMA, WIDE>(m, tmp, area, false, false, k);
+            if !fine { for (y, l) in area.iter().enumerate() { for c in l.iter().flat_map(|l| l.0..l.1) { let (o, v) = (tmp.px(c, y), &mut flow[y * gw + c]); *v = [v[0] + o[0], v[1] + o[1]] } } }
             std::mem::swap(m, prev);
         }
         if off > CUT { return false }
         // Son katman hareketi iki, payı dört kat ince verir
         let (fw, mw) = (gw * 2, gw * 4);
-        self.flow.clear();
-        self.flow.resize(fw * gh * 2, [0.0; 2]);
-        self.mask.clear();
-        self.mask.resize(mw * gh * 4, 0.0);
-        let lean = (t / (1.0 - t)).ln();
-        for y in 0..gh { for c in 0..gw {
+        let (flows, masks) = &mut self.raw;
+        flows.clear();
+        flows.resize(fw * gh * 2, [0.0; 2]);
+        masks.clear();
+        masks.resize(mw * gh * 4, 0.0);
+        for (y, l) in self.area[3].iter().enumerate() { for c in l.iter().flat_map(|l| l.0..l.1) {
             let (o, v) = (tmp.px(c, y), flow[y * gw + c]);
-            for k in 0..4 { self.flow[(y * 2 + k / 2) * fw + c * 2 + k % 2] = [v[0] + o[k], v[1] + o[4 + k]] }
-            for k in 0..16 { self.mask[(y * 4 + k / 4) * mw + c * 4 + k % 4] = sigmoid(o[8 + k] + lean) }
+            for k in 0..4 { flows[(y * 2 + k / 2) * fw + c * 2 + k % 2] = [v[0] + o[k], v[1] + o[4 + k]] }
+            for k in 0..16 { masks[(y * 4 + k / 4) * mw + c * 4 + k % 4] = o[8 + k] }
         } }
-        duz::calm(&mut self.flow, fw, &mut self.work);
-        duz::still(&mut self.flow, fw, &self.pics[0][3].d, &self.pics[1][3].d, t, &mut self.work);
+        duz::calm(flows, fw, &mut self.work);
         true
+    }
+    /// `at` anı için bulunan hareketi `t` anına taşır, duran yerleri ayıklar
+    #[inline(always)]
+    fn place(&mut self, at: f32, t: f32) {
+        let ((flows, masks), (mw, mh)) = (&self.raw, self.grid);
+        let (fw, fh, d, lean) = (mw / 2, mh / 2, at - t, (t / (1.0 - t)).ln());
+        self.flow.clear();
+        self.mask.clear();
+        if d == 0.0 {
+            self.flow.extend_from_slice(flows);
+            self.mask.extend(masks.iter().map(|m| sigmoid(m + lean)));
+        } else {
+            // Nesne o an hareketi kadar ileride ya da geridedir. Yeri iki adımda aranır
+            for y in 0..fh { for x in 0..fw {
+                let mut v = flows[y * fw + x];
+                for _ in 0..2 { v = flows[((y as f32 + d * v[1] * 0.5 + 0.5) as usize).min(fh - 1) * fw + ((x as f32 + d * v[0] * 0.5 + 0.5) as usize).min(fw - 1)] }
+                self.flow.push(v);
+            } }
+            for y in 0..mh { for x in 0..mw {
+                let v = self.flow[y / 2 * fw + x / 2];
+                self.mask.push(sigmoid(masks[((y as f32 + d * v[1] + 0.5) as usize).min(mh - 1) * mw + ((x as f32 + d * v[0] + 0.5) as usize).min(mw - 1)] + lean));
+            } }
+        }
+        duz::still(&mut self.flow, fw, &self.pics[0][3].d, &self.pics[1][3].d, t, &mut self.work);
     }
     /// Kareleri harekete göre ortada buluşturur
     fn meet(&self, a: &Pic, b: &Pic, t: f32, out: [&mut Vec<u8>; 3]) {
@@ -227,6 +274,40 @@ fn shrink(p: &Pic, n: usize, (w, h): (usize, usize), out: &mut [Gray; 4]) {
     }
 }
 
+/// İki karenin değiştiği hücreler ve ağın onlar için baktığı çevre (`AROUND` hücre), her düzeyde. Değişmeyen yerde hareket
+/// zaten sıfırlanır (`duz::still`), orada ağı çalıştırmak boşunadır: sabit arka planda işin çoğu budur
+#[inline(always)]
+fn busy(p: &[[Gray; 4]; 2], out: &mut [Area; 4]) {
+    let (a, b) = (&p[0][3], &p[1][3]);
+    let (mut w, mut h) = (a.w / 4, a.h / 4);
+    let mut on: Vec<bool> = vec![false; w * h];
+    for (y, on) in on.chunks_exact_mut(w).enumerate() {
+        let rows = |g: &'_ Gray| -> [std::ops::Range<usize>; 4] { std::array::from_fn(|k| (y * 4 + k) * g.w..(y * 4 + k + 1) * g.w) };
+        for pair in rows(a).chunks_exact(2) {
+            let ([a0, a1], [b0, b1]) = ([&a.d[pair[0].clone()], &a.d[pair[1].clone()]], [&b.d[pair[0].clone()], &b.d[pair[1].clone()]]);
+            for (i, on) in on.iter_mut().enumerate() { for x in [i * 4, i * 4 + 2] {
+                let d = a0[x].abs_diff(b0[x]) as u32 + a0[x + 1].abs_diff(b0[x + 1]) as u32 + a1[x].abs_diff(b1[x]) as u32 + a1[x + 1].abs_diff(b1[x + 1]) as u32;
+                *on |= d as f32 > duz::SAME * 4.0;
+            } }
+        }
+    }
+    for i in (0..4).rev() {
+        // Yatay sonra dikey genişletme
+        let wide: Vec<bool> = (0..w * h).map(|c| { let (x, y) = (c % w, c / w * w); on[y + x.saturating_sub(AROUND)..y + (x + AROUND + 1).min(w)].contains(&true) }).collect();
+        on.fill(false);
+        for y in 0..h { for r in y.saturating_sub(AROUND)..(y + AROUND + 1).min(h) { for x in 0..w { on[y * w + x] |= wide[r * w + x] } } }
+        out[i] = on.chunks_exact(w).map(|l| {
+            let mut o: Vec<(usize, usize)> = vec![];
+            for (x, _) in l.iter().enumerate().filter(|v| *v.1) { match o.last_mut() { Some(e) if e.1 == x => e.1 = x + 1, _ => o.push((x, x + 1)) } }
+            o
+        }).collect();
+        if i == 0 { break }
+        on = (0..w * h / 4).map(|c| { let (x, y) = (c % (w / 2) * 2, c / (w / 2) * 2); on[y * w + x] || on[y * w + x + 1] || on[(y + 1) * w + x] || on[(y + 1) * w + x + 1] }).collect();
+        (w, h) = (w / 2, h / 2);
+    }
+}
+const AROUND: usize = 4;
+
 /// Bir hücrenin (4x4 nokta) kaydırılmış yeri
 #[inline(always)]
 fn cell(g: &Gray, x: i32, y: i32) -> [u8; 16] {
@@ -267,24 +348,24 @@ fn near(a: &Gray, i: usize, b: &Gray, j: usize) -> u32 {
 /// çekilir, ağ onu düzeltir. Sonuç: en iyi tahminle kalan ortalama fark
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn costs(p: [&Gray; 2], l: &Level, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut Map, k: usize) -> f32 {
+fn costs(p: [&Gray; 2], l: &Level, area: &Area, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut Map, k: usize) -> f32 {
     let (w, h, n) = (x.w, x.h, x.c);
     let (part, line) = (h.div_ceil(k), (w + 2) * n);
     let total = std::sync::atomic::AtomicU64::new(0);
     split(flow.chunks_mut(part * w).zip(x.d[line..][..h * line].chunks_mut(part * line)).enumerate(), #[inline(always)] |(i, (flow, x))| {
-        total.fetch_add(tries(p, l, t, flow, fine, prev, x, (w, n), i * part), std::sync::atomic::Ordering::Relaxed);
+        total.fetch_add(tries(p, l, area, t, flow, fine, prev, x, (w, n), i * part), std::sync::atomic::Ordering::Relaxed);
     });
     total.into_inner() as f32 / (w * h * 16) as f32
 }
 /// `costs`un `from` satırından başlayan bölümü. `(w, n)`: satırdaki hücre, hücredeki değer
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn tries([a, b]: [&Gray; 2], l: &Level, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut [f32], (w, n): (usize, usize), from: usize) -> u64 {
+fn tries([a, b]: [&Gray; 2], l: &Level, area: &Area, t: f32, flow: &mut [[f32; 2]], fine: bool, prev: Option<&Map>, x: &mut [f32], (w, n): (usize, usize), from: usize) -> u64 {
     let (side, r, sharp) = (2 * l.r + 1, l.r as i32, l.sharp);
     let count = side * side;
     let mut total = 0u64;
     let part = |d: i32| (d as f32 * t + 0.5).floor() as i32;
-    for (row, x) in x.chunks_exact_mut((w + 2) * n).enumerate() { for c in 0..w {
+    for (row, x) in x.chunks_exact_mut((w + 2) * n).enumerate() { for c in area[from + row].iter().flat_map(|l| l.0..l.1) {
         let y = from + row;
         let v = flow[row * w + c];
         let (bx, by) = ((v[0] + 0.5).floor(), (v[1] + 0.5).floor());

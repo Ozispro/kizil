@@ -96,7 +96,7 @@ pub fn still(flow: &mut [[f32; 2]], w: usize, a: &[u8], b: &[u8], t: f32, work: 
 }
 /// Olduğu yerde karıştırmanın üstün sayılması için gereken fark, iki karenin aynı sayıldığı fark (0-255)
 const LEAD: f32 = 2.55;
-const SAME: f32 = 2.0;
+pub const SAME: f32 = 2.0;
 
 #[cfg(test)]
 mod tests {

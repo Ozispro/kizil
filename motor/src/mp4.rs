@@ -14,6 +14,8 @@ pub enum Conf {
     Audio { asc: Vec<u8>, rate: u32, ch: u16 },
     /// Düz MP3 dosyası (mp3.rs)
     Mp3 { rate: u32, ch: u16 },
+    /// WAV dosyası (wav.rs): 16 bitlik iki kanal
+    Pcm { rate: u32 },
 }
 impl Conf {
     pub fn is_video(&self) -> bool { matches!(self, Conf::Video { .. }) }

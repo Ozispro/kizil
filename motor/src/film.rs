@@ -3,7 +3,7 @@
 //! +Fire sayfalarının video ve ses oynatıcısı (MP4 içinde H.264 ve AAC, düz MP3). Çözme bir iş parçacığında, kareyi renklendirip
 //! zamanında gösterme başka bir iş parçacığında yapılır: sayfanın betiği meşgulken de görüntü akar. Saat, sesin duyulan
 //! yeridir; ses aygıtı yoksa bilgisayarın saati. Zamanlar mikrosaniyedir.
-use crate::{mp3::Mp3, mp4::{Conf, Data, Feed, Got, Sample}};
+use crate::{mp3::Mp3, mp4::{Conf, Data, Feed, Got, Sample}, wav::Wav};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use openh264::{decoder::{Decoder, DecoderConfig, Flush}, formats::YUVSource, OpenH264API};
@@ -49,14 +49,14 @@ pub struct Frame { pub w: u32, pub h: u32, pub px: Vec<u32>, /** kalitesi yapay 
 
 /// Çözücüden çıkan kare
 #[derive(Default)]
-struct Yuv { w: usize, h: usize, y: Vec<u8>, u: Vec<u8>, v: Vec<u8>, sy: usize, suv: usize, hd: bool, pts: i64, dur: i64, /** çözülme sırası; üretilen karede 0 */ id: u64, /** ardındaki aralığa bakıldı */ seen: bool, /** yerine ara kare gösterilecek */ skip: bool }
+pub struct Yuv { w: usize, h: usize, y: Vec<u8>, u: Vec<u8>, v: Vec<u8>, sy: usize, suv: usize, hd: bool, pts: i64, dur: i64, /** çözülme sırası; üretilen karede 0 */ id: u64, /** ardındaki aralığa bakıldı */ seen: bool, /** yerine ara kare gösterilecek */ skip: bool }
 /// Bir renk düzleminin istenen boydaki satırlarını üretir
-struct Lane<'a> { d: &'a [u8], w: usize, h: usize, s: usize, /** küçültmede ortalaması alınan kare */ n: usize, small: Vec<u8>, cols: Vec<(u32, u16)>, mix: Vec<u8>, row: Vec<u8> }
+struct Lane<'a> { d: &'a [u8], w: usize, h: usize, s: usize, /** küçültmede ortalaması alınan kare */ n: usize, small: Vec<u8>, cols: ara::Cols, /** eni ayarlanmış son iki satır ve sıraları */ wide: [(usize, Vec<u8>); 2], row: Vec<u8> }
 impl<'a> Lane<'a> {
     fn new(d: &'a [u8], w: usize, h: usize, s: usize, ow: usize, oh: usize) -> Self {
         // Yarıdan fazla küçültmede önce komşu noktaların ortalaması alınır, yoksa görüntü titrer
         let n = (w / ow.max(1)).min(h / oh.max(1)).clamp(1, 8);
-        let mut l = Lane { d, w, h, s, n, small: vec![], cols: vec![], mix: vec![], row: vec![0; ow] };
+        let mut l = Lane { d, w, h, s, n, small: vec![], cols: Default::default(), wide: [(usize::MAX, vec![]), (usize::MAX, vec![])], row: vec![0; ow] };
         if n > 1 {
             let (nw, nh) = (w / n, h / n);
             let mut sum = vec![0u32; nw];
@@ -70,8 +70,7 @@ impl<'a> Lane<'a> {
             (l.w, l.h, l.s) = (nw, nh, nw);
         }
         if l.w != ow {
-            let k = l.w as f32 / ow as f32;
-            l.cols = (0..ow).map(|x| { let p = ((x as f32 + 0.5) * k - 0.5).clamp(0.0, (l.w - 1) as f32); (p as u32, (p.fract() * 256.0) as u16) }).collect();
+            l.cols = ara::Cols::new(l.w, ow);
         }
         l
     }
@@ -79,17 +78,18 @@ impl<'a> Lane<'a> {
         let src: &[u8] = if self.n > 1 { &self.small } else { self.d };
         let p = if self.h == oh { y as f32 } else { ((y as f32 + 0.5) * self.h as f32 / oh as f32 - 0.5).clamp(0.0, (self.h - 1) as f32) };
         let (i, f) = (p as usize, (p.fract() * 256.0) as u16);
-        let a = &src[i * self.s..][..self.w];
-        let line: &[u8] = if f < 8 { a } else {
-            let b = &src[(i + 1).min(self.h - 1) * self.s..][..self.w];
-            self.mix.resize(self.w, 0);
-            for ((o, a), b) in self.mix.iter_mut().zip(a).zip(b) { *o = ((*a as u16 * (256 - f) + *b as u16 * f) >> 8) as u8 }
-            &self.mix
-        };
-        if self.cols.is_empty() { self.row.copy_from_slice(line) } else {
-            let last = self.w - 1;
-            for (o, (i, f)) in self.row.iter_mut().zip(&self.cols) { let i = *i as usize; *o = ((line[i] as u16 * (256 - f) + line[(i + 1).min(last)] as u16 * f) >> 8) as u8 }
+        let get = |i: usize| &src[i * self.s..][..self.w];
+        if self.cols.is_empty() {
+            if f < 8 { return get(i) }
+            ara::blend(get(i), get((i + 1).min(self.h - 1)), f, &mut self.row);
+            return &self.row
         }
+        // Büyütürken aynı satırlar art arda okunur: her biri bir kez genişletilir
+        let j = if f < 8 { i } else { (i + 1).min(self.h - 1) };
+        if self.wide[0].0 != i { self.wide.swap(0, 1) }
+        for (k, i) in [(0, i), (1, j)] { if self.wide[k].0 != i && (k == 0 || i != self.wide[0].0) { let w = &mut self.wide[k]; w.0 = i; w.1.resize(self.row.len(), 0); self.cols.run(get(i), &mut w.1) } }
+        if i == j { return &self.wide[0].1 }
+        ara::blend(&self.wide[0].1, &self.wide[1].1, f, &mut self.row);
         &self.row
     }
 }
@@ -115,15 +115,9 @@ impl Yuv {
         let (cw, ch) = (self.w.div_ceil(2), self.h.div_ceil(2));
         let y = match big { Some(d) => Lane::new(d, self.w * 2, self.h * 2, self.w * 2, ow, oh), None => Lane::new(&self.y, self.w, self.h, self.sy, ow, oh) };
         let mut l = [y, Lane::new(&self.u, cw, ch, self.suv, ow, oh), Lane::new(&self.v, cw, ch, self.suv, ow, oh)];
-        let (rv, gu, gv, bu) = if self.hd { (115i16, 14i16, 34i16, 135i16) } else { (102, 25, 52, 129) };
         for (j, o) in px.chunks_exact_mut(ow).enumerate() {
             let (j, [a, b, c]) = (j + at, &mut l);
-            let (y, u, v) = (a.row(j, oh), b.row(j, oh), c.row(j, oh));
-            for (((o, y), u), v) in o.iter_mut().zip(y).zip(u).zip(v) {
-                let (y, u, v) = ((*y as i16 - 16) * 75 + 32, *u as i16 - 128, *v as i16 - 128);
-                let f = |c: i16| (c >> 6).clamp(0, 255) as u8 as u32;
-                *o = f(y.saturating_add(rv * v)) << 16 | f(y.saturating_sub(gu * u).saturating_sub(gv * v)) << 8 | f(y.saturating_add((bu * u).clamp(-17000, 17000)));
-            }
+            ara::rgb(a.row(j, oh), b.row(j, oh), c.row(j, oh), self.hd, o);
         }
     }
 }
@@ -168,11 +162,27 @@ impl Ring {
         }
     }
 }
+/// Kutudan pencereye giden sesin hızı ve sayfada çözülmesinden duyulmasına kadar geçen süre
+const HZ: u32 = 48000;
+const LATE: Duration = Duration::from_millis(90);
+/// Kutudaki oynatıcının pencereye verdikleri: gösterilen kare (hızı, gösterilen ve atlanan sayısı, üretilmiş mi, üretme süresi) ve ses
+pub enum Cast<'a> { Frame(&'a Yuv, [u32; 5]), Sound(&'a [i16]) }
+type Far = Box<dyn Fn(u32, Cast) + Send + Sync>;
+/// Kutudaki süreçte pencereye giden yol. Çözücüler kutuda çalışır; penceredeki `Mirror` yalnızca gösterir ve çalar
+pub static FAR: std::sync::OnceLock<Far> = std::sync::OnceLock::new();
+
 /// Açık ses aygıtı. Kendi iş parçacığında açılır ve kapanır: açılması bir saniyeyi bulabilir, bu sırada görüntü çözülür
 struct Out { rate: u32, bad: Arc<AtomicBool>, _live: Sender<()> }
 impl Out {
-    fn start(ring: Arc<Mutex<Ring>>) -> Receiver<Option<Out>> {
+    fn start(node: u32, ring: Arc<Mutex<Ring>>) -> Receiver<Option<Out>> {
         let (tx, rx) = channel();
+        if let Some(far) = FAR.get() {
+            let _ = std::thread::Builder::new().name("ses".into()).spawn(move || {
+                let (live, end) = channel::<()>();
+                if tx.send(Some(Out { rate: HZ, bad: Arc::default(), _live: live })).is_ok() { Out::cast(&ring, &end, |d| far(node, Cast::Sound(d))) }
+            });
+            return rx;
+        }
         let _ = std::thread::Builder::new().name("ses".into()).spawn(move || {
             let Some((s, rate, bad)) = catch_unwind(AssertUnwindSafe(|| Out::open(&ring))).ok().flatten() else { let _ = tx.send(None); return };
             let (live, end) = channel::<()>();
@@ -180,6 +190,26 @@ impl Out {
             drop(s);
         });
         rx
+    }
+    /// Kutuda ses aygıtı yoktur. Aygıtın yerini saat tutar: zamanı gelen ses pencereye gider, orada çalınır
+    fn cast(ring: &Mutex<Ring>, end: &Receiver<()>, say: impl Fn(&[i16])) {
+        let (mut from, mut done, mut mute) = (Instant::now(), 0u64, true);
+        let (mut d, mut o) = (vec![], vec![]);
+        while end.recv_timeout(Duration::from_millis(10)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let due = (from.elapsed().as_secs_f64() * HZ as f64) as u64;
+            // Bilgisayar uyuduysa kaçan ses çalınmaz
+            if due - done > HZ as u64 / 4 { (from, done) = (Instant::now(), 0); continue }
+            d.clear();
+            d.resize((due - done) as usize * 2, 0.0f32);
+            done = due;
+            ring.lock().unwrap_or_else(|e| e.into_inner()).fill(&mut d, 2, LATE);
+            let quiet = d.iter().all(|v| v.abs() < 1e-5);
+            if quiet && mute { continue }
+            mute = quiet;
+            o.clear();
+            o.extend(d.iter().map(|v| (v * 32767.0) as i16));
+            say(&o);
+        }
     }
     fn open(ring: &Arc<Mutex<Ring>>) -> Option<(cpal::Stream, u32, Arc<AtomicBool>)> {
         kutu::hold_sound();
@@ -329,9 +359,12 @@ impl Row {
     }
 }
 
+/// Paketlerine burada bölünen düz ses dosyası
+enum Plain { Mp3(Mp3), Wav(Wav) }
+
 /// `hold`: baştan sona gelen dosyanın henüz kullanılmayan baytları (`base` yerinden başlar), `table`: verisi beklenen örnekler
 #[derive(Default)]
-struct Buf { id: u32, feed: Feed, /** MP3 dosyasıysa `feed` yerine bu okur */ mp3: Option<Mp3>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
+struct Buf { id: u32, feed: Feed, /** MP3 ya da WAV dosyasıysa `feed` yerine bu okur */ plain: Option<Plain>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
 /// Baştan sona indirilen dosyanın en büyük boyu
 const WHOLE: usize = 160 << 20;
 impl Buf {
@@ -433,7 +466,7 @@ impl Drift {
         (self.0 / 40.0) as i64
     }
 }
-struct Shared { wish: &'static Wish, m: Mutex<State>, cv: Condvar, ring: Arc<Mutex<Ring>>, tell: Tell }
+struct Shared { /** sayfadaki öğesi */ node: u32, wish: &'static Wish, m: Mutex<State>, cv: Condvar, ring: Arc<Mutex<Ring>>, tell: Tell }
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> { self.m.lock().unwrap_or_else(|e| e.into_inner()) }
     fn ring(&self) -> MutexGuard<'_, Ring> { self.ring.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -547,7 +580,7 @@ fn annexb(d: &[u8], n: usize, out: &mut Vec<u8>) -> bool {
 }
 
 struct Eye { conf: Arc<Conf>, d: Decoder, due: Vec<(i64, i64)>, bad: u32 }
-struct Ear { conf: Arc<Conf>, d: Box<dyn AudioDecoder>, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
+struct Ear { conf: Arc<Conf>, /** WAV'da çözülecek bir şey yoktur */ d: Option<Box<dyn AudioDecoder>>, rate: Rate, speed: Speed, next: Option<i64>, pcm: Vec<f32> }
 enum Do { Video(Sample, bool), Audio(Sample, bool), Drain, Open, Opened(Option<Out>), Close }
 
 /// Çözen iş parçacığı
@@ -583,7 +616,7 @@ fn work(sh: &Shared) {
         match job {
             Do::Open => {
                 tried = Some(Instant::now());
-                coming = Some(Out::start(sh.ring.clone()));
+                coming = Some(Out::start(sh.node, sh.ring.clone()));
                 sh.lock().wait = Some(Instant::now());
             }
             Do::Opened(o) => {
@@ -598,13 +631,14 @@ fn work(sh: &Shared) {
             // Kaybolan aygıtın yerine yarım saniye sonra yenisi aranır; boşta kapanan, oynat düğmesine basılınca açılır
             Do::Close => { (out, tried) = (None, Instant::now().checked_sub(Duration::from_millis(4500))); let mut s = sh.lock(); s.loud = false; s.start(1, 0, sh) }
             Do::Audio(x, reset) => {
-                let (asc, hz) = match &*x.conf { Conf::Audio { asc, rate, .. } => (Some(asc), rate), Conf::Mp3 { rate, .. } => (None, rate), _ => continue };
+                let (asc, hz) = match &*x.conf { Conf::Audio { asc, rate, .. } => (Some(asc), rate), Conf::Mp3 { rate, .. } | Conf::Pcm { rate } => (None, rate), _ => continue };
                 let to = out.as_ref().map_or(48000, |o| o.rate);
                 if reset || !ear.as_ref().is_some_and(|e| alike(&e.conf, &x.conf)) {
                     let (mut p, o) = (AudioCodecParameters { codec: CODEC_ID_AAC, ..Default::default() }, AudioDecoderOptions::default());
-                    let d: Result<Box<dyn AudioDecoder>, _> = match asc {
-                        Some(a) => { p.extra_data = Some(a.clone().into()); AacDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
-                        None => { p.codec = CODEC_ID_MP3; MpaDecoder::try_new(&p, &o).map(|d| Box::new(d) as _) }
+                    let d: Result<Option<Box<dyn AudioDecoder>>, _> = match asc {
+                        Some(a) => { p.extra_data = Some(a.clone().into()); AacDecoder::try_new(&p, &o).map(|d| Some(Box::new(d) as _)) }
+                        None if matches!(&*x.conf, Conf::Pcm { .. }) => Ok(None),
+                        None => { p.codec = CODEC_ID_MP3; MpaDecoder::try_new(&p, &o).map(|d| Some(Box::new(d) as _)) }
                     };
                     match d {
                         Ok(d) => ear = Some(Ear { conf: x.conf.clone(), d, rate: Rate::new(*hz, to), speed: Speed { k: rate, buf: vec![], pos: 0.0, next: None }, next: None, pcm: vec![] }),
@@ -615,9 +649,10 @@ fn work(sh: &Shared) {
                 let Data::Own(d) = &x.data else { continue };
                 // Bozuk paket sessizlik olur
                 let hz = *hz as i64;
-                let mut pcm: Vec<[f32; 2]> = match e.d.decode_ref(&PacketRef::new(0, Timestamp::new(0), Len::new(0), d)) {
-                    Ok(b) => { let ch = b.num_planes().max(1); b.copy_to_vec_interleaved(&mut e.pcm); e.pcm.chunks_exact(ch).map(|c| [c[0], c[if ch > 1 { 1 } else { 0 }]]).collect() }
-                    Err(_) => vec![[0.0; 2]; (x.dur * hz / 1_000_000).clamp(0, 8192) as usize],
+                let mut pcm: Vec<[f32; 2]> = match e.d.as_mut().map(|c| c.decode_ref(&PacketRef::new(0, Timestamp::new(0), Len::new(0), d))) {
+                    None => d.chunks_exact(4).map(|b| [i16::from_le_bytes([b[0], b[1]]), i16::from_le_bytes([b[2], b[3]])].map(|v| v as f32 / 32768.0)).collect(),
+                    Some(Ok(b)) => { let ch = b.num_planes().max(1); b.copy_to_vec_interleaved(&mut e.pcm); e.pcm.chunks_exact(ch).map(|c| [c[0], c[if ch > 1 { 1 } else { 0 }]]).collect() }
+                    Some(Err(_)) => vec![[0.0; 2]; (x.dur * hz / 1_000_000).clamp(0, 8192) as usize],
                 };
                 let mut s = sh.lock();
                 if s.turns != turns { continue }
@@ -817,9 +852,11 @@ fn show(sh: &Shared) {
             while s.log.front().is_some_and(|l| t - l.0 > Duration::from_secs(1)) { s.log.pop_front(); }
             if let Some(o) = s.cur.replace(n.1) { s.keep(o) }
             s.frame = n.2;
+            let far = FAR.get().zip(s.cur.clone().filter(|_| s.show)).map(|(f, y)| { let n = [s.pace, s.shown, s.lost, (y.id == 0) as u32, s.toil[0] as u32]; (f, y, n) });
             // İlk kareyle video oynamaya hazır olur: betik bunu bilmezse kendiliğinden başlayan video başlamaz
             let first = std::mem::take(&mut s.blank);
             drop(s);
+            if let Some((f, y, n)) = far { f(sh.node, Cast::Frame(&y, n)) }
             (sh.tell)(Note::Frame);
             if first { (sh.tell)(Note::State) }
             s = sh.lock();
@@ -908,6 +945,7 @@ fn fill(sh: &Shared) {
             if ara.is_some() && closed != crate::model::get().is_some() { ara = None }
             let g = ara.get_or_insert_with(|| { closed = crate::model::get().is_some(); ara::Ara::with(crate::model::net()) });
             g.threads = cores.saturating_sub(1).clamp(1, 3);
+            g.many = at.len() > 1;
             let t0 = Instant::now();
             for (t, mut o) in at.iter().zip(l.drain(..)) {
                 let (p, q) = (a.pic(), b.pic());
@@ -928,8 +966,8 @@ fn fill(sh: &Shared) {
             let now = s.now(sh);
             late = late * 0.95 + (s.lost > lost || got.last().is_some_and(|o| o.pts <= now)) as u8 as f64;
             lost = s.lost;
-            // Yetişilemiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
-            if !g.light && (n >= 6 && need > room * 0.75 || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && need > room || late > 5.0 {
+            // Yetişilemiyorsa ya da işlemcinin üçte birinden çoğu buna gidiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
+            if !g.light && (n >= 6 && need > room * (cores as f64 / g.threads as f64 / 3.0).min(0.75) || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && need > room || late > 5.0 {
                 // Kalite yükseltme de açıksa önce o bırakılır: kare hızı görüntünün inceliğinden önemlidir
                 if s.frame.as_ref().is_some_and(|f| f.fine) && s.nap.is_none() {
                     (cost, n, late) = (0.0, 0, 0.0);
@@ -1016,6 +1054,79 @@ impl Screen {
         Some(f)
     }
 }
+/// Karenin borudan geçen hâli: eni, boyu, renkleri; ardından satır sonu boşlukları atılmış üç düzlem
+impl Yuv {
+    pub fn pack(&self, o: &mut Vec<u8>) {
+        o.reserve(self.w * self.h * 3 / 2 + 16);
+        for v in [self.w as u32, self.h as u32, self.hd as u32] { o.extend(v.to_le_bytes()) }
+        let (cw, ch) = (self.w.div_ceil(2), self.h.div_ceil(2));
+        for (d, s, w, h) in [(&self.y, self.sy, self.w, self.h), (&self.u, self.suv, cw, ch), (&self.v, self.suv, cw, ch)] { for r in d.chunks(s.max(1)).take(h) { o.extend_from_slice(&r[..w]) } }
+    }
+    /// Boyu tutmayan kare alınmaz
+    pub fn unpack(b: &[u8]) -> Option<Yuv> {
+        let n = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?) as usize);
+        let (w, h, hd) = (n(0)?, n(1)?, n(2)? != 0);
+        if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) { return None }
+        let (cw, y, c) = (w.div_ceil(2), w * h, w.div_ceil(2) * h.div_ceil(2));
+        let d = b.get(12..).filter(|d| d.len() == y + 2 * c)?;
+        Some(Yuv { w, h, y: d[..y].into(), u: d[y..y + c].into(), v: d[y + c..].into(), sy: w, suv: cw, hd, ..Default::default() })
+    }
+}
+/// Kutudaki oynatıcının penceredeki yüzü
+pub struct Mirror { sh: Arc<Shared>, out: Option<Out>, coming: Option<Receiver<Option<Out>>>, tried: Option<Instant>, heard: Instant, rate: Rate, lens: Lens }
+impl Mirror {
+    pub fn new() -> Mirror {
+        let sh = Arc::new(Shared { node: 0, wish: &WISH, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(|_| {}) });
+        { let mut r = sh.ring(); (r.vol, r.now) = (1.0, 1.0); }
+        Mirror { sh, out: None, coming: None, tried: None, heard: Instant::now(), rate: Rate::new(HZ, HZ), lens: Lens::default() }
+    }
+    pub fn screen(&self) -> Screen { Screen(self.sh.clone()) }
+    /// Gösterilen kare; kullanıcıya söylenecek söz döner
+    pub fn frame(&mut self, y: Yuv, n: [u32; 5]) -> Option<&'static str> {
+        // Uzun süredir ses gelmiyorsa aygıt bırakılır
+        if self.heard.elapsed() > Duration::from_secs(20) { (self.out, self.coming) = (None, None) }
+        let mut s = self.sh.lock();
+        if !self.sh.wish.net.load(Relaxed) { (s.dull, s.nap) = (0, None); if self.lens.net.is_some() { self.lens = Lens::default() } }
+        if s.nap.is_some_and(|t| t <= Instant::now()) { s.nap = None }
+        let want = s.want;
+        s.size = (y.w as u32, y.h as u32);
+        let y = Arc::new(y);
+        s.cur = Some(y.clone());
+        (s.pace, s.shown, s.lost) = (n[0], n[1], n[2]);
+        s.toil[0] = n[4] as f64;
+        s.log.push_back((Instant::now(), n[3] > 0, 0));
+        let (fine, room) = (s.fine(&self.sh, &y), 1e6 / s.log.len().max(8) as f64);
+        while s.log.front().is_some_and(|l| l.0.elapsed() > Duration::from_secs(1)) { s.log.pop_front(); }
+        drop(s);
+        let f = (want.0 > 0).then(|| Arc::new(self.lens.paint(&y, want, fine, n[3] > 0)));
+        let mut s = self.sh.lock();
+        s.frame = f;
+        if !fine || want.0 == 0 { return None }
+        s.toil[1] = self.lens.cost;
+        // Yetişemeyen bilgisayarda videonun kendisi gösterilir
+        if !self.lens.behind(room, false) || s.nap.is_some() { return None }
+        self.lens.clear();
+        s.dim().then_some(DIM)
+    }
+    pub fn sound(&mut self, d: &[i16]) {
+        self.heard = Instant::now();
+        if self.out.as_ref().is_some_and(|o| o.bad.load(Relaxed)) { self.out = None }
+        if let Some(r) = &self.coming { match r.try_recv() {
+            Ok(o) => { if let Some(o) = &o { self.rate = Rate::new(HZ, o.rate); let mut r = self.sh.ring(); r.q.clear(); r.run = false } (self.out, self.coming) = (o, None) }
+            Err(TryRecvError::Disconnected) => self.coming = None,
+            Err(TryRecvError::Empty) => {}
+        } }
+        if self.out.is_none() && self.coming.is_none() && self.tried.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) { (self.tried, self.coming) = (Some(Instant::now()), Some(Out::start(0, self.sh.ring.clone()))) }
+        let Some(o) = &self.out else { return };
+        let l = self.rate.go(d.as_chunks::<2>().0.iter().map(|p| p.map(|v| v as f32 / 32768.0)).collect());
+        let (ms, mut r) = ((o.rate / 1000) as usize, self.sh.ring());
+        if r.q.is_empty() { r.run = false }
+        r.q.extend(l);
+        // Boru aksarsa ses kesilmesin diye önce biraz birikir; fazlası görüntünün gerisinde kalırdı
+        if r.q.len() > 250 * ms { let n = r.q.len() - 50 * ms; r.q.drain(..n); r.cut = true }
+        if r.q.len() >= 50 * ms { r.run = true }
+    }
+}
 /// Videonun köşesindeki panonun satırları
 pub fn board(l: &Meter) -> Vec<String> {
     let ms = |v: f64| format!("{} ms", format!("{:.1}", v / 1e3).replace('.', ","));
@@ -1049,9 +1160,9 @@ impl Drop for Film {
 }
 fn us(t: f64) -> i64 { (t * 1e6).clamp(-9e15, 9e15).round() as i64 }
 impl Film {
-    pub fn new(tell: impl Fn(Note) + Send + Sync + 'static) -> Film { Film::with(&WISH, tell) }
-    fn with(wish: &'static Wish, tell: impl Fn(Note) + Send + Sync + 'static) -> Film {
-        let sh = Arc::new(Shared { wish, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(tell) });
+    pub fn new(node: u32, tell: impl Fn(Note) + Send + Sync + 'static) -> Film { Film::with(node, &WISH, tell) }
+    fn with(node: u32, wish: &'static Wish, tell: impl Fn(Note) + Send + Sync + 'static) -> Film {
+        let sh = Arc::new(Shared { node, wish, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(tell) });
         for (name, f) in [("film", work as fn(&Shared)), ("perde", show), ("ara", fill)] {
             let sh = sh.clone();
             let _ = std::thread::Builder::new().name(name.into()).spawn(move || if catch_unwind(AssertUnwindSafe(|| f(&sh))).is_err() { sh.lock().fail = Some("oynatıcı durdu".into()); (sh.tell)(Note::State) });
@@ -1099,9 +1210,11 @@ impl Film {
             }
         }
         let (mut dur, mut size, shift, from, to) = (None, None, us(shift), us(from), us(to));
-        if b.feed.whole && !b.feed.ready && b.hold.is_empty() && b.mp3.is_none() && Mp3::is(d) { b.mp3 = Some(Mp3::new(b.size)) }
-        let mut got = match &mut b.mp3 { Some(m) => m.push(d)?, None => b.feed.push(d)? };
-        if b.mp3.is_some() { b.feed.ready |= got.iter().any(|g| matches!(g, Got::Head(..))) } else if b.feed.whole {
+        if b.feed.whole && !b.feed.ready && b.hold.is_empty() && b.plain.is_none() {
+            if Mp3::is(d) { b.plain = Some(Plain::Mp3(Mp3::new(b.size))) } else if Wav::is(d) { b.plain = Some(Plain::Wav(Wav::new(b.size))) }
+        }
+        let mut got = match &mut b.plain { Some(Plain::Mp3(m)) => m.push(d)?, Some(Plain::Wav(w)) => w.push(d)?, None => b.feed.push(d)? };
+        if b.plain.is_some() { b.feed.ready |= got.iter().any(|g| matches!(g, Got::Head(..))) } else if b.feed.whole {
             let mut far = vec![];
             for g in &mut got { if let Got::Samples(l) = g { if matches!(l.first(), Some(Sample { data: Data::At(..), .. })) { far.append(l) } } }
             let at = |s: &Sample| if let Data::At(a, _) = s.data { a } else { 0 };
@@ -1210,7 +1323,7 @@ pub mod tests {
     use std::sync::mpsc::{channel, Receiver};
     /// 160x120, saniyede 25 kare, 2 saniye: B kareli H.264 ve AAC; sol yarıda parlaklık kare sırasıyla artar
     pub const CLIP: &[u8] = include_bytes!("../assets/deneme/film.mp4");
-    fn film() -> (Film, Receiver<bool>) { let (tx, rx) = channel(); let tx = Mutex::new(tx); (Film::new(move |n| { let _ = tx.lock().unwrap().send(matches!(n, Note::Frame)); }), rx) }
+    fn film() -> (Film, Receiver<bool>) { let (tx, rx) = channel(); let tx = Mutex::new(tx); (Film::new(0, move |n| { let _ = tx.lock().unwrap().send(matches!(n, Note::Frame)); }), rx) }
     fn until(f: &Film, ok: impl Fn(&Look) -> bool) -> Look {
         let t = Instant::now();
         loop { let l = f.look(); if ok(&l) { return l } assert!(t.elapsed() < Duration::from_secs(8), "beklenen olmadı: {l:?}"); std::thread::sleep(Duration::from_millis(4)) }
@@ -1282,7 +1395,7 @@ pub mod tests {
         static GOAL: Wish = Wish::new(60, false);
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let f = Film::with(&GOAL, move |n| if matches!(n, Note::Frame) { let _ = tx.lock().unwrap().send(()); });
+        let f = Film::with(0, &GOAL, move |n| if matches!(n, Note::Frame) { let _ = tx.lock().unwrap().send(()); });
         f.append(f.buf(), CLIP, 0.0, 0.0, f64::INFINITY).unwrap();
         f.set("end", 1.0);
         until(&f, |l| l.ready >= 3);
@@ -1306,7 +1419,7 @@ pub mod tests {
     #[test]
     fn enlarges() {
         static WANT: Wish = Wish::new(0, true);
-        let f = Film::with(&WANT, |_| {});
+        let f = Film::with(0, &WANT, |_| {});
         f.append(f.buf(), CLIP, 0.0, 0.0, f64::INFINITY).unwrap();
         f.set("end", 1.0);
         until(&f, |l| l.ready >= 3);
@@ -1338,7 +1451,7 @@ pub mod tests {
         let (w, h) = var("BOY").and_then(|v| v.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((1280, 720));
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let f = Film::with(&GOAL, move |n| { let _ = tx.lock().unwrap().send(match n { Note::Frame => Some(Instant::now()), Note::Tired(t) => { println!("{t}"); None } _ => None }); });
+        let f = Film::with(0, &GOAL, move |n| { let _ = tx.lock().unwrap().send(match n { Note::Frame => Some(Instant::now()), Note::Tired(t) => { println!("{t}"); None } _ => None }); });
         f.append(f.file(), &std::fs::read(var("KLIP").expect("KLIP")).unwrap(), 0.0, 0.0, f64::INFINITY).unwrap();
         f.set("end", 1.0);
         until(&f, |l| l.ready >= 3);
@@ -1435,6 +1548,35 @@ pub mod tests {
         let id = f.file();
         let junk: Vec<u8> = (0..300_000u32).map(|i| if i == 0 { 255 } else { (i.wrapping_mul(2654435761) >> 25) as u8 }).collect();
         assert!(junk.chunks(4096).any(|c| f.append(id, c, 0.0, 0.0, f64::INFINITY).is_err()));
+    }
+    /// Kutudan geçen kare bozulmaz; boyu tutmayan alınmaz
+    #[test]
+    fn frames_cross_the_pipe() {
+        let y = Yuv { w: 3, h: 3, y: (0..12).collect(), u: vec![1, 2, 0, 3, 4, 0], v: vec![5, 6, 0, 7, 8, 0], sy: 4, suv: 3, hd: true, ..Default::default() };
+        let mut o = vec![];
+        y.pack(&mut o);
+        let z = Yuv::unpack(&o).unwrap();
+        assert_eq!((z.w, z.h, z.hd, &z.y[..], &z.u[..], &z.v[..]), (3, 3, true, &[0, 1, 2, 4, 5, 6, 8, 9, 10][..], &[1, 2, 3, 4][..], &[5, 6, 7, 8][..]));
+        assert_eq!(z.paint(3, 3, None).px, y.paint(3, 3, None).px);
+        assert!(Yuv::unpack(&o[..o.len() - 1]).is_none() && Yuv::unpack(&[255; 40]).is_none() && Yuv::unpack(&[]).is_none());
+    }
+    /// WAV dosyası da tam süresiyle çalar
+    #[test]
+    fn wav_files() {
+        let mut d = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x00\x5d\0\0".to_vec();
+        d.extend((0..11904i32).flat_map(|i| ((i * 400 % 16000 - 8000) as i16).to_le_bytes()));
+        let (f, _rx) = film();
+        let id = f.file();
+        f.set("size", d.len() as f64);
+        for c in d.chunks(777) { f.append(id, c, 0.0, 0.0, f64::INFINITY).unwrap() }
+        f.set("end", 1.0);
+        let l = until(&f, |l| l.ready == 4);
+        assert!((l.dur - 1.488).abs() < 0.01 && l.audio && !l.video, "{l:?}");
+        f.seek(1.0);
+        until(&f, |l| !l.seeking);
+        f.set("play", 1.0);
+        let l = until(&f, |l| l.ended);
+        assert!((l.time - l.dur).abs() < 0.01 && l.fail.is_none(), "{l:?}");
     }
     /// Çözülen MP3 doğru perdede ve yükseklikte
     #[test]

@@ -23,6 +23,7 @@ mod intro;
 mod layout;
 mod model;
 mod mp3;
+mod wav;
 mod mp4;
 mod net;
 mod onbellek;
@@ -36,6 +37,7 @@ mod secici;
 mod shot;
 mod sound;
 mod surum;
+mod tema;
 mod svg;
 mod tel;
 mod text;
@@ -52,7 +54,7 @@ pub static MEM: cap::Cap<std::alloc::System> = cap::Cap::new(std::alloc::System,
 
 pub const VERSION: &str = concat!("Kizil V.", env!("CARGO_PKG_VERSION"));
 /// KızılFire'ın kendi sürümü; programın sürümünden bağımsızdır, motor değişince elle yükseltilir
-pub const ENGINE: &str = "v2.4.1 KızılAsh";
+pub const ENGINE: &str = "v2.4.2 Kızıl&Colors";
 /// Sayfa hataları uçbirime yazılsın mı? `KIZIL_GUNLUK=1 kizil` ile açılır: bozuk açılan bir site bildirilirken işe yarar.
 /// 2 verilirse +Fire sayfalarının yerleşimi de yazılır
 pub fn chatty() -> u8 {

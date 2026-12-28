@@ -95,9 +95,9 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "unut", icon: "supurge", title: "Siteyi unut, tertemiz başla", words: "iz silme sil çıkış yap oturum kapat her şeyi temizle ortak bilgisayar çerez", place: Some(TOOLS), say: "İkisi de Sayfa araçları'nın içinde",
         steps: &["Unutulacak siteyi aç.", MENU, "<b>Sayfa araçları</b>'na, sonra <b>Bu siteyi unut</b>'a bas.", "Açılan sayfada <b>Siteyi unut</b>'a bas."],
         tips: &["Sitedeki oturumun kapanır; çerezleri ve geçmişteki kayıtları silinir. Yer imlerin ve şifrelerin kalır.", "Bütün siteler için <b>Tertemiz başla</b>'yı seç: sekmeler kapanır, geçmiş ve oturumlar silinir. Ortak bilgisayardan kalkarken işe yarar.", "Bu bilgisayardaki izleri siler. Girdiğin site ve okulun ağı ziyaretini yine bilebilir."] },
-    Topic { id: "renk", icon: "renk", title: "Kızıl'ın rengini değiştir", words: "tema temayı görünüm vurgu mavi yeşil pembe turuncu kişiselleştir", place: Some(SETTINGS), say: "Renk seçimi Ayarlar'ın içinde",
-        steps: &[MENU, "<b>Ayarlar</b>'a bas.", "<b>Vurgu rengi</b>'ni seç, alttaki <b>Kaydet</b>'e bas."],
-        tips: &["Düğmeler, çizgiler ve başlangıç sayfası seçtiğin renge döner."] },
+    Topic { id: "renk", icon: "renk", title: "Temayı ve renkleri değiştir", words: "tema temayı temalar görünüm vurgu mavi yeşil pembe turuncu kişiselleştir liquid glass sıvı cam mat saydam bulanık arka plan duvar kağıdı resim beyaz açık aydınlık renk", place: Some(Place::Row("Temalar")), say: "Bütün temalar burada",
+        steps: &[MENU, "<b>Temalar</b>'a bas.", "Beğendiğin temaya bas. Hemen değişir."],
+        tips: &["Aynı sayfada vurgu rengini ve arka planı seçebilir, kendi resmini koyabilirsin.", "<b>İnce ayar</b> bölümünde zemin ve yazı rengini, saydamlığı, bulanıklığı ve köşeleri değiştir, <b>Uygula</b>'ya bas.", "Beğenmezsen <b>Bu temanın ilk hâline dön</b>'e ya da <b>Klasik</b>'e bas.", "Bilgisayarın zorlanırsa <b>Cam çizimi</b>'ni <b>Hafif</b> yap."] },
     Topic { id: "buyut", icon: "buyut", title: "Yazıları büyüt ya da küçült", words: "yakınlaştır uzaklaştır zoom küçük görünmüyor okunmuyor boyut", place: Some(Place::Row("Yakınlaştır")), say: "Her basışta sayfa biraz büyür",
         steps: &[MENU, "<b>Sayfanın boyutu</b> satırındaki <b>+</b> ya da <b>−</b> düğmesine bas."],
         tips: &["Daha hızlısı: <kbd>__CTRL__</kbd> basılıyken <kbd>+</kbd> ya da <kbd>-</kbd>.", "Eski boya dönmek için aradaki <b>yüzdeye</b> bas ya da <kbd>__CTRL__</kbd> ve <kbd>0</kbd>."] },
@@ -249,9 +249,10 @@ mod tests {
             for k in g.split("kizil:kilavuz?k=").skip(1).filter_map(|x| x.split('"').next()) { assert!(find(k).is_some(), "{k}") }
         }
         let all: String = TOPICS.iter().map(topic).collect();
-        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil", "Bellek sınırı", "Vurgu rengi", "Aydınlık siteleri de koyulaştır"] {
+        for n in ["Kendiliğinden güncelle", "Şimdi denetle", "Açık sekmeleri hatırla", "Geçmişi tut", "Oturumları hatırla", "Yalnızca HTTPS", "Şifreli DNS", "Motoru seçilmiş siteler", "Bütün çerezleri ve oturumları sil", "Güvenlik ve gizlilik", "Klasörde göster", "Elle ekle", "Dosyayı sil", "Bellek sınırı", "Aydınlık siteleri de koyulaştır"] {
             assert!(all.contains(n) && settings.contains(n), "{n}");
         }
+        for n in ["İnce ayar", "Uygula", "Bu temanın ilk hâline dön", "Klasik", "Cam çizimi", "Hafif"] { assert!(all.contains(n) && include_str!("tema.rs").contains(n), "{n}") }
     }
     #[test]
     fn finds_topics() {

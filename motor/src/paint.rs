@@ -139,7 +139,7 @@ pub fn is_svg(d: &[u8]) -> bool {
     let h = String::from_utf8_lossy(&d[..d.len().min(1024)]).to_ascii_lowercase();
     h.contains("<svg") || h.contains("<!doctype svg")
 }
-fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
+pub fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
     let mut o = resvg::usvg::Options { fontdb: db.clone(), ..Default::default() };
     // Boyu ve viewBox'ı olmayan SVG'nin çizim alanı, resmin sayfadaki boyudur
     let (w, h) = size.unwrap_or((300, 150));
@@ -257,11 +257,15 @@ fn sized(z: &BgSize, n: &Natural, r: &R, em: f32, env: Env) -> (f32, f32) {
     }
 }
 
+/// Yazı kutusunda seçilen yerin zemini; açık ve koyu kutuda da okunur
+const PICK: Rgba = Rgba(60, 130, 246, 110);
 pub struct Builder<'a> {
     pub dom: &'a Dom,
     pub sh: &'a mut Shaper,
     pub env: Env,
     pub focus: Option<(Id, usize)>,
+    /// Odaktaki yazı kutusunda seçimin öteki ucu
+    pub tail: Option<usize>,
     pub values: &'a HashMap<Id, String>,
     pub sizes: &'a HashMap<Arc<str>, Natural>,
     pub key: &'a dyn Fn(&str) -> Arc<str>,
@@ -285,6 +289,12 @@ pub struct Builder<'a> {
     away: bool,
     /// Üst öğelerin üç boyutlu dönüşüyle arkası görünüyor
     back: bool,
+    /// Şu an dizilenin üstüne, sayfayla kayan başka bir şey de çizilecek
+    over: bool,
+    /// Dönüşümün, maskenin ya da kırpılmış bir biçimin içindeyiz
+    deep: bool,
+    /// En üst katmandaki öğelerin bağlantıları ve yerleri; tıklama sırasında da en sona eklenir
+    high: (Vec<(R, Id, bool, Option<usize>)>, Vec<Place>),
 }
 pub struct Place {
     pub r: R,
@@ -379,6 +389,9 @@ struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Opti
 type Drawn = (Vec<It>, Vec<Place>, Vec<(R, Id, bool, Option<usize>)>);
 type Later<'b> = Vec<Late<'b>>;
 
+/// Kutuda ya da içinde, sayfayla kayan ve yer tutan bir şey var mı
+fn solid(b: &Bx) -> bool { b.s.pos != Pos::Fixed && (b.w > 0.0 && b.h > 0.0 || !b.inl.is_empty() || b.kids.iter().any(solid)) }
+
 /// Düğümün kutusu ve içinde durduğu kutunun köşesi
 pub fn seek(b: &Bx, n: Id, x: f32, y: f32) -> Option<(&Bx, f32, f32)> {
     let (x, y) = (x + b.x, y + b.y);
@@ -406,7 +419,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false }
+        Self { dom, sh, env, focus, tail: None, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false, over: false, deep: false, high: (vec![], vec![]) }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -418,6 +431,8 @@ impl<'a> Builder<'a> {
         }
         let mut items = vec![];
         self.stack(root, 0.0, 0.0, &mut items, false);
+        self.list.hits.append(&mut self.high.0);
+        if let Some(a) = &mut self.all { a.append(&mut self.high.1) }
         // Üst katman: nerede durursa dursun her şeyin üstüne, açılış sırasıyla çizilir
         for &(n, modal) in &self.dom.tops {
             if self.only.is_some_and(|o| !o.contains(&n)) { continue }
@@ -466,7 +481,9 @@ impl<'a> Builder<'a> {
         self.outer = clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| g.back().r(o));
         let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.layer(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         (self.clips, self.outer) = (clips, outer);
         for p in self.all.iter_mut().flatten().skip(places) { (p.r, p.seen, p.size) = (g.r(p.r), p.seen.map(|r| g.r(r)), p.size.or(Some((p.r.w, p.r.h)))) }
         for h in &mut self.list.hits[hits..] { h.0 = g.r(h.0) }
@@ -485,14 +502,19 @@ impl<'a> Builder<'a> {
         let (outer, gone) = (self.outer, k.0 == 0.0 || k.1 == 0.0);
         self.outer = if gone { Some(R::default()) } else { clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| Grow { k: (1.0 / k.0, 1.0 / k.1), at: g.at }.r(o)) };
         let (places, hits, fixes, areas) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len(), self.list.fixed.len(), self.list.areas.len());
+        let high = (self.high.0.len(), self.high.1.len());
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.layer(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         (self.clips, self.outer) = (clips, outer);
         for p in self.all.iter_mut().flatten().skip(places) { (p.r, p.seen, p.size) = (g.r(p.r), p.seen.filter(|_| !gone).map(|r| g.r(r)), p.size.or(Some((p.r.w, p.r.h)))) }
         if gone {
             drop(l);
             for a in &mut self.list.areas[areas..] { if let Some(a) = Arc::get_mut(a) { a.vis = R::default() } }
             self.list.hits.truncate(hits);
+            self.high.0.truncate(high.0);
+            for p in &mut self.high.1[high.1..] { p.seen = None }
             return self.list.fixed.truncate(fixes)
         }
         out.extend(l.into_iter().map(|i| g.item(i)));
@@ -539,7 +561,9 @@ impl<'a> Builder<'a> {
         }
         if let Some(c) = cut { out.push(It::Clip(c.0, c.1)) }
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.strata(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         if path.is_empty() && mask.is_none() && s.blend == 0 && s.drops.is_none() { out.append(&mut l) } else {
             let r = reach(&l);
             let mut veil = vec![];
@@ -603,7 +627,10 @@ impl<'a> Builder<'a> {
         }
         later.sort_by_key(|l| l.z);
         let mut done = false;
-        for Late { z, k, x, y, clips, area, stick, away, drawn, .. } in later {
+        // Kendisinden sonra akan bir şey çizilen sabit öğe en üst katmana çıkamaz
+        let (over, last) = (self.over, later.iter().rposition(|l| solid(l.k)));
+        for (i, Late { z, k, x, y, clips, area, stick, away, drawn, .. }) in later.into_iter().enumerate() {
+            self.over = over || last.is_some_and(|l| l > i) || z < 0 && !inner.is_empty();
             (self.area, self.stick) = (area, stick.or(held));
             self.away = away;
             if z >= 0 && !done {
@@ -614,9 +641,19 @@ impl<'a> Builder<'a> {
                 let mut f = vec![];
                 let keep = std::mem::take(&mut self.clips);
                 let o = self.outer.take();
+                let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
                 self.stack(k, 0.0, 0.0, &mut f, true);
                 (self.clips, self.outer) = (keep, o);
+                if self.over && !self.deep && o.is_none() && self.stick.is_none() {
+                    // Kendi sırasında çizilir, kaydırıldıkça pencereye yapışık kalır
+                    out.push(It::Stick(Stick { y: 0.0, h: 0.0, top: Some(0.0), bottom: None, up: 0.0, down: 9e7, area: None }));
+                    out.append(&mut f);
+                    out.push(It::Unstick);
+                    continue;
+                }
                 self.list.fixed.append(&mut f);
+                self.high.0.extend(self.list.hits.split_off(hits));
+                if let Some(a) = &mut self.all { let l = a.split_off(places); self.high.1.extend(l) }
                 continue;
             }
             for c in &clips {
@@ -637,7 +674,7 @@ impl<'a> Builder<'a> {
             (0..n).for_each(|_| out.push(It::Unclip));
         }
         (self.area, self.stick) = (area, held);
-        self.away = away;
+        (self.away, self.over) = (away, over);
         self.hold = hold;
         out.append(&mut inner);
     }
@@ -938,9 +975,19 @@ impl<'a> Builder<'a> {
                 let fc = self.sh.face(f).clone();
                 let lh = s.line_height();
                 let mut y = r.y + fc.asc * s.size;
-                let mut left = focus.map(|f| f.1);
+                let mut left = focus.map(|f| f.1).filter(|p| self.tail.is_none_or(|t| t == *p));
+                let pick = focus.and_then(|f| self.tail.map(|t| (f.1.min(t), f.1.max(t)))).filter(|q| q.0 < q.1 && !hint);
+                let mut from = 0;
                 let rows = self.sh.rows(f, s.size, s.spacing, t, if self.dom.attr(n, "wrap").is_some_and(|w| w.eq_ignore_ascii_case("off")) || matches!(s.white, White::Pre | White::Nowrap) { f32::MAX } else { r.w });
                 for (l, soft) in rows {
+                    let long = l.chars().count();
+                    if let Some((a, b)) = pick.map(|(a, b)| (a.saturating_sub(from), b.saturating_sub(from).min(long + 1))).filter(|(a, b)| a < b && *a <= long) {
+                        let mut at = |i: usize| self.sh.width(f, s.size, s.spacing, &l.chars().take(i).collect::<String>());
+                        // Seçilen satır sonu dar bir şerit olarak görünür
+                        let (p, q) = (at(a), at(b) + if b > long { s.size * 0.3 } else { 0.0 });
+                        out.push(It::Rect(R::new(r.x + p, y - fc.asc * s.size, q - p, lh), PICK, [0.0; 4]));
+                    }
+                    from += long + !soft as usize;
                     if let Some(p) = left {
                         let len = l.chars().count();
                         if (p < len || p == len && !soft) && !hint {
@@ -962,7 +1009,11 @@ impl<'a> Builder<'a> {
                 if let Some((_, p)) = focus {
                     let x = if *hint { 0.0 } else { self.sh.width(f, s.size, s.spacing, &t.chars().take(p).collect::<String>()) };
                     q.x -= (x - r.w + 2.0).max(0.0);
-                    out.push(It::Rect(R::new(q.x + x, r.y + r.h / 2.0 - s.size * 0.6, 1.2, s.size * 1.2), ink, [0.0; 4]));
+                    let bar = |x: f32, w: f32, c| It::Rect(R::new(q.x + x, r.y + r.h / 2.0 - s.size * 0.6, w, s.size * 1.2), c, [0.0; 4]);
+                    match self.tail.filter(|t| *t != p && !hint) {
+                        Some(o) => { let z = self.sh.width(f, s.size, s.spacing, &t.chars().take(o).collect::<String>()); out.push(bar(x.min(z), (x - z).abs(), PICK)) }
+                        None => out.push(bar(x, 1.2, ink)),
+                    }
                 }
                 let al = match s.align { Align::Start if s.rtl && !s.side => Align::End, Align::End if s.rtl && !s.side => Align::Start, a => a };
                 self.label(s, &crate::yon::line(t, s.rtl), q, c, if button { Align::Center } else { al }, out, 0);
@@ -1150,6 +1201,13 @@ impl List {
     /// Yapışkan öğenin, görünen aralık `y..y+vh` iken kayması
     pub fn stuck(&self, i: Option<usize>, y: f32, vh: f32) -> f32 {
         i.and_then(|i| self.sticks.get(i)).map_or(0.0, |s| s.slip(self.span(s).unwrap_or((y, y + vh))))
+    }
+    /// Noktanın altında en son çizilen yer; `a` sabit öğelere, `b` sayfayla kayanlara göre noktadır
+    pub fn hit(&self, a: (f32, f32), b: (f32, f32), y: f32, vh: f32) -> Option<Id> {
+        self.hits.iter().rev().find(|h| {
+            let (p, y) = if h.2 { (a, 0.0) } else { (b, y) };
+            h.0.has(p.0, p.1 - self.stuck(h.3, y, vh))
+        }).map(|h| h.1)
     }
     /// Bütün yapışkan öğeler, gezdikleri aralıklarla (sayfayla gezende yok)
     pub fn sticky(&self) -> impl Iterator<Item = Held> + '_ { self.sticks.iter().map(|s| (*s, self.span(s))) }
@@ -1820,6 +1878,62 @@ impl Canvas {
         if q.w + 2.0 * pad > r.w || q.h + 2.0 * pad > r.h { return }
         self.rect(q, Rgba(0, 0, 0, 170), [6.0 * k; 4]);
         for (i, t) in l.iter().enumerate() { self.text(sh, q.x + pad, q.y + pad + step * (i as f32 + 0.75), t, f, px, 0.0, Rgba(255, 255, 255, 255)) }
+    }
+    /// Tuvalle aynı boydaki `src`nin bir yerini olduğu gibi kopyalar
+    pub fn blit(&mut self, src: &[u32], r: &R) {
+        let q = R::new(r.x.round(), r.y.round(), (r.x + r.w).round() - r.x.round(), (r.y + r.h).round() - r.y.round());
+        let Some((x0, y0, x1, y1)) = self.bounds(&q).filter(|_| src.len() == self.px.len()) else { return };
+        for y in y0..y1 { let i = y * self.w; self.px[i + x0..i + x1].copy_from_slice(&src[i + x0..i + x1]) }
+    }
+    /// `at` (sol, üst, en, boy) yerindeki görüntüyü `to`ya alır; `all` değilse yalnızca kırpma alanının içini. Değişen varsa true
+    pub fn lift(&self, to: &mut [u32], at: (usize, usize, usize, usize), all: bool) -> bool {
+        let r = R::new(at.0 as f32, at.1 as f32, at.2 as f32, at.3 as f32);
+        let Some((x0, y0, x1, y1)) = (if all { Some((at.0, at.1, (at.0 + at.2).min(self.w), (at.1 + at.3).min(self.h))) } else { self.bounds(&r) }) else { return false };
+        let mut moved = false;
+        for y in y0..y1 {
+            let (i, j) = (y * self.w, (y - at.1) * at.2);
+            let (from, to) = (&self.px[i + x0..i + x1], &mut to[j + x0 - at.0..j + x1 - at.0]);
+            if from != to { to.copy_from_slice(from); moved = true }
+        }
+        moved
+    }
+    /// Eni `w` olan ve sol üst köşesi `o`da duran görüntüyü `r`nin içine, köşelerini yuvarlatarak koyar
+    pub fn paste(&mut self, src: &[u32], w: usize, o: (usize, usize), r: &R, rad: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(r) else { return };
+        let corner = |a: usize, from: f32, to: f32| (a as f32) < from + rad + 1.0 || a as f32 + 1.0 > to - rad - 1.0;
+        for y in y0..y1 {
+            let (i, j) = (y * self.w, (y - o.1) * w);
+            let Some(s) = src.get(j + x0 - o.0..j + x1 - o.0) else { return };
+            if !corner(y, r.y, r.y + r.h) { self.px[i + x0..i + x1].copy_from_slice(s); continue }
+            for (x, s) in (x0..x1).zip(s) {
+                let a = if corner(x, r.x, r.x + r.w) { (0.5 - sdf(r, &[rad; 4], x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) } else { 1.0 };
+                if a > 0.0 { mix(&mut self.px[i + x], Rgba((s >> 16) as u8, (s >> 8) as u8, *s as u8, 255), (a * 255.0) as u32) }
+            }
+        }
+    }
+    /// Kutunun iç kenarında ince ışık: sol üstte ve sağ altta parlak. `t`: kalınlık, `a`: gücü
+    pub fn rim(&mut self, r: &R, rad: f32, t: f32, a: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(r) else { return };
+        let deep = rad.max(t) + 1.0;
+        for y in y0..y1 {
+            let side = (y as f32) < r.y + deep || y as f32 + 1.0 > r.y + r.h - deep;
+            let mut x = x0;
+            while x < x1 {
+                // Kenardan uzak iç bölüm atlanır
+                if !side && x as f32 > r.x + t + 1.0 { let to = (r.x + r.w - t - 2.0) as usize; if to > x { x = to.min(x1); continue } }
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d = -sdf(r, &[rad; 4], fx, fy);
+                if d > -0.5 && d < t + 0.5 {
+                    let (dx, dy) = (fx - r.x - r.w / 2.0, fy - r.y - r.h / 2.0);
+                    let (qx, qy) = (dx.abs() - r.w / 2.0 + rad, dy.abs() - r.h / 2.0 + rad);
+                    let (nx, ny) = if qx > 0.0 && qy > 0.0 { let l = qx.hypot(qy).max(1e-3); (qx / l, qy / l) } else if qx > qy { (1.0, 0.0) } else { (0.0, 1.0) };
+                    let face = (nx * dx.signum() * -0.55 + ny * dy.signum() * -0.83).abs();
+                    let k = (d + 0.5).min(1.0) * (t + 0.5 - d).min(1.0) * a * (0.12 + 0.5 * face * face);
+                    mix(&mut self.px[y * self.w + x], Rgba(255, 255, 255, 255), (k.clamp(0.0, 1.0) * 255.0) as u32);
+                }
+                x += 1;
+            }
+        }
     }
     pub fn stamp(&mut self, p: &[[u8; 4]], w: usize, x: i64, y: i64) {
         // Simge de kırpma alanının dışına taşmaz

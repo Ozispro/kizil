@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Programın kendi sayfaları (başlangıç, yer imleri, geçmiş, ayarlar…). Hepsi kendi motorumuzla çizilir.
-use crate::{import::Profile, page::html_escape as e, store::Store, surum, web};
+use crate::{import::Profile, page::html_escape as e, store::Store, surum, tema, web};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 const CSS: &str = "*{box-sizing:border-box}html{background:#0d0d12;color:#ececf2;font-family:'Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.5}body{margin:0;min-height:100vh}
@@ -13,7 +13,7 @@ label{color:#ececf2}.set{display:flex;align-items:center;gap:14px;padding:12px 1
 .tag{display:inline-block;background:#2a1119;color:#ff6b84;border-radius:20px;padding:2px 11px;font-size:13px}";
 
 pub fn shell(title: &str, body: &str) -> String {
-    surum::dress(format!("<!doctype html><html lang=\"tr\"><title>{}</title><style>{CSS}</style><body>{body}", e(title)))
+    surum::dress(format!("<!doctype html><html lang=\"tr\"><title>{}</title><style>{CSS}</style>{}<body>{body}", e(title), tema::ground_css(false)))
 }
 fn host(u: &str) -> String {
     url::Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
@@ -48,14 +48,14 @@ pub fn start(s: &Store) -> String {
     }).collect();
     let turn = s.v["kose"].as_u64().unwrap_or(0);
     let css = logos.css;
-    shell("Hızlı erişim", &format!("<style>{css}.d b.lg{{background-color:#23232e;background-repeat:no-repeat;background-position:center;background-size:28px 28px}}html{{background:#0d0d12 linear-gradient(180deg,{} 0,#0d0d12 420px) no-repeat}}
+    shell("Hızlı erişim", &format!("{}<style>{css}.d b.lg{{background-color:#23232e;background-repeat:no-repeat;background-position:center;background-size:28px 28px}}html{{background:#0d0d12 linear-gradient(180deg,{} 0,#0d0d12 420px) no-repeat}}
 .top{{text-align:center;padding:60px 20px 0}}.top svg{{width:92px;height:92px}}.top h1{{font-size:30px;letter-spacing:.5px;margin:10px 0 2px}}
 form{{display:flex;max-width:620px;margin:26px auto 40px;background:#1a1a24;border:1px solid #34343f;border-radius:26px;padding:5px 5px 5px 8px}}form input{{flex:1;min-width:0;background:none!important;border:0!important}}form button{{border-radius:22px}}
 .g{{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:14px;max-width:900px;margin:0 auto;padding:0 24px 40px}}.d{{background:#17171f;border:1px solid #23232e;border-radius:14px;padding:18px 10px 14px;text-align:center;color:#d9d9e2}}
 .d b{{display:block;width:44px;height:44px;line-height:44px;border-radius:12px;color:white;margin:0 auto 10px;font-size:20px;font-weight:600}}.d span{{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}}
 .f{{text-align:center;color:#6c6c7e;font-size:13px;padding-bottom:30px}}</style>
 <div class=\"top\">{}<h1>{}</h1><span class=\"tag\">{}</span></div><div style=\"padding:0 24px\"><form action=\"kizil:ara\"><input type=\"text\" name=\"q\" placeholder=\"{}\"><button>Ara</button></form></div>{}<div class=\"g\">{tiles}</div>{}
-<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::turn(turn), surum::more(turn)))
+<div class=\"f\"><a href=\"kizil:yerimleri\">Yer imleri</a> · <a href=\"kizil:gecmis\">Geçmiş</a> · <a href=\"kizil:indirilenler\">İndirilenler</a> · <a href=\"kizil:sifreler\">Şifreler</a> · <a href=\"kizil:aktar\">Tarayıcından aktar</a> · <a href=\"kizil:ayarlar\">Ayarlar</a> · <a href=\"kizil:kilavuz\">Kılavuz</a> · <a href=\"kizil:hakkinda\">Hakkında</a></div>", tema::ground_css(true), surum::sky(), surum::logo(), surum::name(), surum::version(), e(surum::hint()), surum::turn(turn), surum::more(turn)))
 }
 
 fn enc(u: &str) -> String {
@@ -150,7 +150,7 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
 <h2>Motor</h2><div class=\"set\"><div>Siteler hangi motorla açılsın?<p>Otomatikte siteler KızılFire ile açılır; Google, banka ve alışveriş gibi siteler {} ile. Öteki sitelerde motor kendiliğinden değişmez, yalnızca önerilir</p></div><select name=\"engine\">{}</select></div>{}
 <h2>Genel</h2><div class=\"set\"><div>Arama motoru<p>Adres çubuğuna yazılanlar burada aranır</p></div><select name=\"search\">{}</select></div>{}{}
 <h2>Video</h2><div class=\"set\"><div>YDKOS (akıcı video) Open BETA<p>Yapay Destek ile Kare Oluşturma Sistemi, Kızıl'ın kendi yapay zekâsıdır. 60 kareden az olan videoların arasına yeni kareler üretir; 8 kareli video da olur. Üretilen karelerde hızlı hareketler bulanık görünebilir. Bilgisayar yetişemezse kendiliğinden durur</p></div><select name=\"fps\">{}</select></div>{}{}
-<h2>Görünüm</h2><div class=\"set\"><div>Vurgu rengi<p>Düğmelerin ve çizgilerin rengi</p></div><select name=\"renk\">{}</select></div>{}{}{}{}
+<h2>Görünüm</h2><div class=\"set\"><div>Tema, renkler ve arka plan<p>Sıvı Cam, Mat, Aydınlık ve öteki temalar; renk, saydamlık ve köşe ayarları</p></div><a class=\"btn\" href=\"kizil:temalar\">Temaları aç</a></div>{}{}{}{}
 <h2>Bellek</h2><div class=\"set\"><div>Arka plandaki sekmeler uyusun<p>Uyuyan sekme bellek kullanmaz, tıklayınca yeniden açılır</p></div><select name=\"uyku\">{}</select></div><div class=\"set\"><div>Bellek sınırı<p>Kızıl bunu aşınca en uzun süredir bakmadığın sekme uyur. Şu anki kullanım <a href=\"kizil:performans\">Performans</a> sayfasında</p></div><select name=\"ram\">{}</select></div>
 <h2>Eklentiler</h2><div class=\"set\"><div>Chrome eklentileri <span class=\"tag\">BETA</span><p>Chrome eklentilerini KızılFire'da çalıştırır. Kapalı gelir</p></div><a class=\"btn g\" href=\"kizil:eklentiler\">Eklentiler</a></div>
 <h2>Güncelleme</h2>{}<p>Kullandığın sürüm: {}. <a href=\"kizil:guncelle\">Şimdi denetle</a></p>
@@ -167,7 +167,6 @@ pub fn settings(s: &Store, dns: &str, cookies: usize, blocked: u64) -> String {
         opt(&s.str("fps", "0"), &[("0", "Kapalı"), ("30", "30 FPS"), ("45", "45 FPS"), ("60", "60 FPS")]),
         chk("net", false, "Yapay zekâyla görüntü kalitesini yükselt (Open BETA)", "Ekranda kendi boyundan büyük duran videoları netleştirir: 720p videodan 1080p, 1080p videodan 2K. Bilgisayar yetişemezse kendiliğinden durur"),
         chk("stats", false, "Video istatistiklerini göster", "Videonun sol üst köşesinde FPS, gecikme, atlanan ve üretilen kareler yazar; YouTube'da da çalışır"),
-        opt(&s.str("renk", ""), &surum::COLORS.map(|c| (c.0, c.1))),
         chk("cubuk", true, "Yer imleri çubuğu", "Yer imlerin araç çubuğunun altında durur"),
         chk("akis", true, "Yumuşak geçişler", "Menüler, kutular ve düğmeler yumuşak açılıp kapanır. Bilgisayarın zorlanırsa kapat"),
         chk("dikey", false, "Sekmeler solda dursun", "Çok sekme açınca adları okunur kalır"),
@@ -191,7 +190,7 @@ pub fn about() -> String {
 <h2>Güvenlik</h2><ul><li>Bellek hatalarına yol açan <b>unsafe</b> kod, bizim yazdığımız kodda yasaktır. İstisnalar V8'e, ekran kartına ve kapalı sürece bağlanan küçük parçalardır. {5}</li><li>KızılFire'da her betik süre, bellek ve iş sınırıyla çalışır; başka sitelerin verisini okuyamaz, kullanıcı dokunmadan yeni sekme açamaz.</li><li>Her sekme ayrı iş parçacığıdır; çöken sayfa pencereyi kapatmaz.</li><li>Geçersiz sertifikalı site KızılFire'da hiçbir koşulda açılmaz.</li><li>Üçüncü taraf çerezleri gönderilmez; oturumların bu bilgisayarda durur, gizli sekmelerinki diske yazılmaz.</li><li>İnternet sayfaları bilgisayarındaki dosyalara ve ev ağındaki cihazlara ulaşamaz.</li></ul>
 <h2>Bilmen gerekenler</h2><ul><li>KızılFire çok yeni ve bağımsız bir güvenlik denetiminden geçmedi. Bankacılık ve alışveriş siteleri bu yüzden {0} ile açılır.</li><li>Bir site bozuk görünürse araç çubuğundaki motor düğmesine bas: site öteki motorla açılır ve Kızıl bunu hatırlar.</li></ul>
 <h2>Yapımcılar</h2><ul><li><b>Ozispro</b>: fikir, deneme, hata ayıklama, arayüz tasarlama, tarayıcı animasyonlarını yapma</li><li><b>Claude</b>: motorun mimarisi, kodun yazımı</li></ul>
-<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><b>YDKOS modeli</b> (Yapay Destek ile Kare Oluşturma Sistemi): Copyright (C) 2026 Ozispro. Tüm hakları saklıdır. Ayrı inen bu dosya GPL kapsamında değildir; Ozispro'nun izni olmadan dağıtılamaz ve başka yerde kullanılamaz. YDKOS'un kodu GPL-3.0'dır.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME, surum::engine(), surum::name(), surum::version(), surum::logo(),
+<h2>Lisans</h2><p>Copyright (C) 2026 Ozispro. Kızıl özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Hiçbir garanti verilmez.</p><p><b>YDKOS modeli</b> (Yapay Destek ile Kare Oluşturma Sistemi): Copyright (C) 2026 Ozispro. Tüm hakları saklıdır. Ayrı inen bu dosya GPL kapsamında değildir; Ozispro'nun izni olmadan dağıtılamaz ve başka yerde kullanılamaz. YDKOS'un kodu GPL-3.0'dır.</p><p><a href=\"https://github.com/Ozispro/kizil\">Kaynak kod</a> · <a href=\"kizil:lisanslar\">Lisans metinleri ve kullanılan parçalar</a></p></div>", web::NAME, e(&surum::engine()), surum::name(), surum::version(), surum::logo(),
         if crate::uzak::able() { "Betikli her site kendi kapalı sürecinde açılır: dosyalarına, ağa ve öteki programlara oradan ulaşamaz." } else { "V8 yalnızca PhET ve YouTube adreslerinde çalışır, öteki siteleri Boa yorumlar." }))
 }
 

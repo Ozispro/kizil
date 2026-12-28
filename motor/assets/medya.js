@@ -180,7 +180,7 @@
   // ---- video ve ses ----
   // Yalnızca MP4 içinde H.264 ve AAC-LC; en çok 1080p (saniyede 30 kareden fazlasında 720p)
   const plays = (t) => {
-    if (/^\s*audio\/(?:mpeg|mp3|x-mp3|x-mpeg)\s*(?:;\s*codecs\s*=\s*"?mp3"?\s*)?$/i.test(String(t))) return 'probably';
+    if (/^\s*audio\/(?:mpeg|mp3|x-mp3|x-mpeg)\s*(?:;\s*codecs\s*=\s*"?mp3"?\s*)?$/i.test(String(t))) return 'probably'; if (/^\s*audio\/(?:x-)?(?:wav|wave|pn-wav)\s*(?:;\s*codecs\s*=\s*"?1"?\s*)?$/i.test(String(t))) return 'probably';
     const m = /^\s*(video|audio)\/(?:mp4|x-m4v|x-m4a|m4a)\s*(;.*)?$/i.exec(String(t)); if (!m) return ''; const p = (k) => new RegExp('[;\\s]' + k + '\\s*=\\s*("[^"]*"|[^;\\s]+)', 'i').exec(m[2] || '')?.[1].replace(/"/g, ''); const w = +(p('width') || 0), h = +(p('height') || 0), f = +(p('framerate') || 0);
     if (w > 1920 || h > 1920 || w * h > 1920 * 1088 || f > 61 || f > 31 && w * h > 1280 * 736 || /^(rec2020|bt2020|smpte2084)/i.test(p('eotf') || '') || p('cryptoblockformat') || /^(smpte|arib|pq|hlg)/i.test(p('eotf') || '')) return '';
     const c = p('codecs'); if (c === undefined) return 'maybe';
@@ -217,7 +217,7 @@
     if (l.ready < 3 && o.ready >= 3 && !m.paused && !l.ended && !l.seeking) { if (!go('timeupdate', 'waiting')) return; }
     const t = N.now(); if (!m.paused && l.time !== o.time && t - m.tick > 200) { m.tick = t; go('timeupdate'); }
   };
-  const TYPES = /\.(webm|ogv|ogg|oga|wav|flac|m3u8|mpd)([?#]|$)/i;
+  const TYPES = /\.(webm|ogv|ogg|oga|flac|m3u8|mpd)([?#]|$)/i;
   const open = (e) => {
     const m = reel(e), g = ++m.gen; if (m.flow) { stopFlow(m.flow); m.flow = 0; } if (m.ms) { m.ms.$close(); m.ms = null; }
     if (m.net !== 0) { if (m.net === 2) say(e, 'abort'); settle2(m, new DOMException('Yeni kaynak yüklendi', 'AbortError')); say(e, 'emptied'); if (m.gen !== g) return; if (!m.paused) { m.paused = true; } }

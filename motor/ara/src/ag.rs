@@ -18,6 +18,9 @@ impl Map {
     pub fn px(&self, x: usize, y: usize) -> &[f32] { &self.d[self.at(x, y)..][..self.c] }
 }
 
+/// Hesaplanacak yerler: her satır için [baş, son) aralıkları. Kalan noktalar eski değerinde kalır
+pub type Area = Vec<Vec<(usize, usize)>>;
+
 /// Evrişim katmanı. Ağırlıklar çıkış kanallarının sekizerli grupları için ardışık durur
 pub struct Conv { pub side: usize, pub from: usize, pub to: usize, w: Vec<Eight>, bias: Vec<f32> }
 impl Conv {
@@ -36,37 +39,36 @@ impl Conv {
     }
     /// `add`: girişin kendisi de eklenir (kanal sayıları eşitse). `relu`: sonra eksi değerler sıfırlanır. `k`: iş parçacığı
     #[inline(always)]
-    pub fn run<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut Map, relu: bool, add: bool, k: usize) {
+    pub fn run<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut Map, area: &Area, relu: bool, add: bool, k: usize) {
         assert!(a.c == self.from);
         o.fit(a.w, a.h, self.to);
         let line = (a.w + 2) * self.to;
-        crate::split(o.d[line..][..a.h * line].chunks_mut(a.h.div_ceil(k) * line).enumerate(), #[inline(always)] |(i, o)| self.rows::<FMA, WIDE>(a, o, i * a.h.div_ceil(k), relu, add));
+        crate::split(o.d[line..][..a.h * line].chunks_mut(a.h.div_ceil(k) * line).enumerate(), #[inline(always)] |(i, o)| self.rows::<FMA, WIDE>(a, o, area, i * a.h.div_ceil(k), relu, add));
     }
     /// `o`: `from` satırından başlayan çıkış satırları
     #[inline(always)]
-    fn rows<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut [f32], from: usize, relu: bool, add: bool) {
+    fn rows<const FMA: bool, const WIDE: bool>(&self, a: &Map, o: &mut [f32], area: &Area, from: usize, relu: bool, add: bool) {
         match (group(self.to), WIDE) {
-            (4, true) => self.go::<FMA, 3, 4>(a, o, from, relu, add),
-            (3, true) => self.go::<FMA, 4, 3>(a, o, from, relu, add),
-            (2, true) => self.go::<FMA, 6, 2>(a, o, from, relu, add),
-            (4, false) => self.go::<FMA, 1, 4>(a, o, from, relu, add),
-            (3, false) => self.go::<FMA, 2, 3>(a, o, from, relu, add),
-            (2, false) => self.go::<FMA, 3, 2>(a, o, from, relu, add),
-            _ => self.go::<FMA, 4, 1>(a, o, from, relu, add),
+            (4, true) => self.go::<FMA, 3, 4>(a, o, area, from, relu, add),
+            (3, true) => self.go::<FMA, 4, 3>(a, o, area, from, relu, add),
+            (2, true) => self.go::<FMA, 6, 2>(a, o, area, from, relu, add),
+            (4, false) => self.go::<FMA, 1, 4>(a, o, area, from, relu, add),
+            (3, false) => self.go::<FMA, 2, 3>(a, o, area, from, relu, add),
+            (2, false) => self.go::<FMA, 3, 2>(a, o, area, from, relu, add),
+            _ => self.go::<FMA, 4, 1>(a, o, area, from, relu, add),
         }
     }
     #[inline(always)]
-    fn go<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut [f32], from: usize, relu: bool, add: bool) {
+    fn go<const FMA: bool, const P: usize, const R: usize>(&self, a: &Map, o: &mut [f32], area: &Area, from: usize, relu: bool, add: bool) {
         let n = self.from * self.side;
         let edge = self.side / 2;
         for (y, o) in o.chunks_exact_mut((a.w + 2) * self.to).enumerate() {
             let y = y + from;
             for (g, w) in self.w.chunks_exact(n * self.side * R).enumerate() {
-                let mut x = 0;
-                while x < a.w {
+                for &(mut x, end) in &area[y] { while x < end {
                     // Son grupta kalan noktalar tek tek
-                    if x + P <= a.w { self.dots::<FMA, P, R>(a, o, x, y, g, w, n, edge, relu, add); x += P } else { self.dots::<FMA, 1, R>(a, o, x, y, g, w, n, edge, relu, add); x += 1 }
-                }
+                    if x + P <= end { self.dots::<FMA, P, R>(a, o, x, y, g, w, n, edge, relu, add); x += P } else { self.dots::<FMA, 1, R>(a, o, x, y, g, w, n, edge, relu, add); x += 1 }
+                } }
             }
         }
     }
