@@ -51,12 +51,12 @@ pub struct Frame { pub w: u32, pub h: u32, pub px: Vec<u32>, /** kalitesi yapay 
 #[derive(Default)]
 struct Yuv { w: usize, h: usize, y: Vec<u8>, u: Vec<u8>, v: Vec<u8>, sy: usize, suv: usize, hd: bool, pts: i64, dur: i64, /** çözülme sırası; üretilen karede 0 */ id: u64, /** ardındaki aralığa bakıldı */ seen: bool, /** yerine ara kare gösterilecek */ skip: bool }
 /// Bir renk düzleminin istenen boydaki satırlarını üretir
-struct Lane<'a> { d: &'a [u8], w: usize, h: usize, s: usize, /** küçültmede ortalaması alınan kare */ n: usize, small: Vec<u8>, cols: Vec<(u32, u16)>, mix: Vec<u8>, row: Vec<u8> }
+struct Lane<'a> { d: &'a [u8], w: usize, h: usize, s: usize, /** küçültmede ortalaması alınan kare */ n: usize, small: Vec<u8>, cols: ara::Cols, /** eni ayarlanmış son iki satır ve sıraları */ wide: [(usize, Vec<u8>); 2], row: Vec<u8> }
 impl<'a> Lane<'a> {
     fn new(d: &'a [u8], w: usize, h: usize, s: usize, ow: usize, oh: usize) -> Self {
         // Yarıdan fazla küçültmede önce komşu noktaların ortalaması alınır, yoksa görüntü titrer
         let n = (w / ow.max(1)).min(h / oh.max(1)).clamp(1, 8);
-        let mut l = Lane { d, w, h, s, n, small: vec![], cols: vec![], mix: vec![], row: vec![0; ow] };
+        let mut l = Lane { d, w, h, s, n, small: vec![], cols: Default::default(), wide: [(usize::MAX, vec![]), (usize::MAX, vec![])], row: vec![0; ow] };
         if n > 1 {
             let (nw, nh) = (w / n, h / n);
             let mut sum = vec![0u32; nw];
@@ -70,8 +70,7 @@ impl<'a> Lane<'a> {
             (l.w, l.h, l.s) = (nw, nh, nw);
         }
         if l.w != ow {
-            let k = l.w as f32 / ow as f32;
-            l.cols = (0..ow).map(|x| { let p = ((x as f32 + 0.5) * k - 0.5).clamp(0.0, (l.w - 1) as f32); (p as u32, (p.fract() * 256.0) as u16) }).collect();
+            l.cols = ara::Cols::new(l.w, ow);
         }
         l
     }
@@ -79,17 +78,18 @@ impl<'a> Lane<'a> {
         let src: &[u8] = if self.n > 1 { &self.small } else { self.d };
         let p = if self.h == oh { y as f32 } else { ((y as f32 + 0.5) * self.h as f32 / oh as f32 - 0.5).clamp(0.0, (self.h - 1) as f32) };
         let (i, f) = (p as usize, (p.fract() * 256.0) as u16);
-        let a = &src[i * self.s..][..self.w];
-        let line: &[u8] = if f < 8 { a } else {
-            let b = &src[(i + 1).min(self.h - 1) * self.s..][..self.w];
-            self.mix.resize(self.w, 0);
-            for ((o, a), b) in self.mix.iter_mut().zip(a).zip(b) { *o = ((*a as u16 * (256 - f) + *b as u16 * f) >> 8) as u8 }
-            &self.mix
-        };
-        if self.cols.is_empty() { self.row.copy_from_slice(line) } else {
-            let last = self.w - 1;
-            for (o, (i, f)) in self.row.iter_mut().zip(&self.cols) { let i = *i as usize; *o = ((line[i] as u16 * (256 - f) + line[(i + 1).min(last)] as u16 * f) >> 8) as u8 }
+        let get = |i: usize| &src[i * self.s..][..self.w];
+        if self.cols.is_empty() {
+            if f < 8 { return get(i) }
+            ara::blend(get(i), get((i + 1).min(self.h - 1)), f, &mut self.row);
+            return &self.row
         }
+        // Büyütürken aynı satırlar art arda okunur: her biri bir kez genişletilir
+        let j = if f < 8 { i } else { (i + 1).min(self.h - 1) };
+        if self.wide[0].0 != i { self.wide.swap(0, 1) }
+        for (k, i) in [(0, i), (1, j)] { if self.wide[k].0 != i && (k == 0 || i != self.wide[0].0) { let w = &mut self.wide[k]; w.0 = i; w.1.resize(self.row.len(), 0); self.cols.run(get(i), &mut w.1) } }
+        if i == j { return &self.wide[0].1 }
+        ara::blend(&self.wide[0].1, &self.wide[1].1, f, &mut self.row);
         &self.row
     }
 }
@@ -115,15 +115,9 @@ impl Yuv {
         let (cw, ch) = (self.w.div_ceil(2), self.h.div_ceil(2));
         let y = match big { Some(d) => Lane::new(d, self.w * 2, self.h * 2, self.w * 2, ow, oh), None => Lane::new(&self.y, self.w, self.h, self.sy, ow, oh) };
         let mut l = [y, Lane::new(&self.u, cw, ch, self.suv, ow, oh), Lane::new(&self.v, cw, ch, self.suv, ow, oh)];
-        let (rv, gu, gv, bu) = if self.hd { (115i16, 14i16, 34i16, 135i16) } else { (102, 25, 52, 129) };
         for (j, o) in px.chunks_exact_mut(ow).enumerate() {
             let (j, [a, b, c]) = (j + at, &mut l);
-            let (y, u, v) = (a.row(j, oh), b.row(j, oh), c.row(j, oh));
-            for (((o, y), u), v) in o.iter_mut().zip(y).zip(u).zip(v) {
-                let (y, u, v) = ((*y as i16 - 16) * 75 + 32, *u as i16 - 128, *v as i16 - 128);
-                let f = |c: i16| (c >> 6).clamp(0, 255) as u8 as u32;
-                *o = f(y.saturating_add(rv * v)) << 16 | f(y.saturating_sub(gu * u).saturating_sub(gv * v)) << 8 | f(y.saturating_add((bu * u).clamp(-17000, 17000)));
-            }
+            ara::rgb(a.row(j, oh), b.row(j, oh), c.row(j, oh), self.hd, o);
         }
     }
 }
@@ -908,6 +902,7 @@ fn fill(sh: &Shared) {
             if ara.is_some() && closed != crate::model::get().is_some() { ara = None }
             let g = ara.get_or_insert_with(|| { closed = crate::model::get().is_some(); ara::Ara::with(crate::model::net()) });
             g.threads = cores.saturating_sub(1).clamp(1, 3);
+            g.many = at.len() > 1;
             let t0 = Instant::now();
             for (t, mut o) in at.iter().zip(l.drain(..)) {
                 let (p, q) = (a.pic(), b.pic());
@@ -928,8 +923,8 @@ fn fill(sh: &Shared) {
             let now = s.now(sh);
             late = late * 0.95 + (s.lost > lost || got.last().is_some_and(|o| o.pts <= now)) as u8 as f64;
             lost = s.lost;
-            // Yetişilemiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
-            if !g.light && (n >= 6 && need > room * 0.75 || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && need > room || late > 5.0 {
+            // Yetişilemiyorsa ya da işlemcinin üçte birinden çoğu buna gidiyorsa önce hafif ağa geçilir, o da olmazsa üretim durur
+            if !g.light && (n >= 6 && need > room * (cores as f64 / g.threads as f64 / 3.0).min(0.75) || late > 2.0) { (g.light, cost, n, late) = (true, 0.0, 0, 0.0) } else if n >= 6 && need > room || late > 5.0 {
                 // Kalite yükseltme de açıksa önce o bırakılır: kare hızı görüntünün inceliğinden önemlidir
                 if s.frame.as_ref().is_some_and(|f| f.fine) && s.nap.is_none() {
                     (cost, n, late) = (0.0, 0, 0.0);
