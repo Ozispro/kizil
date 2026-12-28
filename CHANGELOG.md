@@ -16,6 +16,10 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **YouTube "Bir hata oluştu" deyince** video kaldığı saniyeden kendiliğinden yeniden yüklenir.
 - **YouTube açılırken takılma:** Büyük betikler artık sayfa istemeden, arka planda derleniyor ve sonraki açılışlar için saklanıyor. Linux denememizde YouTube'un ilk açılışındaki en uzun donma 0,59 saniyeden 0,32 saniyeye indi. Derlenen betik gizli sekmede saklanmaz, geçmiş silinince silinir.
 - **Tam ekrandan çıkış:** Pencerenin boyu değişince sayfanın bütün biçim kuralları baştan okunmuyor. YouTube'da bu iş 80 ile 124 milisaniye sürüyordu, artık 1 milisaniyenin altında. Yeni bir boya ilk geçiş yine yaklaşık 100 milisaniye sürer.
+- **Sitelerdeki videolar KızılFire'da oynuyor:** Bugüne kadar YouTube dışındaki sitelerde video siyah kalıyordu, Windows'ta sesli video sayfayı durduruyordu. Artık görüntü de ses de geliyor, YDKOS bu videolarda da seçilebiliyor. Görüntü yine dışarıya kapalı süreçte çözülüyor.
+- **Yazı kutuları:** Kutudaki yazı fareyle, çift tıkla, Shift ve oklarla seçiliyor. Seçili yazının üstüne yazılıyor, kesiliyor, Ctrl+Z ile geri alınıyor. Sağ tıkta Kes, Kopyala, Yapıştır, Tümünü seç ve Geri al var. Ctrl+A artık bütün sayfayı değil kutuyu seçiyor.
+- **Satır içi düğme kodları:** `oninput="hesapla(value)"` gibi yazılmış düğmeler, kaydırıcılar ve formlar çalışıyor.
+- **WAV sesleri** çalıyor. Sayfanın başına dönüldüğünü bekleyen siteler bunu artık öğreniyor.
 
 ## Kizil V.0.5.1
 

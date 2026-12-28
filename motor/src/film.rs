@@ -165,8 +165,8 @@ impl Ring {
 /// Kutudan pencereye giden sesin hızı ve sayfada çözülmesinden duyulmasına kadar geçen süre
 const HZ: u32 = 48000;
 const LATE: Duration = Duration::from_millis(90);
-/// Kutudaki oynatıcının pencereye verdikleri: gösterilen kare (hızı, gösterilen ve atlanan sayısıyla) ve ses
-pub enum Cast<'a> { Frame(&'a Yuv, [u32; 3]), Sound(&'a [i16]) }
+/// Kutudaki oynatıcının pencereye verdikleri: gösterilen kare (hızı, gösterilen ve atlanan sayısı, üretilmiş mi, üretme süresi) ve ses
+pub enum Cast<'a> { Frame(&'a Yuv, [u32; 5]), Sound(&'a [i16]) }
 type Far = Box<dyn Fn(u32, Cast) + Send + Sync>;
 /// Kutudaki süreçte pencereye giden yol. Çözücüler kutuda çalışır; penceredeki `Mirror` yalnızca gösterir ve çalar
 pub static FAR: std::sync::OnceLock<Far> = std::sync::OnceLock::new();
@@ -852,7 +852,7 @@ fn show(sh: &Shared) {
             while s.log.front().is_some_and(|l| t - l.0 > Duration::from_secs(1)) { s.log.pop_front(); }
             if let Some(o) = s.cur.replace(n.1) { s.keep(o) }
             s.frame = n.2;
-            let far = FAR.get().zip(s.cur.clone().filter(|_| s.show)).map(|(f, y)| (f, y, [s.pace, s.shown, s.lost]));
+            let far = FAR.get().zip(s.cur.clone().filter(|_| s.show)).map(|(f, y)| { let n = [s.pace, s.shown, s.lost, (y.id == 0) as u32, s.toil[0] as u32]; (f, y, n) });
             // İlk kareyle video oynamaya hazır olur: betik bunu bilmezse kendiliğinden başlayan video başlamaz
             let first = std::mem::take(&mut s.blank);
             drop(s);
@@ -1073,28 +1073,40 @@ impl Yuv {
     }
 }
 /// Kutudaki oynatıcının penceredeki yüzü
-pub struct Mirror { sh: Arc<Shared>, out: Option<Out>, coming: Option<Receiver<Option<Out>>>, tried: Option<Instant>, heard: Instant, rate: Rate }
+pub struct Mirror { sh: Arc<Shared>, out: Option<Out>, coming: Option<Receiver<Option<Out>>>, tried: Option<Instant>, heard: Instant, rate: Rate, lens: Lens }
 impl Mirror {
     pub fn new() -> Mirror {
         let sh = Arc::new(Shared { node: 0, wish: &WISH, m: Mutex::new(State::new()), cv: Condvar::new(), ring: Arc::default(), tell: Box::new(|_| {}) });
         { let mut r = sh.ring(); (r.vol, r.now) = (1.0, 1.0); }
-        Mirror { sh, out: None, coming: None, tried: None, heard: Instant::now(), rate: Rate::new(HZ, HZ) }
+        Mirror { sh, out: None, coming: None, tried: None, heard: Instant::now(), rate: Rate::new(HZ, HZ), lens: Lens::default() }
     }
     pub fn screen(&self) -> Screen { Screen(self.sh.clone()) }
-    pub fn frame(&mut self, y: Yuv, n: [u32; 3]) {
+    /// Gösterilen kare; kullanıcıya söylenecek söz döner
+    pub fn frame(&mut self, y: Yuv, n: [u32; 5]) -> Option<&'static str> {
         // Uzun süredir ses gelmiyorsa aygıt bırakılır
         if self.heard.elapsed() > Duration::from_secs(20) { (self.out, self.coming) = (None, None) }
         let mut s = self.sh.lock();
+        if !self.sh.wish.net.load(Relaxed) { (s.dull, s.nap) = (0, None); if self.lens.net.is_some() { self.lens = Lens::default() } }
+        if s.nap.is_some_and(|t| t <= Instant::now()) { s.nap = None }
         let want = s.want;
         s.size = (y.w as u32, y.h as u32);
         let y = Arc::new(y);
         s.cur = Some(y.clone());
         (s.pace, s.shown, s.lost) = (n[0], n[1], n[2]);
-        s.log.push_back((Instant::now(), false, 0));
+        s.toil[0] = n[4] as f64;
+        s.log.push_back((Instant::now(), n[3] > 0, 0));
+        let (fine, room) = (s.fine(&self.sh, &y), 1e6 / s.log.len().max(8) as f64);
         while s.log.front().is_some_and(|l| l.0.elapsed() > Duration::from_secs(1)) { s.log.pop_front(); }
         drop(s);
-        let f = (want.0 > 0).then(|| Arc::new(y.paint(want.0, want.1, None)));
-        self.sh.lock().frame = f;
+        let f = (want.0 > 0).then(|| Arc::new(self.lens.paint(&y, want, fine, n[3] > 0)));
+        let mut s = self.sh.lock();
+        s.frame = f;
+        if !fine || want.0 == 0 { return None }
+        s.toil[1] = self.lens.cost;
+        // Yetişemeyen bilgisayarda videonun kendisi gösterilir
+        if !self.lens.behind(room, false) || s.nap.is_some() { return None }
+        self.lens.clear();
+        s.dim().then_some(DIM)
     }
     pub fn sound(&mut self, d: &[i16]) {
         self.heard = Instant::now();

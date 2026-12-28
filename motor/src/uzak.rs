@@ -47,6 +47,8 @@ const CMD: u8 = 1;
 const DONE: u8 = 2;
 const FLOW: u8 = 3;
 const TOLD: u8 = 4;
+/// Kullanıcının YDKOS seçimi ve yapay zekânın dosyası: videolar kutuda çözülür, ara kareler de orada üretilir
+const WISH: u8 = 5;
 // kutudan pencereye
 const READY: u8 = 0;
 const EV: u8 = 1;
@@ -215,7 +217,7 @@ fn skip(r: &mut impl Read) -> Option<()> {
 
 /// Son görüntünün pencerede kalan parçaları: kutu yalnızca değişeni gönderir
 #[derive(Default)]
-struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, /** çizim alanlarının bir önceki hâlleri: yeni kare onların üstüne yazılır */ spares: Shots, guests: Guests, films: HashMap<u32, crate::film::Mirror> }
+struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, /** çizim alanlarının bir önceki hâlleri: yeni kare onların üstüne yazılır */ spares: Shots, guests: Guests, films: HashMap<u32, crate::film::Mirror>, /** kutuya bildirilen YDKOS seçimi, dosyası verildi mi */ wish: (u32, bool) }
 
 struct Gate {
     ctx: Arc<Ctx>,
@@ -262,10 +264,12 @@ impl Gate {
             }
             SCENE => self.scene(i)?,
             FILM => {
-                let (n, l): (u32, (u32, u32, u32)) = Tel::get(&mut i)?;
+                let (n, l): (u32, ((u32, u32, u32), (u32, u32))) = Tel::get(&mut i)?;
                 let y = crate::film::Yuv::unpack(i.rest())?;
                 self.url()?;
-                self.film(n)?.frame(y, [l.0, l.1, l.2]);
+                let say = self.film(n)?.frame(y, [l.0.0, l.0.1, l.0.2, l.1.0, l.1.1]);
+                if let Some(t) = say { (self.out)(Ev::Say(t.into())) }
+                self.wish();
                 (self.out)(Ev::Film(format!("{}{n}", crate::paint::FILM).into()));
             }
             HEAR => {
@@ -278,6 +282,14 @@ impl Gate {
             _ => return None,
         }
         Some(())
+    }
+    /// YDKOS seçimi değiştiyse kutuya bildirir
+    fn wish(&mut self) {
+        let (fps, had) = (crate::film::WISH.fps.load(Relaxed), self.view.wish.1);
+        let net = crate::model::get().filter(|_| fps > 0 && !had);
+        if fps == self.view.wish.0 && net.is_none() { return }
+        self.view.wish = (fps, had || net.is_some());
+        let _ = self.to.send(frame(WISH, |o| { fps.put(o); if let Some(d) = net { o.extend_from_slice(d) } }));
     }
     /// Bu öğenin penceredeki oynatıcısı; sayısı sayfadakiyle aynıdır (page.rs, `film`)
     fn film(&mut self, n: u32) -> Option<&mut crate::film::Mirror> {
@@ -308,7 +320,7 @@ impl Gate {
         let touched = hold(&self.seat).touch.elapsed() < Duration::from_secs(30);
         let web = |u: &Url| matches!(u.scheme(), "http" | "https");
         let e = match e {
-            Ev::Commit { swap, .. } => { self.view = View::default(); Ev::Commit { url, own: false, swap } }
+            Ev::Commit { swap, .. } => { self.view = View { wish: self.view.wish, ..Default::default() }; Ev::Commit { url, own: false, swap } }
             Ev::Moved(u, new) => { if u.origin() != url.origin() { return None } hold(&self.seat).url = Some(u.clone()); Ev::Moved(u, new) }
             Ev::Open(r, new) => { if !web(&r.url) || new && !touched { return Some(()) } Ev::Open(Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, new) }
             Ev::Load(r, swap, n) => { if web(&r.url) { let _ = self.back.send(Cmd::Kutu(News::Load(self.id, Req { kind: Kind::Page, from: Some(url), extra: parts(&r), within: Within::default(), ..r }, swap, n))); } return Some(()) }
@@ -550,6 +562,11 @@ impl Link {
     fn heed(&self, b: &[u8], page: &page::Worker) -> Option<()> {
         let mut i = In::new(b);
         match u8::get(&mut i)? {
+            WISH => {
+                crate::film::WISH.fps.store(u32::get(&mut i)?, Relaxed);
+                let d = i.rest();
+                if !d.is_empty() { crate::model::set(d.to_vec()) }
+            }
             CMD => page.send(Tel::get(&mut i)?).ok()?,
             FLOW => { let id = u32::get(&mut i)?; let l = match hold(&self.wait).get(&id) { Some(Wait::Net(_, Some(l))) => l.clone(), _ => return Some(()) }; (l.0)(Flow::get(&mut i)?) }
             DONE => { let w = hold(&self.wait).remove(&u32::get(&mut i)?); if let Some(Wait::Net(tx, _)) = w { let _ = tx.send(Tel::get(&mut i)?); } }
@@ -629,7 +646,7 @@ pub fn serve() -> ! {
     std::panic::set_hook(Box::new(move |i| { if crate::noisy() { eprintln!("{i}") } l.send(frame(LOG, |o| i.to_string().put(o))) }));
     let l = link.clone();
     let _ = crate::film::FAR.set(Box::new(move |n, c| l.send(match c {
-        crate::film::Cast::Frame(y, m) => frame(FILM, |o| { (n, (m[0], m[1], m[2])).put(o); y.pack(o) }),
+        crate::film::Cast::Frame(y, m) => frame(FILM, |o| { (n, ((m[0], m[1], m[2]), (m[3], m[4]))).put(o); y.pack(o) }),
         crate::film::Cast::Sound(d) => frame(HEAR, |o| { n.put(o); o.extend(d.iter().flat_map(|v| v.to_le_bytes())) }),
     })));
     let fonts = Fonts::from_table(table);
@@ -760,6 +777,31 @@ mod tests {
         let (t, _) = play_in(c, &format!("{far}/"), &[], read, &[], "bitti", 20);
         assert!(t.contains("[0] bitti"), "{t}");
         assert!(log.lock().unwrap().iter().any(|q| q.starts_with("GET /ic ") && !q.contains("Cookie:")), "{log:?}");
+    }
+
+    /// Kutudaki sayfanın videosu: kareler ve ses pencereye ulaşır, süreç ayakta kalır (Windows'ta ses kitaplığı kutuda yüklenemez)
+    #[test]
+    #[cfg_attr(not(any(target_os = "linux", windows)), ignore = "kutu bu sistemde kapalı")]
+    fn boxed_video() {
+        let (tx, rx) = channel();
+        let p = page::start(ctx(), false, move |e| drop(tx.send(e)));
+        p.send(Cmd::Size(900.0, 600.0, 1.0)).unwrap();
+        let u = Url::parse("http://127.0.0.1:9/").unwrap();
+        let h = format!("<video id=v muted autoplay width=320 height=240></video><p id=o></p><script>v.src=URL.createObjectURL(new Blob([new Uint8Array({:?})],{{type:'video/mp4'}}));v.onended=()=>o.textContent='bitti '+(v.currentTime>1.5)</script>", crate::film::tests::CLIP);
+        let head = HashMap::from([("content-type".to_string(), "text/html; charset=utf-8".to_string())]);
+        p.send(Cmd::Net(0, page::What::Page(Ok(Resp { url: u.clone(), status: 200, head, body: h.into(), file: None }), u))).unwrap();
+        let (end, mut scene, mut n) = (Instant::now() + Duration::from_secs(30), None::<Arc<Scene>>, 0);
+        loop {
+            assert!(Instant::now() < end, "{n} kare geldi");
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(Ev::Scene(s)) => scene = Some(s),
+                Ok(Ev::Film(k)) => if let Some(f) = scene.as_ref().and_then(|s| s.pics.films.get(&k)?.shot(320, 240)) { assert_eq!((f.w, f.h, f.px.len()), (320, 240, 76800)); n += f.px.iter().any(|c| *c != f.px[0]) as u32 },
+                Ok(Ev::Crash) => panic!("sayfa durdu"),
+                _ => {}
+            }
+            if scene.as_ref().is_some_and(|s| s.list.items.iter().any(|i| matches!(i, It::Text { text, .. } if text.contains("bitti true")))) { break }
+        }
+        assert!(n > 20, "{n} kare geldi");
     }
 
     /// Aynı sayfanın içindeki iki sayfa dıştakine uğramadan konuşur: adıyla bulunur, kapı (MessagePort) iki yönde çalışır,
