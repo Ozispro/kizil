@@ -109,6 +109,8 @@ pub enum Msg {
     Page(u64, Ev),
     /// Sistem motorunda açık sekmeden
     Web(u64, WebEv),
+    /// Bekleme yazısı çizildi, sekmede Chromium açılabilir
+    Cold(u64, Url),
     /// İndirmenin numarası, inen, toplam
     Down(u64, u64, u64),
     Saved(u64, Result<u64, String>),
@@ -387,6 +389,10 @@ struct App {
     downs: Vec<Down>,
     shelf: Shelf,
     say: Option<(String, Instant)>,
+    /// Chromium bu oturumda henüz açılmadı (Windows'ta ilki pencereyi bekletir)
+    cold: bool,
+    /// Chromium açılınca söylenecek
+    later_say: Option<String>,
     press: Option<((f32, f32), bool)>,
     finger: Option<Finger>,
     /// Ham girdili sayfaya dokunan öteki parmaklar: (parmak, sekme kimliği)
@@ -621,7 +627,7 @@ pub fn run(first: Option<String>) {
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
         ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), cam: Cam::default(), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
-        falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), taps: 0, closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
+        falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, cold: cfg!(windows), later_say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), taps: 0, closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.model();
     a.recall();
@@ -970,6 +976,14 @@ impl App {
             return;
         }
         let id = self.tabs[i].id;
+        // WebView2'nin makinedeki ilk açılışı pencereyi saniyelerce durdurur (ölçülen 9 sn); önce haber verilir
+        if std::mem::take(&mut self.cold) {
+            self.tell(format!("{} hazırlanıyor, ilk açılış biraz sürebilir…", web::NAME));
+            if let Some((_, at)) = &mut self.say { *at = at.checked_sub(Duration::from_millis(200)).unwrap_or(*at) }
+            let (p, u) = (self.proxy.clone(), u.clone());
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(80)); drop(p.send_event(Msg::Cold(id, u))) });
+            return;
+        }
         self.left_addon(id);
         let Some(i) = self.index(id) else { return };
         let t = &mut self.tabs[i];
@@ -1062,8 +1076,10 @@ impl App {
         let site = web::key(&u);
         self.learn(c, &site, to);
         self.tabs[c].nav = Nav::Same;
+        let wait = to && self.cold;
         if to { self.to_web(c, &u) } else { self.worker(c); self.load_own(c, u.as_str()) }
-        self.tell(format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { surum::own() }));
+        let t = format!("{site} bundan sonra {} ile açılacak", if to { web::NAME } else { surum::own() });
+        if wait && !self.cold && self.tabs[c].web.is_none() { self.later_say = Some(t) } else { self.tell(t) }
     }
     /// PhET'in tanıtım sayfasından açılan simülasyon aynı sekmede KızılFire'a geçer; Geri düğmesi tanıtım sayfasına döner.
     /// Sekmede bilerek sistem motoruyla açılan simülasyona dokunulmaz.
@@ -2669,6 +2685,8 @@ impl App {
                 if eng {
                     // Sayfanın üstüne çizilemediği için ileti araç çubuğunda gösterilir
                     let r = R::new(150.0, tabs_h() + 6.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
+                    // Cam temalarda alttaki adres görünmesin
+                    self.rect(r, v(panel()), 10.5);
                     self.rect(r, v(dusk(0.15)), 10.5);
                     self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(ink()), false);
                     if o < 1.0 { self.live = true }
@@ -3800,6 +3818,11 @@ impl App {
                 Err(m) => self.tell(&m),
             },
             Msg::Web(id, e) => self.web_event(id, e),
+            Msg::Cold(id, u) => {
+                if let Some(i) = self.index(id).filter(|i| self.tabs[*i].web.is_none()) { self.to_web(i, &u) }
+                self.say = None;
+                if let Some(t) = self.later_say.take() { self.tell(t) }
+            }
             Msg::Down(i, n, t) => { if let Some(d) = self.downs.iter_mut().find(|d| d.id == i) { d.feed(n, t) } self.downs_beat(); self.paint() }
             Msg::Memory(n) => self.weigh(n),
             Msg::Saved(i, r) => self.end_down(i, r),

@@ -20,6 +20,7 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Yazı kutuları:** Kutudaki yazı fareyle, çift tıkla, Shift ve oklarla seçiliyor. Seçili yazının üstüne yazılıyor, kesiliyor, Ctrl+Z ile geri alınıyor. Sağ tıkta Kes, Kopyala, Yapıştır, Tümünü seç ve Geri al var. Ctrl+A artık bütün sayfayı değil kutuyu seçiyor.
 - **Satır içi düğme kodları:** `oninput="hesapla(value)"` gibi yazılmış düğmeler, kaydırıcılar ve formlar çalışıyor.
 - **Google ve öteki Chromium siteleri boş kalmıyor:** Windows'ta program açıldıktan sonra Chromium ile açılan ilk site bazen boş ekranda kalıyordu; artık kendiliğinden yeniden isteniyor.
+- **Chromium'un ilk açılışı:** Windows'ta Chromium bilgisayarda ilk kez açılırken pencere birkaç saniye bekleyebiliyor. Artık "Chromium hazırlanıyor" yazıyor. Cam temalarda araç çubuğundaki ileti alttaki adresle karışmıyor.
 - **WAV sesleri** çalıyor. Sayfanın başına dönüldüğünü bekleyen siteler bunu artık öğreniyor.
 
 ## Kizil V.0.5.1
