@@ -5118,7 +5118,7 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
         // Çift tık ortadaki sözcüğü seçer
         for k in [Sweep::Down, Sweep::Word] { p.send(Cmd::Sweep(x + 28.0, y - 3.0, k)).unwrap() }
         key("x", 1);
-        assert_eq!(wait("[bir  uc]").1, ["iki"]);
+        assert_eq!(wait("[bir uc]").1, ["iki"]);
         key("z", 1);
         wait("[bir iki uc]");
         key("a", 1);

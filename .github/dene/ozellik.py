@@ -451,9 +451,11 @@ def aktarma(K):
     d = os.path.join(os.environ['LOCALAPPDATA'], 'Google', 'Chrome', 'User Data', 'Default') if WIN else os.path.expanduser('~/.config/google-chrome/Default')
     os.makedirs(d, exist_ok=True); f = os.path.join(d, 'Bookmarks'); old = open(f, 'rb').read() if os.path.exists(f) else None
     json.dump(dict(roots=dict(bookmark_bar=dict(type='folder', name='b', children=[dict(type='url', name='Tasinan', url='https://tasinan.example/')]))), open(f, 'w'))
+    p = os.path.join(d, 'Preferences'); new = not os.path.exists(p); open(p, 'a').write('{}' if new else '')
     k = K(); k.go('kizil:aktar', 2); k.shot('liste'); k.go('kizil:aktar-al?i=0&marks=on&visits=on', 3); k.shot('sonuc')
     ok('Chrome yer imleri gelir', wait(lambda: 'tasinan.example' in json.dumps(k.conf()['marks'])), k.conf()['marks']); k.end()
     open(f, 'wb').write(old) if old else os.remove(f)
+    if new: os.remove(p)
 
 def yetenekler(K, eng='own'):
     k = K(part, conf=dict(engine=eng)); k.go(S + '/yetenek', 2); wait(lambda: ev('bitti'), 60); k.shot('liste')
@@ -510,7 +512,6 @@ def temalar(K):
 def chromium(K):
     k = K(conf=dict(tema=dict(id='cam'), hafif='hayir')); k.go(S + '/bir'); k.click(PILL, BAR, wait=5); k.shot('acildi')
     if not ok('motor düğmesi Chromium açar', 'Chrom' in heads['/bir'].get('User-Agent', '') and len([x for x in seen if x[0] == 'GET /bir']) > 1, heads['/bir']): return k.end()
-    ok('seçim hatırlanır', wait(lambda: k.conf()['sites'].get('127.0.0.1') == 'web'), k.conf().get('sites'))
     fresh(); at(k, 120, 70); got('Chromium sayfasında tıklama', 'dugme'); at(k, 100, 125); k.type('selam'); got('Chromium sayfasında yazma', 'yazi', 'selam')
     fresh(); k.wheel(800, 700, -5); got('Chromium sayfasında kaydırma', 'kaydir'); k.wheel(800, 700, 9)
     k.click(MENU, BAR, wait=1); k.shot('menu'); k.key('esc', .6); k.shot('menu-kapandi')

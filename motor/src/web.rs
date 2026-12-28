@@ -58,6 +58,9 @@ pub struct View {
     v: WebView,
     last: Cell<(i32, i32, u32, u32)>,
     shown: Cell<bool>,
+    /// Sayfa gelmeye başladı (ya da indirme oldu); değilse kaç kez yeniden istendi
+    pub begun: Cell<bool>,
+    tries: Cell<u8>,
     pub fullscreen: bool,
     pub sound: bool,
     #[cfg(target_os = "linux")]
@@ -339,7 +342,7 @@ impl Shared {
             let _ = v.clear_all_browsing_data();
             let _ = v.load_url(s.url);
         }
-        Ok(View { v, last: Cell::new(q), shown: Cell::new(true), fullscreen: false, sound: false, #[cfg(target_os = "linux")] x })
+        Ok(View { v, last: Cell::new(q), shown: Cell::new(true), begun: Cell::new(false), tries: Cell::new(0), fullscreen: false, sound: false, #[cfg(target_os = "linux")] x })
     }
 }
 
@@ -363,6 +366,14 @@ impl View {
             }
         }
         if self.shown.replace(show) != show { let _ = self.v.set_visible(show); }
+    }
+    /// Hiç başlamadan boş biten ilk sayfayı yeniden ister
+    pub fn again(&self, u: &str) -> bool {
+        let n = self.tries.get();
+        if self.begun.get() || n >= 5 || !u.starts_with("http") { return false }
+        self.tries.set(n + 1);
+        self.load(u);
+        true
     }
     pub fn load(&self, u: &str) {
         let _ = self.v.load_url(u);

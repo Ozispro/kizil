@@ -1075,6 +1075,7 @@ impl App {
         // Haberi veren sekme bu arada kapanmış olabilir; Linux'ta ortak motorun bütün indirmelerini ilk sekme bildirir
         let e = match e {
             WebEv::Down(u, p, quiet) => {
+                if let Some(v) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.web.as_ref()) { v.begun.set(true) }
                 self.add_down(p, &u, 0, quiet, id);
                 if let Some(d) = self.downs.last() { let t = format!("{} indiriliyor…", d.name); self.tell(t) }
                 return;
@@ -1095,6 +1096,9 @@ impl App {
                 if here { self.name() }
             }
             WebEv::Load(done, u) => {
+                // Windows: oturumun ilk görünümünde reklam engelleyici kurulurken ilk sayfanın isteği kesilebiliyor, sayfa boş kalıyordu
+                if u == "about:blank" && done && self.tabs[i].web.as_ref().is_some_and(|v| v.again(&self.tabs[i].url)) { return }
+                if u != "about:blank" { if let Some(v) = &self.tabs[i].web { v.begun.set(true) } }
                 if !done && self.home(i, &u) { return }
                 self.shade_web(i);
                 let t = &mut self.tabs[i];
@@ -1117,7 +1121,7 @@ impl App {
                 let (show, quiet) = (self.seen(i), self.tabs[i].quiet);
                 self.open_as(&u, show, None, quiet);
             }
-            WebEv::Up(u) => if let Some(v) = &self.tabs[i].web { v.load(&u.replacen("http://", "https://", 1)) },
+            WebEv::Up(u) => if let Some(v) = &self.tabs[i].web { v.begun.set(true); v.load(&u.replacen("http://", "https://", 1)) },
             WebEv::Full(on) => {
                 let here = self.seen(i);
                 if here && on { self.aim(i) }

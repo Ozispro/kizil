@@ -217,7 +217,7 @@
     if (l.ready < 3 && o.ready >= 3 && !m.paused && !l.ended && !l.seeking) { if (!go('timeupdate', 'waiting')) return; }
     const t = N.now(); if (!m.paused && l.time !== o.time && t - m.tick > 200) { m.tick = t; go('timeupdate'); }
   };
-  const TYPES = /\.(webm|ogv|ogg|oga|wav|flac|m3u8|mpd)([?#]|$)/i;
+  const TYPES = /\.(webm|ogv|ogg|oga|flac|m3u8|mpd)([?#]|$)/i;
   const open = (e) => {
     const m = reel(e), g = ++m.gen; if (m.flow) { stopFlow(m.flow); m.flow = 0; } if (m.ms) { m.ms.$close(); m.ms = null; }
     if (m.net !== 0) { if (m.net === 2) say(e, 'abort'); settle2(m, new DOMException('Yeni kaynak yüklendi', 'AbortError')); say(e, 'emptied'); if (m.gen !== g) return; if (!m.paused) { m.paused = true; } }
