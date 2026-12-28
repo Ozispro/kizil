@@ -460,7 +460,8 @@ def aktarma(K):
 def yetenekler(K, eng='own'):
     k = K(part, conf=dict(engine=eng)); k.go(S + '/yetenek', 2); wait(lambda: ev('bitti'), 60); k.shot('liste')
     l = [x for x in seen if x[0] and x[0].startswith('y:')]
-    for n, v in l: ok(n[2:], v == 'true', v)
+    # KızılFire'da WebGL bilerek yalnızca PhET sayfalarında açıktır
+    for n, v in l: ok(n[2:], v == ('false' if eng == 'own' and 'webgl' in n else 'true'), v)
     ok('bütün denemeler bitti', ev('bitti') and len(l) > 25, len(l)); print('  bir saniyede kare:', ev('kare')); k.end()
 
 def kutular(K):
