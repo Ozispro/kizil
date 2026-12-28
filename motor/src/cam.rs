@@ -38,6 +38,37 @@ fn haze(p: &mut [[f32; 3]], w: usize, h: usize, n: usize) {
         for x in 0..w { pass(p, x, w, h) }
     }
 }
+/// Satırları doldurur; büyük görüntüde işi çekirdeklere böler
+fn rows(o: &mut [u32], w: usize, row: impl Fn(usize, &mut [u32]) + Sync) {
+    let n = if o.len() > 260_000 { std::thread::available_parallelism().map_or(1, |n| n.get()).min(4) } else { 1 };
+    let each = (o.len() / w.max(1)).div_ceil(n).max(1);
+    std::thread::scope(|s| {
+        let row = &row;
+        for (i, part) in o.chunks_mut(each * w.max(1)).enumerate() {
+            let mut go = move || for (j, l) in part.chunks_mut(w).enumerate() { row(i * each + j, l) };
+            if n == 1 { go() } else { s.spawn(go); }
+        }
+    });
+}
+/// Desenin resmi: her çekirdek bir şeridini çizer.
+fn draw(d: &str, w: usize, h: usize, db: &Arc<fontdb::Database>) -> Option<Vec<u32>> {
+    let t = paint::svg(d.as_bytes(), db, Some((w as u32, h as u32)))?;
+    let (sx, sy) = (w as f32 / t.size().width(), h as f32 / t.size().height());
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+    let each = h.div_ceil(n).max(1);
+    let mut o = vec![0u32; w * h];
+    std::thread::scope(|s| {
+        for (i, part) in o.chunks_mut(each * w).enumerate() {
+            let t = &t;
+            s.spawn(move || {
+                let Some(mut m) = resvg::tiny_skia::Pixmap::new(w as u32, (part.len() / w) as u32) else { return };
+                resvg::render(t, resvg::tiny_skia::Transform::from_scale(sx, sy).post_translate(0.0, -((i * each) as f32)), &mut m.as_mut());
+                for (o, p) in part.iter_mut().zip(m.pixels()) { *o = (p.red() as u32) << 16 | (p.green() as u32) << 8 | p.blue() as u32 }
+            });
+        }
+    });
+    Some(o)
+}
 /// `src` (`w`×`h`) görüntüsünün camın arkasından görünüşü. Köşelerin dışı kesilmez, onu `paste` yapar
 fn glass(src: &[u32], w: usize, h: usize, rad: f32, g: &Glass) -> Vec<u32> {
     let mut o = vec![0u32; w * h];
@@ -54,6 +85,35 @@ fn glass(src: &[u32], w: usize, h: usize, rad: f32, g: &Glass) -> Vec<u32> {
         }
     }
     haze(&mut p, sw, sh, (g.blur * 0.5 / z as f32).round() as usize);
+    let day = g.ground[0] + g.ground[1] + g.ground[2] > 382.0;
+    // Renkler canlanır, zeminin rengi karışır; parlak sayfanın üstünde de yazı okunsun diye koyu camın ışığı sınırlanır
+    let tone = |c: [f32; 3]| {
+        let gray = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+        let v: [f32; 3] = std::array::from_fn(|i| { let v = gray + (c[i] - gray) * 1.3; v + (g.ground[i] - v) * g.tint });
+        let l = (v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11).clamp(1.0, 254.0);
+        let (far, to) = if day { (255.0 - l, 255.0) } else { (l, 0.0) };
+        let hold = if far > KNEE { (KNEE + (CAP - KNEE) * (1.0 - (-(far - KNEE) / (CAP - KNEE)).exp())) / far } else { 1.0 };
+        v.map(|v| to + (v - to) * hold)
+    };
+    if g.edge == 0.0 && g.rim == 0.0 {
+        // Işıksız, kenarsız düz buğu (pencerenin arka planı): renkler küçük görüntüde hesaplanır, büyütürken yalnızca karıştırılır
+        let p: Vec<[u32; 3]> = p.into_iter().map(|c| tone(c).map(|v| (v.clamp(0.0, 255.0) * 256.0) as u32)).collect();
+        let spot = |x: usize, n: usize| { let v = ((x as f32 + 0.5) / z as f32 - 0.5).clamp(0.0, (n - 1) as f32); (v as usize, (v.fract() * 256.0) as u32) };
+        let xs: Vec<(usize, u32)> = (0..w).map(|x| spot(x, sw)).collect();
+        rows(&mut o, w, |y, o| {
+            let (j, fy) = spot(y, sh);
+            let j1 = (j + 1).min(sh - 1);
+            // Bu satırın dikine karışmış hâli
+            let l: Vec<[u32; 3]> = (0..sw).map(|i| std::array::from_fn(|q| (p[j * sw + i][q] * (256 - fy) + p[j1 * sw + i][q] * fy) >> 8)).collect();
+            for (x, (o, &(i, fx))) in o.iter_mut().zip(&xs).enumerate() {
+                let (a, b) = (l[i], l[(i + 1).min(sw - 1)]);
+                let grain = ((x * 7 + y * 13) % 16) as u32 * 16;
+                let q = |q: usize| ((((a[q] * (256 - fx) + b[q] * fx) >> 8) + grain) >> 8).min(255);
+                *o = q(0) << 16 | q(1) << 8 | q(2);
+            }
+        });
+        return o;
+    }
     let at = |x: f32, y: f32| {
         let (x, y) = ((x / z as f32 - 0.5).clamp(0.0, (sw - 1) as f32), (y / z as f32 - 0.5).clamp(0.0, (sh - 1) as f32));
         let (i, j) = (x as usize, y as usize);
@@ -64,8 +124,7 @@ fn glass(src: &[u32], w: usize, h: usize, rad: f32, g: &Glass) -> Vec<u32> {
     };
     let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
     let rad = rad.min(hw).min(hh);
-    let day = g.ground[0] + g.ground[1] + g.ground[2] > 382.0;
-    let row = |y: usize, o: &mut [u32]| {
+    rows(&mut o, w, |y, o| {
         let sheen = g.rim * 13.0 * (1.0 - y as f32 / h as f32);
         for (x, o) in o.iter_mut().enumerate() {
             let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -83,29 +142,11 @@ fn glass(src: &[u32], w: usize, h: usize, rad: f32, g: &Glass) -> Vec<u32> {
                 let face = (nx * -0.55 + ny * -0.83).abs();
                 shine += g.rim * (t * t * 22.0 + (1.0 - d / g.k).clamp(0.0, 1.0) * (34.0 + 150.0 * face * face));
             }
-            let c = at(sx, sy);
-            let gray = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+            let v = tone(at(sx, sy));
             // Renk geçişlerinde basamak görünmesin
             let grain = ((x * 7 + y * 13) % 16) as f32 / 16.0;
-            // Renkler canlanır, zeminin rengi karışır; parlak sayfanın üstünde de yazı okunsun diye koyu camın ışığı sınırlanır
-            let v: [f32; 3] = std::array::from_fn(|i| { let v = gray + (c[i] - gray) * 1.3; v + (g.ground[i] - v) * g.tint });
-            let l = (v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11).clamp(1.0, 254.0);
-            let (far, to) = if day { (255.0 - l, 255.0) } else { (l, 0.0) };
-            let hold = if far > KNEE { (KNEE + (CAP - KNEE) * (1.0 - (-(far - KNEE) / (CAP - KNEE)).exp())) / far } else { 1.0 };
-            let q = |i: usize| {
-                let v = to + (v[i] - to) * hold;
-                ((v + (255.0 - v) * (shine / 255.0).min(1.0) + grain).clamp(0.0, 255.0)) as u32
-            };
+            let q = |i: usize| ((v[i] + (255.0 - v[i]) * (shine / 255.0).min(1.0) + grain).clamp(0.0, 255.0)) as u32;
             *o = q(0) << 16 | q(1) << 8 | q(2);
-        }
-    };
-    let n = if w * h > 260_000 { std::thread::available_parallelism().map_or(1, |n| n.get()).min(4) } else { 1 };
-    let each = h.div_ceil(n);
-    std::thread::scope(|s| {
-        let row = &row;
-        for (i, part) in o.chunks_mut(each * w).enumerate() {
-            let mut go = move || for (j, l) in part.chunks_mut(w).enumerate() { row(i * each + j, l) };
-            if n == 1 { go() } else { s.spawn(go); }
         }
     });
     o
@@ -144,7 +185,7 @@ impl Cam {
         let want = w.max(h * 8 / 5).clamp(1440, 3840);
         if !self.whole.as_ref().is_some_and(|m| m.0 == id && m.1 == accent && (id == tema::MINE || m.2 * 13 / 10 >= want)) {
             self.whole = if id == tema::MINE { image::open(tema::mine()).ok().map(|i| { let i = i.into_rgb8(); (i.width() as usize, i.height() as usize, i.pixels().map(|p| (p.0[0] as u32) << 16 | (p.0[1] as u32) << 8 | p.0[2] as u32).collect()) }) } else {
-                tema::drawing(&id, accent).and_then(|d| paint::decode(d.as_bytes(), want as u32, (want * 5 / 8) as u32, db)).map(|p| (want, want * 5 / 8, p.iter().map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect()))
+                tema::drawing(&id, accent).and_then(|d| draw(&d, want, want * 5 / 8, db)).map(|p| (want, want * 5 / 8, p))
             }.filter(|m: &(usize, usize, Vec<u32>)| m.0 * m.1 > 0 && m.2.len() == m.0 * m.1).map(|(a, b, p)| (id, accent, a, b, p));
         }
         let Some((_, _, mw, mh, m)) = &self.whole else { (self.paper, self.misty) = (vec![], vec![]); return };
@@ -154,7 +195,7 @@ impl Cam {
         let xs: Vec<(usize, u32)> = (0..w).map(|x| { let v = (ox + (x as f32 + 0.5) * s - 0.5).clamp(0.0, (*mw - 1) as f32); (v as usize, (v.fract() * 256.0) as u32) }).collect();
         let d = dim as u32 * 256 / 100;
         self.paper = vec![0; w * h];
-        for (y, row) in self.paper.chunks_mut(w).enumerate() {
+        rows(&mut self.paper, w, |y, row| {
             let v = (oy + (y as f32 + 0.5) * s - 0.5).clamp(0.0, (*mh - 1) as f32);
             let (j, fy) = (v as usize, (v.fract() * 256.0) as u32);
             let j1 = (j + 1).min(*mh - 1);
@@ -168,7 +209,7 @@ impl Cam {
                 };
                 *o = q(16, ground[0]) << 16 | q(8, ground[1]) << 8 | q(0, ground[2]);
             }
-        }
+        });
         self.misty = glass(&self.paper, w, h, 0.0, &Glass { edge: 0.0, rim: 0.0, blur: g.blur * 1.4, ..g });
     }
 }
@@ -262,13 +303,28 @@ mod tests {
         assert!(mid(0xffffff, 20.0) < 90 && mid(0, 240.0) > 165);
         for (w, h) in [(0, 0), (1, 1), (3, 2), (1, 40), (900, 400)] { assert_eq!(glass(&vec![0; w * h], w, h, 9.0, &G).len(), w * h) }
     }
+    /// Kenarsız kısa yol, kenarlı hesabın ortasıyla aynı rengi verir
+    #[test]
+    fn plain_haze_matches_the_glass() {
+        let (w, h) = (300, 200);
+        let src: Vec<u32> = (0..w * h).map(|i| ((i % w * 255 / w) << 16 | (i / w * 255 / h) << 8 | 0x60) as u32).collect();
+        for ground in [20.0, 240.0] {
+            let g = Glass { ground: [ground; 3], rim: 0.0, ..G };
+            let (a, b) = (glass(&src, w, h, 0.0, &g), glass(&src, w, h, 0.0, &Glass { edge: 0.0, ..g }));
+            for y in 30..h - 30 { for x in 30..w - 30 { for s in [0, 8, 16] { let i = y * w + x; assert!((a[i] >> s & 255).abs_diff(b[i] >> s & 255) <= 2, "{x} {y}") } } }
+        }
+    }
     #[test]
     fn papers_cover_the_window() {
         let db = Default::default();
         for (id, _) in tema::PAPERS {
             let d = tema::drawing(id, [255, 51, 85]).unwrap();
-            let p = paint::decode(d.as_bytes(), 144, 90, &db).unwrap_or_else(|| panic!("{id}"));
+            let p = paint::decode(d.as_bytes(), 1440, 900, &db).unwrap_or_else(|| panic!("{id}"));
             assert!(p.iter().all(|p| p[3] == 255), "{id}");
+            // Şerit şerit çizilen, tek parça çizilenle aynı (eğri kenarlarında yuvarlama farkı olur)
+            let q = draw(&d, 1440, 900, &db).unwrap();
+            let far: Vec<u32> = p.iter().zip(&q).map(|(p, q)| (0..3).map(|i| (p[i] as u32).abs_diff(q >> (16 - 8 * i) & 255)).max().unwrap()).collect();
+            assert!(far.iter().all(|d| *d < 40) && far.iter().filter(|d| **d > 2).count() * 200 < far.len(), "{id} {:?}", far.iter().max());
             assert!(p.iter().collect::<std::collections::HashSet<_>>().len() > 200, "{id}");
         }
     }

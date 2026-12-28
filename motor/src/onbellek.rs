@@ -67,6 +67,14 @@ fn moved(h: &HashMap<String, String>) -> Option<i64> {
     Some(end.min(unix() + GUESS)).filter(|e| *e > unix())
 }
 
+/// Büyük betiğin adı içeriğinden gelir: değişen betiğin eski derlemesi kullanılmaz
+pub fn code_name(src: &str) -> String {
+    let mut d = ring::digest::Context::new(&ring::digest::SHA256);
+    d.update(b"derlenmis\n");
+    d.update(src.as_bytes());
+    d.finish().as_ref()[..20].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Store {
     /// Dosyaların duracağı yer. Söylenmezse hiçbir şey saklanmaz
     pub fn open(&self, dir: PathBuf) {
@@ -147,20 +155,16 @@ impl Store {
         let Ok(h) = serde_json::to_vec(&(url.as_str(), end, body.len(), head)) else { return };
         self.put(n, &[&(h.len() as u32).to_le_bytes(), &h, body]);
     }
-    /// Büyük betiğin adı ve derlenmiş hâli. İçeriğinden adlandırılır: değişen betiğin eski derlemesi kullanılmaz
-    pub fn code(&self, src: &str) -> Option<(String, Option<Vec<u8>>)> {
-        if !self.on() { return None }
-        let mut d = ring::digest::Context::new(&ring::digest::SHA256);
-        d.update(b"derlenmis\n");
-        d.update(src.as_bytes());
-        let n: String = d.finish().as_ref()[..20].iter().map(|b| format!("{b:02x}")).collect();
+    pub fn holds(&self, n: &str) -> bool { self.has(n).is_some() }
+    /// Büyük betiğin derlenmiş hâli
+    pub fn code(&self, n: &str) -> Option<Vec<u8>> {
         // V8 içeriği denetlemez: dosyanın sonundaki özet tutmuyorsa kullanılmaz
-        let old = self.has(&n).and_then(|p| fs::read(p).ok()).and_then(|mut b| {
+        let old = self.has(n).and_then(|p| fs::read(p).ok()).and_then(|mut b| {
             let sum = b.split_off(b.len().checked_sub(32)?);
             (ring::digest::digest(&ring::digest::SHA256, &b).as_ref() == sum).then_some(b)
         });
-        if old.is_some() { if let Some(f) = self.shelf.lock().unwrap().files.get_mut(&n) { f.1 = SystemTime::now() } }
-        Some((n, old))
+        if old.is_some() { if let Some(f) = self.shelf.lock().unwrap().files.get_mut(n) { f.1 = SystemTime::now() } }
+        old
     }
     pub fn code_put(&self, n: &str, b: &[u8]) { if b.len() <= ONE { self.put(n, &[b, ring::digest::digest(&ring::digest::SHA256, b).as_ref()]) } }
     fn put(&self, n: &str, l: &[&[u8]]) {
@@ -246,14 +250,13 @@ mod tests {
         // Bozulan dosya kullanılmaz
         fs::write(d.join(&a), b"\x05\0\0\0bozuk").unwrap();
         assert!(s.read(&a).is_none() && s.has(&a).is_none());
-        // Derlenmiş betik içeriğinden bulunur; saklama kapalıysa hiç sorulmaz
-        assert!(Store::default().code("bir").is_none());
-        let (n, old) = s.code("bir").unwrap();
-        assert!(old.is_none());
+        // Derlenmiş betik içeriğinden bulunur, bozulan kayıt kullanılmaz
+        let n = code_name("bir");
+        assert!(n != code_name("iki") && s.code(&n).is_none());
         s.code_put(&n, b"derlenmis");
-        assert!(s.code("bir").unwrap().1.as_deref() == Some(b"derlenmis") && s.code("iki").unwrap().1.is_none());
+        assert!(s.code(&n).as_deref() == Some(b"derlenmis"));
         fs::write(d.join(&n), b"bozuk").unwrap();
-        assert!(s.code("bir").unwrap().1.is_none());
+        assert!(s.code(&n).is_none());
         let to = Url::parse("https://www.cdn.test/").unwrap();
         s.went(&u, &to, &h(&[]));
         assert!(s.gone(&u) == Some(to.clone()) && s.gone(&to).is_none());

@@ -81,8 +81,8 @@ pub struct Hooks {
     pub complain: fn(&str),
     /// Yakalanmayan söz (Promise) reddi; yalnızca günlüğe
     pub loose: fn(&str),
-    /// Büyük betiğin adı ve daha önce derlenmiş hâli. None: bu sayfada saklanmaz
-    pub known: fn(&str) -> Option<(String, Option<Vec<u8>>)>,
+    /// Büyük betiğin adı, daha önce derlenmiş hâli ve sayfa durulunca (yeniden) saklanıp saklanmayacağı. None: bu sayfada saklanmaz
+    pub known: fn(&str) -> Option<(String, Option<Vec<u8>>, bool)>,
     /// Derlenmiş hâli saklanır
     pub learn: fn(String, Vec<u8>),
 }
@@ -346,7 +346,7 @@ fn run(s: Scope<'_, '_, '_>, st: &State, src: &str, at: &str) -> Result<(), Dead
     let t = v8::String::new(tc, src);
     let r = match if src.len() < BIG || world_of(at) > 0 { None } else { (st.hooks.known)(src) } {
         None => t.and_then(|t| v8::Script::compile(tc, t, Some(&o))),
-        Some((name, old)) => t.and_then(|t| {
+        Some((name, old, keep)) => t.and_then(|t| {
             use v8::script_compiler::{compile_unbound_script, CachedData, CompileOptions, NoCacheReason, Source};
             let (mut src, how) = match &old {
                 Some(b) => (Source::new_with_cached_data(t, Some(&o), CachedData::new(b)), CompileOptions::ConsumeCodeCache),
@@ -354,7 +354,7 @@ fn run(s: Scope<'_, '_, '_>, st: &State, src: &str, at: &str) -> Result<(), Dead
             };
             let x = compile_unbound_script(tc, &mut src, how, NoCacheReason::NoReason)?;
             // Başka sürümün derlediği kabul edilmez, yenisi saklanır
-            if src.get_cached_data().is_none_or(|c| c.rejected()) { st.young.borrow_mut().push((name, v8::Global::new(tc, x))) }
+            if keep || src.get_cached_data().is_some_and(|c| c.rejected()) { st.young.borrow_mut().push((name, v8::Global::new(tc, x))) }
             Some(x.bind_to_current_context(tc))
         }),
     }.and_then(|x| x.run(tc));
@@ -457,6 +457,24 @@ pub fn prepare() {
     platform();
     drop(v8::Isolate::new(Default::default()));
 }
+
+/// Büyük betiği sayfanın dışında, bir başka iş parçacığında derler; sayfa bu sırada donmaz. Sonuç `Hooks::known` ile verilir
+pub fn forge(src: &str) -> Option<Vec<u8>> {
+    // Okunması 16 MB'tan çok yer isteyen betik sayfanın kendi sınırlarıyla derlenir
+    if !(FORGE..16 << 20).contains(&src.len()) { return None }
+    platform();
+    let mut iso = v8::Isolate::new(v8::CreateParams::default().heap_limits(0, 1 << 30));
+    v8::scope!(let hs, &mut iso);
+    let ctx = v8::Context::new(hs, Default::default());
+    let cs = &mut v8::ContextScope::new(hs, ctx);
+    v8::tc_scope!(let tc, cs);
+    let (o, t) = (origin(tc, "", false), v8::String::new(tc, src)?);
+    let mut src = v8::script_compiler::Source::new(t, Some(&o));
+    let x = v8::script_compiler::compile_unbound_script(tc, &mut src, v8::script_compiler::CompileOptions::NoCompileOptions, v8::script_compiler::NoCacheReason::NoReason)?;
+    Some(x.create_code_cache()?.to_vec())
+}
+/// Bundan küçük betik için ayrı motor kurmak derlemekten uzun sürer
+pub const FORGE: usize = 256 << 10;
 
 pub struct Vm {
     ctx: v8::Global<v8::Context>,
@@ -750,7 +768,7 @@ mod tests {
     #[test]
     fn code_is_kept() {
         thread_local! { static KEPT: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) }; static OUT: Cell<(u32, u32)> = const { Cell::new((0, 0)) }; }
-        let hooks = || Hooks { locate: |_, _| None, complain: |e| panic!("{e}"), loose: |_| (), known: |_| Some(("a".into(), KEPT.with_borrow(Clone::clone))), learn: |_, b| { KEPT.set(Some(b)); OUT.set((OUT.get().0, OUT.get().1 + 1)) } };
+        let hooks = || Hooks { locate: |_, _| None, complain: |e| panic!("{e}"), loose: |_| (), known: |_| { let k = KEPT.with_borrow(Clone::clone); Some(("a".into(), k.clone(), k.is_none())) }, learn: |_, b| { KEPT.set(Some(b)); OUT.set((OUT.get().0, OUT.get().1 + 1)) } };
         const NAT: &[(&str, Native)] = &[("log", |_| { OUT.set((OUT.get().0 + 1, OUT.get().1)); Ok(V::Undef) })];
         let src = format!("function f() {{ log() }} f(); /*{}*/", "x".repeat(BIG));
         let go = |src: &str| {
@@ -765,5 +783,10 @@ mod tests {
         KEPT.set(Some(vec![7; 50]));
         assert_eq!(go(&src), (4, 3));
         assert_eq!(go("f = 1"), (4, 3), "küçük betik saklanmaz");
+        // Başka iş parçacığında derlenen de aynı işi yapar
+        let big = format!("function f() {{ log() }} f(); /*{}*/", "ş".repeat(FORGE));
+        KEPT.set(std::thread::scope(|s| s.spawn(|| forge(&big)).join().unwrap()));
+        assert!(KEPT.with_borrow(Option::is_some) && forge(&src).is_none() && forge(&format!("}}{}", " ".repeat(FORGE))).is_none());
+        assert_eq!(go(&big), (5, 3));
     }
 }

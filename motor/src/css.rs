@@ -1238,8 +1238,20 @@ pub struct Sheet {
     pub layers: Vec<String>,
     /// Okunmakta olan yerin `@container` sorguları
     asks: Vec<(String, String)>,
+    /// Okunurken sorulan `@media` koşulları ve yanıtları
+    seen: HashMap<String, bool>,
     /// Kuralların özeti, ilk sorulduğunda çıkarılır
     pub digest: std::sync::OnceLock<crate::style::Digest>,
+}
+impl Sheet {
+    fn view(&mut self, q: &str, m: Media) -> bool {
+        if let Some(r) = self.seen.get(q) { return *r }
+        let r = media(q, m);
+        self.seen.insert(q.into(), r);
+        r
+    }
+    /// Yeni pencere boyunda da aynı kurallar geçer mi? Geçiyorsa sayfa yeniden okunmaz
+    pub fn suits(&self, m: Media) -> bool { self.seen.iter().all(|(q, r)| media(q, m) == *r) }
 }
 pub type Prop = (Arc<str>, bool, Option<Arc<str>>);
 /// @import: adresi, içine konduğu katman ve bu satırdan önce adı geçmiş katmanlar
@@ -1497,7 +1509,7 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
                 let u = w.first().map(|u| url_of(u)).unwrap_or_default();
                 let rest = w.get(1..).unwrap_or_default();
                 let cond = rest.iter().filter(|x| !x.starts_with("layer") && !x.starts_with("supports")).copied().collect::<Vec<_>>().join(" ");
-                if !u.is_empty() && out.imports.len() < 30 && media(&cond, m) {
+                if !u.is_empty() && out.imports.len() < 30 && out.view(&cond, m) {
                     let layer = rest.iter().find_map(|x| if *x == "layer" { Some(nameless()) } else { Some(x.strip_prefix("layer(")?.trim_end_matches(')').trim().to_string()) }).unwrap_or_default();
                     out.imports.push(Import { url: u, layer, before: out.layers.clone() });
                 }
@@ -1541,7 +1553,7 @@ fn inner(s: &str, m: Media, out: &mut Sheet, at: In, depth: u32) {
                 continue
             }
             let go = match name.as_str() {
-                "media" => media(q, m),
+                "media" => out.view(q, m),
                 "supports" => supports(q),
                 "container" => !q.contains("scroll-state("),
                 "layer" | "scope" => true,
@@ -1892,5 +1904,16 @@ mod tests {
         for x in ["a{", "}", "{", "a{b", "@media{", "a{b:'", "@import", "&", "a{&{&{&{"] {
             sheet(x, M, &mut Sheet::default());
         }
+    }
+    /// Pencere boyu değişince yalnızca yanıtı değişen koşulu olan sayfa yeniden okunur
+    #[test]
+    fn sheets_that_suit() {
+        let mut s = Sheet::default();
+        sheet("p{a:b}@media (min-width:900px){p{c:d}}@media (max-width:500px){p{e:f}}", M, &mut s);
+        let at = |w: f32| Media { w, ..M };
+        assert!(s.suits(at(901.0)) && s.suits(at(5000.0)) && !s.suits(at(899.0)) && !s.suits(at(400.0)));
+        let mut s = Sheet::default();
+        sheet("@media (min-width:900px){@media (prefers-color-scheme:dark){p{c:d}}}", M, &mut s);
+        assert!(!s.suits(at(100.0)) && !s.suits(Media { dark: true, ..M }));
     }
 }
