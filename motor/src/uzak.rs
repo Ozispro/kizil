@@ -63,6 +63,9 @@ const LOG: u8 = 11;
 const PUSH: u8 = 12;
 /// Çizim alanının değişen yerleri. Pikseller iletinin sonundadır ve ara belleğe alınmadan doğrudan yerine okunur
 const PATCH: u8 = 13;
+/// Oynayan videonun karesi ve sesi (src/film.rs): çözücü kutudadır, pencere gösterir ve çalar
+const FILM: u8 = 14;
+const HEAR: u8 = 15;
 
 /// Kutudan gelen sayfa isteğinde yalnızca dosyalı formun türü geçerlidir; başlıkları ve yöntemi sayfa seçemez
 fn parts(r: &Req) -> Option<Box<net::Extra>> {
@@ -212,7 +215,7 @@ fn skip(r: &mut impl Read) -> Option<()> {
 
 /// Son görüntünün pencerede kalan parçaları: kutu yalnızca değişeni gönderir
 #[derive(Default)]
-struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, /** çizim alanlarının bir önceki hâlleri: yeni kare onların üstüne yazılır */ spares: Shots, guests: Guests }
+struct View { list: Arc<List>, links: Arc<HashMap<Id, String>>, faces: Vec<Arc<crate::text::Web>>, shots: Shots, /** çizim alanlarının bir önceki hâlleri: yeni kare onların üstüne yazılır */ spares: Shots, guests: Guests, films: HashMap<u32, crate::film::Mirror> }
 
 struct Gate {
     ctx: Arc<Ctx>,
@@ -258,10 +261,29 @@ impl Gate {
                 self.view.guests.face(&self.ctx.fonts, n, Def { file, at, weight, fake, more, axes });
             }
             SCENE => self.scene(i)?,
+            FILM => {
+                let (n, l): (u32, (u32, u32, u32)) = Tel::get(&mut i)?;
+                let y = crate::film::Yuv::unpack(i.rest())?;
+                self.url()?;
+                self.film(n)?.frame(y, [l.0, l.1, l.2]);
+                (self.out)(Ev::Film(format!("{}{n}", crate::paint::FILM).into()));
+            }
+            HEAR => {
+                let n = u32::get(&mut i)?;
+                self.url()?;
+                let d: Vec<i16> = i.rest().as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+                self.film(n)?.sound(&d);
+            }
             LOG => { let t = String::get(&mut i)?; self.logs += 1; if self.logs <= 5 { crate::store::log(&format!("kutu: {}", t.chars().take(1000).collect::<String>())) } }
             _ => return None,
         }
         Some(())
+    }
+    /// Bu öğenin penceredeki oynatıcısı; sayısı sayfadakiyle aynıdır (page.rs, `film`)
+    fn film(&mut self, n: u32) -> Option<&mut crate::film::Mirror> {
+        let l = &mut self.view.films;
+        if l.len() >= 64 && !l.contains_key(&n) { l.clear() }
+        Some(l.entry(n).or_insert_with(crate::film::Mirror::new))
     }
     /// `head`: anahtar, satırlar; pikseller ardından gelir
     fn patch(&mut self, head: &[u8], r: &mut impl Read) -> Option<()> {
@@ -369,8 +391,12 @@ impl Gate {
         let keys: Vec<(Arc<str>, u32, u32)> = Tel::get(&mut i)?;
         self.view.shots = keys.into_iter().filter_map(|k| self.view.shots.remove(&k).map(|p| (k, p))).collect();
         self.view.spares.retain(|k, _| self.view.shots.contains_key(k));
+        // Videonun karesi listeden sonra gelir: yeri şimdiden ayrılır
+        let list = self.view.list.clone();
+        let films = list.items.iter().chain(&list.fixed).filter_map(|i| if let It::Img(_, k, ..) = i { Some((k.clone(), k.strip_prefix(crate::paint::FILM)?.parse().ok()?)) } else { None }).take(64).collect::<Vec<(Arc<str>, u32)>>();
+        let films = films.into_iter().filter_map(|(k, n)| Some((k, self.film(n)?.screen()))).collect();
         let v = &self.view;
-        (self.out)(Ev::Scene(Arc::new(Scene { list: v.list.clone(), pics: Pics { shots: v.shots.clone(), ..Default::default() }, links: v.links.clone(), h, w, k, back, focus, live, faces: v.faces.clone(), risky, raw })));
+        (self.out)(Ev::Scene(Arc::new(Scene { list: v.list.clone(), pics: Pics { films, shots: v.shots.clone(), ..Default::default() }, links: v.links.clone(), h, w, k, back, focus, live, faces: v.faces.clone(), risky, raw })));
         Some(())
     }
 }
@@ -601,6 +627,11 @@ pub fn serve() -> ! {
     if version != crate::VERSION { fail(format!("sürüm {}", crate::VERSION)) }
     let l = link.clone();
     std::panic::set_hook(Box::new(move |i| { if crate::noisy() { eprintln!("{i}") } l.send(frame(LOG, |o| i.to_string().put(o))) }));
+    let l = link.clone();
+    let _ = crate::film::FAR.set(Box::new(move |n, c| l.send(match c {
+        crate::film::Cast::Frame(y, m) => frame(FILM, |o| { (n, (m[0], m[1], m[2])).put(o); y.pack(o) }),
+        crate::film::Cast::Sound(d) => frame(HEAR, |o| { n.put(o); o.extend(d.iter().flat_map(|v| v.to_le_bytes())) }),
+    })));
     let fonts = Fonts::from_table(table);
     // Ağ pencerede olduğundan yalnızca saat gerekir
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_time().build() { Ok(r) => r, Err(e) => fail(e.to_string()) };

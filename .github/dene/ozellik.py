@@ -144,6 +144,10 @@ def windows(pid):
             b = ctypes.create_unicode_buffer(300); u.GetWindowTextW(h, b, 300); l.append((h, b.value))
         return True
     u.EnumWindows(f, 0); return l
+def put(t):
+    """Yazıyı Windows panosuna koyar"""
+    subprocess.run(['powershell', '-NoProfile', '-Command', 'Set-Clipboard -Value $env:YAZI'], env=dict(os.environ, YAZI=t), check=True)
+
 def clip():
     if not WIN: return subprocess.run(['xclip', '-o', '-selection', 'clipboard'], capture_output=True, text=True, timeout=3).stdout
     for _ in range(20):
@@ -447,7 +451,7 @@ def aktarma(K):
     d = os.path.join(os.environ['LOCALAPPDATA'], 'Google', 'Chrome', 'User Data', 'Default') if WIN else os.path.expanduser('~/.config/google-chrome/Default')
     os.makedirs(d, exist_ok=True); f = os.path.join(d, 'Bookmarks'); old = open(f, 'rb').read() if os.path.exists(f) else None
     json.dump(dict(roots=dict(bookmark_bar=dict(type='folder', name='b', children=[dict(type='url', name='Tasinan', url='https://tasinan.example/')]))), open(f, 'w'))
-    k = K(url='kizil:aktar'); time.sleep(2); k.shot('liste'); k.go('kizil:aktar-al?i=0&marks=on&visits=on', 3); k.shot('sonuc')
+    k = K(); k.go('kizil:aktar', 2); k.shot('liste'); k.go('kizil:aktar-al?i=0&marks=on&visits=on', 3); k.shot('sonuc')
     ok('Chrome yer imleri gelir', wait(lambda: 'tasinan.example' in json.dumps(k.conf()['marks'])), k.conf()['marks']); k.end()
     open(f, 'wb').write(old) if old else os.remove(f)
 
@@ -471,7 +475,7 @@ def kutular(K):
 def dosyasec(K):
     f = os.path.join(OUT, 'odev.txt'); open(f, 'w').write('odev ici')
     k = K(conf=dict(engine='own')); k.go(S + '/dosya'); at(k, 70, 38, wait=2.5); k.shot('pencere')
-    if WIN: k.type(f, .5); k.key('enter', 1); got('dosya seçme penceresi', 'dosya', 'odev.txt|odev ici')
+    if WIN: put(f); k.key('ctrl+v', .5); k.key('enter', 1); got('dosya seçme penceresi', 'dosya', 'odev.txt|odev ici')
     k.end()
 
 def video(K, eng='own'):
@@ -481,6 +485,10 @@ def video(K, eng='own'):
     if eng == 'own':
         k.click(YDK, BAR, wait=.8); k.shot('ydkos'); [k.key('down', .06) for _ in range(4)]; k.key('enter', 3); ok('YDKOS 60 seçilir', k.conf().get('fps') == '60', k.conf().get('fps')); k.shot('ydkos-60')
         fresh(); time.sleep(3); ok('YDKOS açıkken video sürer', len({x[1] for x in ev('sure')}) > 1, ev('sure'))
+    i = grab(os.path.join(OUT, 'renk.jpg')); a, b = k.org(); l = [i.getpixel((int(a + x - 30), int(b + TOP + 200))) for x in range(20, 620, 40)]
+    ok('görüntü ekranda', len({tuple(c // 64 for c in x) for x in l}) > 3, l)
+    for n in (1, 2):
+        k.key('f11', 1.5); k.shot(f'tam-{n}'); fresh(); time.sleep(2.5); ok(f'tam ekranda sürer {n}', len({x[1] for x in ev('sure')}) > 1, ev('sure')); fresh(); k.key('f11', 1.5); k.shot(f'tam-bitti-{n}'); time.sleep(2); ok(f'tam ekrandan çıkınca sürer {n}', len({x[1] for x in ev('sure')}) > 1, ev('sure'))
     k.end()
 
 THEMES = ['klasik', 'cam', 'buz', 'mat', 'gece', 'gunduz', 'tepe', 'dalga', 'orman', 'neon']
@@ -496,18 +504,18 @@ def temalar(K):
     k = K(url='kizil:temalar', keep=True); time.sleep(.6); ok('yeniden açılınca tema kalır', k.conf()['tema'].get('id') == 'cam', k.conf().get('tema')); k.shot('yeniden')
     k.go('kizil:tema-sifirla', 1); ok('sıfırla', k.conf()['tema'] == {'id': 'cam'}, k.conf()['tema'])
     f = os.path.join(OUT, 'duvar.png'); open(f, 'wb').write(png(1600, 900, (20, 120, 60))); k.go('kizil:tema-dosya', 2.5); k.shot('resim-sec')
-    if WIN: k.type(f, .5); k.key('enter', 2.5); k.shot('resim'); ok('kendi resmini seç', k.conf()['tema'].get('resim'), k.conf()['tema'])
+    if WIN: put(f); k.key('ctrl+v', .5); k.key('enter', 2.5); k.shot('resim'); ok('kendi resmini seç', k.conf()['tema'].get('resim'), k.conf()['tema'])
     k.end()
 
 def chromium(K):
     k = K(conf=dict(tema=dict(id='cam'), hafif='hayir')); k.go(S + '/bir'); k.click(PILL, BAR, wait=5); k.shot('acildi')
     if not ok('motor düğmesi Chromium açar', 'Chrom' in heads['/bir'].get('User-Agent', '') and len([x for x in seen if x[0] == 'GET /bir']) > 1, heads['/bir']): return k.end()
-    ok('seçim hatırlanır', k.conf().get('sites', {}).get('127.0.0.1') == 'web', k.conf().get('sites'))
+    ok('seçim hatırlanır', wait(lambda: k.conf()['sites'].get('127.0.0.1') == 'web'), k.conf().get('sites'))
     fresh(); at(k, 120, 70); got('Chromium sayfasında tıklama', 'dugme'); at(k, 100, 125); k.type('selam'); got('Chromium sayfasında yazma', 'yazi', 'selam')
     fresh(); k.wheel(800, 700, -5); got('Chromium sayfasında kaydırma', 'kaydir'); k.wheel(800, 700, 9)
     k.click(MENU, BAR, wait=1); k.shot('menu'); k.key('esc', .6); k.shot('menu-kapandi')
-    k.click(MENU, BAR, wait=1); k.click(1040, 160, wait=1); k.shot('menuden-gizli'); k.key('ctrl+w', .8)
-    k.click(400, BAR, wait=.8); k.key('ctrl+a'); k.type('iki', .8); k.shot('oneri'); k.key('esc')
+    k.click(MENU, BAR, wait=1); k.click(1040, 115, wait=1); k.shot('menuden-gizli'); ok('Chromium üstündeki menüden gizli sekme', 'Gizli' in k.title(), k.title()); k.key('ctrl+w', .8)
+    k.click(400, BAR, wait=.8); k.key('ctrl+a'); k.type('iki', .8); k.shot('oneri'); k.key('esc'); at(k, 900, 300); k.go(S + '/iki', 1.5); ok('Chromium sayfasından adres yazma', 'Ikinci' in k.title(), k.title()); k.go(S + '/bir', 1.5)
     at(k, 900, 300); k.key('ctrl+f', .8); k.type('KELIME', .8); k.shot('bul'); k.key('enter', .8); k.shot('bul2'); k.key('esc')
     at(k, 900, 300); k.key('f9', 1.5); k.shot('okuma'); k.go(S + '/bir', 2)
     fresh(); at(k, 100, 285); got('bağlantı', 'hazir', 'iki'); k.key('alt+left', 1.5); ok('geri', wait(lambda: 'Birinci' in k.title()), k.title())
@@ -516,7 +524,7 @@ def chromium(K):
     k.key('ctrl+shift+y', 1.5); k.shot('yanyana'); k.key('ctrl+shift+y', 1)
     k.key('ctrl+1', .6); k.key('f11', 1.5); k.shot('f11'); k.key('f11', 1.5); k.shot('f11-bitti')
     at(k, 100, 385, wait=2); k.shot('indir'); k.click(k.W - 168, TOP + 31, wait=1.5); ok('Chromium sayfasından indirme', wait(lambda: downs('ders')), downs('ders')); [os.remove(os.path.join(DOWN, f)) for f in downs('ders')]
-    fresh(); k.click(PILL, BAR, wait=2.5); got('KızılFire\'a geri dönüş', 'hazir', 'bir'); ok('seçim değişir', k.conf()['sites'].get('127.0.0.1') == 'own', k.conf()['sites']); k.end()
+    fresh(); k.click(PILL, BAR, wait=2.5); got('KızılFire\'a geri dönüş', 'hazir', 'bir'); ok('seçim değişir', wait(lambda: k.conf()['sites'].get('127.0.0.1') == 'own'), k.conf()['sites']); k.end()
 def chromium_yetenek(K): yetenekler(K, 'web')
 def chromium_video(K): video(K, 'web')
 
@@ -532,11 +540,22 @@ def pencere(K):
 
 def siteler(K):
     k = K()
-    for n, a, s in (('wikipedia', 'tr.wikipedia.org/wiki/Türkiye', 5), ('youtube', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 14), ('phet', 'https://phet.colorado.edu/sims/html/density/latest/density_all.html?locale=tr', 12), ('github', 'github.com/Ozispro/kizil', 6), ('google', 'google.com', 6), ('magaza', 'https://chromewebstore.google.com/', 8), ('eba', 'eba.gov.tr', 7), ('haber', 'ntv.com.tr', 7)):
-        k.go(a, s); print('  ', n, k.title()); k.shot(n); ok(n + ' açılır', k.alive() and 'erişim' not in k.title(), k.title())
+    def show(n, a, s, w): k.go(a, s); print('  ', n, k.title()); k.shot(n); ok(n + ' açılır', k.alive() and w.lower() in k.title().lower(), k.title())
+    for x in (('wikipedia', 'tr.wikipedia.org/wiki/Türkiye', 5, 'Vikipedi'), ('youtube', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 14, 'YouTube'), ('phet', 'https://phet.colorado.edu/sims/html/density/latest/density_all.html?locale=tr', 12, 'Özkütle'), ('github', 'github.com/Ozispro/kizil', 6, 'GitHub'), ('haber', 'ntv.com.tr', 7, 'NTV')): show(*x)
     k.end()
 
-PARTS = {f.__name__: f for f in (temel, sekmeler, gruplar, gizli, yerimleri, indirme, bulma, araclar, uyku, ayarlar, sifreler, aktarma, yetenekler, kutular, dosyasec, video, temalar, chromium, chromium_yetenek, chromium_video, pencere, siteler)}
+def google(K):
+    """Doğrudan Chromium ile açılan siteler"""
+    k = K()
+    for n in range(1, 4): k.go('google.com', 1) if n == 1 else time.sleep(6); k.shot(f'google-{n}'); print('  ', k.title())
+    ok('google açılır', wait(lambda: 'Google' in k.title(), 10), k.title())
+    k.go('https://chromewebstore.google.com/', 8); k.shot('magaza'); ok('mağaza açılır', 'Store' in k.title() or 'Mağaza' in k.title(), k.title())
+    k.click(400, BAR, wait=.5); k.key('ctrl+a'); k.type('eba.gov.tr'); k.key('enter', 9); k.shot('eba'); print('  ', k.title())
+    k.end()
+    for x in open(k.log, encoding='utf8', errors='replace').read().split('\n'):
+        if 'sistem motoru' in x: print('  günlük:', x[:200])
+
+PARTS = {f.__name__: f for f in (temel, sekmeler, gruplar, gizli, yerimleri, indirme, bulma, araclar, uyku, ayarlar, sifreler, aktarma, yetenekler, kutular, dosyasec, video, temalar, chromium, chromium_yetenek, chromium_video, pencere, siteler, google)}
 
 if __name__ == '__main__':
     exe = os.path.abspath(sys.argv[1]); want = sys.argv[2:]

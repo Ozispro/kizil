@@ -139,7 +139,7 @@ pub fn is_svg(d: &[u8]) -> bool {
     let h = String::from_utf8_lossy(&d[..d.len().min(1024)]).to_ascii_lowercase();
     h.contains("<svg") || h.contains("<!doctype svg")
 }
-fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
+pub fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
     let mut o = resvg::usvg::Options { fontdb: db.clone(), ..Default::default() };
     // Boyu ve viewBox'ı olmayan SVG'nin çizim alanı, resmin sayfadaki boyudur
     let (w, h) = size.unwrap_or((300, 150));
@@ -289,6 +289,12 @@ pub struct Builder<'a> {
     away: bool,
     /// Üst öğelerin üç boyutlu dönüşüyle arkası görünüyor
     back: bool,
+    /// Şu an dizilenin üstüne, sayfayla kayan başka bir şey de çizilecek
+    over: bool,
+    /// Dönüşümün, maskenin ya da kırpılmış bir biçimin içindeyiz
+    deep: bool,
+    /// En üst katmandaki öğelerin bağlantıları ve yerleri; tıklama sırasında da en sona eklenir
+    high: (Vec<(R, Id, bool, Option<usize>)>, Vec<Place>),
 }
 pub struct Place {
     pub r: R,
@@ -383,6 +389,9 @@ struct Late<'b> { z: i32, k: &'b Bx, x: f32, y: f32, clips: Vec<Cut>, area: Opti
 type Drawn = (Vec<It>, Vec<Place>, Vec<(R, Id, bool, Option<usize>)>);
 type Later<'b> = Vec<Late<'b>>;
 
+/// Kutuda ya da içinde, sayfayla kayan ve yer tutan bir şey var mı
+fn solid(b: &Bx) -> bool { b.s.pos != Pos::Fixed && (b.w > 0.0 && b.h > 0.0 || !b.inl.is_empty() || b.kids.iter().any(solid)) }
+
 /// Düğümün kutusu ve içinde durduğu kutunun köşesi
 pub fn seek(b: &Bx, n: Id, x: f32, y: f32) -> Option<(&Bx, f32, f32)> {
     let (x, y) = (x + b.x, y + b.y);
@@ -410,7 +419,7 @@ fn frame(s: &Style, r: R, bw: [f32; 4], rad: Rad) -> It {
 
 impl<'a> Builder<'a> {
     pub fn new(dom: &'a Dom, sh: &'a mut Shaper, env: Env, focus: Option<(Id, usize)>, values: &'a HashMap<Id, String>, sizes: &'a HashMap<Arc<str>, Natural>, key: &'a dyn Fn(&str) -> Arc<str>) -> Self {
-        Self { dom, sh, env, focus, tail: None, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false }
+        Self { dom, sh, env, focus, tail: None, values, sizes, key, wanted: vec![], list: List::default(), all: None, only: None, rolls: HashMap::new(), area: None, stick: None, clips: vec![], outer: None, hold: (0, None, 0.0, 0.0), away: false, back: false, over: false, deep: false, high: (vec![], vec![]) }
     }
 
     pub fn run(mut self, root: &Bx) -> (List, Vec<Arc<str>>, Option<Vec<Place>>) {
@@ -422,6 +431,8 @@ impl<'a> Builder<'a> {
         }
         let mut items = vec![];
         self.stack(root, 0.0, 0.0, &mut items, false);
+        self.list.hits.append(&mut self.high.0);
+        if let Some(a) = &mut self.all { a.append(&mut self.high.1) }
         // Üst katman: nerede durursa dursun her şeyin üstüne, açılış sırasıyla çizilir
         for &(n, modal) in &self.dom.tops {
             if self.only.is_some_and(|o| !o.contains(&n)) { continue }
@@ -470,7 +481,9 @@ impl<'a> Builder<'a> {
         self.outer = clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| g.back().r(o));
         let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.layer(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         (self.clips, self.outer) = (clips, outer);
         for p in self.all.iter_mut().flatten().skip(places) { (p.r, p.seen, p.size) = (g.r(p.r), p.seen.map(|r| g.r(r)), p.size.or(Some((p.r.w, p.r.h)))) }
         for h in &mut self.list.hits[hits..] { h.0 = g.r(h.0) }
@@ -489,14 +502,19 @@ impl<'a> Builder<'a> {
         let (outer, gone) = (self.outer, k.0 == 0.0 || k.1 == 0.0);
         self.outer = if gone { Some(R::default()) } else { clips.iter().fold(outer, |a, c| Some(a.map_or(c.0, |a| a.and(&c.0)))).map(|o| Grow { k: (1.0 / k.0, 1.0 / k.1), at: g.at }.r(o)) };
         let (places, hits, fixes, areas) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len(), self.list.fixed.len(), self.list.areas.len());
+        let high = (self.high.0.len(), self.high.1.len());
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.layer(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         (self.clips, self.outer) = (clips, outer);
         for p in self.all.iter_mut().flatten().skip(places) { (p.r, p.seen, p.size) = (g.r(p.r), p.seen.filter(|_| !gone).map(|r| g.r(r)), p.size.or(Some((p.r.w, p.r.h)))) }
         if gone {
             drop(l);
             for a in &mut self.list.areas[areas..] { if let Some(a) = Arc::get_mut(a) { a.vis = R::default() } }
             self.list.hits.truncate(hits);
+            self.high.0.truncate(high.0);
+            for p in &mut self.high.1[high.1..] { p.seen = None }
             return self.list.fixed.truncate(fixes)
         }
         out.extend(l.into_iter().map(|i| g.item(i)));
@@ -543,7 +561,9 @@ impl<'a> Builder<'a> {
         }
         if let Some(c) = cut { out.push(It::Clip(c.0, c.1)) }
         let mut l = vec![];
+        let deep = std::mem::replace(&mut self.deep, true);
         self.strata(b, ox, oy, &mut l, fixed);
+        self.deep = deep;
         if path.is_empty() && mask.is_none() && s.blend == 0 && s.drops.is_none() { out.append(&mut l) } else {
             let r = reach(&l);
             let mut veil = vec![];
@@ -607,7 +627,10 @@ impl<'a> Builder<'a> {
         }
         later.sort_by_key(|l| l.z);
         let mut done = false;
-        for Late { z, k, x, y, clips, area, stick, away, drawn, .. } in later {
+        // Kendisinden sonra akan bir şey çizilen sabit öğe en üst katmana çıkamaz
+        let (over, last) = (self.over, later.iter().rposition(|l| solid(l.k)));
+        for (i, Late { z, k, x, y, clips, area, stick, away, drawn, .. }) in later.into_iter().enumerate() {
+            self.over = over || last.is_some_and(|l| l > i) || z < 0 && !inner.is_empty();
             (self.area, self.stick) = (area, stick.or(held));
             self.away = away;
             if z >= 0 && !done {
@@ -618,9 +641,19 @@ impl<'a> Builder<'a> {
                 let mut f = vec![];
                 let keep = std::mem::take(&mut self.clips);
                 let o = self.outer.take();
+                let (places, hits) = (self.all.as_ref().map_or(0, |l| l.len()), self.list.hits.len());
                 self.stack(k, 0.0, 0.0, &mut f, true);
                 (self.clips, self.outer) = (keep, o);
+                if self.over && !self.deep && o.is_none() && self.stick.is_none() {
+                    // Kendi sırasında çizilir, kaydırıldıkça pencereye yapışık kalır
+                    out.push(It::Stick(Stick { y: 0.0, h: 0.0, top: Some(0.0), bottom: None, up: 0.0, down: 9e7, area: None }));
+                    out.append(&mut f);
+                    out.push(It::Unstick);
+                    continue;
+                }
                 self.list.fixed.append(&mut f);
+                self.high.0.extend(self.list.hits.split_off(hits));
+                if let Some(a) = &mut self.all { let l = a.split_off(places); self.high.1.extend(l) }
                 continue;
             }
             for c in &clips {
@@ -641,7 +674,7 @@ impl<'a> Builder<'a> {
             (0..n).for_each(|_| out.push(It::Unclip));
         }
         (self.area, self.stick) = (area, held);
-        self.away = away;
+        (self.away, self.over) = (away, over);
         self.hold = hold;
         out.append(&mut inner);
     }
@@ -1168,6 +1201,13 @@ impl List {
     /// Yapışkan öğenin, görünen aralık `y..y+vh` iken kayması
     pub fn stuck(&self, i: Option<usize>, y: f32, vh: f32) -> f32 {
         i.and_then(|i| self.sticks.get(i)).map_or(0.0, |s| s.slip(self.span(s).unwrap_or((y, y + vh))))
+    }
+    /// Noktanın altında en son çizilen yer; `a` sabit öğelere, `b` sayfayla kayanlara göre noktadır
+    pub fn hit(&self, a: (f32, f32), b: (f32, f32), y: f32, vh: f32) -> Option<Id> {
+        self.hits.iter().rev().find(|h| {
+            let (p, y) = if h.2 { (a, 0.0) } else { (b, y) };
+            h.0.has(p.0, p.1 - self.stuck(h.3, y, vh))
+        }).map(|h| h.1)
     }
     /// Bütün yapışkan öğeler, gezdikleri aralıklarla (sayfayla gezende yok)
     pub fn sticky(&self) -> impl Iterator<Item = Held> + '_ { self.sticks.iter().map(|s| (*s, self.span(s))) }

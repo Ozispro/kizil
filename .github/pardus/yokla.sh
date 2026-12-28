@@ -52,19 +52,26 @@ takilan() {
 # ve birkaç saniye sonraki görüntüler yan yana konur
 izle() {
   local s=${1#\~} q= d K; case $s in *@*) q=${s#*@}; s=${s%%@*}; esac; d=$(mktemp -d); K=$(dirname "$Y")
-  # "~site@+x:y": ortası yerine o noktaya iki motorda da gerçek fareyle basılır (çerçevenin içine de ulaşır), on beş saniye beklenir
-  local o=620,392 z=; case $q in +*) o=$(echo "${q#+}" | tr : ,); q=; z=';@6,5';; esac
+  # "~site@+x:y": ortası yerine o noktaya iki motorda da gerçek fareyle basılır (çerçevenin içine de ulaşır), on beş saniye beklenir;
+  # "@+x:y,+x:y" bizde sırayla hepsine, Chrome'da yalnız ilkine basar
+  local o=620,392 z= w=10000; case $q in +*) o=$(echo "${q#+}" | sed 's/,+/;/g' | tr : ,); q=; z=';@6,5' w=5000;; esac
   echo "'$q'.replace(/\\^/g,' ').split(',').filter(Boolean).forEach((q,i)=>setTimeout(()=>{const n=/^([0-9]+):([0-9]+)\$/.exec(q),t=n&&document.elementFromPoint(+n[1],+n[2]),e=n?t&&(t.closest('button,a')||t):document.querySelector(q);(console.timeLog||console.log).call(console,'? bas '+q+' '+!!e);e&&e.click()},i*1500))" >"$d/bas.js"
   cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
   # Kutu diskteki betiği okuyamaz
-  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
-  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" "$o" >"$d/k.txt" 2>&1
-  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked)' | grep -v ' kod \| play ' | cut -c1-900 | grep -v "message MessagePort" | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
+  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=$w TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" "${o%%;*}" >"$d/k.txt" 2>&1
+  { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked|ağ: |adres |aç |başlık |motor )' | grep -v ' kod \| play ' | cut -c1-900 | grep -v "message MessagePort" | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
     [ -s "$d/p.png" ] || { echo "resim yok:"; grep -av '^?\|^konsol: ?' "$d/p.txt" | tail -40 | cut -c1-400; }
     convert "$d/p.png" "$d/k.jpg" +append -resize 1240x -quality 60 "$d/i.jpg" 2>/dev/null && echo "RESIM $(echo "$s" | tr './?&%=+' '-------') $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
 }
+# jeton: Google'ın denemeler için verdiği, hep geçen anahtarla reCAPTCHA'nın sonuna kadar gidilir (jeton.html)
+jeton() {
+  local d; d=$(mktemp -d); python3 -m http.server 8765 --bind 127.0.0.1 -d "$(dirname "$Y")" >"$d/s.txt" 2>&1 & local s=$!
+  sleep 1; KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=5000 TIKLA='38,38;@5,5;@6,5' timeout -s INT 55 target/dene/kizil-motor --cek http://127.0.0.1:8765/jeton.html "$d/p.png" 620 400 >"$d/p.txt" 2>&1; kill $s
+  { echo "### jeton"; grep -av '^sahne\|^çizim' "$d/p.txt" | cut -c1-300 | tail -60; cut -c1-200 "$d/s.txt"; convert "$d/p.png" -quality 60 "$d/i.jpg" && echo "RESIM jeton $(base64 -w0 "$d/i.jpg")"; } >"$d/o.txt"; cat "$d/o.txt"
+}
 one() {
-  case $1 in ^*) return;; \~*) izle "$1"; return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
+  case $1 in jeton) jeton; return;; ^*) return;; \~*) izle "$1"; return;; !*) takilan "${1#!}"; return;; %*) stiller "$1"; return;; =*) fark "$1"; return;; *@*) sor "$1"; return;; esac
   local s=${1#+} d; d=$(mktemp -d)
   KIZIL_GUNLUK=3 KIZIL_DATA=$d/v BEKLE=${BEKLE:-9000} TIKLA="?$Y" timeout -s INT 75 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   { echo "### $s"; echo "eksik: $(sed -n 's/^konsol: eksik //p' "$d/p.txt" | grep -v '^_\|^goog\|^webpack' | tr '\n' ' ' | cut -c1-1500)"
@@ -72,7 +79,7 @@ one() {
     sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|yakalanan|yönlendirme|    kod:|adres|aç |ağır betik|betik|modül|okunamadı|bellek|yüklendi|bütün işler|öneri|TAM MOTOR|motor değişiyor|boş sayfa|ilk ekran|hata|sayfa kutusu|kutu:|alınamadı|ağ: )' | cut -c1-900 | awk '/^iz:/ || !s[$0]++' | awk '/^iz:/ { if (++n > 9) next } /^ağ:/ { if (++m > 14) next } { print }' | head -110; echo "son: $(tail -4 "$d/p.txt" | cut -c1-300 | tr '\n' '|')"; } >"$d/o.txt"; [ "$1" = "$s" ] || timeout 60 node "$(dirname "$Y")/krom.cjs" "$(adres "$s")" 2>&1 | head -90 >>"$d/o.txt"; cat "$d/o.txt"
 }
 # Başında ^ olan sitenin açılış süresi Chrome'la ölçülür (acilis.cjs). Ölçümler birbirini etkilemesin diye en sonda, sırayla
-export -f one izle takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
+export -f one jeton izle takilan fark sor stiller adres; S=$(dirname "$Y")/sor.js; export Y S
 printf '%s\n' $1 | xargs -P 3 -I{} bash -c 'one "$1"' _ {}
 for s in $1; do case $s in ^*) node "$(dirname "$Y")/acilis.cjs" "$(adres "${s#^}")" target/dene/kizil-motor 2>&1;; esac; done
 # Başında * olan siteler Chrome'la art arda taranır: süre, bellek, hatalar (tarama.cjs)

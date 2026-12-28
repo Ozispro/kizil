@@ -235,7 +235,7 @@ impl Shared {
             .with_back_forward_navigation_gestures(true)
             .with_initialization_script_for_main_only(script, true)
             .with_document_title_changed_handler(move |t| f1(WebEv::Title(t)))
-            .with_on_page_load_handler(move |e, u| f2(WebEv::Load(matches!(e, PageLoadEvent::Finished), u)))
+            .with_on_page_load_handler(move |e, u| { let done = matches!(e, PageLoadEvent::Finished); if crate::noisy() { eprintln!("sistem motoru: {} {u}", if done { "bitti" } else { "başladı" }) } f2(WebEv::Load(done, u)) })
             .with_navigation_handler(move |u| {
                 let Ok(p) = url::Url::parse(&u) else { return true };
                 match p.scheme() {
