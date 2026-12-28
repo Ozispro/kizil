@@ -520,7 +520,7 @@ def chromium(K):
     fresh(); k.wheel(800, 700, -5); got('Chromium sayfasında kaydırma', 'kaydir'); k.wheel(800, 700, 9)
     k.click(MENU, BAR, wait=1); k.shot('menu'); k.key('esc', .6); k.shot('menu-kapandi')
     k.click(MENU, BAR, wait=1); k.click(1040, 115, wait=1); k.shot('menuden-gizli'); ok('Chromium üstündeki menüden gizli sekme', 'Gizli' in k.title(), k.title()); k.key('ctrl+w', .8)
-    k.click(400, BAR, wait=.8); k.key('ctrl+a'); k.type('iki', .8); k.shot('oneri'); k.key('esc'); at(k, 900, 300); k.go(S + '/iki', 1.5); ok('Chromium sayfasından adres yazma', 'Ikinci' in k.title(), k.title()); k.go(S + '/bir', 1.5)
+    k.click(400, BAR, wait=.8); k.key('ctrl+a'); k.type('iki', .8); k.shot('oneri'); k.key('esc'); at(k, 900, 300); k.go(S + '/iki', .3); t = time.time(); good = wait(lambda: 'Ikinci' in k.title()); print(f'  başlık {time.time() - t + .3:.1f} saniyede'); k.shot('adres'); ok('Chromium sayfasından adres yazma', good, f'{k.title()} {seen[-4:]}'); k.go(S + '/bir', 1.5)
     at(k, 900, 300); k.key('ctrl+f', .8); k.type('KELIME', .8); k.shot('bul'); k.key('enter', .8); k.shot('bul2'); k.key('esc')
     at(k, 900, 300); k.key('f9', 1.5); k.shot('okuma'); k.go(S + '/bir', 2)
     fresh(); at(k, 100, 285); got('bağlantı', 'hazir', 'iki'); k.key('alt+left', 1.5); ok('geri', wait(lambda: 'Birinci' in k.title()), k.title())
