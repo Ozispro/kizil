@@ -54,11 +54,11 @@ izle() {
   local s=${1#\~} q= d K; case $s in *@*) q=${s#*@}; s=${s%%@*}; esac; d=$(mktemp -d); K=$(dirname "$Y")
   # "~site@+x:y": ortası yerine o noktaya iki motorda da gerçek fareyle basılır (çerçevenin içine de ulaşır), on beş saniye beklenir;
   # "@+x:y,+x:y" bizde sırayla hepsine, Chrome'da yalnız ilkine basar
-  local o=620,392 z=; case $q in +*) o=$(echo "${q#+}" | sed 's/,+/;/g' | tr : ,); q=; z=';@6,5';; esac
+  local o=620,392 z= w=10000; case $q in +*) o=$(echo "${q#+}" | sed 's/,+/;/g' | tr : ,); q=; z=';@6,5' w=5000;; esac
   echo "'$q'.replace(/\\^/g,' ').split(',').filter(Boolean).forEach((q,i)=>setTimeout(()=>{const n=/^([0-9]+):([0-9]+)\$/.exec(q),t=n&&document.elementFromPoint(+n[1],+n[2]),e=n?t&&(t.closest('button,a')||t):document.querySelector(q);(console.timeLog||console.log).call(console,'? bas '+q+' '+!!e);e&&e.click()},i*1500))" >"$d/bas.js"
   cp -r ../motor/assets "$d/a"; cat "$K/izle.js" >>"$d/a/isci.js"
   # Kutu diskteki betiği okuyamaz
-  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=10000 TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
+  KUTUSUZ=1 ATES=1 DOMJS=$d/a/dom.js KIZIL_GUNLUK=1 KIZIL_DATA=$d/v BEKLE=$w TIKLA="${q:+?$d/bas.js;}$o;@5,5$z" timeout -k 5 -s INT 60 target/dene/kizil-motor --cek "$(adres "$s")" "$d/p.png" 1240 786 >"$d/p.txt" 2>&1
   timeout -k 5 60 node "$K/krom.cjs" "$(adres "$s")" izle "$d/k.jpg" "$d/bas.js" "${o%%;*}" >"$d/k.txt" 2>&1
   { echo "### $1"; sed 's/^konsol: //' "$d/p.txt" | grep -aE '^(\?|betik|yüklendi|alınamadı|hata|ÇÖKTÜ|panicked|ağ: |adres |aç |başlık |motor )' | grep -v ' kod \| play ' | cut -c1-900 | grep -v "message MessagePort" | head -430; grep -av ' kod ' "$d/k.txt" | cut -c1-500 | head -200
     [ -s "$d/p.png" ] || { echo "resim yok:"; grep -av '^?\|^konsol: ?' "$d/p.txt" | tail -40 | cut -c1-400; }
