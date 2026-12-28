@@ -487,7 +487,7 @@ THEMES = ['klasik', 'cam', 'buz', 'mat', 'gece', 'gunduz', 'tepe', 'dalga', 'orm
 def temalar(K):
     k = K(url='kizil:temalar', conf=dict(hafif='hayir')); time.sleep(.6); k.shot('sayfa')
     for t in THEMES:
-        k.go('kizil:tema-sec?t=' + t, 1); ok('tema ' + t, wait(lambda: k.conf().get('tema', {}).get('id') == t), k.conf().get('tema')); k.shot(t)
+        k.go('kizil:tema-sec?t=' + t, 1); ok('tema ' + t, wait(lambda: (k.conf().get('tema') or {}).get('id', 'klasik') == t), k.conf().get('tema')); k.shot(t)
     k.go('kizil:tema-sec?t=cam', 1); k.go('kizil:tema-vurgu?c=' + urllib.parse.quote('#22aaff'), 1); ok('vurgu rengi', k.conf()['tema'].get('vurgu'), k.conf()['tema'])
     k.go('kizil:tema-ayar?saydam=80&bulanik=30&kose=20&isilti=90&sonuk=10', 1); ok('kaydırıcı ayarları', k.conf()['tema'].get('saydam') is not None, k.conf()['tema']); k.shot('ayarli')
     k.click(MENU, BAR, wait=.8); k.shot('cam-menu'); k.key('esc')

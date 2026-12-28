@@ -329,9 +329,11 @@ impl Row {
     }
 }
 
+/// Paketlerine burada bölünen düz ses dosyası
+enum Plain { Mp3(Mp3), Wav(Wav) }
+
 /// `hold`: baştan sona gelen dosyanın henüz kullanılmayan baytları (`base` yerinden başlar), `table`: verisi beklenen örnekler
 #[derive(Default)]
-enum Plain { Mp3(Mp3), Wav(Wav) }
 struct Buf { id: u32, feed: Feed, /** MP3 ya da WAV dosyasıysa `feed` yerine bu okur */ plain: Option<Plain>, size: usize, rows: [Row; 2], hold: Vec<u8>, base: usize, table: VecDeque<Sample> }
 /// Baştan sona indirilen dosyanın en büyük boyu
 const WHOLE: usize = 160 << 20;

@@ -288,6 +288,10 @@
   // yürürse öneri kalkar
   if (!PART && /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) {
     let still = 0, was = -1, tries = 0, fine = 0, told = false, name = '', good = 0;
+    // YouTube'un kendi hata ekranı: oynatıcı videoyu bırakmıştır, videoda ne hata ne bekleme görünür
+    const fell = (box) => [...box.querySelectorAll('.ytp-error')].some((e) => e.getClientRects().length);
+    // Neden durduğunu yalnızca oynatıcının hata kodu söyler; videonun adı ve kimliği yazılmaz
+    const cause = (box) => { try { const d = JSON.parse(box.getDebugText(true)).debug_error; return d ? typeof d === 'string' ? d : JSON.stringify(d) : ''; } catch { return ''; } };
     setInterval(() => {
       // Ana sayfadaki önizlemeler de oynatıcıdır; yalnızca açılan videonunki izlenir
       const path = location.pathname, box = /^\/(watch|shorts\/|live\/|embed\/)/.test(path) ? document.getElementById(path.startsWith('/shorts/') ? 'shorts-player' : 'movie_player') : null, v = box && box.querySelector('video');
@@ -295,14 +299,15 @@
       if (!box) { still = 0; quiet(); return; } if (document.hidden) { still = 0; return; }
       let r = null; try { r = box.getPlayerResponse(); } catch {} const says = r?.playabilityStatus?.status || '', id = r?.videoDetails?.videoId || '';
       if (id !== name) { name = id; still = tries = fine = good = 0; was = -1; quiet(); }
-      const t = v ? v.currentTime : -1, ad = box.classList.contains('ad-showing'), sign = says === 'LOGIN_REQUIRED', moved = t !== was && !v?.error, wait = v && (v.error || !v.paused && !v.ended && v.readyState < 3 && !moved);
+      const t = v ? v.currentTime : -1, ad = box.classList.contains('ad-showing'), sign = says === 'LOGIN_REQUIRED', dead = !!v?.error || fell(box), moved = t !== was && !dead, wait = dead || v && (!v.paused && !v.ended && v.readyState < 3 && !moved);
       was = t; if (v && moved && t > 0 && !ad) good = t;
       if (!(sign || !/ERROR|UNPLAYABLE/.test(says) && wait)) { still = 0; if (v && !v.paused && moved) { quiet(); if (++fine > 30) tries = 0; } return; }
-      fine = 0; if (told || ++still < (sign || v?.error ? 3 : 12)) return; still = 0;
+      fine = 0; if (told || ++still < (sign || dead ? 3 : 12)) return; still = 0;
+      if (!sign) N.jot(`video ${Math.round(good)}. saniyede durdu, deneme ${tries + 1}, ${dead ? 'hata' : 'bekliyor'} ${v?.error ? v.error.code + ' ' + v.error.message : ''} ${cause(box)}`);
       if (!sign && id && tries < 3 && navigator.onLine) {
         tries++; const at = good > 1 ? good : 0;
         // Tamponda bir sonraki parça hazırsa küçük boşluğun üstünden atlamak yeter
-        if (tries === 1 && !v.error) { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) > t && b.start(i) - t < 2) { v.currentTime = b.start(i) + 0.05; return; } }
+        if (tries === 1 && !dead) { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) > t && b.start(i) - t < 2) { v.currentTime = b.start(i) + 0.05; return; } }
         try { if (r.videoDetails.isLive) box.loadVideoById(id); else box.loadVideoById({ videoId: id, startSeconds: at }); return; } catch {}
       }
       told = true; if (good > 5 && path === '/watch') try { const u = new URL(location.href); u.searchParams.set('t', Math.floor(good) + 's'); history.replaceState(history.state, '', u.href); } catch {}
