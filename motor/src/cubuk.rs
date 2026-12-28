@@ -110,7 +110,7 @@ fn face(d: &Do) -> (&'static str, &'static str) {
             Act::New => ("arti", "^+T"), Act::Quiet => ("gizli", "^+Shift+N"), Act::Split => ("yan", "^+Shift+Y"), Act::Tools => ("araclar", ""), Act::Wide => ("tam", "F11"), Act::Full => ("tam", ""), Act::Back => ("geri", ""), Act::Reload => ("yenile", "^+R"), Act::Update => ("indir", ""), Act::Folder => ("klasor", ""), Act::Shut(_) => ("kapat", "^+W"), Act::Engine => ("motor", ""), Act::Band => ("cubuk", "^+Shift+B"), _ => ("", ""),
         },
         Do::Own(u) => match *u {
-            "kizil:yerimleri" => ("yildiz", if cfg!(target_os = "macos") { "" } else { "^+B" }), "kizil:gecmis" => ("saat", if cfg!(target_os = "macos") { "" } else { "^+H" }), "kizil:indirilenler" => ("indir", "^+J"), "kizil:sifreler" => ("anahtar", ""), "kizil:aktar" => ("aktar", ""), "kizil:eklentiler" => ("eklenti", ""), "kizil:performans" => ("gosterge", ""), "kizil:ayarlar" => ("ayar", ""), "kizil:kilavuz" => ("kitap", ""), "kizil:hakkinda" => ("bilgi", ""), _ => ("", ""),
+            "kizil:yerimleri" => ("yildiz", if cfg!(target_os = "macos") { "" } else { "^+B" }), "kizil:gecmis" => ("saat", if cfg!(target_os = "macos") { "" } else { "^+H" }), "kizil:indirilenler" => ("indir", "^+J"), "kizil:sifreler" => ("anahtar", ""), "kizil:aktar" => ("aktar", ""), "kizil:eklentiler" => ("eklenti", ""), "kizil:temalar" => ("renk", ""), "kizil:performans" => ("gosterge", ""), "kizil:ayarlar" => ("ayar", ""), "kizil:kilavuz" => ("kitap", ""), "kizil:hakkinda" => ("bilgi", ""), _ => ("", ""),
         },
         Do::Extra(x) => match x {
             X::Seek => ("ara", "^+Shift+A"), X::Read => ("kitap", "F9"), X::Dark => ("ay", ""), X::Shot => ("kamera", "^+Shift+S"), X::Link => ("kopya", ""), X::Forget => ("cop", ""), X::Fresh => ("supurge", ""),
@@ -165,12 +165,12 @@ impl App {
         if ext(w) > 40.0 {
             let q = R::new(w - 76.0 - ext(w) + 2.0, tabs_h() + 7.0, ext(w) - 6.0, 32.0);
             let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
-            self.rect(q, if over { LINE } else { FIELD }, 9.0);
-            self.icon("eklenti", q.x + 16.0, q.y + 16.0, 19.0, INK, false);
-            self.label(R::new(q.x + 29.0, q.y, 76.0, q.h), "Eklentiler", 12.5, 600, INK, false);
+            self.rect(q, if over { line() } else { field() }, 9.0);
+            self.icon("eklenti", q.x + 16.0, q.y + 16.0, 19.0, ink(), false);
+            self.label(R::new(q.x + 29.0, q.y, 76.0, q.h), "Eklentiler", 12.5, 600, ink(), false);
             let b = R::new(q.x + q.w - 29.0, q.y + 9.5, 25.0, 13.0);
             self.rect(b, dusk(0.42), 4.0);
-            self.label(b, "BETA", 8.0, 700, INK, true);
+            self.label(b, "BETA", 8.0, 700, ink(), true);
             self.hot.push((q, Act::Ext));
             return;
         }
@@ -178,7 +178,7 @@ impl App {
         self.button(r, "eklenti", Act::Ext, true);
         let b = R::new(r.x + 3.0, r.y + 23.0, 26.0, 10.0);
         self.rect(b, dusk(0.42), 4.0);
-        self.label(b, "BETA", 7.5, 700, INK, true);
+        self.label(b, "BETA", 7.5, 700, ink(), true);
     }
     /// Site simgesi; bilinmiyorsa alan adının ilk harfi
     pub(super) fn draw_site(&mut self, u: &str, name: &str, x: f32, y: f32, size: f32) {
@@ -192,7 +192,7 @@ impl App {
             None => {
                 let c: String = h.chars().next().or(name.chars().next()).unwrap_or('?').to_uppercase().collect();
                 self.rect(R::new(x, y, size, size), badge(&h), size * 0.28);
-                self.label(R::new(x, y, size, size), &c, size * 0.66, 700, INK, true);
+                self.label(R::new(x, y, size, size), &c, size * 0.66, 700, Rgba(236, 236, 242, 255), true);
             }
         }
     }
@@ -201,16 +201,17 @@ impl App {
         self.cub.marks = 0;
         if marks_h() == 0.0 { return }
         let (y, (mx, my), free) = (under(), self.mouse, self.menu.is_none());
-        self.rect(R::new(0.0, y, w, marks_h()), PANEL, 0.0);
+        let r = R::new(0.0, y, w, marks_h());
+        if self.cam.has() { self.ground(R::new(r.x, r.y, r.w, r.h), true, panel()); self.rect(r, hush(panel()), 0.0) } else { self.rect(r, panel(), 0.0) }
         let l = self.s.marks();
         let (h, top) = (26.0, y + 2.0);
         if l.is_empty() {
-            self.icon("yildiz", 22.0, top + h / 2.0, 16.0, DIM, false);
-            let used = self.label(R::new(38.0, top, (w - 250.0).max(60.0), h), "Yer imlerin burada durur. Eklemek için bir site açıkken yıldıza bas.", 12.5, 400, DIM, false);
+            self.icon("yildiz", 22.0, top + h / 2.0, 16.0, dim(), false);
+            let used = self.label(R::new(38.0, top, (w - 250.0).max(60.0), h), "Yer imlerin burada durur. Eklemek için bir site açıkken yıldıza bas.", 12.5, 400, dim(), false);
             let q = R::new(38.0 + used + 12.0, top, 176.0, h);
             if q.x + q.w < w {
-                self.rect(q, if q.has(mx, my) && free { LINE } else { FIELD }, 8.0);
-                self.label(q, "Başka tarayıcıdan aktar", 12.5, 600, INK, true);
+                self.rect(q, if q.has(mx, my) && free { line() } else { field() }, 8.0);
+                self.label(q, "Başka tarayıcıdan aktar", 12.5, 600, ink(), true);
                 self.hot.push((q, Act::Bring));
             }
             return;
@@ -224,10 +225,10 @@ impl App {
             // Son yer, sığmayanları açan oka kalır
             if q.x + q.w > w - if i + 1 < l.len() { 42.0 } else { 8.0 } { break }
             let over = q.has(mx, my) && free;
-            if over { self.rect(q, LINE, 8.0) }
+            if over { self.rect(q, line(), 8.0) }
             self.draw_site(u, &t, q.x + 8.0, q.y + 5.0, 16.0);
             if *love { self.icon("kalp", q.x + 24.0, q.y + 20.0, 11.0, red(), true) }
-            self.label(R::new(q.x + 30.0, q.y, tw + 1.0, q.h), &t, 12.5, 400, if over { INK } else { Rgba(196, 196, 210, 255) }, false);
+            self.label(R::new(q.x + 30.0, q.y, tw + 1.0, q.h), &t, 12.5, 400, if over { ink() } else { shade(Rgba(196, 196, 210, 255)) }, false);
             self.hot.push((q, Act::Mark(i)));
             x += q.w + 2.0;
             self.cub.marks = i + 1;
@@ -274,9 +275,9 @@ impl App {
         let q = R::new(w - 164.0, 8.0, 90.0, 26.0);
         let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
         let top = self.s.str("ram", crate::ui::RAM).parse::<u64>().unwrap_or(0) << 30;
-        self.rect(q, if over { LINE } else { FIELD }, 13.0);
-        self.icon("gosterge", q.x + 16.0, q.y + 13.5, 17.0, if top > 0 && n > top { red() } else { DIM }, false);
-        self.label(R::new(q.x + 29.0, q.y, q.w - 36.0, q.h), &if n >= 1 << 30 { format!("{:.1} GB", n as f64 / 1073741824.0) } else { format!("{} MB", n >> 20) }, 12.0, 600, if over { INK } else { Rgba(196, 196, 210, 255) }, false);
+        self.rect(q, if over { line() } else { field() }, 13.0);
+        self.icon("gosterge", q.x + 16.0, q.y + 13.5, 17.0, if top > 0 && n > top { red() } else { dim() }, false);
+        self.label(R::new(q.x + 29.0, q.y, q.w - 36.0, q.h), &if n >= 1 << 30 { format!("{:.1} GB", n as f64 / 1073741824.0) } else { format!("{} MB", n >> 20) }, 12.0, 600, if over { ink() } else { shade(Rgba(196, 196, 210, 255)) }, false);
         self.hot.push((q, Act::Memory));
     }
     /// Ölçülen bellek geldi; yazı değişmediyse yeniden çizilmez
@@ -303,7 +304,7 @@ impl App {
             own("Yer imleri", "kizil:yerimleri"), (if self.s.on("cubuk", true) { "Yer imleri çubuğunu gizle" } else { "Yer imleri çubuğunu göster" }.into(), Do::Act(Act::Band)), own("Geçmiş", "kizil:gecmis"), own("İndirilenler", "kizil:indirilenler"), own("Kayıtlı şifreler", "kizil:sifreler"), own("Başka tarayıcıdan aktar", "kizil:aktar"), line(),
             ("Sayfanın boyutu".into(), Do::None), ("Uzaklaştır".into(), Do::Zoom(z / 1.1)), (format!("%{:.0}", z * 100.0), Do::Zoom(1.0)), ("Yakınlaştır".into(), Do::Zoom(z * 1.1)), ("Tam ekran".into(), Do::Act(Act::Wide)),
             ("Sayfada bul".into(), Do::Find), ("Sayfa araçları".into(), Do::Act(Act::Tools)), ("YDKOS ve video kalitesi".into(), Do::Fluid(None)), own("Eklentiler", "kizil:eklentiler"), line(),
-            own("Performans", "kizil:performans"), own("Ayarlar", "kizil:ayarlar"), own("Kılavuz", "kizil:kilavuz"), (format!("{} hakkında", surum::version()), Do::Own("kizil:hakkinda")),
+            own("Performans", "kizil:performans"), own("Temalar", "kizil:temalar"), own("Ayarlar", "kizil:ayarlar"), own("Kılavuz", "kizil:kilavuz"), (format!("{} hakkında", surum::version()), Do::Own("kizil:hakkinda")),
         ]);
         self.menu = Some(Menu::new((self.size().0 - 346.0, under() - 4.0), 336.0, Look::Main, l));
     }
@@ -326,9 +327,8 @@ impl App {
         let gutter = if items.iter().any(|x| !face(&x.1).0.is_empty()) { 38.0 } else { 12.0 };
         self.hot.clear();
         self.fx.cover(&R::new(at.x * k, at.y * k, at.w * k, at.h * k));
-        for (d, a) in [(5.0, 26), (3.0, 34), (1.0, 46)] { self.rect(R::new(at.x - d, at.y - d + 2.0, at.w + d * 2.0, at.h + d * 2.0), Rgba(0, 0, 0, a), 11.0 + d) }
-        self.rect(R::new(at.x - 1.0, at.y - 1.0, at.w + 2.0, at.h + 2.0), LINE, 13.0);
-        self.rect(at, Rgba(25, 25, 34, 255), 12.0);
+        if !tema::with(|t| t.glassy()) { for (d, a) in [(5.0, 26), (3.0, 34), (1.0, 46)] { self.rect(R::new(at.x - d, at.y - d + 2.0, at.w + d * 2.0, at.h + d * 2.0), Rgba(0, 0, 0, a), 11.0 + d) } }
+        self.sheet(0, R::new(at.x, at.y, at.w, at.h), 12.0, shade(Rgba(25, 25, 34, 255)));
         let clip = R::new(at.x, at.y + PAD, at.w, view);
         self.cv.push(R::new(clip.x * k, clip.y * k, clip.w * k, clip.h * k), [0.0; 4]);
         for (i, ((t, d), c)) in items.iter().zip(&cells).enumerate() {
@@ -348,28 +348,28 @@ impl App {
     fn draw_item(&mut self, q: R, i: usize, t: &str, d: &Do, look: Look, pick: bool, gutter: f32) {
         if let Look::Cal(n) = look { return self.draw_day(q, i, t, d, n.into(), pick) }
         let dead = matches!(d, Do::None);
-        if dead && t.is_empty() { return self.rect(R::new(q.x + 6.0, q.y + 4.0, q.w - 12.0, 1.0), LINE, 0.0) }
+        if dead && t.is_empty() { return self.rect(R::new(q.x + 6.0, q.y + 4.0, q.w - 12.0, 1.0), line(), 0.0) }
         if look == Look::Tray { return self.draw_tray(q, i, t, d, pick) }
         // Boyut satırının ve seçenek kümelerinin adı
-        if dead { let (size, weight, c) = if look == Look::Main { (13.5, 400, INK) } else { (12.5, 700, DIM) }; self.label(R::new(q.x + 12.0, q.y, q.w - 14.0, q.h), t, size, weight, c, false); return }
+        if dead { let (size, weight, c) = if look == Look::Main { (13.5, 400, ink()) } else { (12.5, 700, dim()) }; self.label(R::new(q.x + 12.0, q.y, q.w - 14.0, q.h), t, size, weight, c, false); return }
         self.hot.push((q, Act::Pick(i)));
         let over = pick || q.has(self.mouse.0, self.mouse.1);
         let (icon, key) = face(d);
-        let tone = if over { red() } else { Rgba(178, 178, 194, 255) };
+        let tone = if over { red() } else { shade(Rgba(178, 178, 194, 255)) };
         if look == Look::Main {
             if let Do::Act(Act::New | Act::Quiet | Act::Split) = d {
-                self.rect(q, if over { dusk(0.26) } else { FIELD }, 10.0);
-                self.icon(icon, q.x + q.w / 2.0, q.y + 23.0, 24.0, if matches!(d, Do::Act(Act::Quiet)) { VIOLET } else if over { red() } else { INK }, false);
-                self.label(R::new(q.x + 4.0, q.y + 40.0, q.w - 8.0, 18.0), t, 12.0, 600, INK, true);
+                self.rect(q, if over { dusk(0.26) } else { field() }, 10.0);
+                self.icon(icon, q.x + q.w / 2.0, q.y + 23.0, 24.0, if matches!(d, Do::Act(Act::Quiet)) { VIOLET } else if over { red() } else { ink() }, false);
+                self.label(R::new(q.x + 4.0, q.y + 40.0, q.w - 8.0, 18.0), t, 12.0, 600, ink(), true);
                 return;
             }
             if let Do::Zoom(_) | Do::Act(Act::Wide) = d {
                 let b = R::new(q.x + 2.0, q.y + 4.0, q.w - 4.0, q.h - 8.0);
-                self.rect(b, if over { dusk(0.26) } else { FIELD }, 8.0);
+                self.rect(b, if over { dusk(0.26) } else { field() }, 8.0);
                 match (t.starts_with('%'), d) {
-                    (true, _) => { self.label(b, t, 13.0, 600, INK, true); }
-                    (_, Do::Act(_)) => self.icon("tamekran", b.x + b.w / 2.0, b.y + b.h / 2.0, 18.0, INK, false),
-                    _ => self.icon(if t == "Yakınlaştır" { "arti" } else { "eksi" }, b.x + b.w / 2.0, b.y + b.h / 2.0, 18.0, INK, false),
+                    (true, _) => { self.label(b, t, 13.0, 600, ink(), true); }
+                    (_, Do::Act(_)) => self.icon("tamekran", b.x + b.w / 2.0, b.y + b.h / 2.0, 18.0, ink(), false),
+                    _ => self.icon(if t == "Yakınlaştır" { "arti" } else { "eksi" }, b.x + b.w / 2.0, b.y + b.h / 2.0, 18.0, ink(), false),
                 }
                 return;
             }
@@ -377,22 +377,22 @@ impl App {
         // Bekleyen güncelleme menünün en üstünde renkli durur
         let news = matches!(d, Do::Act(Act::Update) | Do::Restart);
         if news { self.rect(R::new(q.x, q.y, q.w, q.h - 3.0), if over { red() } else { dusk(0.42) }, 8.0) } else if over { self.rect(q, dusk(0.2), 8.0) }
-        if !icon.is_empty() { self.icon(icon, q.x + 20.0, q.y + q.h / 2.0 - if news { 1.5 } else { 0.0 }, 18.0, if news { INK } else { tone }, false) }
+        if !icon.is_empty() { self.icon(icon, q.x + 20.0, q.y + q.h / 2.0 - if news { 1.5 } else { 0.0 }, 18.0, if news { if over { on_red() } else { ink() } } else { tone }, false) }
         let mut room = q.w - gutter - 10.0;
         if matches!(d, Do::Own("kizil:eklentiler")) {
             let b = R::new(q.x + q.w - 52.0, q.y + q.h / 2.0 - 8.0, 40.0, 16.0);
             self.rect(b, dusk(0.42), 5.0);
-            self.label(b, "BETA", 9.5, 700, INK, true);
+            self.label(b, "BETA", 9.5, 700, ink(), true);
             room -= 50.0;
         }
-        if deeper(d) && look == Look::Main { self.icon("ileri", q.x + q.w - 15.0, q.y + q.h / 2.0, 15.0, DIM, false); room -= 20.0 } else if !key.is_empty() {
+        if deeper(d) && look == Look::Main { self.icon("ileri", q.x + q.w - 15.0, q.y + q.h / 2.0, 15.0, dim(), false); room -= 20.0 } else if !key.is_empty() {
             let key = keycap(key);
             let f = self.sh.pick(&"system-ui".into(), 400, false);
             let (kw, tw) = (self.sh.width(f, 11.5, 0.0, &key), self.sh.width(f, 13.5, 0.0, t));
             // Dar menüde yazı kısalmasın diye kısayol gizlenir
-            if tw + kw + 14.0 <= room { self.label(R::new(q.x + q.w - 12.0 - kw, q.y, kw + 1.0, q.h), &key, 11.5, 400, DIM, false); }
+            if tw + kw + 14.0 <= room { self.label(R::new(q.x + q.w - 12.0 - kw, q.y, kw + 1.0, q.h), &key, 11.5, 400, dim(), false); }
         }
-        self.label(R::new(q.x + gutter, q.y - if news { 1.5 } else { 0.0 }, room, q.h), t, 13.5, if news { 600 } else { 400 }, INK, false);
+        self.label(R::new(q.x + gutter, q.y - if news { 1.5 } else { 0.0 }, room, q.h), t, 13.5, if news { 600 } else { 400 }, ink(), false);
     }
 }
 

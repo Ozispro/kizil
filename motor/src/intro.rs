@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Ozispro
 //! Yeni sürümün ilk açılışındaki animasyon: ışıklar çarpışır, logo parçalardan birleşir, perde açılır.
-use crate::{css::Rgba, paint::{self, Canvas, R}, text::Shaper};
+use crate::{css::Rgba, paint::{self, Canvas, R}, tema, text::Shaper};
 use std::{sync::Arc, time::Instant};
 
 /// Süre (saniye)
@@ -120,7 +120,16 @@ impl Intro {
         let engine = crate::surum::engine();
         for (i, (s, px, c)) in [(self.line.as_str(), 15.0 * k, Rgba(160, 160, 178, 255)), (&engine, 13.0 * k, Rgba(255, 107, 132, 255))].into_iter().enumerate() {
             let (l, at) = (sh.width(f, px, 0.0, s), 1.4 + 0.12 * i as f32);
-            cv.text(sh, cx - l / 2.0, base + (34.0 + 24.0 * i as f32) * k, s, f, px, 0.0, fade(c, part(t, at, at + 0.3) * hide));
+            let (x, y, a) = (cx - l / 2.0, base + (34.0 + 24.0 * i as f32) * k, part(t, at, at + 0.3) * hide);
+            // Motorun adındaki "Colors"un her harfi ayrı renkte ve sırayla belirir
+            let Some(head) = s.strip_suffix(tema::WORD) else { cv.text(sh, x, y, s, f, px, 0.0, fade(c, a)); continue };
+            cv.text(sh, x, y, head, f, px, 0.0, fade(c, a));
+            let mut x = x + sh.width(f, px, 0.0, head);
+            for (n, (ch, [r, g, b])) in tema::LETTERS.iter().enumerate() {
+                let (ch, a) = (ch.to_string(), part(t, at + 0.05 * n as f32, at + 0.3 + 0.05 * n as f32));
+                cv.text(sh, x, y - (1.0 - a) * 6.0 * k, &ch, f, px, 0.0, fade(Rgba(*r, *g, *b, 255), a * hide));
+                x += sh.width(f, px, 0.0, &ch);
+            }
         }
     }
 }

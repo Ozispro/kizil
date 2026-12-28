@@ -308,26 +308,26 @@ impl App {
         let over = pick || q.has(mx, my);
         let Do::File(id) = d else {
             if matches!(d, Do::None) {
-                if i == 0 { self.label(R::new(q.x + 8.0, q.y, q.w - 16.0, q.h - 4.0), t, 14.5, 700, INK, false); } else {
-                    self.icon("indir", q.x + q.w / 2.0, q.y + 38.0, 34.0, LINE, false);
-                    self.label(R::new(q.x, q.y + 64.0, q.w, 22.0), t, 13.5, 400, DIM, true);
+                if i == 0 { self.label(R::new(q.x + 8.0, q.y, q.w - 16.0, q.h - 4.0), t, 14.5, 700, ink(), false); } else {
+                    self.icon("indir", q.x + q.w / 2.0, q.y + 38.0, 34.0, line(), false);
+                    self.label(R::new(q.x, q.y + 64.0, q.w, 22.0), t, 13.5, 400, dim(), true);
                 }
                 return;
             }
             self.hot.push((q, Act::Pick(i)));
-            self.rect(q, if over { LINE } else { FIELD }, 9.0);
-            self.label(q, t, 13.0, 600, INK, true);
+            self.rect(q, if over { line() } else { field() }, 9.0);
+            self.label(q, t, 13.0, 600, ink(), true);
             return;
         };
         self.hot.push((q, Act::Pick(i)));
         let Some(d) = self.downs.iter().find(|x| x.id == *id) else { return };
         let (state, share, busy, ok, bad, stop, again) = (d.brief(), d.share(), d.end.is_none(), d.done() && !d.gone, matches!(d.end, Some(Err(_))), d.task.is_some(), d.again.is_some());
-        if over { self.rect(q, Rgba(38, 38, 50, 255), 9.0) }
+        if over { self.rect(q, shade(Rgba(38, 38, 50, 255)), 9.0) }
         let (kind, c) = sort(t);
         let b = R::new(q.x + 8.0, q.y + 9.0, 38.0, 38.0);
         self.rect(b, Rgba(c[0], c[1], c[2], if ok || busy { 255 } else { 90 }), 9.0);
-        let tone = if ok || busy { INK } else { DIM };
-        if bad { self.icon("uyari", b.x + 19.0, b.y + 19.0, 21.0, INK, false) } else if kind.is_empty() { self.icon("dosya", b.x + 19.0, b.y + 19.0, 21.0, tone, false) } else { self.label(b, &kind, if kind.len() > 3 { 10.5 } else { 12.0 }, 700, tone, true); }
+        let tone = if ok || busy { ink() } else { dim() };
+        if bad { self.icon("uyari", b.x + 19.0, b.y + 19.0, 21.0, ink(), false) } else if kind.is_empty() { self.icon("dosya", b.x + 19.0, b.y + 19.0, 21.0, tone, false) } else { self.label(b, &kind, if kind.len() > 3 { 10.5 } else { 12.0 }, 700, tone, true); }
         // Sağdaki düğmeler: asıl iş, üzerine gelinince listeden çıkarma
         let side = if ok { "klasor" } else if stop { "kapat" } else if bad && again { "yenile" } else { "" };
         let mut right = q.x + q.w - 6.0;
@@ -336,19 +336,19 @@ impl App {
             let b = R::new(right - 32.0, q.y + q.h / 2.0 - 16.0, 32.0, 32.0);
             let on = b.has(mx, my);
             if on { self.rect(b, dusk(0.35), 8.0) }
-            self.icon(icon, b.x + 16.0, b.y + 16.0, 18.0, if on || icon != "cop" { INK } else { DIM }, false);
+            self.icon(icon, b.x + 16.0, b.y + 16.0, 18.0, if on || icon != "cop" { ink() } else { dim() }, false);
             self.hot.push((b, act));
             right -= 34.0;
         }
         let x = q.x + 56.0;
         let room = right - x - 6.0;
         self.label(R::new(x, q.y + 8.0, room, 20.0), t, 13.5, 600, tone, false);
-        let tw = self.label(R::new(x, q.y + if busy { 25.0 } else { 28.0 }, room, 18.0), &state, 12.0, 400, if bad { Rgba(255, 150, 130, 255) } else { DIM }, false);
+        let tw = self.label(R::new(x, q.y + if busy { 25.0 } else { 28.0 }, room, 18.0), &state, 12.0, 400, if bad { shade(Rgba(255, 150, 130, 255)) } else { dim() }, false);
         if busy {
             // Yazının sağında soldan sağa akan noktalar; menü kaydırılınca kesilen satırda durur
             let (l, clip) = (R::new((x + tw + 14.0).max(x + room - 116.0), q.y + 30.0, 0.0, 8.0), self.menu.as_ref().map(|m| menu_at(m, self.size().0, self.size().1)));
             if clip.is_some_and(|c| l.y > c.y + 6.0 && l.y + l.h < c.y + c.h - 6.0) { self.lane(*id, R::new(l.x, l.y, x + room - l.x, l.h)) }
-            self.rect(R::new(x, q.y + q.h - 11.0, room, 4.0), LINE, 2.0);
+            self.rect(R::new(x, q.y + q.h - 11.0, room, 4.0), line(), 2.0);
             if let Some(p) = share { self.rect(R::new(x, q.y + q.h - 11.0, room * p, 4.0), red(), 2.0) }
         }
     }
@@ -360,7 +360,7 @@ impl App {
             let (got, size) = l.iter().fold((0, 0), |a, d| (a.0 + d.got, a.1 + d.size));
             // Boyu bilinmeyen dosya varsa çizgi dolu durur
             let p = if l.iter().all(|d| d.size > 0) { (got as f32 / size as f32).min(1.0) } else { 1.0 };
-            self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0, 3.0), LINE, 1.5);
+            self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0, 3.0), line(), 1.5);
             self.rect(R::new(r.x + 5.0, r.y + 29.0, 22.0 * p, 3.0), red(), 1.5);
         } else if self.shelf.news { self.rect(R::new(r.x + 23.0, r.y + 3.0, 7.0, 7.0), red(), 3.5) }
     }
@@ -452,15 +452,16 @@ impl App {
         let fps = self.s.str("fps", "0");
         let on = fps != "0";
         let over = q.has(self.mouse.0, self.mouse.1) && self.menu.is_none();
-        self.rect(q, if over { LINE } else { FIELD }, 14.0);
-        self.icon("ydkos", q.x + 17.0, q.y + 14.0, 20.0, if on { red() } else { DIM }, false);
-        let c = if on || over { INK } else { Rgba(200, 200, 214, 255) };
+        self.rect(q, if over { line() } else { field() }, 14.0);
+        self.rim(q, 14.0);
+        self.icon("ydkos", q.x + 17.0, q.y + 14.0, 20.0, if on { red() } else { dim() }, false);
+        let c = if on || over { ink() } else { shade(Rgba(200, 200, 214, 255)) };
         if room > 100.0 { self.label(R::new(q.x + 35.0, q.y, q.w - 35.0 - 70.0, q.h), &if on { format!("{fps} FPS") } else { "YDKOS".into() }, 12.5, 600, c, false); }
         self.hot.push((q, Act::Ydkos));
         if room < 60.0 { return }
         let b = R::new(q.x + q.w - 67.0, q.y + 6.5, 60.0, 15.0);
-        self.rect(b, Rgba(92, 28, 44, 255), 5.0);
-        self.label(b, "Open BETA", 9.0, 700, INK, true);
+        self.rect(b, shade(Rgba(92, 28, 44, 255)), 5.0);
+        self.label(b, "Open BETA", 9.0, 700, ink(), true);
     }
     pub(super) fn draw_sites(&mut self, w: f32) {
         let (n, more) = self.room_sites(w);
@@ -468,7 +469,7 @@ impl App {
         let l = self.s.list("pins");
         for (i, (u, name)) in l.iter().take(n).enumerate() {
             let q = R::new(x, tabs_h() + 7.0, 32.0, 32.0);
-            if q.has(self.mouse.0, self.mouse.1) && self.menu.is_none() { self.rect(q, FIELD, 8.0) }
+            if q.has(self.mouse.0, self.mouse.1) && self.menu.is_none() { self.rect(q, field(), 8.0) }
             self.draw_site(u, name, q.x + 7.0, q.y + 7.0, 18.0);
             self.hot.push((q, Act::Site(i)));
             x += SLOT;

@@ -139,7 +139,7 @@ pub fn is_svg(d: &[u8]) -> bool {
     let h = String::from_utf8_lossy(&d[..d.len().min(1024)]).to_ascii_lowercase();
     h.contains("<svg") || h.contains("<!doctype svg")
 }
-fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
+pub fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
     let mut o = resvg::usvg::Options { fontdb: db.clone(), ..Default::default() };
     // Boyu ve viewBox'ı olmayan SVG'nin çizim alanı, resmin sayfadaki boyudur
     let (w, h) = size.unwrap_or((300, 150));
@@ -1820,6 +1820,62 @@ impl Canvas {
         if q.w + 2.0 * pad > r.w || q.h + 2.0 * pad > r.h { return }
         self.rect(q, Rgba(0, 0, 0, 170), [6.0 * k; 4]);
         for (i, t) in l.iter().enumerate() { self.text(sh, q.x + pad, q.y + pad + step * (i as f32 + 0.75), t, f, px, 0.0, Rgba(255, 255, 255, 255)) }
+    }
+    /// Tuvalle aynı boydaki `src`nin bir yerini olduğu gibi kopyalar
+    pub fn blit(&mut self, src: &[u32], r: &R) {
+        let q = R::new(r.x.round(), r.y.round(), (r.x + r.w).round() - r.x.round(), (r.y + r.h).round() - r.y.round());
+        let Some((x0, y0, x1, y1)) = self.bounds(&q).filter(|_| src.len() == self.px.len()) else { return };
+        for y in y0..y1 { let i = y * self.w; self.px[i + x0..i + x1].copy_from_slice(&src[i + x0..i + x1]) }
+    }
+    /// `at` (sol, üst, en, boy) yerindeki görüntüyü `to`ya alır; `all` değilse yalnızca kırpma alanının içini. Değişen varsa true
+    pub fn lift(&self, to: &mut [u32], at: (usize, usize, usize, usize), all: bool) -> bool {
+        let r = R::new(at.0 as f32, at.1 as f32, at.2 as f32, at.3 as f32);
+        let Some((x0, y0, x1, y1)) = (if all { Some((at.0, at.1, (at.0 + at.2).min(self.w), (at.1 + at.3).min(self.h))) } else { self.bounds(&r) }) else { return false };
+        let mut moved = false;
+        for y in y0..y1 {
+            let (i, j) = (y * self.w, (y - at.1) * at.2);
+            let (from, to) = (&self.px[i + x0..i + x1], &mut to[j + x0 - at.0..j + x1 - at.0]);
+            if from != to { to.copy_from_slice(from); moved = true }
+        }
+        moved
+    }
+    /// Eni `w` olan ve sol üst köşesi `o`da duran görüntüyü `r`nin içine, köşelerini yuvarlatarak koyar
+    pub fn paste(&mut self, src: &[u32], w: usize, o: (usize, usize), r: &R, rad: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(r) else { return };
+        let corner = |a: usize, from: f32, to: f32| (a as f32) < from + rad + 1.0 || a as f32 + 1.0 > to - rad - 1.0;
+        for y in y0..y1 {
+            let (i, j) = (y * self.w, (y - o.1) * w);
+            let Some(s) = src.get(j + x0 - o.0..j + x1 - o.0) else { return };
+            if !corner(y, r.y, r.y + r.h) { self.px[i + x0..i + x1].copy_from_slice(s); continue }
+            for (x, s) in (x0..x1).zip(s) {
+                let a = if corner(x, r.x, r.x + r.w) { (0.5 - sdf(r, &[rad; 4], x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) } else { 1.0 };
+                if a > 0.0 { mix(&mut self.px[i + x], Rgba((s >> 16) as u8, (s >> 8) as u8, *s as u8, 255), (a * 255.0) as u32) }
+            }
+        }
+    }
+    /// Kutunun iç kenarında ince ışık: sol üstte ve sağ altta parlak. `t`: kalınlık, `a`: gücü
+    pub fn rim(&mut self, r: &R, rad: f32, t: f32, a: f32) {
+        let Some((x0, y0, x1, y1)) = self.bounds(r) else { return };
+        let deep = rad.max(t) + 1.0;
+        for y in y0..y1 {
+            let side = (y as f32) < r.y + deep || y as f32 + 1.0 > r.y + r.h - deep;
+            let mut x = x0;
+            while x < x1 {
+                // Kenardan uzak iç bölüm atlanır
+                if !side && x as f32 > r.x + t + 1.0 { let to = (r.x + r.w - t - 2.0) as usize; if to > x { x = to.min(x1); continue } }
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d = -sdf(r, &[rad; 4], fx, fy);
+                if d > -0.5 && d < t + 0.5 {
+                    let (dx, dy) = (fx - r.x - r.w / 2.0, fy - r.y - r.h / 2.0);
+                    let (qx, qy) = (dx.abs() - r.w / 2.0 + rad, dy.abs() - r.h / 2.0 + rad);
+                    let (nx, ny) = if qx > 0.0 && qy > 0.0 { let l = qx.hypot(qy).max(1e-3); (qx / l, qy / l) } else if qx > qy { (1.0, 0.0) } else { (0.0, 1.0) };
+                    let face = (nx * dx.signum() * -0.55 + ny * dy.signum() * -0.83).abs();
+                    let k = (d + 0.5).min(1.0) * (t + 0.5 - d).min(1.0) * a * (0.12 + 0.5 * face * face);
+                    mix(&mut self.px[y * self.w + x], Rgba(255, 255, 255, 255), (k.clamp(0.0, 1.0) * 255.0) as u32);
+                }
+                x += 1;
+            }
+        }
     }
     pub fn stamp(&mut self, p: &[[u8; 4]], w: usize, x: i64, y: i64) {
         // Simge de kırpma alanının dışına taşmaz

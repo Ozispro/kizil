@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ozispro
 //! Pencere: sekmeler, adres çubuğu, kaydırma, metin seçme, menüler. Hepsi kendi çizicimizle çizilir.
 use crate::{
+    tema,
     css::Rgba,
     dom::Id,
     guide::{self, Place},
@@ -57,15 +58,24 @@ use ozellik::{Rest, X};
 pub use ozellik::{RAM, SLEEP};
 #[path = "yumusak.rs"]
 mod yumusak;
+#[path = "cam.rs"]
+mod cam;
+use cam::Cam;
 use yumusak::Smooth;
 
 const BAR: f32 = 46.0;
-const BG: Rgba = Rgba(13, 13, 18, 255);
-const PANEL: Rgba = Rgba(23, 23, 31, 255);
-const FIELD: Rgba = Rgba(32, 32, 43, 255);
-const LINE: Rgba = Rgba(44, 44, 57, 255);
-const INK: Rgba = Rgba(236, 236, 242, 255);
-const DIM: Rgba = Rgba(143, 143, 160, 255);
+/// Pencerenin renkleri; temaya göre değişir
+fn shade(c: Rgba) -> Rgba { tema::with(|t| t.tone(c)) }
+fn bg() -> Rgba { shade(Rgba(13, 13, 18, 255)) }
+/// Üzerine gelinen yerin çok hafif zemini
+fn hush(c: Rgba) -> Rgba { tema::with(|t| if t.glassy() { let f = t.field(); Rgba(f.0, f.1, f.2, f.3 / 2) } else { t.tone(c) }) }
+fn panel() -> Rgba { shade(Rgba(23, 23, 31, 255)) }
+fn field() -> Rgba { tema::with(|t| t.field()) }
+fn line() -> Rgba { tema::with(|t| t.line()) }
+fn ink() -> Rgba { shade(Rgba(236, 236, 242, 255)) }
+fn dim() -> Rgba { tema::with(|t| t.dim()) }
+/// Vurgu renginin üstündeki yazı
+fn on_red() -> Rgba { tema::with(|t| t.on_accent()) }
 const PILL: f32 = 112.0;
 /// Araç çubuğunun sağındaki düğmelerin payı
 const SIDE: f32 = 120.0;
@@ -88,7 +98,9 @@ fn red() -> Rgba {
 }
 /// Vurgu renginin koyu zemine `p` oranında karışmış hâli
 fn dusk(p: f32) -> Rgba {
-    let (a, b) = (red(), PANEL);
+    let (a, b) = (red(), panel());
+    // Camın üstünde arkası görünür
+    if tema::with(|t| t.glassy()) { return Rgba(a.0, a.1, a.2, (p * 330.0).min(230.0) as u8) }
     let m = |a: u8, b: u8| (a as f32 * p + b as f32 * (1.0 - p)) as u8;
     Rgba(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2), 255)
 }
@@ -104,6 +116,8 @@ pub enum Msg {
     Ready,
     /// Program yeniden açılmak istendi (boş ya da adres)
     Again(String),
+    /// Arka plan için seçilen resim saklandı
+    Paper(Result<(), String>),
     /// Kayıtlı şifrelerin adları okundu
     Vault(Box<Vault>),
     /// Aktarılabilecek tarayıcılar bulundu
@@ -352,6 +366,7 @@ struct App {
     win: Option<Rc<Window>>,
     surf: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     cv: Canvas,
+    cam: Cam,
     sh: Shaper,
     s: Store,
     tabs: Vec<Tab>,
@@ -569,7 +584,7 @@ pub fn run(first: Option<String>) {
     }
     let ev = match ev.build() { Ok(e) => e, Err(e) => return store::log(&format!("olay döngüsü: {e}")) };
     let s = Store::open();
-    surum::set_accent(&s.str("renk", ""));
+    tema::load(&s);
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).max_blocking_threads(4).enable_all().build() else { return };
     wish(&s);
     let net = Net::new(&s.dns());
@@ -603,7 +618,7 @@ pub fn run(first: Option<String>) {
     update::start(rt.handle(), ctx.net.clone(), up.clone(), move |n, asked| drop(p4.send_event(Msg::News(n, asked))));
     let logo = paint::decode(surum::logo().as_bytes(), 64, 64, &fonts.db).unwrap_or_default();
     let mut a = App {
-        ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
+        ctx, qctx, logins, qweb: None, qsites: HashMap::new(), pair: None, seam: None, want: None, vault: Vault::new(vault_file()), csv: None, take: [true; 3], qport: 0, found: None, _rt: rt, proxy, win: None, surf: None, cv: Canvas::new(1, 1), cam: Cam::default(), sh: Shaper::new(fonts), s, tabs: vec![], cur: 0, next: 1, k: 1.0, mouse: (0.0, 0.0), left: (-1.0, -1.0), mods: ModifiersState::empty(), hot: vec![], addr: None, sugg: vec![], pick: usize::MAX, find: None, menu: None, asks: vec![],
         falls: vec![], adds: ekler::Addons::new(), sek: Strip::default(), cub: Cubuk::default(), fx: Smooth::default(), ext: Rest::default(), wide: None, downs: vec![], strip: false, slide: false, seats: vec![], shelf: Shelf::default(), say: None, press: None, finger: None, others: vec![], held: None, inside: None, hurt: vec![], bar: None, grip: None, wheel: None, dbl: (Instant::now() - Duration::from_secs(9), (0.0, 0.0)), closed: vec![], icons: HashMap::new(), logo, last: Instant::now(), live: false, clip: arboard::Clipboard::new().ok(), first, dirty: None, web: None, docs: 0, popup: Instant::now() - Duration::from_secs(9), hover: Instant::now(), push: 0.0, pop: None, ghosts: vec![], lost: None, up, news: None, card: false, note: None, again: false, intro: None, glide: None, typing: None, whole: true.into(), lamp: None,
     };
     a.model();
@@ -1342,6 +1357,19 @@ impl App {
                 self.tabs[i].nav = Nav::Same;
                 ("indirilenler", self.downs_page())
             }
+            "tema-dosya" => {
+                let p = self.proxy.clone();
+                if let Some(w) = &self.win { secici::pick(w, "image/png,image/jpeg,image/webp,image/bmp", false, move |l| if let Some(f) = l.first().cloned() { let p = p.clone(); std::thread::spawn(move || drop(p.send_event(Msg::Paper(tema::keep(&f))))); }) }
+                return;
+            }
+            "temalar" => ("temalar", tema::page(&self.s)),
+            k if k.starts_with("tema-") => {
+                if tema::change(&mut self.s, k, &q) { let id = self.tabs[i].id; self.themed(Some(id)) }
+                self.tabs[i].nav = Nav::Same;
+                let y = self.tabs[i].y;
+                self.tabs[i].back_to = Some(y);
+                ("temalar", tema::page(&self.s))
+            }
             "guncelle" => { self.up.check(); return self.tell("Yeni sürüm var mı diye bakılıyor…") }
             "yerimi-sil" => { if self.s.marked(&arg) { self.s.mark(&arg, ""); } self.tabs[i].nav = Nav::Same; ("yerimleri", list(self, "marks")) }
             "gecmisten-sil" => { if let Some(l) = self.s.v["visits"].as_array_mut() { l.retain(|x| x[0] != arg.as_str()) } self.s.save(); self.tabs[i].nav = Nav::Same; ("gecmis", list(self, "visits")) }
@@ -1363,8 +1391,9 @@ impl App {
                     for k in ["engine", "fps", "renk", "uyku", "ram"] { if let Some(v) = q.get(k) { self.s.v[k] = json!(v) } }
                     for k in ["restore", "dark", "adblock", "https", "history", "logins", "js", "update", "dikey", "cubuk", "akis", "koyu", "net", "stats"] { self.s.v[k] = json!(q.contains_key(k)) }
                     self.s.save();
-                    surum::set_accent(&self.s.str("renk", ""));
-                    self.icons.clear();
+                    tema::load(&self.s);
+                    let id = self.tabs[i].id;
+                    self.themed(Some(id));
                     self.fit();
                     self.redark();
                     for c in [&self.ctx, &self.qctx] {
@@ -1744,6 +1773,7 @@ impl App {
     }
     fn rect(&mut self, r: R, c: Rgba, rad: f32) {
         let k = self.k;
+        let rad = tema::with(|t| t.bend(rad, r.w.min(r.h)));
         self.cv.rect(R::new(r.x * k, r.y * k, r.w * k, r.h * k), c, [rad * k; 4]);
     }
     fn icon(&mut self, n: &'static str, cx: f32, cy: f32, size: f32, c: Rgba, fill: bool) {
@@ -1762,9 +1792,9 @@ impl App {
     }
     fn button(&mut self, r: R, icon: &'static str, a: Act, on: bool) {
         if r.has(self.mouse.0, self.mouse.1) && on && self.menu.is_none() {
-            self.rect(r, FIELD, 8.0);
+            self.rect(r, field(), 8.0);
         }
-        self.icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 20.0, if on { INK } else { Rgba(78, 78, 92, 255) }, false);
+        self.icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 20.0, if on { ink() } else { shade(Rgba(78, 78, 92, 255)) }, false);
         if on { self.hot.push((r, a)) }
     }
 
@@ -1819,6 +1849,7 @@ impl App {
         let same = (self.cv.w, self.cv.h) == (s.width as usize, s.height as usize);
         self.cv.resize(s.width as usize, s.height as usize);
         self.soften(w, h, same, !live);
+        self.cam_ready();
         let tick = std::mem::take(&mut self.fx.tick);
         // Harf belirirken yalnızca yazı alanı, sayfa değişince yalnızca değişen yerleri çizilir
         let whole = self.whole.replace(false);
@@ -1853,7 +1884,7 @@ impl App {
             // Menü ve öneriler sayfanın üstüne çizilemez; açıkken sayfa aşağı kayar, boyu değişmez
             let float = self.float(ev, w, h);
             let push = if float { if self.asks.is_empty() { 0.0 } else { 62.0 } } else { self.room(w, h) };
-            self.rect(R::new(0.0, top_h(), w, h - top_h()), PANEL, 0.0);
+            self.ground(R::new(0.0, top_h(), w, h - top_h()), true, panel());
             if push != self.push { self.push = push; self.place() }
         } else {
             self.push = 0.0;
@@ -1861,10 +1892,13 @@ impl App {
         }
         if part.is_none() { self.seats.clear(); for i in both.into_iter().flatten() { if self.tabs[i].web.is_none() { self.draw_page(i) } } }
         if let (Some(m), Some(p)) = (both[1], self.pair) {
-            self.rect(R::new(seam_at(p.at, side(), w) - GAP / 2.0, top_h(), GAP, h - top_h()), if self.seam.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { DIM } else { LINE }, 0.0);
+            let r = R::new(seam_at(p.at, side(), w) - GAP / 2.0, top_h(), GAP, h - top_h());
+            // Çizgi rengi camda saydamdır, altı boş kalmasın
+            self.rect(r, bg(), 0.0);
+            self.rect(r, if self.seam.is_some() || self.on_grip(self.mouse.0, self.mouse.1) { dim() } else { line() }, 0.0);
             // Araç çubuğunun hangi sayfayı yönettiği üstteki çizgiden anlaşılır
             for i in [c, m] {
-                let (r, col) = (self.pane(i), if i != c { LINE } else { self.tint(i) });
+                let (r, col) = (self.pane(i), if i != c { shade(Rgba(44, 44, 57, 255)) } else { self.tint(i) });
                 self.rect(R::new(r.x, r.y - MARK, r.w, MARK), col, 0.0);
             }
         }
@@ -2043,31 +2077,30 @@ impl App {
         if self.webby() {
             let top = self.top();
             if let Some((a, b)) = bar {
-                self.rect(R::new(0.0, top - 3.0, w, 3.0), FIELD, 0.0);
+                self.rect(R::new(0.0, top - 3.0, w, 3.0), field(), 0.0);
                 self.rect(R::new(w * a, top - 3.0, w * (b - a), 3.0), red(), 0.0);
             }
             // Adresin üstünde kısa süre durur
             if at < 3.0 && self.say.is_none() && self.addr.is_none() {
                 let r = R::new(150.0, tabs_h() + 6.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
                 self.rect(r, dusk(0.15), 10.5);
-                self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &text, 14.0, 400, INK, false);
+                self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &text, 14.0, 400, ink(), false);
             }
             return;
         }
         let Some(r) = self.note_at() else { return };
-        self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 11.0);
-        self.rect(r, PANEL, 10.0);
+        self.sheet(4, r, 10.0, panel());
         self.hot.push((r, Act::Hush));
         let (cx, cy) = (r.x + 20.0, r.y + 18.0);
         if moves {
             for q in 0..3 { let g = at * 6.0 - q as f32 * 0.7; self.rect(R::new(cx + g.cos() * 6.0 - 1.8, cy + g.sin() * 6.0 - 1.8, 3.6, 3.6), { let c = red(); Rgba(c.0, c.1, c.2, 255 - q * 80) }, 1.8) }
         } else {
-            self.rect(R::new(cx - 3.5, cy - 3.5, 7.0, 7.0), if missed { DIM } else { red() }, 3.5);
+            self.rect(R::new(cx - 3.5, cy - 3.5, 7.0, 7.0), if missed { dim() } else { red() }, 3.5);
         }
-        self.label(R::new(r.x + 38.0, r.y, r.w - 48.0, 36.0), &text, 13.5, 600, INK, false);
+        self.label(R::new(r.x + 38.0, r.y, r.w - 48.0, 36.0), &text, 13.5, 600, ink(), false);
         if let Some((a, b)) = bar {
             let t = R::new(r.x + 12.0, r.y + 36.0, r.w - 24.0, 4.0);
-            self.rect(t, FIELD, 2.0);
+            self.rect(t, field(), 2.0);
             self.rect(R::new(t.x + t.w * a, t.y, t.w * (b - a), 4.0), red(), 2.0);
         }
     }
@@ -2100,20 +2133,19 @@ impl App {
             News::Manual(v) => (format!("Kızıl {v} çıktı"), "İndirme sayfasını açmak ister misin?".into(), Some("Sayfayı aç")),
             _ => return,
         };
-        self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 13.0);
-        self.rect(r, PANEL, 12.0);
+        self.sheet(3, r, 12.0, panel());
         self.hot.push((r, Act::Card));
         self.stamp_logo(r.x + 16.0, r.y + 16.0, 34.0);
-        self.label(R::new(r.x + 64.0, r.y + 11.0, r.w - 80.0, 24.0), &head, 15.0, 600, INK, false);
-        self.label(R::new(r.x + 64.0, r.y + 34.0, r.w - 80.0, 20.0), &text, 13.5, 400, DIM, false);
+        self.label(R::new(r.x + 64.0, r.y + 11.0, r.w - 80.0, 24.0), &head, 15.0, 600, ink(), false);
+        self.label(R::new(r.x + 64.0, r.y + 34.0, r.w - 80.0, 20.0), &text, 13.5, 400, dim(), false);
         let y = r.y + r.h - 46.0;
         if let Some(p) = match n { News::Load(_, p) => Some(p), News::Set(_) => Some(100), _ => None } {
             let bw = r.w - 144.0;
-            self.rect(R::new(r.x + 16.0, y + 15.0, bw, 4.0), FIELD, 2.0);
+            self.rect(R::new(r.x + 16.0, y + 15.0, bw, 4.0), field(), 2.0);
             self.rect(R::new(r.x + 16.0, y + 15.0, bw * p as f32 / 100.0, 4.0), red(), 2.0);
         }
         let last = r.x + r.w - 16.0;
-        self.pill(R::new(last - 92.0, y, 92.0, 34.0), if yes.is_some() { "Sonra" } else { "Gizle" }, LINE, Act::Later);
+        self.pill(R::new(last - 92.0, y, 92.0, 34.0), if yes.is_some() { "Sonra" } else { "Gizle" }, line(), Act::Later);
         if let Some(t) = yes { self.pill(R::new(last - 102.0 - 138.0, y, 138.0, 34.0), t, red(), Act::Update) }
     }
     /// Kılavuzdaki konunun düğmesini gerçek pencerede gösterir; menüdeyse menüyü açar
@@ -2128,6 +2160,20 @@ impl App {
             }
         }
         self.lamp = Some((t, Instant::now()));
+        self.paint();
+    }
+    /// Tema değişti: simgeler, pencerenin başlığı ve açık duran kendi sayfalarımız yenilenir
+    fn themed(&mut self, but: Option<u64>) {
+        self.icons.clear();
+        if let Some(w) = &self.win { w.set_theme(Some(if tema::with(|t| t.day()) { Theme::Light } else { Theme::Dark })) }
+        for i in 0..self.tabs.len() {
+            let t = &mut self.tabs[i];
+            // Adresinde iş taşıyan sayfalar yeniden açılmaz
+            if !t.own || t.tx.is_none() || Some(t.id) == but || t.url.contains('?') && !t.url.starts_with("kizil:kilavuz") { continue }
+            (t.nav, t.back_to) = (Nav::Same, Some(t.y));
+            let u = t.url.clone();
+            self.load(i, &u);
+        }
         self.paint();
     }
     /// Gösterilen yer. Yıldız ve motor düğmesi yalnızca site açıkken çizilir; o zaman çıkacakları yer verilir (true)
@@ -2156,18 +2202,18 @@ impl App {
             if d.w > 0.0 && d.h > 0.0 { self.rect(d, dark, 0.0) }
         }
         if ghost {
-            self.rect(q, PANEL, 0.0);
-            self.rect(r, FIELD, r.h / 2.0);
-            if matches!(t.place, Some(Place::Star | Place::Pin)) { self.icon(if t.place == Some(Place::Pin) { "igne" } else { "yildiz" }, r.x + 14.0, r.y + 14.0, 18.0, INK, false) } else {
+            self.rect(q, panel(), 0.0);
+            self.rect(r, field(), r.h / 2.0);
+            if matches!(t.place, Some(Place::Star | Place::Pin)) { self.icon(if t.place == Some(Place::Pin) { "igne" } else { "yildiz" }, r.x + 14.0, r.y + 14.0, 18.0, ink(), false) } else {
                 self.rect(R::new(r.x + 12.0, r.y + 10.5, 7.0, 7.0), red(), 3.5);
-                self.label(R::new(r.x + 25.0, r.y, r.w - 32.0, r.h), surum::own(), 12.5, 600, INK, false);
+                self.label(R::new(r.x + 25.0, r.y, r.w - 32.0, r.h), surum::own(), 12.5, 600, ink(), false);
             }
         }
         // Menünün hangi düğmeden açıldığı da görünsün
         if matches!(t.place, Some(Place::Row(_))) {
             let m = R::new(w - 40.0, tabs_h() + 7.0, 32.0, 32.0);
             self.rect(m, red(), 8.0);
-            self.icon("menu", m.x + 16.0, m.y + 16.0, 20.0, INK, false);
+            self.icon("menu", m.x + 16.0, m.y + 16.0, 20.0, on_red(), false);
         }
         // Çerçeve birkaç saniye nefes alır, sonra durur; işlemci boşa çalışmaz
         let s = at.elapsed().as_secs_f32();
@@ -2191,9 +2237,9 @@ impl App {
             self.rect(if tip.2 { R::new(tip.0 - i - 1.0, tip.1 - i * 0.7, 1.5, i * 1.4 + 1.0) } else { R::new(tip.0 - i * 0.7, tip.1 + i, i * 1.4 + 1.0, 1.5) }, red(), 0.0);
         }
         self.rect(b, red(), 12.0);
-        self.label(b, t.say, 15.0, 600, INK, true);
+        self.label(b, t.say, 15.0, 600, on_red(), true);
         let hint = R::new(b.x, b.y + b.h + 8.0, b.w.max(210.0), 20.0);
-        self.label(R::new(hint.x.min(w - hint.w - 8.0), hint.y, hint.w, hint.h), "Kapatmak için boş yere tıkla", 13.0, 400, INK, false);
+        self.label(R::new(hint.x.min(w - hint.w - 8.0), hint.y, hint.w, hint.h), "Kapatmak için boş yere tıkla", 13.0, 400, Rgba(236, 236, 242, 255), false);
     }
     /// Sayfanın pencerede duracağı yer
     fn seat(&self, c: usize) -> (u64, R, f32, f32, f32) {
@@ -2204,6 +2250,8 @@ impl App {
     /// Kayan sayfanın tuvaldeki görüntüsünü taşır, yeniden çizilecek yerleri `hurt`e ekler. Bütünü çizilmeliyse false
     fn slid(&mut self, w: f32, h: f32) -> bool {
         // Sayfanın üstünde duran kutular onunla kaymaz
+        // Pencerenin arka planı sayfayla kaymaz
+        if self.cam.has() && self.seats.iter().any(|q| self.index(q.0).is_some_and(|i| self.tabs[i].own)) { return false }
         if self.webby() || self.addr.is_some() || self.find.is_some() || self.menu.is_some() || self.say.is_some() || !self.asks.is_empty() || self.downs.iter().any(|d| d.end.is_none()) || self.tabs[self.cur].offer.is_some() || self.card_at(w).is_some() || self.note_at().is_some() { return false }
         let k = self.k;
         let mut out = vec![];
@@ -2236,12 +2284,11 @@ impl App {
         self.seats.push(seat);
         self.cv.push(view, [0.0; 4]);
         let Some(s) = self.tabs[c].scene.clone() else {
-            let b = if self.tabs[c].own { BG } else { Rgba(20, 20, 26, 255) };
-            self.cv.rect(view, b, [0.0; 4]);
+            if self.tabs[c].own && !self.tabs[c].quiet { self.page_ground(view, !self.tabs[c].url.starts_with(HOME)) } else { self.cv.rect(view, shade(Rgba(20, 20, 26, 255)), [0.0; 4]) }
             self.cv.pop();
             return;
         };
-        self.cv.rect(view, s.back, [0.0; 4]);
+        if s.back.3 == 0 && self.tabs[c].own { self.page_ground(view, s.back.0 == 1) } else { self.cv.rect(view, s.back, [0.0; 4]) }
         let (dx, dy) = (seat.2, seat.3);
         self.cv.rolls = self.tabs[c].rolls.iter().map(|(n, r)| (*n, (r.at[0], r.at[1]))).collect();
         self.cv.span = Some((view.y, view.y + view.h));
@@ -2290,9 +2337,10 @@ impl App {
     }
 
     fn draw_bars(&mut self, w: f32) {
-        self.rect(R::new(0.0, 0.0, w, tabs_h()), BG, 0.0);
-        self.rect(R::new(0.0, tabs_h(), w, BAR), PANEL, 0.0);
-        self.rect(R::new(0.0, top_h() - 1.0, w, 1.0), LINE, 0.0);
+        self.ground(R::new(0.0, 0.0, w, tabs_h()), true, bg());
+        let papered = self.cam.has();
+        if papered { self.ground(R::new(0.0, tabs_h(), w, BAR), true, panel()); self.rect(R::new(0.0, tabs_h(), w, BAR), hush(panel()), 0.0) } else { self.rect(R::new(0.0, tabs_h(), w, BAR), panel(), 0.0) }
+        self.rect(R::new(0.0, top_h() - 1.0, w, 1.0), line(), 0.0);
         let mut x = 6.0;
         let (mx, my) = self.mouse;
         for i in 0..=self.tabs.len() {
@@ -2307,10 +2355,16 @@ impl App {
             let near = !on && self.seen(i);
             let tint = self.tint(i);
             let over = r.has(mx, my) && self.menu.is_none();
-            if on || over || near {
-                self.rect(R::new(r.x, r.y, r.w, r.h + 10.0).and(&R::new(0.0, 0.0, w, tabs_h())), if on { PANEL } else { Rgba(20, 20, 27, 255) }, 9.0);
-                if on { self.rect(R::new(r.x, tabs_h() - 9.0, r.w, 9.0), PANEL, 0.0); self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), tint, 1.0) }
-                if near { self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), DIM, 1.0) }
+            if papered {
+                // Cam pencerede sekme, çubuğun içinde duran ayrı bir damladır
+                let q = R::new(r.x, r.y - 1.0, r.w, r.h - 3.0);
+                if on || over || near { self.rect(R::new(q.x, q.y, q.w, q.h), if on { field() } else { hush(panel()) }, 9.0) }
+                if on { self.rim(R::new(q.x, q.y, q.w, q.h), 9.0) }
+                if on || near { self.rect(R::new(q.x + q.w / 2.0 - 11.0, q.y + q.h - 3.0, 22.0, 2.0), if on { tint } else { dim() }, 1.0) }
+            } else if on || over || near {
+                self.rect(R::new(r.x, r.y, r.w, r.h + 10.0).and(&R::new(0.0, 0.0, w, tabs_h())), if on { panel() } else { shade(Rgba(20, 20, 27, 255)) }, 9.0);
+                if on { self.rect(R::new(r.x, tabs_h() - 9.0, r.w, 9.0), panel(), 0.0); self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), tint, 1.0) }
+                if near { self.rect(R::new(r.x + 10.0, 6.0, (r.w - 20.0).max(0.0), 2.0), dim(), 1.0) }
             }
             self.hot.push((r, Act::Tab(i)));
             let cy = r.y + r.h / 2.0;
@@ -2319,11 +2373,11 @@ impl App {
             self.draw_mark(i, r.x + 9.0, cy);
             let close = (tw > 90.0 || on) && !pin;
             let room = r.w - 34.0 - if close { 26.0 } else { 6.0 };
-            if room > 12.0 && !pin { self.label(R::new(r.x + 33.0, r.y, room, r.h), &title, 13.0, 400, if on { INK } else { DIM }, false); }
+            if room > 12.0 && !pin { self.label(R::new(r.x + 33.0, r.y, room, r.h), &title, 13.0, 400, if on { ink() } else { dim() }, false); }
             if close && r.w > 40.0 {
                 let q = R::new(r.x + r.w - 25.0, cy - 10.0, 20.0, 20.0);
-                if q.has(mx, my) { self.rect(q, LINE, 6.0) }
-                if on || over { self.icon("kapat", q.x + 10.0, q.y + 10.0, 15.0, DIM, false) }
+                if q.has(mx, my) { self.rect(q, line(), 6.0) }
+                if on || over { self.icon("kapat", q.x + 10.0, q.y + 10.0, 15.0, dim(), false) }
                 self.hot.push((q, Act::Shut(i)));
             }
             x += tw;
@@ -2348,9 +2402,10 @@ impl App {
         let (q, two) = (split_at(w), self.mate().is_some());
         if named(w) > 0.0 {
             let over = q.has(mx, my) && self.menu.is_none();
-            self.rect(q, if two { dusk(0.3) } else if over { LINE } else { FIELD }, 9.0);
-            self.icon("yan", q.x + 18.0, q.y + 16.0, 20.0, INK, false);
-            self.label(R::new(q.x + 34.0, q.y, q.w - 38.0, q.h), if two { "Tek sayfa" } else { "Yan yana" }, 12.5, 600, INK, false);
+            self.rect(q, if two { dusk(0.3) } else if over { line() } else { field() }, 9.0);
+            self.rim(q, 9.0);
+            self.icon("yan", q.x + 18.0, q.y + 16.0, 20.0, ink(), false);
+            self.label(R::new(q.x + 34.0, q.y, q.w - 38.0, q.h), if two { "Tek sayfa" } else { "Yan yana" }, 12.5, 600, ink(), false);
             self.hot.push((q, Act::Split));
         } else {
             self.button(q, "yan", Act::Split, true);
@@ -2364,9 +2419,10 @@ impl App {
         if side > 0.0 {
             let q = self.pill_at(w);
             let over = q.has(mx, my) && self.menu.is_none();
-            self.rect(q, if over { LINE } else { FIELD }, 14.0);
+            self.rect(q, if over { line() } else { field() }, 14.0);
+            self.rim(q, 14.0);
             self.rect(R::new(q.x + 12.0, q.y + 10.5, 7.0, 7.0), if eng { Rgba(90, 150, 255, 255) } else { red() }, 3.5);
-            self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { surum::own() }, 12.5, 600, if over { INK } else { Rgba(200, 200, 214, 255) }, false);
+            self.label(R::new(q.x + 25.0, q.y, q.w - 32.0, q.h), if eng { web::NAME } else { surum::own() }, 12.5, 600, if over { ink() } else { shade(Rgba(200, 200, 214, 255)) }, false);
             self.hot.push((q, Act::Engine));
         }
         self.draw_ydkos(w, side);
@@ -2379,58 +2435,59 @@ impl App {
         let hearts = bar.w > 230.0;
         let tail = if hearts { 110.0 } else { 80.0 } + if keys { 30.0 } else { 0.0 } + if tools { 30.0 } else { 0.0 };
         if edit.is_some() || quiet { let c = self.tint(self.cur); self.rect(R::new(bar.x - 1.5, bar.y - 1.5, bar.w + 3.0, bar.h + 3.0), if edit.is_some() { c } else { Rgba(c.0, c.1, c.2, 120) }, 12.0) }
-        self.rect(bar, if edit.is_some() { Rgba(20, 20, 28, 255) } else { FIELD }, 10.5);
+        self.rect(bar, if edit.is_some() { shade(Rgba(20, 20, 28, 255)) } else { field() }, 10.5);
+        if edit.is_none() { self.rim(bar, 10.5) }
         self.hot.push((bar, Act::Addr));
         let tls = url.starts_with("https://");
         let mut x = bar.x + 32.0;
-        if web && !own { self.icon(if tls && !risk { "kilit" } else { "uyari" }, bar.x + 18.0, bar.y + 17.0, 17.0, if tls { Rgba(60, 200, 130, 255) } else { Rgba(255, 170, 60, 255) }, false) } else { self.stamp_logo(bar.x + 9.0, bar.y + 8.0, 18.0) }
+        if web && !own { self.icon(if tls && !risk { "kilit" } else { "uyari" }, bar.x + 18.0, bar.y + 17.0, 17.0, if tls { shade(Rgba(60, 200, 130, 255)) } else { shade(Rgba(255, 170, 60, 255)) }, false) } else { self.stamp_logo(bar.x + 9.0, bar.y + 8.0, 18.0) }
         let inner = R::new(x, bar.y, bar.w - 32.0 - 44.0, bar.h);
         if let Some(e) = edit {
             self.field(&e, inner, if e.tabs { "Açık sekmelerde ara" } else { surum::hint() });
         } else if web && !own || web {
-            if !tls || risk { x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), if risk { "Parola yazma, bağlantı şifresiz" } else { "Şifresiz" }, 13.0, 600, Rgba(255, 170, 60, 255), false) }
+            if !tls || risk { x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), if risk { "Parola yazma, bağlantı şifresiz" } else { "Şifresiz" }, 13.0, 600, shade(Rgba(255, 170, 60, 255)), false) }
             // Alan adı parlak, adresin kalanı soluk: sahte adresler kolay görülür
             let u = Url::parse(&url).ok();
             let host = u.as_ref().and_then(|u| u.host_str()).unwrap_or("").to_string();
             let rest = url.split_once(&host).map_or("", |x| x.1).to_string();
-            let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, INK, false);
-            self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, DIM, false);
+            let hw = self.label(R::new(x, bar.y, bar.x + bar.w - tail - x, bar.h), &host, 14.0, 400, ink(), false);
+            self.label(R::new(x + hw, bar.y, (bar.x + bar.w - tail - x - hw).max(0.0), bar.h), if rest == "/" { "" } else { &rest }, 14.0, 400, dim(), false);
         } else if let Some(p) = Url::parse(&url).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()) {
-            x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), "Dosya", 13.0, 600, DIM, false);
-            self.label(R::new(x, bar.y, (bar.x + bar.w - tail - x).max(0.0), bar.h), &p.to_string_lossy(), 14.0, 400, INK, false);
+            x += 6.0 + self.label(R::new(x, bar.y, 200.0, bar.h), "Dosya", 13.0, 600, dim(), false);
+            self.label(R::new(x, bar.y, (bar.x + bar.w - tail - x).max(0.0), bar.h), &p.to_string_lossy(), 14.0, 400, ink(), false);
         } else {
-            match &ext { Some(n) => self.label(inner, &format!("{n} (eklenti)"), 14.0, 400, INK, false), None => self.label(inner, surum::hint(), 14.0, 400, DIM, false) };
+            match &ext { Some(n) => self.label(inner, &format!("{n} (eklenti)"), 14.0, 400, ink(), false), None => self.label(inner, surum::hint(), 14.0, 400, dim(), false) };
         }
         if web {
             let m = self.s.marked(&url);
             let q = R::new(bar.x + bar.w - 36.0, bar.y + 3.0, 28.0, 28.0);
-            if q.has(mx, my) { self.rect(q, LINE, 7.0) }
-            self.icon("yildiz", q.x + 14.0, q.y + 14.0, 18.0, if m { red() } else { DIM }, m);
+            if q.has(mx, my) { self.rect(q, line(), 7.0) }
+            self.icon("yildiz", q.x + 14.0, q.y + 14.0, 18.0, if m { red() } else { dim() }, m);
             self.hot.push((q, Act::Star));
             let q = if hearts {
                 let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
-                if q.has(mx, my) { self.rect(q, LINE, 7.0) }
+                if q.has(mx, my) { self.rect(q, line(), 7.0) }
                 let love = self.s.loved(&url);
-                self.icon("kalp", q.x + 14.0, q.y + 14.0, 18.0, if love { red() } else { DIM }, love);
+                self.icon("kalp", q.x + 14.0, q.y + 14.0, 18.0, if love { red() } else { dim() }, love);
                 self.hot.push((q, Act::Heart));
                 q
             } else { q };
             let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
-            if q.has(mx, my) { self.rect(q, LINE, 7.0) }
+            if q.has(mx, my) { self.rect(q, line(), 7.0) }
             let on = self.site_pinned(&url);
-            self.icon("igne", q.x + 14.0, q.y + 14.0, 18.0, if on { red() } else { DIM }, on);
+            self.icon("igne", q.x + 14.0, q.y + 14.0, 18.0, if on { red() } else { dim() }, on);
             self.hot.push((q, Act::Pin));
             let q = if tools {
                 let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
-                if q.has(mx, my) { self.rect(q, LINE, 7.0) }
-                self.icon("araclar", q.x + 14.0, q.y + 14.0, 18.0, DIM, false);
+                if q.has(mx, my) { self.rect(q, line(), 7.0) }
+                self.icon("araclar", q.x + 14.0, q.y + 14.0, 18.0, dim(), false);
                 self.hot.push((q, Act::Tools));
                 q
             } else { q };
             if keys {
                 let q = R::new(q.x - 30.0, q.y, 28.0, 28.0);
-                if q.has(mx, my) { self.rect(q, LINE, 7.0) }
-                self.icon("anahtar", q.x + 14.0, q.y + 14.0, 18.0, INK, false);
+                if q.has(mx, my) { self.rect(q, line(), 7.0) }
+                self.icon("anahtar", q.x + 14.0, q.y + 14.0, 18.0, ink(), false);
                 self.hot.push((q, Act::Fill));
             }
         }
@@ -2446,7 +2503,7 @@ impl App {
                 // Daralırken hafifçe aşağı iner ve solar
                 let r = R::new(x, 6.0 + (1.0 - f) * 12.0, (g.w - 4.0).max(0.0), tabs_h() - 6.0);
                 if r.w > 2.0 {
-                    self.rect(R::new(r.x, r.y, r.w, r.h + 10.0).and(&R::new(0.0, 0.0, w, tabs_h())), a(if g.on { PANEL } else { Rgba(20, 20, 27, 255) }, f), 9.0);
+                    self.rect(R::new(r.x, r.y, r.w, r.h + 10.0).and(&R::new(0.0, 0.0, w, tabs_h())), a(if g.on { panel() } else { shade(Rgba(20, 20, 27, 255)) }, f), 9.0);
                     if g.on { self.rect(R::new(r.x + 8.0, r.y, (r.w - 16.0).max(0.0), 2.0), a(red(), f), 1.0) }
                     if g.icon.len() >= 32 * 32 && r.w > 30.0 {
                         let d = (16.0 * self.k).round() as u32;
@@ -2455,7 +2512,7 @@ impl App {
                         s.iter_mut().for_each(|p| p[3] = (p[3] as f32 * f) as u8);
                         self.stamp(&s, d, (r.x + 9.0) * self.k, (r.y + r.h / 2.0 - 8.0) * self.k);
                     }
-                    if r.w > 60.0 { self.label(R::new(r.x + 33.0, r.y, r.w - 40.0, r.h), &g.title, 13.0, 400, a(DIM, f * f), false); }
+                    if r.w > 60.0 { self.label(R::new(r.x + 33.0, r.y, r.w - 40.0, r.h), &g.title, 13.0, 400, a(dim(), f * f), false); }
                 }
                 x += g.w;
             }
@@ -2493,7 +2550,7 @@ impl App {
             let (x0, x1) = (at(self, a), at(self, b));
             self.rect(R::new(r.x + x0 - off, r.y + 7.0, x1 - x0, r.h - 14.0), { let c = red(); Rgba(c.0, c.1, c.2, 110) }, 2.0);
         }
-        if e.t.is_empty() { self.label(r, hint, 14.0, 400, DIM, false); } else if fresh {
+        if e.t.is_empty() { self.label(r, hint, 14.0, 400, dim(), false); } else if fresh {
             // Yeni harfler aşağıdan hafifçe yükselerek belirir
             let fc = self.sh.face(f).clone();
             let base = r.y + r.h / 2.0 + (fc.asc - fc.desc) * 14.0 / 2.0;
@@ -2503,14 +2560,14 @@ impl App {
                 let g = self.sh.glyph(f, *c);
                 x += self.sh.near(last.replace(g), g) * 14.0 * k;
                 let p = e.fresh.iter().find(|f| f.0 <= i && i < f.1).map_or(1.0, |f| ease(f.2, FADE));
-                self.cv.text(&mut self.sh, x, (base + 5.0 * (1.0 - p)) * k, c.encode_utf8(&mut [0; 4]), f, 14.0 * k, 0.0, Rgba(INK.0, INK.1, INK.2, (255.0 * (0.35 + 0.65 * p)) as u8));
+                self.cv.text(&mut self.sh, x, (base + 5.0 * (1.0 - p)) * k, c.encode_utf8(&mut [0; 4]), f, 14.0 * k, 0.0, Rgba(ink().0, ink().1, ink().2, (255.0 * (0.35 + 0.65 * p)) as u8));
                 x += g.adv * 14.0 * k;
             }
         } else {
             let t = e.text();
-            self.label(R::new(r.x - off, r.y, 1e6, r.h), &t, 14.0, 400, INK, false);
+            self.label(R::new(r.x - off, r.y, 1e6, r.h), &t, 14.0, 400, ink(), false);
         }
-        self.rect(R::new(r.x + caret, r.y + 8.0, 1.3, r.h - 16.0), INK, 0.0);
+        self.rect(R::new(r.x + caret, r.y + 8.0, 1.3, r.h - 16.0), ink(), 0.0);
         self.cv.pop();
     }
 
@@ -2529,8 +2586,8 @@ impl App {
                 let u = crate::dosya::shown(&u);
                 let f = self.sh.pick(&"system-ui".into(), 400, false);
                 let tw = self.sh.width(f, 12.5, 0.0, &u).min(r.w * 0.7) + 20.0;
-                self.rect(R::new(r.x, h - 25.0, tw, 25.0), Rgba(26, 26, 36, 245), 0.0);
-                self.label(R::new(r.x + 10.0, h - 25.0, tw - 18.0, 25.0), &u, 12.5, 400, Rgba(200, 200, 214, 255), false);
+                self.rect(R::new(r.x, h - 25.0, tw, 25.0), shade(Rgba(26, 26, 36, 245)), 0.0);
+                self.label(R::new(r.x + 10.0, h - 25.0, tw - 18.0, 25.0), &u, 12.5, 400, shade(Rgba(200, 200, 214, 255)), false);
             }
         }
         let mut y = h;
@@ -2539,27 +2596,27 @@ impl App {
             let host = a.req.url.host_str().unwrap_or("").to_string();
             let (t, p) = (format!("{} indirilsin mi?{}", a.name, if a.size > 0 { format!("  ({})", mb(a.size)) } else { String::new() }), if bad { format!("Bu dosya program çalıştırabilir. {host} adresine güvenmiyorsan indirme.") } else { format!("Kaynak: {host}") });
             y = if eng { top_h() } else { y - 62.0 };
-            self.panel(R::new(0.0, y, w, 62.0), if bad { Rgba(58, 24, 26, 255) } else { PANEL });
-            self.label(R::new(18.0, y + 9.0, w - 260.0, 24.0), &t, 14.5, 600, INK, false);
-            self.label(R::new(18.0, y + 32.0, w - 260.0, 20.0), &p, 13.0, 400, if bad { Rgba(255, 170, 150, 255) } else { DIM }, false);
+            self.panel(R::new(0.0, y, w, 62.0), if bad { shade(Rgba(58, 24, 26, 255)) } else { panel() });
+            self.label(R::new(18.0, y + 9.0, w - 260.0, 24.0), &t, 14.5, 600, ink(), false);
+            self.label(R::new(18.0, y + 32.0, w - 260.0, 20.0), &p, 13.0, 400, if bad { shade(Rgba(255, 170, 150, 255)) } else { dim() }, false);
             self.pill(R::new(w - 214.0, y + 14.0, 92.0, 34.0), "İndir", red(), Act::Yes);
-            self.pill(R::new(w - 112.0, y + 14.0, 94.0, 34.0), "Vazgeç", LINE, Act::No);
+            self.pill(R::new(w - 112.0, y + 14.0, 94.0, 34.0), "Vazgeç", line(), Act::No);
         } else {
             if let Some(m) = self.tabs[self.cur].offer.clone().filter(|_| self.offers()) {
                 y -= 54.0;
                 let r = self.pane(self.cur);
                 let w = r.x + r.w;
-                self.panel(R::new(r.x, y, r.w, 54.0), PANEL);
-                self.label(R::new(r.x + 18.0, y, (r.w - 330.0).max(0.0), 54.0), &format!("{m}. {} bu sayfaya yetmeyebilir.", surum::own()), 14.0, 400, INK, false);
+                self.panel(R::new(r.x, y, r.w, 54.0), panel());
+                self.label(R::new(r.x + 18.0, y, (r.w - 330.0).max(0.0), 54.0), &format!("{m}. {} bu sayfaya yetmeyebilir.", surum::own()), 14.0, 400, ink(), false);
                 self.pill(R::new(w - 288.0, y + 10.0, 168.0, 34.0), &format!("{} ile aç", web::NAME), red(), Act::Hint(true));
-                self.pill(R::new(w - 112.0, y + 10.0, 94.0, 34.0), "Kapat", LINE, Act::Hint(false));
+                self.pill(R::new(w - 112.0, y + 10.0, 94.0, 34.0), "Kapat", line(), Act::Hint(false));
             }
         }
         if let Some(d) = self.downs.iter().rev().find(|d| d.end.is_none()).filter(|_| !eng) {
             let f = if d.size > 0 { d.got as f32 / d.size as f32 } else { 0.3 };
             let t = format!("{}  {}", d.name, mb(d.got));
-            self.rect(R::new(w - 300.0, y - 52.0, 286.0, 40.0), Rgba(32, 32, 43, 250), 10.0);
-            let tw = self.label(R::new(w - 286.0, y - 50.0, 190.0, 26.0), &t, 13.0, 400, INK, false);
+            self.rect(R::new(w - 300.0, y - 52.0, 286.0, 40.0), shade(Rgba(32, 32, 43, 250)), 10.0);
+            let tw = self.label(R::new(w - 286.0, y - 50.0, 190.0, 26.0), &t, 13.0, 400, ink(), false);
             let x = w - 286.0 + tw + 14.0;
             self.lane(u64::MAX, R::new(x.max(w - 128.0), y - 41.0, w - 28.0 - x.max(w - 128.0), 8.0));
             self.rect(R::new(w - 286.0, y - 22.0, 258.0 * f.min(1.0), 3.0), red(), 1.5);
@@ -2567,23 +2624,21 @@ impl App {
         if let Some((e, at)) = self.find.clone() {
             let n = self.tabs[self.cur].scene.as_ref().map_or(0, |s| finds(s, &e.text()).len());
             let r = find_at(w);
-            self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 12.0);
-            self.rect(r, PANEL, 11.0);
+            self.sheet(2, r, 11.0, panel());
             self.field(&e, R::new(r.x + 14.0, r.y + 5.0, 196.0, 34.0), "Sayfada bul");
-            self.label(R::new(r.x + 214.0, r.y, 62.0, r.h), &if n > 0 { format!("{}/{n}", at + 1) } else if e.t.is_empty() || eng { String::new() } else { "yok".into() }, 13.0, 400, DIM, true);
+            self.label(R::new(r.x + 214.0, r.y, 62.0, r.h), &if n > 0 { format!("{}/{n}", at + 1) } else if e.t.is_empty() || eng { String::new() } else { "yok".into() }, 13.0, 400, dim(), true);
             for (i, (ic, a)) in [("yukari", Act::FindUp), ("asagi", Act::FindDown), ("kapat", Act::FindShut)].into_iter().enumerate() {
                 self.button(R::new(r.x + 278.0 + 33.0 * i as f32, r.y + 7.0, 30.0, 30.0), ic, a, true);
             }
         }
         if self.addr.is_some() && !self.sugg.is_empty() {
             let r = self.sugg_at(w);
-            self.rect(R::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0), LINE, 12.0);
-            self.rect(r, PANEL, 11.0);
+            self.sheet(1, r, 11.0, panel());
             for (i, (u, n)) in self.sugg.clone().into_iter().enumerate() {
                 let q = R::new(r.x + 6.0, r.y + 6.0 + 36.0 * i as f32, r.w - 12.0, 36.0);
-                if i == self.pick || q.has(mx, my) { self.rect(q, FIELD, 8.0) }
-                let a = self.label(R::new(q.x + 12.0, q.y, q.w * 0.5, q.h), &n, 14.0, 400, INK, false);
-                self.label(R::new(q.x + 24.0 + a, q.y, (q.w - a - 40.0).max(0.0), q.h), &self.where_to(&u), 12.5, 400, DIM, false);
+                if i == self.pick || q.has(mx, my) { self.rect(q, field(), 8.0) }
+                let a = self.label(R::new(q.x + 12.0, q.y, q.w * 0.5, q.h), &n, 14.0, 400, ink(), false);
+                self.label(R::new(q.x + 24.0 + a, q.y, (q.w - a - 40.0).max(0.0), q.h), &self.where_to(&u), 12.5, 400, dim(), false);
                 self.hot.push((q, Act::Suggest(i)));
             }
         }
@@ -2604,23 +2659,23 @@ impl App {
                     // Sayfanın üstüne çizilemediği için ileti araç çubuğunda gösterilir
                     let r = R::new(150.0, tabs_h() + 6.0, (w - 150.0 - self.right(w) - Self::ydkos(w) - if w > 620.0 { PILL } else { 0.0 }).max(80.0), 34.0);
                     self.rect(r, v(dusk(0.15)), 10.5);
-                    self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(INK), false);
+                    self.label(R::new(r.x + 16.0, r.y, r.w - 32.0, r.h), &t, 14.0, 400, v(ink()), false);
                     if o < 1.0 { self.live = true }
                     return;
                 }
-                self.rect(R::new((w - tw) / 2.0, h - 74.0 - 8.0 * o, tw, 40.0), v(Rgba(38, 38, 52, 250)), 20.0);
-                self.label(R::new((w - tw) / 2.0 + 18.0, h - 74.0 - 8.0 * o, tw - 34.0, 40.0), &t, 14.0, 400, v(INK), false);
+                self.rect(R::new((w - tw) / 2.0, h - 74.0 - 8.0 * o, tw, 40.0), v(shade(Rgba(38, 38, 52, 250))), 20.0);
+                self.label(R::new((w - tw) / 2.0 + 18.0, h - 74.0 - 8.0 * o, tw - 34.0, 40.0), &t, 14.0, 400, v(ink()), false);
                 if o < 1.0 { self.live = true }
             }
         }
     }
     fn panel(&mut self, r: R, c: Rgba) {
-        self.rect(R::new(r.x, r.y - 1.0, r.w, 1.0), LINE, 0.0);
+        self.rect(R::new(r.x, r.y - 1.0, r.w, 1.0), line(), 0.0);
         self.rect(r, c, 0.0);
     }
     fn pill(&mut self, r: R, t: &str, c: Rgba, a: Act) {
         self.rect(r, c, 9.0);
-        self.label(r, t, 14.0, 600, INK, true);
+        self.label(r, t, 14.0, 600, if c == red() { on_red() } else { ink() }, true);
         self.hot.push((r, a));
     }
 
@@ -3637,7 +3692,7 @@ impl ApplicationHandler<Msg> for App {
     fn resumed(&mut self, ev: &ActiveEventLoop) {
         if self.win.is_some() { return }
         let icon = paint::decode(surum::logo().as_bytes(), 64, 64, &self.ctx.fonts.db).and_then(|p| Icon::from_rgba(p.into_flattened(), 64, 64).ok());
-        let a = Window::default_attributes().with_title(surum::version()).with_inner_size(winit::dpi::LogicalSize::new(1240.0, 800.0)).with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0)).with_theme(Some(Theme::Dark)).with_window_icon(icon);
+        let a = Window::default_attributes().with_title(surum::version()).with_inner_size(winit::dpi::LogicalSize::new(1240.0, 800.0)).with_min_inner_size(winit::dpi::LogicalSize::new(480.0, 320.0)).with_theme(Some(if tema::with(|t| t.day()) { Theme::Light } else { Theme::Dark })).with_window_icon(icon);
         #[cfg(target_os = "linux")]
         let a = winit::platform::x11::WindowAttributesExtX11::with_name(a, surum::class(), surum::class());
         let w = match ev.create_window(a) { Ok(w) => w, Err(e) => { store::log(&format!("pencere açılamadı: {e}")); return ev.exit() } };
@@ -3698,6 +3753,10 @@ impl App {
     fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Page(id, e) => self.event(id, e),
+            Msg::Paper(r) => match r {
+                Ok(()) => { tema::change(&mut self.s, "tema-resim", &HashMap::from([("r".to_string(), tema::MINE.to_string())])); self.cam.forget(); self.themed(None) }
+                Err(m) => self.tell(&m),
+            },
             Msg::Web(id, e) => self.web_event(id, e),
             Msg::Down(i, n, t) => { if let Some(d) = self.downs.iter_mut().find(|d| d.id == i) { d.feed(n, t) } self.downs_beat(); self.paint() }
             Msg::Memory(n) => self.weigh(n),

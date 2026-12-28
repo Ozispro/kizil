@@ -5,7 +5,7 @@
 //! özel sürümün kendisi hiçbir yerde yayınlanmaz. Bölümü olmayan program bildiğimiz Kızıl'dır.
 use crate::page::html_escape as e;
 use serde_json::Value;
-use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, OnceLock}};
+use std::{fs, io::{self, Read, Seek, SeekFrom, Write}, path::Path, sync::OnceLock};
 
 /// Yeni programın özel sürümleri tanıdığı da bu yazının içinde geçmesinden anlaşılır; derleyici onu parçalamasın diye `mark` ile okunur
 static MARK: [u8; 16] = *b"KIZIL-OZEL-SURUM";
@@ -50,11 +50,11 @@ fn text(key: &str, plain: &'static str) -> &'static str {
 }
 pub fn name() -> &'static str { text("ad", "Kızıl") }
 /// Ekranda ve yayın başlığında görünen ad. Güncelleyici yalnızca üç sayılı sürüm kabul ettiği için dosyalarda sürüm numarası yazar
-pub const SHOWN: &str = "0.5.0 Hotfix #1";
+pub const SHOWN: &str = "0.5.1";
 /// Ekranda görünen sürüm. Dosyalara yazılan ve karşılaştırılan sürüm her zaman `crate::VERSION`
 pub fn version() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| match text("sade", "") { "" => format!("Kizil V.{SHOWN}"), n => format!("{n} V.{}", env!("CARGO_PKG_VERSION")) })
+    V.get_or_init(|| match text("sade", "") { "" => format!("Kizil V.{SHOWN}"), n => format!("{n} V.{SHOWN}") })
 }
 /// Veri klasörünün ve anahtarlıktaki kaydın adı: özel sürüm sıradan Kızıl'la aynı bilgisayarda durabilir
 pub fn data() -> &'static str { text("veri", "Kizil-Motor") }
@@ -78,9 +78,7 @@ pub fn engine() -> String {
 pub const COLORS: [(&str, &str, [u8; 3]); 7] = [
     ("", "Kızıl", [255, 51, 85]), ("mavi", "Mavi", [47, 116, 240]), ("yesil", "Yeşil", [22, 146, 92]), ("turuncu", "Turuncu", [214, 92, 24]), ("pembe", "Pembe", [214, 56, 142]), ("turkuaz", "Turkuaz", [12, 138, 158]), ("gri", "Gri", [104, 108, 128]),
 ];
-static ACCENT: AtomicUsize = AtomicUsize::new(0);
-pub fn set_accent(k: &str) { ACCENT.store(COLORS.iter().position(|c| c.0 == k).unwrap_or(0), Relaxed) }
-pub fn accent() -> [u8; 3] { COLORS[ACCENT.load(Relaxed) % COLORS.len()].2 }
+pub fn accent() -> [u8; 3] { crate::tema::with(|t| t.accent) }
 pub fn hex(c: [u8; 3]) -> String { format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]) }
 /// Kendi sayfalarımızdaki kızıl tonları seçilen renge çevirir
 fn paint(html: String, c: [u8; 3]) -> String {
@@ -89,7 +87,8 @@ fn paint(html: String, c: [u8; 3]) -> String {
 }
 /// Kendi sayfalarımızda motorun adı ve vurgu rengi
 pub fn dress(html: String) -> String {
-    let html = if ACCENT.load(Relaxed) == 0 { html } else { paint(html, accent()) };
+    let html = if accent() == COLORS[0].2 { html } else { paint(html, accent()) };
+    let html = crate::tema::colors(crate::tema::dress(html));
     if own() == crate::web::OWN { html } else { html.replace(own(), crate::web::OWN).replace(crate::web::OWN, own()) }
 }
 
