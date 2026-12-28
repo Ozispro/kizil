@@ -8,10 +8,10 @@ on:
       ne:
         description: Ne denensin
         type: choice
-        options: [hepsi, windows-3b, kutu, cokme, mac, site]
+        options: [hepsi, windows-3b, kutu, cokme, mac, site, ozellik]
         default: hepsi
       siteler:
-        description: "site için adresler, boşlukla ayrılır"
+        description: "site için adresler, ozellik için bölümler (boşsa hepsi), boşlukla ayrılır"
         type: string
         default: ''
   pull_request:
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: inputs.ne != 'mac' && inputs.ne != 'site'
+    if: inputs.ne != 'mac' && inputs.ne != 'site' && inputs.ne != 'ozellik'
     runs-on: windows-latest
     env:
       # İşlev adları ayrı .pdb dosyasında kalır; program aynıdır, çökerse yeri okunabilir
@@ -119,6 +119,39 @@ jobs:
       - if: matrix.surum == 'yayin'
         run: gh release download --pattern '*Windows.exe' --output kizil-deneme.exe
       - run: .github/dene/site.ps1 "$PWD/kizil-deneme.exe" "$env:SITELER"
+  # Bütün özellikler gerçek pencerede, gerçek fare ve klavyeyle denenir. Yalnızca istenince
+  ozellik:
+    if: inputs.ne == 'ozellik'
+    runs-on: windows-latest
+    env:
+      BOLUMLER: ${{ inputs.siteler }}
+    steps:
+      - uses: actions/checkout@v4
+      # Motor değişmediyse program yeniden derlenmez
+      - id: exe
+        uses: actions/cache@v4
+        with:
+          path: kizil-deneme.exe
+          key: exe-${{ hashFiles('motor/**') }}
+      - if: steps.exe.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            motor/target
+          key: win-${{ hashFiles('motor/Cargo.lock') }}
+          restore-keys: win-
+      - if: steps.exe.outputs.cache-hit != 'true'
+        working-directory: motor
+        run: |
+          rustup update stable --no-self-update
+          cargo build --release
+          copy target/release/kizil-motor.exe ../kizil-deneme.exe
+      - run: |
+          pip install --quiet pillow
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Select-Object -Last 1 }
+      - timeout-minutes: 25
+        run: python -B .github/dene/ozellik.py kizil-deneme.exe $env:BOLUMLER.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
   # Kızıl 0.5'e kadar Mac sürümü çıkmıyor: yalnızca istenince denenir
   mac:
     if: inputs.ne == 'mac'
