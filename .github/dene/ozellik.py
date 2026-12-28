@@ -260,7 +260,7 @@ class Kizil:
             l = [x for x in open(h, encoding='utf8', errors='replace').read().split('\n') if x.strip() and 'winsock' not in x and '10107' not in x]
             for x in l[-8:]: print(f'  hata.txt: {x[:400]}')
         for x in open(k.log, encoding='utf8', errors='replace').read().split('\n'):
-            if re.search(r'panick|çöktü|overflow|Fatal|Check failed', x): print('  günlük:', x[:400])
+            if re.search(r'görünüm \d|panick|çöktü|overflow|Fatal|Check failed', x): print('  günlük:', x[:400])
 def grab(f, box=None):
     from PIL import Image, ImageGrab
     if WIN: i = ImageGrab.grab()
@@ -512,7 +512,9 @@ def temalar(K):
 
 def chromium(K):
     k = K(conf=dict(tema=dict(id='cam'), hafif='hayir')); k.go(S + '/bir'); ok('sayfa önce KızılFire ile açılır', wait(lambda: 'Birinci' in k.title(), 15), k.title()); time.sleep(1)  # Makinedeki ilk açılış yavaştır
-    k.shot('once'); k.click(PILL, BAR, wait=5); k.shot('acildi')
+    k.shot('once'); k.click(PILL, BAR, wait=.5); k.shot('basildi'); t = time.time()
+    # Chromium'un makinedeki ilk açılışı uzun sürebilir
+    wait(lambda: len([x for x in seen if x[0] == 'GET /bir']) > 1, 45); print(f'  Chromium {time.time() - t + .5:.1f} saniyede istedi'); time.sleep(2.5); k.shot('acildi')
     if not ok('motor düğmesi Chromium açar', 'Chrom' in heads['/bir'].get('User-Agent', '') and len([x for x in seen if x[0] == 'GET /bir']) > 1, heads['/bir']): return k.end()
     fresh(); at(k, 120, 70); got('Chromium sayfasında tıklama', 'dugme'); at(k, 100, 125); k.type('selam'); got('Chromium sayfasında yazma', 'yazi', 'selam')
     fresh(); k.wheel(800, 700, -5); got('Chromium sayfasında kaydırma', 'kaydir'); k.wheel(800, 700, 9)

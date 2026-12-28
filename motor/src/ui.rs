@@ -1010,7 +1010,10 @@ impl App {
         let p = self.proxy.clone();
         let set = Setup { url: u.as_str(), at: R::new(r.x * k, r.y * k, r.w * k, r.h * k), adblock: self.s.on("adblock", true), https: self.s.on("https", false), dark: self.s.on("dark", true), downloads: store::downloads() };
         let Some(sh) = (if quiet { self.qweb.as_mut() } else { self.web.as_mut() }) else { return };
-        match sh.open(&*win, set, move |e| drop(p.send_event(Msg::Web(id, e)))) {
+        let t0 = Instant::now();
+        let v = sh.open(&*win, set, move |e| drop(p.send_event(Msg::Web(id, e))));
+        if crate::noisy() { eprintln!("sistem motoru: görünüm {} ms", t0.elapsed().as_millis()) }
+        match v {
             Ok(v) => {
                 if self.tabs[i].zoom != 1.0 { v.zoom(self.tabs[i].zoom) }
                 if i == self.cur && self.addr.is_none() { v.focus() }
