@@ -1460,10 +1460,7 @@ impl Page {
             Act::Down => self.pressed = Some((m.x, m.y)).filter(|_| m.button == 0),
             Act::Up => if self.pressed.take().is_some_and(|p| (p.0 - m.x).hypot(p.1 - m.y) < 6.0) {
                 let (y, vh) = (self.y, self.vh);
-                let node = self.last.as_ref().and_then(|(_, s)| {
-                    let at = |fx: bool| s.list.hits.iter().rev().find(|h| h.2 == fx && h.0.has(m.x, m.y - if fx { y } else { 0.0 } - s.list.stuck(h.3, if fx { 0.0 } else { y }, vh))).map(|h| h.1);
-                    at(true).or_else(|| at(false))
-                });
+                let node = self.last.as_ref().and_then(|(_, s)| s.list.hit((m.x, m.y - y), (m.x, m.y), y, vh));
                 self.cmd(Cmd::Click { node, x: m.x, y: m.y, new: m.mods & 9 != 0 })
             },
             Act::Wheel => (self.out)(Ev::Turn(m.by.0, m.by.1)),
@@ -2246,15 +2243,10 @@ impl Page {
     }
     /// Sayfa noktasındaki en üst öğe
     fn under(&self, x: f32, y: f32) -> Option<Id> {
-        let mut hit = None;
-        for (r, n, fixed, stick) in self.order.iter().rev() {
+        let hit = self.order.iter().rev().find_map(|(r, n, fixed, stick)| {
             let y = y - self.slip(*stick) - if *fixed { self.y } else { 0.0 };
-            if r.has(x, y) && self.has(*n) {
-                let q = Some((*n, x - r.x, y - r.y));
-                if *fixed { hit = q; break }
-                hit = hit.or(q);
-            }
-        }
+            (r.has(x, y) && self.has(*n)).then(|| (*n, x - r.x, y - r.y))
+        });
         let (d, (n, x, y)) = (self.dom.as_ref()?, hit?);
         // Canlı SVG'de noktadaki şekil hedeftir
         if let Some(a) = self.lives.get(&n).and_then(|l| self.arts.get(&l.key)) {
@@ -4582,6 +4574,20 @@ o.textContent='Tablo '+L.join(' ')</script>"##;
             assert!(t.contains("dtopen300,250,300,100 tıktrue tıkfalse dc dtclosed = tamam") || t.contains("kiptruecloserequest dtopen300,250,300,100 tıktrue tıkfalse dc = tamam"), "{at} {t}");
             let t = go(&["Aa"], "atopen");
             assert!(t.contains("aiçi") && !t.contains("biçi"), "{at} {t}");
+        }
+    }
+
+    /// Sabit öğe, kendisinden sonra çizilenin altında kalır; tıklama da çizim sırasını izler (reCAPTCHA'nın resim sorusu)
+    #[test]
+    fn fixed_below() {
+        let html = "<style>body{margin:0;height:3000px}.a{position:fixed;inset:0}.b{position:absolute;left:0;top:1000px;width:200px;height:300px}.t{position:fixed;left:0;top:0;width:50px;height:50px}</style>\
+            <div id=bar class=t style='z-index:9'></div><div id=arka class=a style='z-index:-1'></div><p id=yazi style='margin:0;height:100px'>Aa</p>\
+            <div style='position:absolute;visibility:hidden;z-index:5;top:0;left:0'><div id=perde class=a style='visibility:visible;z-index:7'></div><div id=kutu class=b style='visibility:visible;z-index:7'>Bb</div></div><p id=o></p>\
+            <script>const at=(x,y)=>(e=>e?e.id||e.tagName:'yok')(document.elementFromPoint(x,y)),l=[at(10,10),at(300,60)];\
+            scrollTo(0,900);setTimeout(()=>{l.push(at(100,150),at(300,150),at(10,10));perde.remove();l.push(at(100,150),at(300,150));o.textContent='sonuç '+l.join()},300)</script>";
+        for at in ["https://deneme.test/", "https://phet.colorado.edu/deneme"] {
+            let t = play(at, &[], html, &[], "sonuç", 15).0;
+            assert!(t.contains("sonuç bar,perde,kutu,perde,bar,kutu,"), "{at} {t}");
         }
     }
 
