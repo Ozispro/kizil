@@ -7,3 +7,4 @@ Kizil-V.*
 cikti/
 motor/kutu/Cargo.lock
 motor/ates/Cargo.lock
+__pycache__/
