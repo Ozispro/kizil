@@ -232,7 +232,16 @@ const HOOKS: ates::Hooks = ates::Hooks {
     locate: |name, by| page(|p| p.locate(name, by)).ok().flatten(),
     complain: |t| { let _ = page(|p| p.complain(t)); },
     loose: |t| if crate::noisy() { eprintln!("yakalanmayan söz: {}", t.chars().take(600).collect::<String>()) },
-    known: |src| page(|p| p.ctx.net.kept.clone()).ok()?.code(src),
+    known: |src| {
+        let n = crate::onbellek::code_name(src);
+        let (kept, made) = page(|p| (p.ctx.net.kept.clone(), p.forged.remove(&n))).ok()?;
+        // Arkada derlenende yalnızca okunan bölümler vardır; sayfada çalışan işlevlerle birlikte yeniden saklanır
+        if made.is_some() { return Some((n, made, kept.on())) }
+        if !kept.on() { return None }
+        let old = kept.code(&n);
+        let keep = old.is_none();
+        Some((n, old, keep))
+    },
     learn: |name, b| { if let Ok(s) = page(|p| p.ctx.net.kept.clone()) { std::thread::spawn(move || s.code_put(&name, &b)); } },
 };
 

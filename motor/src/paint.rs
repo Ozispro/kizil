@@ -139,7 +139,7 @@ pub fn is_svg(d: &[u8]) -> bool {
     let h = String::from_utf8_lossy(&d[..d.len().min(1024)]).to_ascii_lowercase();
     h.contains("<svg") || h.contains("<!doctype svg")
 }
-fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
+pub fn svg(d: &[u8], db: &Arc<fontdb::Database>, size: Option<(u32, u32)>) -> Option<resvg::usvg::Tree> {
     let mut o = resvg::usvg::Options { fontdb: db.clone(), ..Default::default() };
     // Boyu ve viewBox'ı olmayan SVG'nin çizim alanı, resmin sayfadaki boyudur
     let (w, h) = size.unwrap_or((300, 150));

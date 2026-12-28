@@ -12,7 +12,8 @@ Bütün sürümler [Releases](../../releases) sayfasında. Adlandırma: **Kizil 
 - **Arka planlar:** Kendi çizdiğimiz sekiz arka plan var. İstersen kendi resmini de koyabilirsin; resim bilgisayarından çıkmaz.
 - **Yavaş bilgisayarlar ve akıllı tahtalar:** Cam yavaş çizilirse Kızıl kendiliğinden sade cama geçer. Bunu Temalar sayfasından elle de seçebilirsin.
 - **YouTube "Bir hata oluştu" deyince** video kaldığı saniyeden kendiliğinden yeniden yüklenir.
-- **YouTube açılırken takılma:** YouTube'un büyük betiği ilk açılışta derleniyor ve saklanıyor, sonraki açılışlarda sayfa daha az donuyor. Linux denememizde donma 0,55 saniyeden 0,30 saniyeye indi. İlk açılış değişmedi. Gizli sekmede saklanmaz, geçmiş silinince silinir.
+- **YouTube açılırken takılma:** Büyük betikler artık sayfa istemeden, arka planda derleniyor ve sonraki açılışlar için saklanıyor. Linux denememizde YouTube'un ilk açılışındaki en uzun donma 0,59 saniyeden 0,32 saniyeye indi. Derlenen betik gizli sekmede saklanmaz, geçmiş silinince silinir.
+- **Tam ekrandan çıkış:** Pencerenin boyu değişince sayfanın bütün biçim kuralları baştan okunmuyor. YouTube'da bu iş 80 ile 124 milisaniye sürüyordu, artık 1 milisaniyenin altında. Yeni bir boya ilk geçiş yine yaklaşık 100 milisaniye sürer.
 
 ## Kizil V.0.5.1
 
