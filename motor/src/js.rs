@@ -586,6 +586,8 @@ pub const NATIVE: &[(&str, Native)] = &[
     ("main", |a| { let (i, k) = (id(a, 0), id(a, 1)); Ok(n(page(|p| { if !p.has(i) { return None } let d = p.d(); let h = d.elem_kids(i).find(|x| d.tag(*x) == "html").or_else(|| (i != 0).then(|| d.elem_kids(i).next())?)?; match k { 0 => Some(h), 1 => d.elem_kids(h).find(|x| d.tag(*x) == "head"), _ => d.elem_kids(h).find(|x| matches!(d.tag(*x), "body" | "frameset")) } })?)) }),
     // Bu ad ya da kimlik belgede hiç geçti mi? Geçmediyse belge taranmaz
     ("named", |a| { let k = text(a, 0)?; ok!(page(|p| p.d().names.contains(&k) || p.d().id(&k).is_some())?) }),
+    // Çocuk listesinin damgası: değişmediyse liste de aynıdır
+    ("turn", |a| { let i = id(a, 0); Ok(V::Num(page(|p| p.d().nodes.get(i).map_or(0, |x| x.kids.stamp()))? as f64)) }),
     ("side", |a| { let (i, d) = (id(a, 0), num(a, 1)); Ok(n(page(|p| { let u = p.d().nodes.get(i)?.parent?; let k = &p.d().nodes[u].kids; let at = k.iter().position(|x| *x == i)?; if d > 0.0 { k.get(at + 1) } else { at.checked_sub(1).and_then(|x| k.get(x)) }.copied() })?)) }),
     ("live", |a| { let i = id(a, 0); ok!(page(|p| p.has(i) && p.d().live(i))?) }),
     // <template> içeriği betiğin aldığı parçada durur; oradaki özel öğeler kurulmaz

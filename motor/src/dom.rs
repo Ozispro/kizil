@@ -3,6 +3,8 @@
 //! Belge ağacı. Düğümler tek bir dizide durur; işaretçi yerine sıra numarası kullanılır,
 //! böylece serbest bırakılmış belleğe erişim (tarayıcı açıklarının en yaygın türü) baştan mümkün olmaz.
 use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Id = usize;
 /// Öğenin ad alanı
@@ -20,10 +22,27 @@ pub enum Data {
     Comment(String),
 }
 
+/// Bir düğümün çocuk listesi. Liste her değiştiğinde başka hiçbir listenin taşımadığı bir damga alır: damgası aynı olan liste aynıdır,
+/// betiğin elindeki `childNodes` ve `children` baştan kurulmadan kullanılır
+#[derive(Debug, Clone)]
+pub struct Kids { list: Vec<Id>, stamp: u64 }
+
+fn stamp() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Kids { pub fn stamp(&self) -> u64 { self.stamp } }
+impl Default for Kids { fn default() -> Self { Kids { list: vec![], stamp: stamp() } } }
+impl Deref for Kids { type Target = Vec<Id>; fn deref(&self) -> &Vec<Id> { &self.list } }
+impl DerefMut for Kids { fn deref_mut(&mut self) -> &mut Vec<Id> { self.stamp = stamp(); &mut self.list } }
+impl IntoIterator for Kids { type Item = Id; type IntoIter = std::vec::IntoIter<Id>; fn into_iter(self) -> Self::IntoIter { self.list.into_iter() } }
+impl<'a> IntoIterator for &'a Kids { type Item = &'a Id; type IntoIter = std::slice::Iter<'a, Id>; fn into_iter(self) -> Self::IntoIter { self.list.iter() } }
+
 #[derive(Debug, Clone)]
 pub struct Node {
     pub parent: Option<Id>,
-    pub kids: Vec<Id>,
+    pub kids: Kids,
     pub data: Data,
     pub ns: Ns,
 }
@@ -104,12 +123,12 @@ fn has_id(n: &Node, k: &str) -> bool { matches!(&n.data, Data::Elem { attrs, .. 
 
 impl Dom {
     pub fn new() -> Self {
-        Self { nodes: vec![Node { parent: None, kids: vec![], data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, names: HashSet::new(), ids: HashMap::new(), ver: 0 }
+        Self { nodes: vec![Node { parent: None, kids: Kids::default(), data: Data::Doc, ns: Ns::Html }], free: vec![], shades: HashMap::new(), inside: HashMap::new(), calm: HashSet::new(), full: None, tops: vec![], hot: vec![], near: vec![], aim: None, vals: HashMap::new(), owners: HashMap::new(), doctype: None, quirks: false, log: Log { all: true, ..Log::default() }, names: HashSet::new(), ids: HashMap::new(), ver: 0 }
     }
     pub fn make(&mut self, data: Data) -> Id {
         let i = self.free.pop().unwrap_or(self.nodes.len());
         if let Data::Elem { attrs, .. } = &data { for a in attrs { match a.0.as_str() { "name" => self.name(&a.1), "id" => self.known(&a.1, i), _ => {} } } }
-        let n = Node { parent: None, kids: vec![], data, ns: Ns::Html };
+        let n = Node { parent: None, kids: Kids::default(), data, ns: Ns::Html };
         if i < self.nodes.len() { self.nodes[i] = n } else { self.nodes.push(n) }
         i
     }
@@ -139,7 +158,7 @@ impl Dom {
             self.owners.remove(&x);
             self.calm.remove(&x);
             self.tops.retain(|t| t.0 != x);
-            self.nodes[x] = Node { parent: None, kids: vec![], data: Data::Text(String::new()), ns: Ns::Html };
+            self.nodes[x] = Node { parent: None, kids: Kids::default(), data: Data::Text(String::new()), ns: Ns::Html };
             self.free.push(x);
         }
     }
@@ -491,13 +510,13 @@ impl Dom {
     /// Çizilen ağaçtaki çocuklar: gölge kökü ev sahibinin, yuvaya konanlar yuvanın içinde görünür
     pub fn flat(&self, n: Id) -> Vec<Id> {
         if !self.shades.is_empty() {
-            if let Some(s) = self.shades.get(&n) { return self.nodes[*s].kids.clone() }
+            if let Some(s) = self.shades.get(&n) { return self.nodes[*s].kids.to_vec() }
             if self.tag(n) == "slot" {
                 let l = self.assigned(n);
                 if !l.is_empty() { return l }
             }
         }
-        self.nodes[n].kids.clone()
+        self.nodes[n].kids.to_vec()
     }
     /// Çizilen ağaçtaki üst öğe
     pub fn over(&self, n: Id) -> Option<Id> {
