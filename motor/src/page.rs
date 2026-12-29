@@ -4436,6 +4436,16 @@ pub(crate) mod tests {
         assert!(t.contains("red,5px,blue,yok,2px,2|margin: 1px; padding: 2px;"), "{t} {l:?}");
     }
 
+    #[test]
+    fn child_lists_stay_live() {
+        // `children` ve `childNodes` çocuk listesi değişmedikçe yeniden kurulmaz; değiştiği her yolda güncel olmalı
+        let html = "<div id=a><i>1</i></div><div id=b></div><p id=o></p><script>const c=a.children,n=a.childNodes,L=[],s=()=>L.push([...c].map(x=>x.textContent).join('')+'/'+n.length+'/'+a.childElementCount+'/'+b.children.length);\
+            s();a.append(document.createElement('b'),'x');c[1].textContent='2';s();b.appendChild(c[0]);s();a.insertBefore(b.firstChild,a.firstChild);s();a.innerHTML='<u>7</u><u>8</u>';s();a.textContent='t';s();\
+            a.replaceChildren(c[0]||document.createElement('s'));a.firstChild.remove();s();o.textContent='Canli '+L.join(' ')+' '+(a.childNodes===n)</script>";
+        let (t, l) = play("https://deneme.test/", &[], html, &[], "Canli", 10);
+        assert!(t.contains("Canli 1/1/1/0 12/3/2/0 2/2/1/1 12/3/2/0 78/2/2/0 /1/0/0 /0/0/0 true"), "{t} {l:?}");
+    }
+
     /// Sitelerin alışkanlıkları: ISO dışı tarihler, Türkçe sıralama, `new` yazılmadan Intl, yazıcıyı öğenin sınıfında arama, görünen yazı, küsuratlı sütunlar
     #[test]
     fn site_habits() {

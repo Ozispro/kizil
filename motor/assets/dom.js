@@ -202,8 +202,8 @@
   Object.defineProperty(HTMLCollection.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
   class HTMLFormControlsCollection extends HTMLCollection { get [Symbol.toStringTag]() { return 'HTMLFormControlsCollection'; } }
   class HTMLOptionsCollection extends HTMLCollection { get selectedIndex() { return this.$_s.selectedIndex; } set selectedIndex(i) { this.$_s.selectedIndex = i; } add(o, b) { this.$_s.add(o, b); } remove(i) { this.$_s.remove(i); } get [Symbol.toStringTag]() { return 'HTMLOptionsCollection'; } }
-  const digits = /^\d+$/, live = (make, C = HTMLCollection, put = null) => {
-    let at = -1, l = []; const now = () => { const t = crowd ? N.stir(false) : tick; if (at !== t) { l = make(); at = t; } return l; };
+  const digits = /^\d+$/, live = (make, C = HTMLCollection, put = null, when = null) => {
+    let at = -1, l = []; const now = () => { const t = when ? when() : crowd ? N.stir(false) : tick; if (at !== t) { l = make(); at = t; } return l; };
     return new Proxy(Object.create(C.prototype), {
       get(t, k, r) { if (typeof k !== 'string') return t[k]; const a = now(); if (k === 'length') return a.length; const c = k.charCodeAt(0); return c > 47 && c < 58 ? a[k] : k in t ? Reflect.get(t, k, r) : called(a, k); },
       has: (t, k) => k in t || typeof k === 'string' && (digits.test(k) ? +k < now().length : !!called(now(), k)),
@@ -217,7 +217,7 @@
   const shadeOf = (i) => { const s = N.shade(i, false); return s >= 0 && s !== null ? s : null; };
   let idle = null;
   // childNodes hep aynı ve güncel nesnedir: `while (l.length)` döngüleri ve DOMPurify'ın kimlik denetimi buna dayanır
-  const relist = (n) => { const l = n.$cn, k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { const n = k.length; for (let j = l.length; j-- > n;) delete l[j]; for (let j = 0; j < n; j++) l[j] = wrap(k[j]); sized(l, n); } return l; };
+  const relist = (n) => { const l = n.$cn, t = N.turn(n.$kz); if (l.$turn === t) return l; l.$turn = t; const k = N.kids(n.$kz); let i = 0; if (l.length === k.length) while (i < k.length && l[i].$kz === k[i]) i++; if (i < k.length || l.length !== k.length) { const n = k.length; for (let j = l.length; j-- > n;) delete l[j]; for (let j = 0; j < n; j++) l[j] = wrap(k[j]); sized(l, n); } return l; };
   const KEY = Symbol('k'), SVGS = { __proto__: null }; let pending = -1;
   // MutationObserver: kayıt değişiklik anında, o sırada izleyenlere ve yalnız istedikleri türden yazılır
   const obs = new Set(); let owed = false, hush = false; const watched = () => obs.size > 0 || far;
@@ -262,7 +262,7 @@
     get nodeType() { return this instanceof Element ? 1 : this.nodeType; } get nodeName() { return this.nodeName; } get ownerDocument() { if (!N.inert(this.$kz)) return document; const r = this.getRootNode(); return r instanceof SideDocument ? r : idle ||= side('', false); }
     get parentNode() { return wrap(N.up(this.$kz)); }
     get parentElement() { const p = this.parentNode; return p instanceof Element ? p : null; }
-    get childNodes() { if (!this.$cn) Object.defineProperty(this, '$cn', { value: list([]) }); return relist(this); }
+    get childNodes() { if (!this.$cn) { const l = list([]); Object.defineProperty(l, '$turn', { value: -1, writable: true }); Object.defineProperty(this, '$cn', { value: l }); } return relist(this); }
     get firstChild() { return wrap(N.end(this.$kz, 0)); } get lastChild() { return wrap(N.end(this.$kz, 1)); }
     get nextSibling() { return wrap(N.side(this.$kz, 1)); } get previousSibling() { return wrap(N.side(this.$kz, -1)); }
     get isConnected() { return N.live(this.$kz); }
@@ -326,7 +326,7 @@
     getElementsByClassName(c) { const l = String(c).trim().split(/\s+/).filter(Boolean).map((x) => '.' + CSS.escape(x)).join(''); return live(() => (l ? N.all(this.$kz, l).map(wrap) : [])); },
     append(...a) { a.forEach((x) => this.appendChild(toNode(x))); }, prepend(...a) { const f = this.firstChild; a.forEach((x) => this.insertBefore(toNode(x), f)); }, replaceChildren(...a) { this.textContent = ''; this.append(...a); },
   };
-  const parentGet = { children() { return this.$_ch ||= live(() => kin(this)); }, firstElementChild() { for (const i of N.kids(this.$kz)) if (N.kind(i) === 1) return wrap(i); return null; }, lastElementChild() { const l = N.kids(this.$kz); for (let i = l.length - 1; i >= 0; i--) if (N.kind(l[i]) === 1) return wrap(l[i]); return null; }, childElementCount() { return kin(this).length; } };
+  const parentGet = { children() { return this.$_ch ||= live(() => kin(this), HTMLCollection, null, () => N.turn(this.$kz)); }, firstElementChild() { for (const i of N.kids(this.$kz)) if (N.kind(i) === 1) return wrap(i); return null; }, lastElementChild() { const l = N.kids(this.$kz); for (let i = l.length - 1; i >= 0; i--) if (N.kind(l[i]) === 1) return wrap(l[i]); return null; }, childElementCount() { return this.children.length; } };
   const mix = (C) => { Object.assign(C.prototype, parentMix); for (const k in parentGet) def(C.prototype, k, parentGet[k]); };
 
   class DOMTokenList {
